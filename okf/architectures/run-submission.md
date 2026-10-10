@@ -1075,6 +1075,13 @@ private and does not grant security approval for sharing.
 An author's trust receipt (`task_owner_trusts`, `POST /tasks/{task_id}/trust`) admits a
 contributed private, shared or collaborative version the same way, for its exact digest
 and only while it keeps one of those visibilities.
+Every task read (detail, lists, dataset and custom benchmark members, forks) carries
+`run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
+sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
+storage read, so a creation receipt reads as runnable and the launch still checks its
+evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
+`needs_trust` (trustable by its author), `needs_review`, `needs_revalidation` or
+`no_bundle` with a reason. Lane readiness stays with the launch.
 An admin benchmark import counts as that acceptance. `benchmark_reference`
 imports land `accepted` (`TaskProvenance.imported_state`), and migration
 `1c2a3b4d5e6f` moved existing imports. Forks and uploads stay `draft` until reviewed.

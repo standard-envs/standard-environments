@@ -64,6 +64,7 @@ from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
+from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.task_runtime import inspect_task_runtime
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
@@ -774,6 +775,13 @@ async def index_prepared_bundle(
     # Supersede the previous version so the catalog can show one current row
     # per task without a window function on every query.
     if next_version > 1:
+        previous = await session.scalar(
+            sa.select(Task).where(
+                Task.org == metadata.org,
+                Task.name == metadata.name,
+                Task.version == next_version - 1,
+            )
+        )
         await session.execute(
             sa.update(Task)
             .where(
@@ -783,6 +791,9 @@ async def index_prepared_bundle(
             )
             .values(superseded_by_task_id=task.task_id)
         )
+        # An owner's new version moves their live benchmarks to it, as a saved edit.
+        if previous is not None and previous.contributor_id == principal.user_id:
+            await repoint_members(session, principal.user_id, previous, task)
 
     gate = await _write_gate(session, task, metadata)
     return IngestResult(

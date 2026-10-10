@@ -169,6 +169,30 @@ class TaskTaxonomyAssignmentRead(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+class RunAdmission(StrEnum):
+    """How a version is admitted to run, or what it is missing."""
+
+    IMAGE = "image"
+    ACCEPTED = "accepted"
+    TRUSTED = "trusted"
+    GENERATED = "generated"
+    NEEDS_TRUST = "needs_trust"
+    NEEDS_REVIEW = "needs_review"
+    NEEDS_REVALIDATION = "needs_revalidation"
+    NO_BUNDLE = "no_bundle"
+
+
+class RunReadinessRead(BaseModel):
+    """A pre-run check by the rule a launch applies (`services.run_admission`); lane
+    readiness is the launch's own and is not part of it."""
+
+    runnable: bool
+    admission: RunAdmission
+    reason: str | None = None
+    #: Whether this version's author could trust it (`POST /tasks/{id}/trust`).
+    trustable: bool = False
+
+
 class TaskRead(ORMModel):
     task_id: UUID
     org: str
@@ -210,6 +234,8 @@ class TaskRead(ORMModel):
     created_at: datetime
     superseded_by_task_id: UUID | None
     author_run_status: AuthoredRunStatus | None = None
+    #: Whether this version may run; every task read fills it (`task_reads`).
+    run_readiness: RunReadinessRead | None = None
 
     @property
     def qualified_name(self) -> str:

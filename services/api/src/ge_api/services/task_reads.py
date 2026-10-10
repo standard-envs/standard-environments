@@ -1,4 +1,4 @@
-"""Explicit taxonomy projection for task API responses."""
+"""Task API responses: taxonomy projection and run readiness, attached in batches."""
 
 from collections.abc import Iterable, Sequence
 from uuid import UUID
@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskTaxonomyAssignment, TaskTaxonomyRegistryTerm
 from ge_api.schemas import TaskRead, TaskTaxonomyAssignmentRead
+from ge_api.services.run_admission import run_readiness
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
@@ -67,13 +68,24 @@ async def attach_task_taxonomy[TaskReadT: TaskRead](
     return reads
 
 
+async def attach_run_readiness(
+    session: AsyncSession, tasks: Sequence[Task], reads: Sequence[TaskRead]
+) -> None:
+    """Fill each read's `run_readiness` from its task row, in one batch."""
+    readiness = await run_readiness(session, tasks)
+    for read in reads:
+        read.run_readiness = readiness[read.task_id]
+
+
 async def task_reads(
     session: AsyncSession,
     tasks: Iterable[Task],
 ) -> list[TaskRead]:
-    """Serialize task rows and attach controlled taxonomy in one query."""
-    reads = [TaskRead.model_validate(task) for task in tasks]
+    """Serialize task rows with their controlled taxonomy and run readiness."""
+    rows = list(tasks)
+    reads = [TaskRead.model_validate(task) for task in rows]
     await attach_task_taxonomy(session, reads)
+    await attach_run_readiness(session, rows, reads)
     return reads
 
 
@@ -82,4 +94,9 @@ async def task_read(session: AsyncSession, task: Task) -> TaskRead:
     return (await task_reads(session, (task,)))[0]
 
 
-__all__ = ["attach_task_taxonomy", "task_read", "task_reads"]
+__all__ = [
+    "attach_run_readiness",
+    "attach_task_taxonomy",
+    "task_read",
+    "task_reads",
+]

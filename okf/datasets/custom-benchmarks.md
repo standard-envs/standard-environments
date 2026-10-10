@@ -168,6 +168,8 @@ it still uses. The draft's base moves to the new version, so the same draft save
 again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
+A push of the owner's next version (`POST /bundles`, which `ge push` calls) repoints
+the same way, inside ingest's identity lock, once the old version is superseded.
 
 ## Runs
 

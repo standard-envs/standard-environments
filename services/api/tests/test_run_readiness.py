@@ -1,0 +1,193 @@
+"""Run readiness on every task read (D1): the launch's own admission rule, read before a
+launch; and an owner's re-push moving their live benchmarks to the new version."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+from ge_api.db.tables import Task
+from ge_api.schemas import RunAdmission
+from ge_api.services.bundles import archive_dir
+from ge_api.services.run_admission import _generated, run_readiness
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.review import ReviewState
+
+OWNER = "dev-contributor"
+PINNED = "docker.io/library/python@sha256:" + "b" * 64
+GATE = {"nop_reward": 0.0, "oracle_reward": 1.0}
+BENCHMARK = {
+    "name": "readiness",
+    "description": "",
+    "domain_keys": ["software_computing"],
+    "capability_keys": ["coding_software_maintenance"],
+}
+
+
+def _on_demand(root):
+    """The corpus task, building its environment from an approved base."""
+    write_bundle(root, name="acme/reviewed-change")
+    with (root / "task.toml").open("a") as toml:
+        toml.write(
+            '\n[metadata.ge]\nimage_policy = "on_demand"\n'
+            '[metadata.ge.build_network]\nmode = "none"\n'
+            f'[metadata.ge.source_images]\n"python:3.12-slim" = "{PINNED}"\n'
+        )
+    return root
+
+
+async def _upload(client, root, *, visibility: str | None = "private") -> dict:
+    """Upload *root* as the owner, move it to *visibility*, return the task read."""
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 201, response.text
+    task = response.json()["task"]
+    if visibility is not None:
+        moved = await client.patch(
+            f"/tasks/{task['task_id']}/visibility",
+            json={"visibility": visibility},
+            headers=as_user(OWNER),
+        )
+        assert moved.status_code == 200, moved.text
+    return task
+
+
+async def _readiness(client, task_id: str) -> dict:
+    """The task's readiness as its detail route reports it."""
+    response = await client.get(f"/tasks/{task_id}", headers=as_user(OWNER))
+    assert response.status_code == 200, response.text
+    return response.json()["run_readiness"]
+
+
+async def test_an_on_demand_private_version_needs_trust_until_its_author_trusts_it(
+    client, users, tmp_path
+) -> None:
+    """The read says what the launch would refuse, and why, before any launch."""
+    task = await _upload(client, _on_demand(tmp_path / "task"))
+
+    before = await _readiness(client, task["task_id"])
+    assert before["runnable"] is False
+    assert before["admission"] == RunAdmission.NEEDS_TRUST
+    assert before["trustable"] is True and "ge push --trust" in before["reason"]
+
+    trusted = await client.post(
+        f"/tasks/{task['task_id']}/trust",
+        json={"evidence": GATE},
+        headers=as_user(OWNER),
+    )
+    assert trusted.status_code == 200, trusted.text
+    after = await _readiness(client, task["task_id"])
+    assert (after["runnable"], after["admission"]) == (True, RunAdmission.TRUSTED)
+
+
+async def test_a_wider_on_demand_version_needs_review_and_cannot_be_trusted(
+    client, users, tmp_path
+) -> None:
+    """Trust is for the author's private, shared or collaborative rungs only."""
+    task = await _upload(client, _on_demand(tmp_path / "task"), visibility=None)
+    assert task["visibility"] not in ("private", "shared", "collaborative")
+
+    readiness = await _readiness(client, task["task_id"])
+    assert (readiness["runnable"], readiness["admission"]) == (
+        False,
+        RunAdmission.NEEDS_REVIEW,
+    )
+    assert readiness["trustable"] is False
+
+
+async def test_a_version_on_published_images_reads_runnable_in_every_list(
+    client, users, tmp_path
+) -> None:
+    """No on-demand build: admission passes, so the list and detail both say so."""
+    task = await _upload(client, write_bundle(tmp_path / "task"))
+
+    assert (await _readiness(client, task["task_id"]))["admission"] == "image"
+    listed = await client.get(
+        "/tasks", params={"contributor_id": OWNER}, headers=as_user(OWNER)
+    )
+    assert listed.status_code == 200, listed.text
+    (item,) = [i for i in listed.json()["items"] if i["task_id"] == task["task_id"]]
+    assert item["run_readiness"] == {
+        "runnable": True,
+        "admission": "image",
+        "reason": None,
+        "trustable": False,
+    }
+
+
+async def test_a_version_without_a_stored_bundle_is_not_runnable(session) -> None:
+    """No archive, nothing to run, whatever the rest of the row says."""
+    task = Task(
+        task_id=uuid4(),
+        digest="sha256:" + "c" * 64,
+        archive_digest=None,
+        state=ReviewState.ACCEPTED,
+    )
+    (readiness,) = (await run_readiness(session, [task])).values()
+    assert (readiness.runnable, readiness.admission) == (False, RunAdmission.NO_BUNDLE)
+
+
+def test_a_generated_version_follows_its_receipts() -> None:
+    """Validated or freshly created bytes run; a version changed since does not."""
+    task = SimpleNamespace(digest="sha256:" + "d" * 64)
+    validated = SimpleNamespace(
+        digest=task.digest, evidence_digest="sha256:" + "e" * 64, validated_at=1
+    )
+    created = SimpleNamespace(**{**vars(validated), "validated_at": None})
+    changed = SimpleNamespace(**{**vars(validated), "digest": "sha256:" + "f" * 64})
+
+    assert _generated(validated, task).runnable is True
+    fresh = _generated(created, task)
+    assert fresh.runnable is True and fresh.reason is not None
+    stale = _generated(changed, task)
+    assert (stale.runnable, stale.admission) == (
+        False,
+        RunAdmission.NEEDS_REVALIDATION,
+    )
+
+
+async def test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version(
+    client, users, tmp_path
+) -> None:
+    """As a saved edit does: a live benchmark follows, an archived one keeps v1."""
+    root = write_bundle(tmp_path / "task")
+    first = await _upload(client, root)
+    live, archived = [
+        (
+            await client.post(
+                "/custom-benchmarks",
+                json={**BENCHMARK, "name": name},
+                headers=as_user(OWNER),
+            )
+        ).json()["benchmark_id"]
+        for name in ("live", "archived")
+    ]
+    for benchmark in (live, archived):
+        appended = await client.post(
+            f"/custom-benchmarks/{benchmark}/tasks/append",
+            json={"tasks": [{"task_id": first["task_id"], "digest": first["digest"]}]},
+            headers=as_user(OWNER),
+        )
+        assert appended.status_code == 200, appended.text
+    archive = await client.post(
+        f"/custom-benchmarks/{archived}/archive", headers=as_user(OWNER)
+    )
+    assert archive.status_code == 200, archive.text
+
+    (root / "instruction.md").write_text("Do the thing, carefully.\n")
+    second = await _upload(client, root)
+    assert second["version"] == 2
+
+    async def members(benchmark: str) -> list[str]:
+        """The task ids the benchmark holds, in order."""
+        page = await client.get(
+            f"/custom-benchmarks/{benchmark}/tasks", headers=as_user(OWNER)
+        )
+        assert page.status_code == 200, page.text
+        return [item["task"]["task_id"] for item in page.json()["items"]]
+
+    assert await members(live) == [second["task_id"]]
+    assert await members(archived) == [first["task_id"]]
