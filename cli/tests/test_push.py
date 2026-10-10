@@ -875,3 +875,60 @@ def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkey
         "environment/big.tar.gz!repo/.env: credential file name",
         "environment/big.tar.gz: archive has too many members to inspect",
     ]
+
+
+@pytest.mark.parametrize("command", [["push"], ["task", "validate"]])
+def test_judge_help_lists_every_registry_judge(command):
+    """The help names the judges the selector registry accepts, not a fixed pair."""
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, ROUTED_JUDGE_PREFIXES
+
+    result = runner.invoke(app, [*command, "--help"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0
+    assert "--judge-effort" in result.output
+    for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
+        assert judge in result.output
+    for prefix in ROUTED_JUDGE_PREFIXES:
+        assert f"{prefix}/..." in result.output
+    # A routed judge's tail is its row's own shape, e.g. openrouter/<vendor>/<model>.
+    assert "<model>" not in result.output
+
+
+def test_push_trust_passes_the_judge_effort_to_the_ladder(tmp_path, monkeypatch, login):
+    """--judge-effort reaches the local ladder beside the judge and its model."""
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    seen: dict = {}
+
+    def ladder(*args, **kwargs):
+        """Record the ladder's options and fail the oracle so nothing uploads."""
+        seen.update(kwargs)
+        return (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=0.5, exceptions=0),
+            None,
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    runner.invoke(
+        app,
+        [
+            "push",
+            "--trust",
+            "--judge",
+            "agy",
+            "--judge-model",
+            "gemini-3.6-flash",
+            "--judge-effort",
+            "low",
+            str(tmp_path / "t"),
+        ],
+    )
+    assert (seen["judge"], seen["model"], seen["effort"]) == (
+        "agy",
+        "gemini-3.6-flash",
+        "low",
+    )
