@@ -18,6 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-10T22:17:22Z"
+    method: "Searched this note for readiness, trust, admission and task reads; its readiness and admission passages are about runner images and worker capacity, which this diff does not touch. Not re-read otherwise."
+    details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."
   - by: "claude/cli-judge-effort"
     at: "2026-10-10T15:44:11Z"
     method: "Local gate judge effort: searched this note for effort, ge push, task validate and local gate; it describes none of them, and this branch changes only the CLI's local gate and one ge-core lookup. Nothing here changed."

@@ -7,6 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-10T13:50:46.220869+00:00"
 status: stable
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-10T22:17:22Z"
+    method: "Read that paragraph against run_admission.run_readiness and source_build_admitted, sandbox._require_generated_validation and skill2env.runnable_generated_tasks, task_reads.attach_run_readiness and the detail route; test_run_readiness.py covers needs_trust then trusted, needs_review, image on list and detail, no_bundle and the generated receipts. The rest of the note was not re-read."
+    details: "Run readiness (2026-10-10): the Immutable source dependencies section gains a paragraph on run_readiness: every task read carries it, from services/run_admission.py, with its values and what it leaves to the launch."
   - by: "claude/cli-judge-effort"
     at: "2026-10-10T15:43:53Z"
     method: "Read the new local-gate sentence against effort_selector in job_env.py, secure_gate_run in ge_cli/_harbor.py and the ge push and ge task validate options in ge_cli/main.py. The rest of the note was not re-read."

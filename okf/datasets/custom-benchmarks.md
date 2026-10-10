@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-10T22:17:21.445262+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,10 +18,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:15:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  by: "claude/run-readiness"
+  at: "2026-10-10T22:17:21Z"
+  details: "Run readiness (2026-10-10): the Private saves section says a push of the owner's next version repoints their live benchmarks as a save does. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Read that sentence against index_prepared_bundle's supersede block in services/bundles.py and repoint_members; test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version fails without the bundles change and passes with it. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
   status: pass
 stale_after: "2027-09-30"
 related:

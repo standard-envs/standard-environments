@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-10-08T18:54:43Z"
+timestamp: "2026-10-10T22:17:21.929142+00:00"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -19,10 +19,10 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
-  by: "claude/owner-trusted-private-tasks"
-  at: "2026-10-08T19:20:00Z"
-  details: "Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
-  method: "Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
+  by: "claude/run-readiness"
+  at: "2026-10-10T22:17:21Z"
+  details: "Run readiness (2026-10-10): the My tasks paragraph says task reads carry run_readiness, which no page renders yet. Earlier: Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
+  method: "Read that sentence against TaskRead and the detail route in routers/tasks.py and searched web/src for run_readiness (no hits). The rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -136,7 +136,8 @@ My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Tasks
 uploaded with `ge push` land here as the caller's contributed versions; `POST
 /tasks/{task_id}/trust` (author only, `ge push --trust`) lets a private version build its
-images on demand. The page shows no trust control yet. On the task workbench the owner's current private version (the
+images on demand. The page shows no trust control yet. Task reads carry `run_readiness`
+(run-submission.md), which no page renders yet. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run
 precondition, and save the task's next private version. Until the base task has
