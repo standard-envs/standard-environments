@@ -50,7 +50,7 @@ For an existing `org/name`:
 
 - An admin (`Role.ADMIN` or `Role.DEV`) may always add a version.
 - Nobody else supersedes a version an admin published. Canonical publication stays current, even against the name's first author.
-- Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author.
+- Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author. A fork is the exception: it skipped membership to land in the org, so only its own author versions it, and org members cannot.
 
 For a new name:
 

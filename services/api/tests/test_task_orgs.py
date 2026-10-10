@@ -379,3 +379,27 @@ async def test_a_fork_into_another_org_needs_its_membership(
         await fork_task(
             session, bundle_storage, STRANGER, parent.task, name="w", org="acme"
         )
+
+
+async def test_an_org_member_cannot_supersede_a_strangers_fork_in_the_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork kept in its parent's org stays its author's; members cannot version it."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "p", name="acme/widget"),
+        layered=True,
+    )
+    fork = await fork_task(session, bundle_storage, STRANGER, parent.task, name="copy")
+
+    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            _revise(write_bundle(tmp_path / "f", name="acme/copy"), "Hide it."),
+        )
+
+    assert (await _current(session, "acme", "copy")).task_id == fork.task.task_id

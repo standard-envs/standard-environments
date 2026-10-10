@@ -172,13 +172,18 @@ async def org_refusal(
                 f"{org}/{name}'s current version was published by an admin; "
                 "only an admin publishes its next version"
             )
-        first = await session.scalar(
-            sa.select(Task.contributor_id)
-            .where(Task.org == org, Task.name == name)
-            .order_by(Task.version)
-            .limit(1)
-        )
-        if first == user_id or await is_member(session, user_id, org):
+        first = (
+            await session.execute(
+                sa.select(Task.contributor_id, Task.forked_from_digest)
+                .where(Task.org == org, Task.name == name)
+                .order_by(Task.version)
+                .limit(1)
+            )
+        ).one()
+        if first.contributor_id == user_id:
+            return None
+        # A fork skipped membership to land here, so membership does not reach it.
+        if first.forked_from_digest is None and await is_member(session, user_id, org):
             return None
         return (
             f"{org}/{name} belongs to another author: publish under an org of "
