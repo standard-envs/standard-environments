@@ -58,11 +58,11 @@ def prompt_extras(
         lines.append(
             f"Earlier review of this pull request: read {prior_review} to its last line after"
             " your skill file (if output is truncated, read the missing lines by line range)."
-            " A finding it marks resolved is settled, and a reply there explains why: report it"
-            " again only if the lines it names changed since, and say what changed. An outdated"
-            " one sat on lines that have since changed: report it only if the problem is still"
-            " there. Do not report an open one again in other words. Report any new problem as"
-            " usual."
+            " A finding it marks resolved or answered is settled, and a reply there explains"
+            " why: report it again only if the lines it names changed since, and say what"
+            " changed. An outdated one sat on lines that have since changed: report it only if"
+            " the problem is still there. Do not report an open one again in other words."
+            " Report any new problem as usual."
         )
     return lines
 

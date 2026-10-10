@@ -55,7 +55,7 @@ class Thread:
     end: int
     severity: str
     title: str
-    state: str  # open, resolved or outdated
+    state: str  # open, answered (open with a reply), resolved or outdated
     raised_on: str  # short commit id
     raised_at: str
     replies: tuple[Reply, ...]
@@ -93,7 +93,8 @@ def open_count(request: Callable, repo: str, pr: int, token: str, bot: str = BOT
         return None
     if response.get("errors"):
         return None
-    return sum(t.state == "open" for t in our_threads(thread_nodes(response), bot))
+    threads = our_threads(thread_nodes(response), bot)
+    return sum(t.state in ("open", "answered") for t in threads)  # both unresolved on GitHub
 
 
 def thread_nodes(response: dict) -> list[dict]:
@@ -129,6 +130,7 @@ def pushers(request: Callable, repo: str, token: str, api: str = API) -> Callabl
                 known[login] = False
         return known[login]
 
+    can_push.known = known  # type: ignore[attr-defined]  # read by main's log line
     return can_push
 
 
@@ -159,6 +161,8 @@ def our_threads(nodes: list[dict], bot: str = BOT,
             and c.get("authorAssociation") in TRUSTED
             and (can_push is None or can_push(c["author"]["login"]))
         )  # fmt: skip
+        if state == "open" and replies:  # a reply settles it for the reviewers, fix or not
+            state = "answered"
         found.append(Thread(
             file=_plain(node.get("path") or "").replace("`", "'"), start=int(start), end=int(end),
             severity=badge.group(1) if badge else "", title=_plain(title.group(1) if title else ""),
@@ -259,7 +263,8 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
         print(f"no earlier review read: {why}", file=sys.stderr)
         return 0
     token = os.environ.get("GITHUB_TOKEN", "")
-    threads = our_threads(thread_nodes(response), args.bot, pushers(request, args.repo, token))
+    can_push = pushers(request, args.repo, token)
+    threads = our_threads(thread_nodes(response), args.bot, can_push)
     try:
         url = f"{API}/repos/{args.repo}/pulls/{args.pr}/reviews"
         reviews = _pages(request, url, os.environ.get("GITHUB_TOKEN", ""))
@@ -271,7 +276,10 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
                      key=lambda t: t.raised_at, reverse=True)  # fmt: skip
     if threads:
         args.out.write_text(render(threads), encoding="utf-8")
-    print(f"earlier review: {len(threads)} thread(s)")
+    kept = sum(len(t.replies) for t in threads)
+    refused = sum(not ok for ok in can_push.known.values())  # type: ignore[attr-defined]
+    print(f"earlier review: {len(threads)} thread(s), {kept} repl{'y' if kept == 1 else 'ies'} "
+          f"kept, {refused} author{'' if refused == 1 else 's'} without push access")  # fmt: skip
     return 0
 
 
