@@ -22,7 +22,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
-import { linkRepoBenchmark, startRepoImport } from "@/data/repo-sources-client";
+import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -106,7 +106,12 @@ function IdentityTasksPage({
         try {
           await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
           step = "its import did not start";
-          await startRepoImport(benchmarkRepo);
+          const started = await startRepoImport(benchmarkRepo);
+          // The benchmark page then sees it running and rereads its members on finish.
+          queryClient.setQueryData(
+            repoImportKeys.imports(identity.userId, benchmarkRepo),
+            (earlier: RepoImport[] | undefined) => [started, ...(earlier ?? [])],
+          );
         } catch (error) {
           // The benchmark exists: name it and which step failed, never re-create it.
           if (controller.signal.aborted) return;
@@ -200,8 +205,10 @@ function IdentityTasksPage({
                 disabled={creatingAny}
                 onClick={() => {
                   setBenchmarkOpen((open) => !open);
-                  // A closed form starts over, so an earlier benchmark never holds it.
+                  // A closed form starts over, so an earlier benchmark or repository
+                  // never carries into the next create.
                   setCreatedId(undefined);
+                  setBenchmarkRepo("");
                   setBenchmarkError(undefined);
                 }}
               >
@@ -303,6 +310,7 @@ function IdentityTasksPage({
             onCancel={() => {
               setBenchmarkOpen(false);
               setCreatedId(undefined);
+              setBenchmarkRepo("");
             }}
             submitLabel={benchmarkBusy ? "Creating…" : "Create benchmark"}
             busy={creatingAny || createdId !== undefined}

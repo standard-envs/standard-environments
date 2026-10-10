@@ -118,7 +118,7 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its repository's imports: `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees the repository for a new benchmark.
+A repository benchmark (`repo_benchmarks`) is moved by its repository's imports: `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees the repository for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
 
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 

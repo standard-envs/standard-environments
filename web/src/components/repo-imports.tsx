@@ -103,6 +103,8 @@ export function RepoImportCell({
   readonly source: RepoSource;
   readonly canWrite: boolean;
 }) {
+  // Review note (PR 804): one imports read per row, like the manifest read beside it;
+  // a user's sources are the handful they connected, and the list stops at 200.
   const { imports, start, newest, running } = useWatchedImports(source.source_id);
   return (
     <div className="grid gap-1 text-[11.5px]">

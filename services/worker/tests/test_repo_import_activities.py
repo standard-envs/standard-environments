@@ -60,3 +60,37 @@ async def test_a_deployment_without_an_app_refuses_each_folder(
         "failed",
         "1 of 1 task folders failed",
     )
+
+
+async def test_a_secondary_rate_limit_waits_out_its_retry_after(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """GitHub's `retry-after` is the next attempt's delay, not Temporal's backoff."""
+    from datetime import timedelta
+
+    import httpx
+    import pytest
+    from temporalio.exceptions import ApplicationError
+
+    from ge_core.github_app import GithubAppConfig
+    from ge_worker import repo_imports
+
+    async def limited(*_args, **_kwargs) -> None:
+        """GitHub's secondary limit: a 403 that names how long to wait."""
+        request = httpx.Request("GET", "https://api.github.com/repos/acme/evals")
+        response = httpx.Response(403, headers={"retry-after": "90"}, request=request)
+        raise httpx.HTTPStatusError("limited", request=request, response=response)
+
+    monkeypatch.setattr(repo_imports, "import_task", limited)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    config = GithubAppConfig(
+        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
+    )
+    activities = RepoImportActivities(sessions, LocalFileStorage(tmp_path), config)
+    with pytest.raises(ApplicationError) as raised:
+        await activities.task(str(uuid4()), "evals/a")
+    assert raised.value.next_retry_delay == timedelta(seconds=90)

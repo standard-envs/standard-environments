@@ -66,6 +66,7 @@ def test_a_v1_manifest_reads_with_defaults_and_ignores_unknown_keys() -> None:
         (VALID.replace(b'weight = "heavy"', b'weight = "huge"'), "arms.1.weight"),
         (b"schema = 1\n", "generate"),
         (VALID + b'\n[gate]\nevidence = "task.toml"\n', "gate.evidence"),
+        (VALID + b'\n[gate]\nevidence = "instruction.md"\n', "gate.evidence"),
         (b"#" * (64 * 1024 + 1), "over 65536 bytes"),
     ],
 )

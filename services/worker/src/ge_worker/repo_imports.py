@@ -4,12 +4,14 @@ in its own transaction on the control queue, so one refusal keeps the others."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from ge_api.services.repo_imports import (
     TaskImportRefused,
@@ -60,6 +62,14 @@ class RepoImportActivities:
         except TaskImportRefused as exc:
             async with self._sessionmaker() as session, session.begin():
                 await fail_task(session, UUID(import_id), path, str(exc))
+        except httpx.HTTPStatusError as exc:
+            # GitHub's secondary limit names its wait; the next attempt honours it.
+            wait = exc.response.headers.get("retry-after", "")
+            if not wait.isdigit():
+                raise
+            raise ApplicationError(
+                str(exc), next_retry_delay=timedelta(seconds=int(wait))
+            ) from exc
 
     @activity.defn(name="repo_import_finish")
     async def finish(self, import_id: str) -> None:

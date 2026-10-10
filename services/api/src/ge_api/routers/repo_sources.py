@@ -306,7 +306,10 @@ async def create_import(
         # Nothing will read the folders, so the import must not hold the running slot.
         reason = await abandon_import(session, item)
         await session.commit()
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason) from exc
+        if reason is not None:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason
+            ) from exc
     return read
 
 

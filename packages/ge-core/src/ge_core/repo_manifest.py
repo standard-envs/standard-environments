@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from ge_core.bundle import REQUIRED_TASK_FILES
+
 #: Where a repository keeps its manifest unless its source names another path.
 DEFAULT_MANIFEST_PATH = "ge.toml"
 #: Where committed tasks are looked for when a repository has no manifest.
@@ -79,9 +81,10 @@ class Gate(BaseModel):
     @field_validator("evidence")
     @classmethod
     def _not_the_task_file(cls, value: str) -> str:
-        """The gate file is kept out of each version, so it cannot be `task.toml`."""
-        if value == "task.toml":
-            raise ValueError("task.toml is the task itself, not its gate result")
+        """The gate file is kept out of each version, so it is none of the files every
+        task needs."""
+        if value in REQUIRED_TASK_FILES:
+            raise ValueError(f"{value} is part of the task, not its gate result")
         return value
 
 

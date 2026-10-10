@@ -355,6 +355,28 @@ async def test_an_import_that_cannot_start_frees_the_repository(
     assert (await _import(client, source_id)).status_code == 202
 
 
+async def test_an_import_finished_before_its_start_answered_stays_done(
+    client, session, users, repo, api_app
+) -> None:
+    """A lost start acknowledgement never fails an import the worker already closed."""
+    source_id = await _source(client)
+
+    async def lost(import_id: UUID) -> None:
+        """Temporal ran the workflow to the end; only its answer to the API was lost."""
+        await session.execute(
+            sa.update(RepoImport)
+            .where(RepoImport.import_id == import_id)
+            .values(state="done", finished_at=sa.func.now())
+            .execution_options(synchronize_session=False)
+        )
+        raise ConnectionError("the start's answer was lost")
+
+    api_app.state.repo_import_starter = lost
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    assert (done["state"], done["reason"]) == ("done", None)
+
+
 async def test_imports_are_the_owners_alone(client, session, users, repo) -> None:
     """Another user can neither start nor read the owner's imports."""
     source_id = await _source(client)
@@ -657,6 +679,20 @@ async def test_a_gate_result_that_is_not_json_is_named(
     assert (await _import(client, source_id)).status_code == 202
     [done] = await _imports(client, source_id)
     assert done["tasks"][0]["reason"] == "gate.json is not JSON"
+
+
+async def test_a_gate_result_that_is_not_an_object_is_named(
+    client, session, users, repo
+) -> None:
+    """Valid JSON that is not a gate result leaves the version untrusted, not failed."""
+    (repo.folders["evals/tasks/alpha"] / "gate.json").write_text("[0.0, 1.0]")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == "gate.json is not a gate result object"
 
 
 async def test_a_rate_limited_folder_is_retried_not_refused(

@@ -521,8 +521,12 @@ async def _archived(session: AsyncSession, benchmark_id: UUID) -> bool:
     return archived_at is not None
 
 
-async def abandon_import(session: AsyncSession, imported: RepoImport) -> str:
-    """Fail an import whose workflow could not start, freeing the running slot."""
+async def abandon_import(session: AsyncSession, imported: RepoImport) -> str | None:
+    """Fail an import whose workflow could not start, freeing the running slot; None
+    when the workflow did start and already closed it (only its answer was lost)."""
+    await session.refresh(imported, with_for_update=True)
+    if imported.state != "running":
+        return None
     imported.state, imported.reason = "failed", "the import could not be started"
     imported.finished_at = datetime.now(UTC)
     await _close_unread(session, imported.import_id)
