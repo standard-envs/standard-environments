@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-09T00:55:00Z"
+timestamp: "2026-10-10T15:59:08Z"
 status: stable
 sources:
   - ".notes/planning/cloud-provider.md"
