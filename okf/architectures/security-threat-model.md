@@ -77,7 +77,7 @@ generated:
 verified:
   - by: "claude/security-gaps"
     at: "2026-10-10T23:08:41Z"
-    details: "Threat register: adds TM-28 (task-name takeover through push and import) and TM-29 (imports sharing the control worker's activity slots), both raised by Codex on PR 804, which has merged."
+    details: "Threat register: adds TM-28 (task-name takeover through push and import) and TM-29 (imports sharing the control worker's activity slots)."
     method: "Read index_prepared_bundle's version allocation and supersede, the task list's superseded filter, the fork occupied-name guard, PostgresDatasetPublisher's indexing (constructed only by the admin-checked CLI and the admin-checked dataset worker), the control worker's construction in ge_worker/main.py, RepoImportWorkflow's sequential folder loop and 15-minute folder timeout, and the folder activity's transaction around import_task, which spans its GitHub reads; the rest of the note was not re-read."
     status: pass
   - by: "codex/skill2env-docs-consolidation"
