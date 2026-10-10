@@ -19,7 +19,7 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   by: "claude/repo-evals-import"
-  at: "2026-10-10T20:30:00Z"
+  at: "2026-10-10T17:40:00Z"
   details: "Repo imports (2026-10-10): custom_benchmarks.py adds replace_owned_tasks, which repository imports use; schemas.py adds the import and repository-benchmark models; the detail page gains the repository panel and My tasks' create form a Repository choice. The Membership and Where it shows sections now say so. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
   method: "Repo imports (2026-10-10): read Membership and Where it shows against the diff and added the repository benchmark lines; the rest of the body was not re-read. Earlier: searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists."
   status: pass

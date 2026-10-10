@@ -9,7 +9,7 @@ sources:
   - resource: "services/api/src/ge_api/services/repo_sources.py"
 verified:
   by: "claude/repo-evals-import"
-  at: "2026-10-10T20:30:00Z"
+  at: "2026-10-10T17:40:00Z"
   method: "Repo imports (2026-10-10): re-read the body against the diff; the intro, App settings, source read fields, manifest fields and the Repositories page lines were edited to say what changed (github_app_config moved to services/repo_sources.py, the [gate] evidence field, benchmark_id and current_import_id, the Evals column). GithubApp.tree and GithubApp.blob are described in repo-imports.md. Earlier: written with the code and revised for the pre-push review fixes; the client was built against one live GitHub response per endpoint, recorded on 2026-10-09, and the flow was walked in a browser on worktree servers."
   status: pass
 stale_after: "2027-01-01"

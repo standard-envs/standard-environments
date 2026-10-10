@@ -19,7 +19,7 @@ sources:
   - "okf/architectures/run-submission.md"
 verified:
   by: "claude/repo-evals-import"
-  at: "2026-10-10T20:30:00Z"
+  at: "2026-10-10T17:40:00Z"
   details: "Repo imports (2026-10-10): the control queue's worker now also serves RepoImportWorkflow, started by POST /repo-sources/{id}/imports; the paragraph on the kinds of work names it. Earlier: Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
   method: "Repo imports (2026-10-10): read 'One server, three kinds of work' against worker main.py and temporal_control.start_repo_import and added the lines; the rest was not re-read. Earlier: Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
   status: pass

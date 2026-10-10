@@ -10,7 +10,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/repo_import.py"
 verified:
   by: "claude/repo-evals-import"
-  at: "2026-10-10T20:30:00Z"
+  at: "2026-10-10T17:40:00Z"
   method: "Written with the code. The GitHub calls were built against live responses recorded on 2026-10-10 (recursive commit tree, one folder's tree, unknown tree 422, unknown blob 404, tarball size); the flow was walked in a browser on worktree servers with a local Temporal and the worktree worker: Create benchmark from davidbzyk/code_review_private imported all 16 folders at 1a49895 (126 MB) through RepoImportWorkflow, and a second import reused all 16 without reading GitHub."
   status: pass
 stale_after: "2027-01-01"
