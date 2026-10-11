@@ -221,6 +221,9 @@ def python_surface(path: str) -> str | None:
     if path.startswith("cli/"):
         return "cli/tests"
     parts = Path(path).parts
+    if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
+        # A plugin keeps its tests inside its own src/, beside the files it ships.
+        return f"packages/plugins/{parts[2]}/src/tests"
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None

@@ -1108,6 +1108,10 @@ def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path)
             "packages/ge-adapter-apex/tests",
         ),
         ("packages/ge-okf/src/ge_okf/impact.py", "packages/ge-okf/tests"),
+        (
+            "packages/plugins/run-analysis/src/scripts/ra_plan.py",
+            "packages/plugins/run-analysis/src/tests",
+        ),
         ("cli/src/ge_cli/main.py", "cli/tests"),
     ),
 )
