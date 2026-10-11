@@ -19,7 +19,7 @@ from test_round_identity_migration import (
 
 from ge_api.testing import temporary_migrated_database
 
-BEFORE = "6a36865f45b6"
+BEFORE = "3f1c9d2e7a40"
 COLUMNS = (
     "analysis_id, round_id, round_revision, membership_digest, manifest_digest, "
     "file_count, unpacked_bytes, producer, model, submitted_by"

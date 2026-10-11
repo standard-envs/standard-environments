@@ -7,9 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
-  - - by: "claude/ge-analyze"
+  - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     method: "Attestation only (ge-analyze, 2026-10-10): schema_revision.py moves ALEMBIC_HEAD to e4b7c2a91d35, db/tables/__init__.py exports Analysis, AnalysisJob and AnalysisTarget in place of RoundAnalysis, and schemas.py renames the analysis reads; searched the body for Alembic, analysis, round and table-export claims and none names what changed."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
