@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _job, _report
+from test_dataset_reads_api import _stored_round, two_publications  # noqa: F401
 
 from ge_api.db.tables import Analysis, JobSandboxImage, JobSubmission, SkillOverlay
 from ge_api.db.tables.identity import ApiKey
@@ -690,3 +691,61 @@ async def test_a_launch_without_its_plugin_or_web_origin_creates_nothing(
     assert await session.scalar(count) == 0
     jobs = sa.select(sa.func.count()).select_from(JobSubmission)
     assert await session.scalar(jobs.where(JobSubmission.kind == GE_ANALYZE_KIND)) == 0
+
+
+async def _launch_round(client, round_id, credential_id, user=OWNER):  # noqa: ANN001
+    """POST /analyses/launch for one completed round as *user*."""
+    return await client.post(
+        "/analyses/launch",
+        json={
+            "round_id": str(round_id),
+            "agent": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "credential_id": credential_id,
+        },
+        headers=as_user(user),
+    )
+
+
+async def test_a_contributor_launches_a_round_and_its_task_fetches_that_round(
+    client,
+    api_app,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """CI review (PR 817): a round launch queues a round analysis whose generated task
+    fetches that round."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    launched = await _launch_round(client, stored.round_id, await _credential(client))
+
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["target_kind"] == "round"
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    assert job is not None
+    assert f"--round {stored.round_id}" in await _instruction(api_app, job)
+
+
+async def test_a_round_launch_needs_the_contributor_role_and_creates_nothing(
+    client,
+    api_app,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """CI review (PR 817): a lab user's round launch is refused before any row, since
+    the report would land on the shared leaderboard."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    refused = await _launch_round(
+        client, stored.round_id, await _credential(client), user="dev-lab"
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "forbidden"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Analysis)) == 0
