@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T03:45:33.205602+00:00"
+timestamp: "2026-10-11T11:56:58.883624+00:00"
 status: stable
 verified:
   - by: "claude/run-readiness"
@@ -26,6 +26,11 @@ verified:
     at: "2026-10-10T22:17:22Z"
     details: "Run readiness (2026-10-10): the Immutable source dependencies section gains a paragraph on run_readiness: every task read carries it, from services/run_admission.py, with its values and what it leaves to the launch."
     method: "Read that paragraph against run_admission.run_readiness and source_build_admitted, sandbox._require_generated_validation and skill2env.runnable_generated_tasks, task_reads.attach_run_readiness and the detail route; test_run_readiness.py covers needs_trust then trusted, needs_review, image on list and detail, no_bundle and the generated receipts. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:56:58Z"
+    details: "Result key (2026-10-11): the launch-hold section says the launcher can show its result under resultKey while submitting the live selection."
+    method: "Read the added sentences against benchmark-run-launcher.tsx (resultKey, controlledSelectionKey, stale), lib/held-launch.ts and both detail pages; the launcher result-key test fails on the previous code and passes. The rest of the note was not re-read."
     status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:20Z"
@@ -263,7 +268,11 @@ committed after admission is seen before the job row exists.
 A page that owns the launcher's task selection (the catalog and custom benchmark
 pages) is told through `onLaunchingChange` while a launch is in flight, and
 holds its selection controls until it lands: the launch captured the selection,
-and its outcome is dropped as stale once that selection changes. Both pages keep
+and its outcome is dropped as stale once that selection changes. A page may pass
+`resultKey` to name that selection apart from what is submitted: both pages keep the
+launched selection's key until the reader's picks move after the launch settles, so a
+task turning unrunnable keeps the result, while every launch submits the live runnable
+selection. Both pages keep
 their Tasks view, launcher included, mounted and hidden under Runs, so a tab
 switch neither drops a pending launch's lock nor offers a second launch. A
 launcher that does unmount mid-launch reports `false`, so its page never keeps

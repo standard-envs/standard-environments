@@ -34,6 +34,10 @@ verified:
     at: '2026-10-11T00:43:49Z'
     method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'
     status: pass
+  - by: "claude/task-set-table"
+    at: "2026-10-11T02:00:00Z"
+    method: "Attestation only (shared task table, 2026-10-10): web/src/data/client.ts and dataset-client.ts add an optional run_readiness to the task read and CorpusTask. Searched the body for taskReadWireSchema, CorpusTask and run_readiness; no claim names them. Not re-read otherwise."
+    status: pass
   - by: "claude/import-queue"
     at: "2026-10-11T03:10:00Z"
     method: "Attestation only: TM-29 in the threat model now records repository imports on their own queue (import_task_queue, the worker's imports scope). Searched this note for the control queue, repository imports and TM-29; its import wording is Skill2Env output import, which runs as a job kind on the run queue, so no claim here changed."

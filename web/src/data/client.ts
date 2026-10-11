@@ -500,6 +500,14 @@ const taxonomyAssignmentWireSchema = z.object({
   primary: z.boolean(),
 });
 
+/** The API's pre-run check on one task version. */
+const runReadinessWireSchema = z.object({
+  runnable: z.boolean(),
+  admission: z.string(),
+  reason: z.string().nullish(),
+  can_trust: z.boolean().default(false),
+});
+
 /**
  * Exported so the corpus browser can map the same rows into a wider shape
  * without a second copy of the wire contract. `fetchTaskList` narrows to
@@ -546,6 +554,8 @@ export const taskReadWireSchema = z.object({
   has_structured_prompt: z.boolean(),
   has_golden_trajectory: z.boolean(),
   app_slugs: z.array(z.string()),
+  /** Absent until the API reports a pre-run check (`RunReadinessRead`); an absent field leaves every task selectable, which is the intended default. */
+  run_readiness: runReadinessWireSchema.nullish(),
   created_at: z.string().datetime({ offset: true }),
   superseded_by_task_id: z.string().uuid().nullable(),
 });

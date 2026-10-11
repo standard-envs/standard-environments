@@ -1,0 +1,94 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { vi } from "vitest";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
+import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import type { CorpusTask } from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import type { RunGroup, RunGroupPage } from "@/data/run-groups-client";
+
+import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
+
+export const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+
+/** A member row for fork `index`, shaped as the members endpoint returns it. */
+export function member(index: number): CustomBenchmarkMember {
+  const task: CorpusTask = {
+    id: `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`,
+    org: "dev-contributor",
+    name: `task-${index}-fork`,
+    title: `Task ${index}`,
+    domain: "finance",
+    category: null,
+    difficulty: null,
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${"a".repeat(64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-09-30T12:00:00Z",
+    provenance: "benchmark_reference",
+    primaryDomainKey: null,
+    primaryCapabilityKey: null,
+  };
+  return { ordinal: index - 1, runCount: 0, task };
+}
+
+/** Renders the detail page on a view, returning its query client. */
+export function renderDetail(view: "tasks" | "runs" = "tasks") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  /** Provides this test's query client to the tree under test. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return {
+    client,
+    ...render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={view} />, {
+      wrapper: Wrapper,
+    }),
+  };
+}
+
+/** Answers the benchmark and its members reads with these rows. */
+export function serve(members: readonly CustomBenchmarkMember[], archived = false) {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({
+      taskCount: members.length,
+      archivedAt: archived ? "2026-09-30T13:00:00Z" : null,
+    }),
+  );
+  if (!vi.isMockFunction(runGroupsApi.fetchRunGroups)) {
+    vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([]));
+  }
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: members,
+    total: members.length,
+    limit: 500,
+    offset: 0,
+  });
+}
+
+/** A run group over this benchmark with `active` tasks still queued, as the API returns it. */
+export function runGroupWith(active: number, groupId = "11111111-0000-4000-8000-0000000000aa"): RunGroup {
+  return {
+    groupId,
+    progress: { queuedCount: active, runningCount: 0 },
+  } as unknown as RunGroup;
+}
+
+/** One page of run groups. */
+export function groupPage(items: readonly RunGroup[]): RunGroupPage {
+  return { items, total: items.length, limit: 50, offset: 0 };
+}
+
+/** The fork names in the member table, top to bottom. */
+export function rowNames(): string[] {
+  const table = screen.getByRole("table", { name: "Benchmark tasks" });
+  return within(table)
+    .queryAllByRole("link")
+    .map((link) => link.textContent?.match(/task-\d+-fork/)?.[0] ?? "");
+}

@@ -115,12 +115,15 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
   }
 }
 
+/** Launches a benchmark's tasks, all or `taskSelection`, as one run group; remounts when
+ * the source or user changes so a launch never carries over. */
 export function BenchmarkRunLauncher({
   source,
   devUserId,
   taskSelection,
   selectedTaskCount,
   totalTaskCount,
+  resultKey,
   onLaunchingChange,
 }: {
   source: BenchmarkSource;
@@ -128,6 +131,9 @@ export function BenchmarkRunLauncher({
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
+  /** What a result is shown under, when it is not the submitted selection itself; a
+   * launch always submits `taskSelection`. */
+  resultKey?: string;
   /** Told while a launch is in flight, so a page that owns the selection holds it. */
   onLaunchingChange?: (launching: boolean) => void;
 }) {
@@ -139,6 +145,7 @@ export function BenchmarkRunLauncher({
       taskSelection={taskSelection}
       selectedTaskCount={selectedTaskCount}
       totalTaskCount={totalTaskCount}
+      resultKey={resultKey}
       onLaunchingChange={onLaunchingChange}
     />
   );
@@ -151,6 +158,7 @@ function BenchmarkRunLauncherIntent({
   taskSelection,
   selectedTaskCount: controlledSelectedCount,
   totalTaskCount: controlledTotalCount,
+  resultKey,
   onLaunchingChange,
 }: {
   source: BenchmarkSource;
@@ -159,6 +167,7 @@ function BenchmarkRunLauncherIntent({
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
+  resultKey?: string;
 }) {
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
@@ -258,13 +267,13 @@ function BenchmarkRunLauncherIntent({
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
     refetchInterval: 5_000,
   });
-  const controlledSelectionKey = taskSelection
+  const controlledSelectionKey = resultKey ?? (taskSelection
     ? JSON.stringify(
         taskSelection.mode === "all"
           ? ["all"]
           : ["subset", ...taskSelection.taskIds],
       )
-    : null;
+    : null);
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
@@ -290,7 +299,15 @@ function BenchmarkRunLauncherIntent({
   const credentialSnapshot = judge.vaultCredentials;
   // A comparison's caps are its total; the server splits them across versions.
   const comparedVersions = siblingRunGroups(targets).length;
+  // A pick that turns runnable again can take a page's subset past the cap.
+  const overCap =
+    taskSelection?.mode === "subset" && taskSelection.taskIds.length > MAX_SUBSET_TASKS
+      ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: remove ${
+          taskSelection.taskIds.length - MAX_SUBSET_TASKS
+        } to launch.`
+      : null;
   const refusal =
+    overCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
     (targets.length === 0 ? [targets] : siblingRunGroups(targets))

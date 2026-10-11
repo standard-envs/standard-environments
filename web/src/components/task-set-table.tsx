@@ -1,0 +1,228 @@
+"use client";
+
+import Link from "next/link";
+import { Fragment, type ReactNode } from "react";
+
+import { StateChip } from "@/components/state-chip";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import type { CorpusTask } from "@/data/dataset-client";
+
+/** One extra column: its heading and how a row fills it. */
+export interface TaskSetColumn<Row> {
+  readonly heading: string;
+  readonly cell: (row: Row) => ReactNode;
+  readonly cellClassName?: string;
+  /** Hover text for the cell. */
+  readonly cellTitle?: (row: Row) => string | undefined;
+}
+
+/** The checkbox state a page owns; the table renders it and never decides the cap. */
+export interface TaskSetSelection {
+  readonly isSelected: (taskId: string) => boolean;
+  /** True when the page refuses this row (cap reached, whole source selected). */
+  readonly isDisabled: (taskId: string) => boolean;
+  readonly onToggle: (taskId: string) => void;
+  readonly header: {
+    readonly label: string;
+    readonly checked: boolean;
+    readonly indeterminate?: boolean;
+    readonly disabled?: boolean;
+    readonly title?: string;
+    readonly onToggle: () => void;
+  };
+}
+
+const CELL = "px-3.5 py-2.5 font-mono text-[11.5px] text-muted";
+const DASH = <span className="text-faint">—</span>;
+
+/** Domain column, shared so every page states it once. */
+export function domainColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
+  return { heading: "Domain", cell: (row) => row.task.domain ?? DASH, cellClassName: CELL };
+}
+
+/** Capability column, shared so every page states it once. */
+export function capabilityColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
+  return { heading: "Capability", cell: (row) => row.task.category ?? DASH, cellClassName: CELL };
+}
+
+/** Whether a page may select this task: the API has not reported it as unable to run. */
+export function isSelectable(task: CorpusTask): boolean {
+  return blockedReason(task) === null;
+}
+
+/** Whether the API reported this version as unable to run. */
+function blockedReason(task: CorpusTask): string | null {
+  const readiness = task.runReadiness;
+  if (!readiness || readiness.runnable) return null;
+  return readiness.reason ?? readiness.admission;
+}
+
+/** Inspect, Run and Fork for one task; Fork needs write capability. */
+export function TaskRowActions({
+  task,
+  canWrite,
+  onFork,
+}: {
+  task: CorpusTask;
+  canWrite: boolean;
+  onFork: (task: CorpusTask) => void;
+}) {
+  return (
+    <span className="flex gap-1.5">
+      <Link href={`/tasks/${task.id}/inspect`}>
+        <Button size="sm">Inspect</Button>
+      </Link>
+      <Link href={`/tasks/${task.id}`}>
+        <Button size="sm" variant="ghost">
+          Run
+        </Button>
+      </Link>
+      {canWrite ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Fork ${task.org}/${task.name}`}
+          onClick={() => onFork(task)}
+        >
+          Fork
+        </Button>
+      ) : null}
+    </span>
+  );
+}
+
+/** Task rows with optional selection, extra columns, actions and an expansion row.
+ * Pages own the data, the selection state and the launcher; this only renders them. */
+export function TaskSetTable<Row extends { task: CorpusTask }>({
+  rows,
+  taskHref,
+  selection,
+  leadingColumns = [],
+  columns,
+  actions,
+  expansion,
+  ariaLabel = "Benchmark tasks",
+}: {
+  rows: readonly Row[];
+  taskHref: (task: CorpusTask) => string;
+  selection?: TaskSetSelection;
+  leadingColumns?: readonly TaskSetColumn<Row>[];
+  columns: readonly TaskSetColumn<Row>[];
+  actions: (row: Row) => ReactNode;
+  /** An extra row under this one, or null for none. */
+  expansion?: (row: Row) => ReactNode;
+  ariaLabel?: string;
+}) {
+  const header = selection?.header;
+  const span = leadingColumns.length + columns.length + 2;
+  return (
+    <table aria-label={ariaLabel} className="w-full border-collapse text-[12.5px]">
+      <thead>
+        <tr className="border-b border-border-soft text-left">
+          {leadingColumns.map((column) => (
+            <th key={column.heading} className="section-label px-3.5 py-2 font-semibold">
+              {column.heading}
+            </th>
+          ))}
+          <th className="section-label px-3.5 py-2 font-semibold">
+            {header ? (
+              <label className="flex items-center gap-2">
+                <input
+                  ref={(input) => {
+                    if (input) input.indeterminate = header.indeterminate ?? false;
+                  }}
+                  type="checkbox"
+                  aria-label={header.label}
+                  checked={header.checked}
+                  disabled={header.disabled}
+                  aria-disabled={header.disabled}
+                  title={header.title}
+                  onChange={header.onToggle}
+                />
+                Task
+              </label>
+            ) : (
+              "Task"
+            )}
+          </th>
+          {columns.map((column) => (
+            <th key={column.heading} className="section-label px-3.5 py-2 font-semibold">
+              {column.heading}
+            </th>
+          ))}
+          <th className="section-label px-3.5 py-2 font-semibold" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const { task } = row;
+          const blocked = blockedReason(task);
+          const picked = selection?.isSelected(task.id) ?? false;
+          const extra = expansion?.(row);
+          return (
+            <Fragment key={task.id}>
+              <tr className="border-b border-border-soft hover:bg-elev">
+                {leadingColumns.map((column) => (
+                  <td
+                    key={column.heading}
+                    className={column.cellClassName ?? CELL}
+                    title={column.cellTitle?.(row)}
+                  >
+                    {column.cell(row)}
+                  </td>
+                ))}
+                <td className="px-3.5 py-2.5">
+                  <div className="flex items-start gap-2">
+                    {selection ? (
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        aria-label={`Select ${task.title}`}
+                        checked={picked}
+                        disabled={selection.isDisabled(task.id) || (blocked !== null && !picked)}
+                        title={blocked ?? undefined}
+                        onChange={() => selection.onToggle(task.id)}
+                      />
+                    ) : null}
+                    <Link href={taskHref(task)} className="block">
+                      <span className="font-mono text-[12px] text-faint">{task.org}/</span>
+                      <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
+                      <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
+                      <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                        {task.title}
+                        <StateChip state={task.state} provenance={task.provenance} />
+                        {blocked !== null ? (
+                          <Chip tone="warn" title={blocked}>
+                            not runnable: {blocked}
+                          </Chip>
+                        ) : null}
+                      </div>
+                    </Link>
+                  </div>
+                </td>
+                {columns.map((column) => (
+                  <td
+                    key={column.heading}
+                    className={column.cellClassName ?? CELL}
+                    title={column.cellTitle?.(row)}
+                  >
+                    {column.cell(row)}
+                  </td>
+                ))}
+                <td className="px-3.5 py-2.5">{actions(row)}</td>
+              </tr>
+              {extra ? (
+                <tr className="border-b border-border-soft bg-elev/50">
+                  <td colSpan={span} className="px-3.5 py-2">
+                    {extra}
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
