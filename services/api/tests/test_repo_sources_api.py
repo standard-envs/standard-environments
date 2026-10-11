@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -107,6 +108,28 @@ async def _state(client, user: str = OWNER) -> str:
         await client.get("/repo-sources/github/start", headers=as_user(user))
     ).json()
     return start["authorize_url"].split("state=", 1)[1]
+
+
+async def test_github_start_returns_to_the_callers_own_callback(
+    client, users, github
+) -> None:
+    """The sign-in names the page's own callback, so 3000, 3011 and production each
+    return to themselves; anything but an http(s) `/github/callback` is refused."""
+    back = "http://localhost:3011/github/callback"
+    start = await client.get(
+        "/repo-sources/github/start", params={"callback": back}, headers=as_user(OWNER)
+    )
+    assert start.status_code == 200, start.text
+    assert parse_qs(urlparse(start.json()["authorize_url"]).query)["redirect_uri"] == [
+        back
+    ]
+    for bad in ("javascript:alert(1)", "http://localhost:3011/elsewhere"):
+        refused = await client.get(
+            "/repo-sources/github/start",
+            params={"callback": bad},
+            headers=as_user(OWNER),
+        )
+        assert refused.status_code == 422, bad
 
 
 async def _connect(client, state: str | None = None) -> httpx.Response:

@@ -33,7 +33,7 @@ from typing import Annotated, Final, cast
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
@@ -553,6 +553,12 @@ async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
 
 
 Github = Annotated[GithubApp, Depends(get_github_app)]
+#: The page's own `<origin>/github/callback`, so each deployment's sign-in returns to
+#: it; GitHub itself refuses one the App has not registered.
+GithubCallback = Annotated[
+    str | None,
+    Query(pattern=r"^https?://[^/?#\s]+/github/callback$", max_length=512),
+]
 
 
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

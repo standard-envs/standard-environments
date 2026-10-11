@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
 
+import { githubCallbackQuery } from "@/lib/github-callback";
 import { API_BASE_URL } from "@/lib/api-base";
 
 const repositorySchema = z.object({
@@ -99,7 +100,7 @@ async function send(path: string, init?: RequestInit): Promise<unknown> {
 /** GitHub's sign-in and the App's install page; their `state` lets only this user
  *  finish the round trip. */
 export function githubStart(): Promise<GithubStart> {
-  return call("/github/start", startSchema);
+  return call(`/github/start?${githubCallbackQuery()}`, startSchema);
 }
 
 /** Prove which App installations the user may use, listing their repositories. */

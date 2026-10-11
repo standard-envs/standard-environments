@@ -15,6 +15,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     Github,
+    GithubCallback,
     Storage,
     UploadSlot,
 )
@@ -335,7 +336,11 @@ async def delete_picks(
     summary="Where to sign in to GitHub to open this benchmark's pull request",
 )
 async def start_pull_request(
-    benchmark_id: UUID, principal: Contributor, session: DbSession, github: Github
+    benchmark_id: UUID,
+    principal: Contributor,
+    session: DbSession,
+    github: Github,
+    callback: GithubCallback = None,
 ) -> PromptPullRequestStart:
     """GitHub's sign-in, with a state naming this benchmark that only the caller can
     complete; the callback hands the code to the push route."""
@@ -344,7 +349,9 @@ async def start_pull_request(
     except _WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     state = pull_state(github.config, principal.user_id, str(benchmark_id))
-    return PromptPullRequestStart(authorize_url=authorize_url(github.config, state))
+    return PromptPullRequestStart(
+        authorize_url=authorize_url(github.config, state, callback)
+    )
 
 
 @router.post(
