@@ -362,7 +362,7 @@ async def _backfill_graded_timeouts(
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
             # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
-            # failed a NOT SCORED one). Review: a stored failed attempt is never re-read.
+            # failed a NOT SCORED one). Review: a stored failed attempt isn't re-read.
             zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
                 payload.get("verifier_result") is None
                 and ungraded_agent_timeout(payload)
