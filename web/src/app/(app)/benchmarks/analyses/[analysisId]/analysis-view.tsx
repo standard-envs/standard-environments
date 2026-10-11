@@ -9,10 +9,12 @@ import { Markdown } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { ManifestEntry } from "@/data/dataset-client";
 import {
-  fetchRoundAnalyses,
-  fetchRoundAnalysis,
-  fetchRoundAnalysisFile,
-} from "@/data/round-analyses-client";
+  fetchAnalyses,
+  fetchAnalysis,
+  fetchAnalysisFile,
+  type AnalysisDetail,
+  type AnalysisTarget,
+} from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
@@ -142,54 +144,92 @@ function ResultsTable({ text }: { text: string }) {
   );
 }
 
-/** One published analysis of a round: its summary, sections and results table. */
-export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
+/** The target an analysis read, as the list routes name it. */
+function targetOf(detail: AnalysisDetail): AnalysisTarget {
+  if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
+  if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
+  return { kind: "jobs", jobIds: detail.jobIds };
+}
+
+/** The header's link back, title and what the analysis read, per target kind. */
+function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  if (detail.targetKind === "round") {
+    return {
+      href: `/benchmarks/${detail.datasetId}`,
+      eyebrow: "benchmark / round analysis",
+      title: `Round #${detail.roundNumber} analysis`,
+    };
+  }
+  if (detail.targetKind === "run_group") {
+    return {
+      href: detail.customBenchmarkId
+        ? `/benchmarks/custom/${detail.customBenchmarkId}`
+        : `/benchmarks/${detail.datasetId}`,
+      eyebrow: "benchmark / run analysis",
+      title: "Run group analysis",
+    };
+  }
+  const count = detail.jobIds.length;
+  return { href: "/tasks", eyebrow: "my tasks / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
+}
+
+/** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
+export function AnalysisView({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
   const analysis = useQuery({
-    queryKey: ["round-analyses", identity.userId, analysisId],
-    queryFn: ({ signal }) => fetchRoundAnalysis(analysisId, signal),
+    queryKey: ["analyses", identity.userId, analysisId],
+    queryFn: ({ signal }) => fetchAnalysis(analysisId, signal),
+    // A launched analysis fills when its job publishes; until then, check back.
+    refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
   });
   const [selected, setSelected] = useState<string | null>(null);
   const path = selected ?? analysis.data?.entryFile ?? null;
+  const ready = analysis.data?.status === "ready";
   const file = useQuery({
-    queryKey: ["round-analyses", identity.userId, analysisId, "file", path],
-    queryFn: ({ signal }) => fetchRoundAnalysisFile(analysisId, path!, signal),
-    enabled: path !== null && analysis.isSuccess,
+    queryKey: ["analyses", identity.userId, analysisId, "file", path],
+    queryFn: ({ signal }) => fetchAnalysisFile(analysisId, path!, signal),
+    enabled: path !== null && ready,
   });
   const detail = analysis.data;
-  const groups = detail ? navGroups(detail.files, detail.entryFile) : [];
+  const groups = detail && ready ? navGroups(detail.files, detail.entryFile) : [];
+  const target = detail ? targetOf(detail) : null;
   const others = useQuery({
-    queryKey: ["round-analyses", identity.userId, "round", detail?.roundId],
-    queryFn: ({ signal }) => fetchRoundAnalyses(detail!.roundId, signal),
-    enabled: detail !== undefined,
+    queryKey: ["analyses", identity.userId, "target", target],
+    queryFn: ({ signal }) => fetchAnalyses(target!, signal),
+    enabled: target !== null,
   });
   const earlier = (others.data ?? []).filter((entry) => entry.analysisId !== analysisId);
+  const head = detail ? heading(detail) : null;
 
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow={
-          detail ? (
-            <Link href={`/benchmarks/${detail.datasetId}`} className="hover:text-text">
-              benchmark / round analysis
+          head ? (
+            <Link href={head.href} className="hover:text-text">
+              {head.eyebrow}
             </Link>
-          ) : "benchmark / round analysis"
+          ) : "analysis"
         }
-        title={detail ? `Round #${detail.roundNumber} analysis` : "Round analysis"}
+        title={head ? head.title : "Analysis"}
         description={
           detail
             ? `${detail.producer}${detail.model ? ` · ${detail.model}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
-            : "A published analysis of one completed round."
+            : "An analysis of a round, a run group or chosen task runs."
         }
         meta={
           detail ? (
             <>
-              <Chip title={detail.configDigest}>revision {detail.roundRevision}</Chip>
+              {detail.targetKind === "round" ? (
+                <Chip title={detail.configDigest ?? undefined}>revision {detail.roundRevision}</Chip>
+              ) : null}
               {detail.stale ? (
                 <Chip tone="warn" title="The round's members changed after this analysis read it">
                   round now at revision {detail.currentRevision}
                 </Chip>
               ) : null}
+              {detail.status === "queued" ? <Chip tone="accent">running on {detail.agent}</Chip> : null}
+              {detail.status === "failed" ? <Chip tone="err">failed</Chip> : null}
             </>
           ) : null
         }
@@ -197,7 +237,17 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
       {analysis.isError ? (
         <p role="alert" className="px-4 py-3 text-sm text-err">This analysis could not be loaded.</p>
       ) : null}
-      {detail ? (
+      {detail?.status === "queued" ? (
+        <p role="status" className="px-4 py-3 font-mono text-[12px] text-muted">
+          The analysis is running on {detail.agent}; this page fills in when its report is published.
+        </p>
+      ) : null}
+      {detail?.status === "failed" ? (
+        <p role="alert" className="px-4 py-3 text-sm text-err">
+          The analysis ended without a report: {detail.error ?? "no reason was recorded"}.
+        </p>
+      ) : null}
+      {detail && ready ? (
         <div className="flex flex-col gap-4 px-4 py-3 md:flex-row">
           <nav aria-label="Analysis files" className="shrink-0 font-mono text-[12px] md:w-60">
             {groups.map((group) => {
@@ -236,11 +286,13 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
           </nav>
           <section aria-label="Analysis file" className="min-w-0 flex-1">
             {earlier.length > 0 ? (
-              <nav aria-label="Other analyses of this round" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
-                <span>Other analyses of this round:</span>
+              <nav aria-label="Other analyses of this target" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
+                <span>Other analyses:</span>
                 {earlier.map((entry) => (
                   <Link key={entry.analysisId} href={`/benchmarks/analyses/${entry.analysisId}`} className="text-muted hover:text-text">
-                    {formatViewerDate(entry.createdAt)} · {entry.producer} · revision {entry.roundRevision}
+                    {formatViewerDate(entry.createdAt)} · {entry.producer}
+                    {entry.roundRevision ? ` · revision ${entry.roundRevision}` : ""}
+                    {entry.status !== "ready" ? ` · ${entry.status}` : ""}
                   </Link>
                 ))}
               </nav>

@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import * as analysesApi from "@/data/round-analyses-client";
+import * as analysesApi from "@/data/analyses-client";
 
-import { RoundAnalysisView } from "./round-analysis-view";
+import { AnalysisView } from "./analysis-view";
 
 const ANALYSIS_ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
 
@@ -16,18 +16,26 @@ function file(path: string) {
 }
 
 /** A report laid out as run-analysis writes one (its 2026-10-07 pinchbench run). */
-const DETAIL: analysesApi.RoundAnalysisDetail = {
+const DETAIL: analysesApi.AnalysisDetail = {
   analysisId: ANALYSIS_ID,
+  targetKind: "round",
   roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
   roundRevision: 1,
   currentRevision: 2,
   stale: true,
+  groupId: null,
+  jobIds: [],
+  status: "ready",
+  jobId: null,
+  agent: null,
+  error: null,
   fileCount: 6,
   producer: "run-analysis@0.2.0",
   model: "claude-sonnet-5-5",
   author: "Ada",
   createdAt: "2026-10-08T18:00:00Z",
   datasetId: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+  customBenchmarkId: null,
   configDigest: `sha256:${"c".repeat(64)}`,
   roundNumber: 1,
   entryFile: "SUMMARY.md",
@@ -53,27 +61,27 @@ const CONTENT: Record<string, string> = {
 };
 
 /** Render the page over the fixture report, with the analysis client mocked. */
-function renderView() {
+function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  vi.spyOn(analysesApi, "fetchRoundAnalysis").mockResolvedValue(DETAIL);
-  vi.spyOn(analysesApi, "fetchRoundAnalyses").mockResolvedValue([
-    DETAIL,
+  vi.spyOn(analysesApi, "fetchAnalysis").mockResolvedValue(detail);
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    detail,
     { ...DETAIL, analysisId: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", roundRevision: 1, createdAt: "2026-10-07T09:00:00Z" },
   ]);
-  vi.spyOn(analysesApi, "fetchRoundAnalysisFile").mockImplementation(async (_id, path) => ({
+  vi.spyOn(analysesApi, "fetchAnalysisFile").mockImplementation(async (_id, path) => ({
     path,
     content: CONTENT[path] ?? "",
     digest: `sha256:${"a".repeat(64)}`,
     sizeBytes: 10,
     mode: "0644",
   }));
-  return render(<RoundAnalysisView analysisId={ANALYSIS_ID} />, { wrapper: Wrapper });
+  return render(<AnalysisView analysisId={ANALYSIS_ID} />, { wrapper: Wrapper });
 }
 
-describe("RoundAnalysisView", () => {
+describe("AnalysisView", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     CONTENT["results.csv"] = RESULTS_CSV;
@@ -100,7 +108,7 @@ describe("RoundAnalysisView", () => {
     expect(await screen.findByText("Of 147 tasks, 138 passed in the first round.")).toBeInTheDocument();
     expect(screen.getByText("round now at revision 2")).toBeInTheDocument();
     expect(screen.queryByText(/built-from/)).not.toBeInTheDocument();
-    const others = await screen.findByRole("navigation", { name: "Other analyses of this round" });
+    const others = await screen.findByRole("navigation", { name: "Other analyses of this target" });
     expect(within(others).getAllByRole("link")).toHaveLength(1);
     expect(within(others).getByRole("link")).toHaveAttribute(
       "href",
@@ -162,5 +170,41 @@ describe("RoundAnalysisView", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(within(table).getByText("infra_error")).toBeInTheDocument();
     expect(screen.getByText("1 of 2 executions")).toBeInTheDocument();
+  });
+
+  it("says a launched analysis is still running and loads no file", async () => {
+    renderView({ ...DETAIL, status: "queued", agent: "claude-code", files: [] });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("running on claude-code");
+    expect(screen.queryByRole("navigation", { name: "Analysis files" })).toBeNull();
+    expect(analysesApi.fetchAnalysisFile).not.toHaveBeenCalled();
+  });
+
+  it("says why a launched analysis ended without a report", async () => {
+    renderView({ ...DETAIL, status: "failed", error: "agent exited 1", files: [] });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("agent exited 1");
+    expect(analysesApi.fetchAnalysisFile).not.toHaveBeenCalled();
+  });
+
+  it("titles a run group analysis and links back to its custom benchmark", async () => {
+    const benchmarkId = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
+    renderView({
+      ...DETAIL,
+      targetKind: "run_group",
+      roundId: null,
+      roundRevision: null,
+      stale: false,
+      groupId: "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b",
+      datasetId: null,
+      customBenchmarkId: benchmarkId,
+    });
+
+    expect(await screen.findByRole("heading", { name: "Run group analysis" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "benchmark / run analysis" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${benchmarkId}`,
+    );
+    expect(screen.queryByText(/^revision \d+$/)).toBeNull();
   });
 });
