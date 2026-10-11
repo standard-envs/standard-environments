@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -33,12 +34,17 @@ from ge_api.schemas import (
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    complete_grade,
+    completed_graded_run,
+)
 from ge_api.services.visibility import (
     public_task_clause,
     public_task_trial_clause,
     visible_to,
 )
+from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -160,28 +166,60 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     )
 
 
-def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
-    """Every trial counting toward a community round of `dataset_id`, numbered into its
-    round; the leaderboard and the round registry both read rounds from this."""
+@dataclass(frozen=True, slots=True)
+class RoundScope:
+    """Which trials may form rounds and the key that pools them into one round.
+
+    `restrict_lineage` narrows the trials a regrade lineage is built from;
+    `restrict_rounds` joins the root agent job and keeps the trials of this scope.
+    """
+
+    restrict_lineage: Callable[[sa.Select[Any]], sa.Select[Any]]
+    restrict_rounds: Callable[[sa.Select[Any], Any], sa.Select[Any]]
+    round_pool: sa.ColumnElement[str]
+
+
+def community_scope(dataset_id: UUID) -> RoundScope:
+    """The public scope: the dataset's exact public tasks, in one communal pool."""
+
+    def members(statement: sa.Select[Any]) -> sa.Select[Any]:
+        return statement.join(
+            CanonicalDatasetTask,
+            sa.and_(
+                CanonicalDatasetTask.dataset_id == dataset_id,
+                CanonicalDatasetTask.task_id == Trial.task_id,
+                # Exact on purpose: a run attached by name ran another task revision,
+                # so its score is not comparable and stays off the leaderboard.
+                CanonicalDatasetTask.task_digest == Trial.task_digest,
+            ),
+        )
+
+    def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
+        return members(statement).where(public_task_trial_clause())
+
+    return RoundScope(
+        restrict_lineage=members,
+        restrict_rounds=rounds,
+        # Rounds are communal: every comparable run joins one pool. A solo-round
+        # option would change only this key, e.g. to the submitter for solo launches.
+        round_pool=sa.literal_column("'community'", sa.Text),
+    )
+
+
+def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CTE:
+    """Every trial counting toward a round of `scope`, numbered into its round; the
+    leaderboard, the round registry and a private benchmark's run scores read this.
+    `ungraded` instead returns the scope's errored trials, which hold no position."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
-    dataset_trials = (
+    dataset_trials = scope.restrict_lineage(
         sa.select(
             Trial.trial_id,
             JobSubmission.retry_of_trial_id.label("parent_trial_id"),
         )
         .select_from(Trial)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(
-            CanonicalDatasetTask,
-            sa.and_(
-                CanonicalDatasetTask.dataset_id == dataset_id,
-                CanonicalDatasetTask.task_id == Trial.task_id,
-                CanonicalDatasetTask.task_digest == Trial.task_digest,
-            ),
-        )
         .where(JobSubmission.kind == HARBOR_RUN_KIND)
-        .cte("dataset_trials")
-    )
+    ).cte("dataset_trials")
     lineage = sa.select(
         dataset_trials.c.trial_id.label("leaf_trial_id"),
         dataset_trials.c.trial_id.label("lineage_trial_id"),
@@ -295,9 +333,7 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
     root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
-    # Rounds are communal: every comparable run joins one pool. A solo-round
-    # option would change only this key, e.g. to the submitter for solo launches.
-    round_pool = sa.literal_column("'community'", sa.Text)
+    round_pool = scope.round_pool
     successor_lineage = agent_lineage.alias("successful_retry_lineage")
     successor_roots = root_jobs.alias("successful_retry_roots")
     successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
@@ -340,7 +376,26 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             root_trial.trial_id,
         ),
     )
-    numbered = (
+    outcome_filters: tuple[sa.ColumnElement[bool], ...]
+    if ungraded:
+        # A terminal job that failed or left this trial ungraded; running work is
+        # not an error. Its config may be unresolved, so these rows can carry no digest.
+        outcome_filters = (
+            JobSubmission.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            sa.or_(
+                JobSubmission.status == RunStatus.FAILED,
+                Trial.exception_type.is_not(None),
+                ~complete_grade(),
+            ),
+        )
+    else:
+        outcome_filters = (
+            completed_graded_run(),
+            Trial.evaluation_config.is_not(None),
+            Trial.evaluation_config_digest.is_not(None),
+            _valid_evaluation_configuration(Trial.evaluation_config),
+        )
+    numbered = scope.restrict_rounds(
         sa.select(
             Trial.trial_id,
             roots.c.root_trial_id,
@@ -358,16 +413,6 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
         )
         .select_from(Trial)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(
-            CanonicalDatasetTask,
-            sa.and_(
-                CanonicalDatasetTask.dataset_id == dataset_id,
-                CanonicalDatasetTask.task_id == Trial.task_id,
-                # Exact on purpose: a run attached by name ran another task revision,
-                # so its score is not comparable and stays off the leaderboard.
-                CanonicalDatasetTask.task_digest == Trial.task_digest,
-            ),
-        )
         .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
         .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
         .join(agent_roots, agent_roots.c.root_trial_id == roots.c.root_trial_id)
@@ -379,22 +424,18 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
         .where(
             authoritative_trial(Trial),
             ~superseded_by_successful_retry,
-            completed_graded_run(),
             JobSubmission.purged_at.is_(None),
-            public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
-            Trial.evaluation_config.is_not(None),
-            Trial.evaluation_config_digest.is_not(None),
-            _valid_evaluation_configuration(Trial.evaluation_config),
-        )
-        .cte("numbered_community_trials")
-    )
+            *outcome_filters,
+        ),
+        root_agent_job,
+    ).cte("numbered_community_trials")
     imported = sa.exists().where(
         CliJobImport.source_trial_id == numbered.c.root_trial_id,
         CliJobImport.canonical_task_id == numbered.c.task_id,
         CliJobImport.projection_kind == CLI_TASK_RUN,
     )
-    eligible = (
+    statement = (
         sa.select(
             numbered.c.trial_id,
             numbered.c.config_digest,
@@ -405,8 +446,14 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             numbered.c.task_id,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
+            Trial.n_input_tokens.label("n_input_tokens"),
+            Trial.n_cache_tokens.label("n_cache_tokens"),
+            Trial.n_output_tokens.label("n_output_tokens"),
+            (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
+                "timeout_zero"
+            ),
             duration.label("runtime_seconds"),
-            TrialReward.value.label("reward"),
+            (sa.null() if ungraded else TrialReward.value).label("reward"),
             attempt_counts.c.attempt_count,
             sa.cast(imported, sa.Integer).label("is_imported"),
             numbered.c.round_number,
@@ -417,7 +464,9 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
         )
-        .join(
+    )
+    if not ungraded:
+        statement = statement.join(
             TrialReward,
             sa.and_(
                 TrialReward.trial_id == Trial.trial_id,
@@ -425,9 +474,25 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
                 TrialReward.status == RewardStatus.SCORED,
             ),
         )
-        .cte("eligible_community_trials")
+    eligible = statement.cte(
+        "ungraded_trials" if ungraded else "eligible_community_trials"
     )
     return eligible
+
+
+def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
+    """The aggregates every round row shares: mean score, completion time, covered
+    tasks, and cost, runtime and attempts with how many trials reported each."""
+    return [
+        sa.func.avg(eligible.c.reward).label("score"),
+        sa.func.max(eligible.c.finished_at).label("completed_at"),
+        sa.func.count().label("covered_tasks"),
+        sa.func.sum(eligible.c.cost_usd).label("cost_usd"),
+        sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
+        sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
+        sa.func.count(eligible.c.runtime_seconds).label("runtime_covered_tasks"),
+        sa.func.sum(eligible.c.attempt_count).label("attempt_count"),
+    ]
 
 
 async def dataset_leaderboard(
@@ -453,21 +518,14 @@ async def dataset_leaderboard(
     if task_count == 0:
         return DatasetLeaderboard([], 0, 0, None)
 
-    eligible = eligible_round_trials(dataset_id)
+    eligible = eligible_round_trials(community_scope(dataset_id))
     round_scores = (
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
             eligible.c.round_pool,
             eligible.c.round_number,
-            sa.func.avg(eligible.c.reward).label("score"),
-            sa.func.max(eligible.c.finished_at).label("completed_at"),
-            sa.func.count().label("covered_tasks"),
-            sa.func.sum(eligible.c.cost_usd).label("cost_usd"),
-            sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
-            sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
-            sa.func.count(eligible.c.runtime_seconds).label("runtime_covered_tasks"),
-            sa.func.sum(eligible.c.attempt_count).label("attempt_count"),
+            *round_score_columns(eligible),
             sa.func.sum(eligible.c.is_imported).label("imported_task_count"),
         )
         .group_by(

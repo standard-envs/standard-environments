@@ -150,6 +150,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
+    RunGroupTaskRevision,
 )
 from ge_api.db.tables.run_purges import (
     RunPurge,
@@ -283,6 +284,7 @@ __all__ = [
     "RunGroupSampleOrdinal",
     "RunGroupTarget",
     "RunGroupTask",
+    "RunGroupTaskRevision",
     "RunPurge",
     "RunPurgeJobOutcome",
     "RunPurgePreviewToken",
@@ -296,6 +298,9 @@ __all__ = [
     "Org",
     "OrgMember",
     "GithubInstallationGrant",
+    "PromptWorkspace",
+    "PromptWorkspaceDraft",
+    "PromptWorkspaceFile",
     "RepoBenchmark",
     "RepoImport",
     "RepoImportTask",
@@ -330,6 +335,11 @@ __all__ = [
 ]
 
 from ge_api.db.tables.orgs import Org, OrgMember
+from ge_api.db.tables.prompt_workspaces import (
+    PromptWorkspace,
+    PromptWorkspaceDraft,
+    PromptWorkspaceFile,
+)
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,

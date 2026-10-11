@@ -115,6 +115,17 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
   }
 }
 
+/** The two prompt arms a benchmark's Prompts workspace launches side by side. */
+export interface PromptArms {
+  /** Overlay of the repository's committed skills: the "Committed prompts" arm; null
+   *  when the repository declares no skills. */
+  readonly committedOverlayId: string | null;
+  /** Overlay carrying the workspace's skill edits: the "Edited prompts" arm. */
+  readonly editedOverlayId: string | null;
+  /** Member task id -> the draft revision the edited arm runs in its slot. */
+  readonly taskDrafts: NonNullable<SubmitRunGroupInput["run"]["taskDrafts"]>;
+}
+
 /** Launches a benchmark's tasks, all or `taskSelection`, as one run group; remounts when
  * the source or user changes so a launch never carries over. */
 export function BenchmarkRunLauncher({
@@ -125,6 +136,8 @@ export function BenchmarkRunLauncher({
   totalTaskCount,
   resultKey,
   onLaunchingChange,
+  promptArms,
+  onLaunched,
 }: {
   source: BenchmarkSource;
   devUserId: string;
@@ -136,6 +149,10 @@ export function BenchmarkRunLauncher({
   resultKey?: string;
   /** Told while a launch is in flight, so a page that owns the selection holds it. */
   onLaunchingChange?: (launching: boolean) => void;
+  /** Launch every version as a Committed prompts and an Edited prompts group. */
+  promptArms?: PromptArms;
+  /** Told once the server accepted the launch. */
+  onLaunched?: () => void;
 }) {
   return (
     <BenchmarkRunLauncherIntent
@@ -147,6 +164,8 @@ export function BenchmarkRunLauncher({
       totalTaskCount={totalTaskCount}
       resultKey={resultKey}
       onLaunchingChange={onLaunchingChange}
+      promptArms={promptArms}
+      onLaunched={onLaunched}
     />
   );
 }
@@ -160,10 +179,14 @@ function BenchmarkRunLauncherIntent({
   totalTaskCount: controlledTotalCount,
   resultKey,
   onLaunchingChange,
+  promptArms,
+  onLaunched,
 }: {
   source: BenchmarkSource;
   devUserId: string;
   onLaunchingChange?: (launching: boolean) => void;
+  promptArms?: PromptArms;
+  onLaunched?: () => void;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
@@ -374,8 +397,11 @@ function BenchmarkRunLauncherIntent({
       ? String(subscriptionDefaultMaxConcurrency)
       : "");
   // A prompt comparison adds the image's-skills run, and each run needs one slot.
-  const comparedRuns =
-    skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1 ? 2 : comparedVersions;
+  const comparedRuns = promptArms
+    ? 2 * Math.max(comparedVersions, 1)
+    : skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1
+      ? 2
+      : comparedVersions;
   const maxConcurrencyRefusal =
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
@@ -571,9 +597,20 @@ function BenchmarkRunLauncherIntent({
       skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : run;
     // A prompt comparison runs one version twice: the image's skills, then the overlay.
     const comparesPrompts = skillOverlay.compare && skillOverlay.overlayId && launches.length === 1;
-    const requests = comparesPrompts
-      ? [launches[0]!, overlaid(launches[0]!)]
-      : launches.map(overlaid);
+    const requests = promptArms
+      ? launches.flatMap((run) => [
+          promptArms.committedOverlayId
+            ? { ...run, skillOverlayId: promptArms.committedOverlayId }
+            : run,
+          {
+            ...run,
+            ...(promptArms.editedOverlayId ? { skillOverlayId: promptArms.editedOverlayId } : {}),
+            taskDrafts: promptArms.taskDrafts,
+          },
+        ])
+      : comparesPrompts
+        ? [launches[0]!, overlaid(launches[0]!)]
+        : launches.map(overlaid);
     const fingerprint = JSON.stringify({ selection, requests });
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
@@ -635,9 +672,10 @@ function BenchmarkRunLauncherIntent({
       if (stale()) return;
       idempotencyKey.current = null;
       setLaunched(created[0]!.groupId);
+      onLaunched?.();
       setLaunchNotice(
         created.length > 1
-          ? `Launched ${created.length} linked run groups to compare ${comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}.`
+          ? `Launched ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}.`
           : null,
       );
     } catch (cause) {
@@ -1000,14 +1038,21 @@ function BenchmarkRunLauncherIntent({
                 : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
             </span>
           </div>
-          <SkillOverlayStep
-            devUserId={devUserId}
-            overlayId={skillOverlay.overlayId}
-            compare={skillOverlay.compare}
-            canCompare={comparedVersions <= 1}
-            disabled={isSubmitting}
-            onChange={(next) => changeIntent(() => setSkillOverlay(next))}
-          />
+          {promptArms ? (
+            <p className="font-mono text-[11px] text-muted sm:col-span-2 lg:col-span-3">
+              Runs each version twice, as Committed prompts and Edited prompts, linked
+              for comparison.
+            </p>
+          ) : (
+            <SkillOverlayStep
+              devUserId={devUserId}
+              overlayId={skillOverlay.overlayId}
+              compare={skillOverlay.compare}
+              canCompare={comparedVersions <= 1}
+              disabled={isSubmitting}
+              onChange={(next) => changeIntent(() => setSkillOverlay(next))}
+            />
+          )}
           <div data-launch-step="run-on" className="sm:col-span-2 lg:col-span-3">
             <fieldset
               className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"

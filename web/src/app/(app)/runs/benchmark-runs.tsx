@@ -2,6 +2,7 @@
 
 import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 import type { BenchmarkSource } from "@/data/run-groups-client";
+import type { RunQuery } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
 import { RunsActivity } from "./runs-activity";
@@ -16,20 +17,14 @@ export function BenchmarkRuns({
   initialGroupId?: string;
 }) {
   const { identity } = useIdentity();
-  // Individual runs are filtered by publication membership; a custom benchmark has none.
-  if (source.kind === "custom") {
-    return (
-      <RunGroupsTable
-        devUserId={identity.userId}
-        source={source}
-        initialGroupId={initialGroupId}
-      />
-    );
-  }
-  const derived = source.id === DERIVED_CORPUS_ID;
-  const scope = derived
-    ? ({ grouped: false } as const)
-    : ({ dataset: source.id, grouped: false } as const);
+  const derived = source.kind === "dataset" && source.id === DERIVED_CORPUS_ID;
+  // A custom benchmark lists every run of its members, group children included.
+  const scope: RunQuery =
+    source.kind === "custom"
+      ? { customBenchmark: source.id }
+      : derived
+        ? { grouped: false }
+        : { dataset: source.id, grouped: false };
 
   return (
     <div>

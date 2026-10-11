@@ -8,13 +8,15 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T11:56:22.941301+00:00"
+timestamp: "2026-10-11T16:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
+  - "services/api/src/ge_api/services/run_groups.py"
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
@@ -57,6 +59,19 @@ verified:
     at: "2026-10-11T11:44:13Z"
     details: "Held launch (2026-10-11): the launch sentence says the launcher keeps the launched selection until the live one moves after the launch."
     method: "Read that sentence against custom-benchmark-detail.tsx and lib/held-launch.ts and its test. The rest of the note was not re-read."
+  - by: "claude/benchmark-prompts-workspace"
+    at: "2026-10-11T16:00:00Z"
+    details: "Drafts in run groups (2026-10-11): launches take task_drafts, slots record run_group_task_revisions, retries keep the draft, ingest stamps the slot task id, and Run scores count a slot's recorded draft digest."
+    method: "Wrote the task_drafts paragraph and the Run scores sentence from with_task_drafts and finalize_run_group in services/run_groups.py, the router's comparison check, run_group_retries.py, results.py and the worker call site, and private_group_scope; ran test_run_groups_drafts.py, test_custom_benchmark_rounds_api.py and the worker's test_draft_slot_ingest.py. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Graded runs and the Runs tab (2026-10-11): a member row's Runs cell is the graded-run toggle that expands the dataset page's completed-runs table, and the Runs tab lists every individual run of the members through GET /runs?custom_benchmark=."
+    method: "Read the /benchmarks/custom/{id} bullet against custom-benchmark-detail.tsx, components/task-graded-runs.tsx and runs/benchmark-runs.tsx, and the filter against list_runs and _require_custom_benchmark_scope in services/runs.py and routers/runs.py. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-run-scores"
+    at: "2026-10-11T12:00:00Z"
+    method: "Wrote the Run scores section from services/custom_benchmark_run_scores.py, the RoundScope refactor in dataset_leaderboard.py and the rounds route, and ran the new rounds tests; the rest of the note was not re-read."
     status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T02:00:00Z"
@@ -259,6 +274,52 @@ A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 20
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private.
 
+A launch may name `task_drafts`, a map from member task id to the caller's draft of
+that task and its expected current revision (`with_task_drafts` in
+`services/run_groups.py`). The child job in that slot runs the revision's bundle
+under the member's `task_id`, writes a `draft_revision_runs` row, and the group
+records the slot in `run_group_task_revisions`. A draft runs in a slot only when
+nothing that decides its images changed, judged by file names so no parser can read
+a build file differently from Docker (`_admission_changes`): never `task.toml`,
+`environment/`, any Dockerfile or Compose file, or a folder holding one; and when
+either bundle has a Compose file or a top-level build file, nothing but
+`instruction.md` and `steps/*/instruction.md`. A grader edit under a `tests/` with
+no build file runs. Any other draft, a stale revision, or a draft of another task is
+refused with 409 before a job exists. The draft's Harbor digest replaces the
+member's in the task-set digest and the comparison fingerprint, and the comparison
+route's sameness check includes the map, so a committed arm and an edited arm are
+distinct siblings. A group retry copies the source's `draft_revision_runs` row, and
+the worker's ingest stamps such a job's trials with the slot's task id
+(`slot_task_id`), because the draft's digest names no task row.
+
+## Run scores
+
+`GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
+scores the owner's run groups per target configuration. A round is one run group, one
+evaluation-config digest and one attempt number; nothing is stored, so it writes no
+`completed_rounds` or `round_analyses` rows. It reuses the public leaderboard's
+`eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
+dataset-member join and the public-task clause with the owner's groups of this
+benchmark, pools rounds by group id, and finds a trial's group through its lineage root
+job, because `run_group_jobs` holds only each task's initial job and an agent retry job
+is not a member. Only the owner's (or an admin's view of the owner's) groups count. A
+trial counts in a slot when its digest is the member's pinned one or the draft revision
+that same group recorded for the slot, so a draft trial never joins another group.
+The denominator is the group's `selected_task_count`; a round with tasks still unscored
+is returned with `complete = false` and shown "in progress".
+
+Each row carries mean score, best grade, and a "full marks" count (reward of 1.0 or more).
+There is no pass rate: the platform defines no passing threshold and rubric scores are
+fractional, so a rate would invent one. Cost per full-marks task is all cost over the
+round divided by that count. Tokens (input includes cache, as Harbor reports it), cost
+and runtime are sums over the trials that reported them, shown with a covered count; a
+null stays a dash. Reward per dollar and the cache ratio use only trials reporting both
+terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored timeouts
+(`_ge_timeout_zero`); error rate counts a target's failed or ungraded trials against its
+graded ones. A failed trial that never resolved an evaluation config belongs to no
+target, so the page reports those per run group as unattributed failures. Judge cost,
+phase timings and ATIF step counts are not stored today, so they are not shown.
+
 ## Where it shows
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
@@ -288,7 +349,12 @@ group's own 404, so a private benchmark's reports stay private.
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked) with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
-  and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it
+  and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
+  page, into that task's completed graded runs (the same `TaskRunExpansion`, with
+  "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
+  and every individual run of the members, group children included (unlike a dataset's tab,
+  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member
+  repointed to a newer task version takes its older runs out of both lists. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
   A repository benchmark also shows its repository, Import newest commit, and each

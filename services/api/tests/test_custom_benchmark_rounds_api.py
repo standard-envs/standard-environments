@@ -1,0 +1,586 @@
+"""`GET /custom-benchmarks/{id}/rounds`: a private benchmark's scores per run group.
+
+Rows are built the way production writes them: a run group with `run_group_tasks`
+and one initial `run_group_jobs` row per job (services/run_groups.py:858-890), agent
+retries as extra jobs that are NOT group members (services/jobs.py:1492), trials
+carrying the `evaluation_config` document `evaluation_config()` stores and the token
+totals `results.py::_token_cost_totals` produces (input includes cache; None is
+"not reported", 0 is "measured zero"), and a scored timeout flagged by
+`_ge_timeout_zero` (results.py:1542).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    CompletedRound,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    DraftRevision,
+    Job,
+    JobSubmission,
+    RoundAnalysis,
+    RunGroup,
+    RunGroupJob,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    Task,
+    TaskDraft,
+    Trial,
+    TrialReward,
+)
+from ge_api.services.custom_benchmark_run_scores import (
+    custom_benchmark_rounds,
+    private_group_scope,
+)
+from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
+from ge_api.testing import as_user
+from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+from ge_core.models.market import CredentialSource
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.runner import RunStatus
+
+OWNER = "dev-contributor"
+STRANGER = "dev-reviewer"
+ADMIN = "dev-admin"
+FINISHED = datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
+
+
+def _digest(seed: str) -> str:
+    """A well-formed sha256 digest derived from `seed`."""
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _benchmark(session, count: int = 3) -> tuple[CustomBenchmark, list[Task]]:
+    """An owner's benchmark over `count` pinned tasks."""
+    benchmark = CustomBenchmark(
+        owner_id=OWNER,
+        name=f"rounds-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    tasks = [
+        Task(
+            org=OWNER,
+            name=f"t-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"task-{uuid4()}"),
+            archive_digest=_digest(f"archive-{uuid4()}"),
+            contributor_id=OWNER,
+            title=f"Task {index}",
+        )
+        for index in range(count)
+    ]
+    session.add_all(tasks)
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=index,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+        for index, task in enumerate(tasks)
+    )
+    await session.flush()
+    return benchmark, tasks
+
+
+async def _group(
+    session,
+    benchmark: CustomBenchmark,
+    tasks: list[Task],
+    *,
+    targets: int = 1,
+    attempts: int = 1,
+    submitted_by: str = OWNER,
+) -> RunGroup:
+    """A run group over `tasks`, with the pinned `run_group_tasks` rows."""
+    group = RunGroup(
+        custom_benchmark_id=benchmark.benchmark_id,
+        dataset_manifest_digest=_digest("manifest"),
+        submitted_by=submitted_by,
+        idempotency_key=uuid4().hex,
+        request_digest=_digest(f"request-{uuid4()}"),
+        task_set_digest=_digest("set"),
+        n_attempts=attempts,
+        selected_task_count=len(tasks),
+        target_count=targets,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=len(tasks) * targets * attempts,
+        environment="docker",
+    )
+    session.add(group)
+    await session.flush()
+    session.add_all(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=index,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=task.archive_digest,
+        )
+        for index, task in enumerate(tasks)
+    )
+    await session.flush()
+    return group
+
+
+def _configuration(label: str, digest_seed: str | None = None) -> dict:
+    """The stored `evaluation_config` document of a hosted run (judge included)."""
+    return {
+        "model_provider": "openai",
+        "model_name": label,
+        "harness": "codex",
+        "harness_version": "1.0.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+        "credential_source": CredentialSource.PLATFORM.value,
+        "environment": {"type": "docker", "source_build": False},
+        "judge": {
+            "backend": "task_default",
+            "model": "task_default",
+            "effort": "provider_default",
+            "credential_source": CredentialSource.PLATFORM.value,
+            "credential_provider": "openai",
+        },
+    }
+
+
+async def _trial(
+    session,
+    group: RunGroup,
+    task: Task,
+    *,
+    model: str = "model-a",
+    reward: float | None = 1.0,
+    cost: float | None = None,
+    tokens: tuple[int, int, int] | None = None,
+    seconds: float = 60.0,
+    timeout_zero: bool = False,
+    failed: bool = False,
+    configured: bool = True,
+    retry_of: JobSubmission | None = None,
+    member: bool = True,
+    submitted_by: str = OWNER,
+    finished_at: datetime = FINISHED,
+    digest: str | None = None,
+) -> tuple[JobSubmission, Trial]:
+    """One job and its one trial; `reward` None leaves the trial ungraded, and
+    `digest` is the Harbor digest that ran when it is not the task's own."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        status=RunStatus.FAILED if failed else RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_job_id=retry_of.job_id if retry_of is not None else None,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=job.job_id, n_total_trials=1, n_completed_trials=1, harbor_payload={}
+        )
+    )
+    if member:
+        session.add(
+            RunGroupJob(
+                group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
+            )
+        )
+    payload: dict = {"_ge_evidence_authority": "batch_attested"}
+    if timeout_zero:
+        payload[TIMEOUT_ZERO_KEY] = True
+    n_input, n_cache, n_output = tokens if tokens is not None else (None, None, None)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{uuid4().hex[:8]}",
+        started_at=finished_at - timedelta(seconds=seconds),
+        finished_at=finished_at,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=digest or task.digest,
+        agent_name="codex",
+        model_name=model,
+        model_provider="openai",
+        evaluation_config=_configuration(model) if configured else None,
+        evaluation_config_digest=_digest(f"config-{model}") if configured else None,
+        exception_type="RuntimeError" if failed else None,
+        n_input_tokens=n_input,
+        n_cache_tokens=n_cache,
+        n_output_tokens=n_output,
+        cost_usd=cost,
+        cost_measurement_source=(
+            CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
+        ),
+        submitted_by=submitted_by,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload=payload,
+    )
+    session.add(trial)
+    await session.flush()
+    if reward is not None and not failed:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                value=reward,
+                status=RewardStatus.SCORED,
+            )
+        )
+        await session.flush()
+    return job, trial
+
+
+async def _slot_revision(session, group: RunGroup, task: Task) -> str:
+    """A draft revision of `task` that `group` ran in its slot, recorded as
+    `run_groups.finalize_run_group` records it; returns its Harbor digest."""
+    draft_id, revision_id = uuid4(), uuid4()
+    revision = DraftRevision(
+        revision_id=revision_id,
+        draft_id=draft_id,
+        parent_revision_id=None,
+        sequence=1,
+        manifest_digest=_digest(f"draft-archive-{uuid4()}"),
+        harbor_digest=_digest(f"draft-{uuid4()}"),
+        created_by=OWNER,
+    )
+    session.add_all(
+        [
+            TaskDraft(
+                draft_id=draft_id,
+                contributor_id=OWNER,
+                org=task.org,
+                name=task.name,
+                base_task_id=task.task_id,
+                current_revision_id=revision_id,
+            ),
+            revision,
+        ]
+    )
+    await session.flush()
+    session.add(
+        RunGroupTaskRevision(
+            group_id=group.group_id,
+            task_id=task.task_id,
+            draft_id=draft_id,
+            revision_id=revision_id,
+            revision_digest=revision.harbor_digest,
+            manifest_digest=revision.manifest_digest,
+        )
+    )
+    await session.flush()
+    return revision.harbor_digest
+
+
+async def _rounds(client, benchmark: CustomBenchmark, user: str = OWNER, **params):
+    """GET the rounds page as `user`."""
+    return await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/rounds",
+        params=params,
+        headers=as_user(user),
+    )
+
+
+async def test_one_row_per_target_with_mean_best_and_full_marks(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks, targets=2)
+    for task, reward in zip(tasks, (1.0, 0.5, 0.0), strict=True):
+        await _trial(session, group, task, model="model-a", reward=reward)
+        await _trial(session, group, task, model="model-b", reward=1.0)
+
+    response = await _rounds(client, benchmark)
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 2 and page["benchmark_id"] == str(benchmark.benchmark_id)
+    by_model = {row["configuration"]["model_name"]: row for row in page["items"]}
+    assert by_model["model-a"]["score"] == 0.5
+    assert by_model["model-a"]["best_grade"] == 1.0
+    assert by_model["model-a"]["full_marks_tasks"] == 1
+    assert by_model["model-b"]["full_marks_tasks"] == 3
+    assert [row["configuration"]["model_name"] for row in page["items"]][0] == "model-b"
+    assert all(row["complete"] and row["task_count"] == 3 for row in page["items"])
+    assert all(row["group_id"] == str(group.group_id) for row in page["items"])
+
+
+async def test_a_retry_job_outside_the_group_still_scores_its_task(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    failed, _ = await _trial(session, group, tasks[1], failed=True)
+    await _trial(session, group, tasks[1], reward=0.5, retry_of=failed, member=False)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["covered_tasks"] == 2 and row["complete"] is True
+    assert row["score"] == 0.75
+    assert row["attempt_count"] == 3
+    assert row["error_trials"] == 0
+
+
+async def test_a_draft_trial_counts_in_the_slot_its_group_ran_it_in(
+    client, session, users
+) -> None:
+    """A trial of the draft revision a group recorded for a member scores that
+    member's task in that group's round."""
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks)
+    drafted = await _slot_revision(session, group, tasks[0])
+    await _trial(session, group, tasks[0], reward=1.0, digest=drafted)
+    for task in tasks[1:]:
+        await _trial(session, group, task, reward=0.0)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["covered_tasks"] == 3 and row["complete"] is True
+    assert abs(row["score"] - 1 / 3) < 1e-9
+
+
+async def test_a_draft_trial_never_joins_a_group_that_did_not_run_it(
+    client, session, users
+) -> None:
+    """The revision digest pins a draft trial to the group that recorded it."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    drafting = await _group(session, benchmark, tasks)
+    drafted = await _slot_revision(session, drafting, tasks[0])
+    committed = await _group(session, benchmark, tasks)
+    await _trial(session, committed, tasks[0], reward=1.0, digest=drafted)
+    await _trial(session, committed, tasks[1], reward=0.0)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["group_id"] == str(committed.group_id)
+    assert row["covered_tasks"] == 1 and row["complete"] is False
+
+
+async def test_two_launches_of_one_target_stay_two_rows(client, session, users) -> None:
+    benchmark, tasks = await _benchmark(session, count=2)
+    first = await _group(session, benchmark, tasks)
+    second = await _group(session, benchmark, tasks)
+    for group, reward in ((first, 1.0), (second, 0.0)):
+        for task in tasks:
+            await _trial(session, group, task, reward=reward)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert page["total"] == 2
+    assert {row["group_id"] for row in page["items"]} == {
+        str(first.group_id),
+        str(second.group_id),
+    }
+    assert [row["score"] for row in page["items"]] == [1.0, 0.0]
+    filtered = (await _rounds(client, benchmark, group_id=str(second.group_id))).json()
+    assert [row["group_id"] for row in filtered["items"]] == [str(second.group_id)]
+
+
+async def test_attempts_of_one_target_are_numbered_rounds(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks, attempts=2)
+    for attempt, reward in enumerate((1.0, 0.0)):
+        for index, task in enumerate(tasks):
+            await _trial(
+                session,
+                group,
+                task,
+                reward=reward,
+                finished_at=FINISHED + timedelta(hours=attempt, minutes=index),
+            )
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert sorted((row["round_number"], row["score"]) for row in page["items"]) == [
+        (1, 1.0),
+        (2, 0.0),
+    ]
+
+
+async def test_a_round_still_running_is_flagged_incomplete_and_ranked_last(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks, targets=2)
+    for task in tasks:
+        await _trial(session, group, task, model="model-a", reward=0.4)
+    await _trial(session, group, tasks[0], model="model-b", reward=1.0)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert [row["configuration"]["model_name"] for row in page["items"]] == [
+        "model-a",
+        "model-b",
+    ]
+    assert [(row["complete"], row["covered_tasks"]) for row in page["items"]] == [
+        (True, 3),
+        (False, 1),
+    ]
+
+
+async def test_tokens_cost_and_runtime_sum_only_what_was_reported(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks)
+    reported = [
+        (1.0, 0.10, (1000, 400, 100)),
+        (0.5, 0.20, (2000, 500, 200)),
+        (0.0, None, None),
+    ]
+    for task, (reward, cost, tokens) in zip(tasks, reported, strict=True):
+        await _trial(session, group, task, reward=reward, cost=cost, tokens=tokens)
+
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+
+    assert row["input_tokens"] == 3000
+    assert row["cache_tokens"] == 900
+    assert row["output_tokens"] == 300
+    assert row["token_covered_tasks"] == 2
+    assert row["cache_ratio"] == 0.3
+    assert round(row["cost_usd"], 6) == 0.30
+    assert row["cost_covered_tasks"] == 2
+    assert round(row["reward_per_dollar"], 6) == 5.0
+    assert row["runtime_seconds"] == 180.0 and row["runtime_covered_tasks"] == 3
+
+
+async def test_nothing_reported_stays_null_not_zero(client, session, users) -> None:
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=0.5)
+
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+
+    assert row["input_tokens"] is None and row["cache_ratio"] is None
+    assert row["cost_usd"] is None and row["reward_per_dollar"] is None
+    assert row["cost_per_full_marks_task"] is None
+    assert row["full_marks_tasks"] == 0
+
+
+async def test_cost_per_full_marks_task_divides_all_cost_by_full_marks(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks)
+    for task, reward in zip(tasks, (1.0, 1.0, 0.2), strict=True):
+        await _trial(session, group, task, reward=reward, cost=0.10)
+
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+
+    assert row["full_marks_tasks"] == 2
+    assert round(row["cost_per_full_marks_task"], 6) == 0.15
+
+
+async def test_retry_and_timeout_rates_come_from_attempts_and_the_payload_flag(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    failed, _ = await _trial(session, group, tasks[0], failed=True)
+    await _trial(session, group, tasks[0], reward=1.0, retry_of=failed, member=False)
+    await _trial(session, group, tasks[1], reward=0.0, timeout_zero=True)
+
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+
+    assert row["retry_rate"] == 0.5
+    assert row["timeout_trials"] == 1 and row["timeout_rate"] == 0.5
+
+
+async def test_error_rate_counts_failed_trials_and_reports_unattributed_ones(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=3)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _trial(session, group, tasks[1], reward=1.0)
+    await _trial(session, group, tasks[2], failed=True)
+    await _trial(session, group, tasks[2], failed=True, configured=False)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    row = page["items"][0]
+    assert row["covered_tasks"] == 2 and row["complete"] is False
+    assert row["error_trials"] == 1 and round(row["error_rate"], 6) == round(1 / 3, 6)
+    assert page["unattributed_failures"] == [
+        {"group_id": str(group.group_id), "failed_trials": 1}
+    ]
+
+
+async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    other = await _group(session, benchmark, tasks, submitted_by=STRANGER)
+    await _trial(session, other, tasks[0], reward=0.0, submitted_by=STRANGER)
+
+    assert (await _rounds(client, benchmark, user=STRANGER)).status_code == 404
+    owner = (await _rounds(client, benchmark)).json()
+    admin = (await _rounds(client, benchmark, user=ADMIN)).json()
+
+    assert [row["group_id"] for row in owner["items"]] == [str(group.group_id)]
+    assert admin["items"] == owner["items"]
+
+
+async def test_reading_rounds_writes_no_round_registry_rows(
+    client, session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+
+    assert (await _rounds(client, benchmark)).status_code == 200
+
+    for table in (CompletedRound, RoundAnalysis):
+        assert await session.scalar(sa.select(sa.func.count()).select_from(table)) == 0
+
+
+async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
+    session, users
+) -> None:
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+
+    private = eligible_round_trials(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
+    )
+    public = eligible_round_trials(community_scope(uuid4()))
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(private)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(public)) == 0
+    rounds = await custom_benchmark_rounds(session, benchmark, limit=10, offset=0)
+    assert rounds.total == 1
+
+
+async def test_the_community_scope_keeps_the_public_task_clause(session) -> None:
+    sql = str(eligible_round_trials(community_scope(UUID(int=1))).compile())
+
+    assert "canonical_dataset_tasks" in sql
+    assert "run_group" not in sql
+    assert "'community'" in sql

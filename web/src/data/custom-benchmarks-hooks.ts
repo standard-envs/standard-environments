@@ -8,6 +8,7 @@ import {
   fetchTaxonomyRegistry,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
+import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
 
@@ -128,4 +129,17 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     for (const id of fresh) handled.current.add(id);
     refresh();
   }, [settledKey, refresh]);
+}
+
+/** How often rounds are reread while one is still in progress. */
+const ROUNDS_POLL_MS = 10_000;
+
+/** The benchmark's rounds; rereads every few seconds while any round is in progress. */
+export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
+  return useQuery({
+    queryKey: [...customBenchmarkKeys.detail(devUserId, benchmarkId), "rounds"] as const,
+    queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
+  });
 }

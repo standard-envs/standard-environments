@@ -1,0 +1,167 @@
+"""API reads and writes for a repository benchmark's prompt workspace."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class PromptFileRead(BaseModel):
+    """One prompt file of the repository, marked when the workspace edited it."""
+
+    path: str
+    size: int
+    #: The workspace holds its own content for this path.
+    edited: bool = False
+    #: Edited from a blob the imported commit no longer has.
+    changed_upstream: bool = False
+
+
+class PromptSkillRead(BaseModel):
+    """One skill folder under a declared skills root, with its files."""
+
+    folder: str
+    path: str
+    files: list[PromptFileRead]
+
+
+class PromptTaskRead(BaseModel):
+    """One imported task and where its instruction lives in the repository."""
+
+    task_id: UUID
+    name: str
+    folder: str
+    path: str
+    edited: bool = False
+    draft_id: UUID | None = None
+    #: The draft's current revision, which a launch names to run it.
+    revision_id: UUID | None = None
+    #: Paths besides the instruction where the draft differs from its task.
+    other_changes: list[str] = Field(default_factory=list)
+
+
+class PromptPullRequestLink(BaseModel):
+    """The pull request a workspace opened on its repository."""
+
+    number: int
+    url: str
+    branch: str
+
+
+class PromptListingRead(BaseModel):
+    """What a benchmark's repository declares as prompts at the imported commit."""
+
+    #: The owner picked these prompts; otherwise they come from `ge.toml`.
+    picked: bool = False
+    #: The pull request the workspace opened, as last pushed.
+    pull_request: PromptPullRequestLink | None = None
+    benchmark_id: UUID
+    source_id: UUID
+    full_name: str
+    commit: str
+    skills: list[PromptSkillRead]
+    files: list[PromptFileRead]
+    tasks: list[PromptTaskRead]
+
+
+class PromptEditRead(BaseModel):
+    """A saved edit: the path, and for an instruction the draft that holds it."""
+
+    path: str
+    edited: bool
+    size: int
+    draft_id: UUID | None = None
+
+
+class ReplaceInstructions(BaseModel):
+    """Replace every occurrence of `old` with `new` in each selected instruction."""
+
+    op: Literal["replace"]
+    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    old: Annotated[str, Field(min_length=1, max_length=100_000)]
+    new: Annotated[str, Field(max_length=100_000)]
+
+
+class AppendInstructions(BaseModel):
+    """Add `text` as a closing paragraph of each selected instruction."""
+
+    op: Literal["append"]
+    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    text: Annotated[str, Field(min_length=1, max_length=100_000)]
+
+
+type InstructionsEdit = Annotated[
+    ReplaceInstructions | AppendInstructions, Field(discriminator="op")
+]
+
+
+class InstructionOutcome(BaseModel):
+    """What a bulk edit did to one task."""
+
+    task_id: UUID
+    path: str
+    edited: bool
+    #: Why the instruction was left as it was, when it was.
+    reason: str | None = None
+    draft_id: UUID | None = None
+
+
+class InstructionsEditRead(BaseModel):
+    """The tasks a bulk edit changed and the ones it left alone."""
+
+    items: list[InstructionOutcome]
+
+
+class PromptOverlaysRead(BaseModel):
+    """The skill overlays a comparison runs; both None when no skills are declared."""
+
+    committed_overlay_id: UUID | None = None
+    edited_overlay_id: UUID | None = None
+
+
+class PromptTreeEntry(BaseModel):
+    """One folder or file of the repository at the imported commit."""
+
+    path: str
+    kind: Literal["folder", "file"]
+    size: int = 0
+
+
+class PromptTreeRead(BaseModel):
+    """The repository's folders and files at the commit, to pick prompts from."""
+
+    commit: str
+    entries: list[PromptTreeEntry]
+
+
+class PromptPicks(BaseModel):
+    """The prompts a benchmark edits: skill folders (or folders of them) and files."""
+
+    skills: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
+        default_factory=list, max_length=200
+    )
+    files: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
+        default_factory=list, max_length=200
+    )
+
+
+class PromptPullRequestStart(BaseModel):
+    """Where to send the owner to sign in to GitHub for the pull request."""
+
+    authorize_url: str
+
+
+class PromptPullRequestPush(BaseModel):
+    """GitHub's sign-in code and the state the start handed out."""
+
+    code: str = Field(min_length=1, max_length=512)
+    state: str = Field(min_length=1, max_length=512)
+
+
+class PromptPullRequestRead(PromptPullRequestLink):
+    """The pushed commit and the repository paths it wrote."""
+
+    commit: str
+    files: list[str]

@@ -12,6 +12,7 @@ import {
   TaskSetTable,
   type TaskSetColumn,
 } from "@/components/task-set-table";
+import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -32,14 +33,10 @@ import {
   GRADED_RESULTS_POLL_INTERVAL_MS,
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
-import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
-import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
-
-import { CompletedRunsTable } from "../completed-runs-table";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
@@ -142,12 +139,6 @@ function BenchmarkDetailForDataset({
     selectedTaskIds: new Set<string>(),
     wholeBenchmarkSelected: false,
   }));
-  /* Run expansion stays independent from task selection. */
-  const [runExpansion, setRunExpansion] = useState<
-    Map<string, "individual" | "batch">
-  >(
-    () => new Map(),
-  );
 
   /** Return to page one so a narrower filter cannot strand the offset. */
   function filter(next: { search?: string; domain?: string; category?: string }) {
@@ -262,38 +253,7 @@ function BenchmarkDetailForDataset({
       return count === undefined ? membership.data?.truncated === true : count > 0;
     })
     .map((task) => task.id) ?? [];
-  const allPageRunsExpanded =
-    pageGradedTaskIds.length > 0 &&
-    pageGradedTaskIds.every((taskId) => runExpansion.has(taskId));
-  const pageBatchTaskIds = pageGradedTaskIds.filter(
-    (taskId) => runExpansion.get(taskId) === "batch",
-  );
-  const batchRuns = useTaskRunBatch(
-    identity.userId,
-    pageBatchTaskIds,
-    BATCH_GRADED_RUN_PAGE_SIZE,
-    { refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS },
-  );
-
-  function toggleAllPageRuns() {
-    setRunExpansion((current) => {
-      const next = new Map(current);
-      for (const taskId of pageGradedTaskIds) {
-        if (allPageRunsExpanded) next.delete(taskId);
-        else next.set(taskId, "batch");
-      }
-      return next;
-    });
-  }
-
-  function toggleTaskRuns(taskId: string) {
-    setRunExpansion((current) => {
-      const next = new Map(current);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.set(taskId, "individual");
-      return next;
-    });
-  }
+  const graded = useGradedRunExpansion(identity.userId, pageGradedTaskIds);
   const pageUnselectedIds = pageTaskIds.filter((id) => !selectedTaskIds.has(id));
   const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
   const pageFullySelected =
@@ -576,8 +536,8 @@ function BenchmarkDetailForDataset({
               </Button>
             ) : null}
             {selectedTaskCount === 0 && pageGradedTaskIds.length > 0 ? (
-              <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
-                {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
+              <Button size="sm" variant="ghost" onClick={graded.toggleAll}>
+                {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
               </Button>
             ) : null}
           </div>
@@ -604,8 +564,8 @@ function BenchmarkDetailForDataset({
           aria-label="Selected task run results"
           className="flex items-center justify-end border-b border-border-soft px-3.5 py-2"
         >
-          <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
-            {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
+          <Button size="sm" variant="ghost" onClick={graded.toggleAll}>
+            {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
           </Button>
         </div>
       ) : null}
@@ -659,8 +619,8 @@ function BenchmarkDetailForDataset({
                   cell: ({ task }) => (
                     <GradedRunsToggle
                       count={runCounts.get(qualifiedTaskName(task))}
-                      expanded={runExpansion.has(task.id)}
-                      onToggle={() => toggleTaskRuns(task.id)}
+                      expanded={graded.isExpanded(task.id)}
+                      onToggle={() => graded.toggleTask(task.id)}
                     />
                   ),
                 },
@@ -673,21 +633,7 @@ function BenchmarkDetailForDataset({
                   onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
                 />
               )}
-              expansion={({ task }) =>
-                runExpansion.has(task.id) ? (
-                  <TaskRunExpansion
-                    key={`${identity.userId}:${runExpansion.get(task.id)}`}
-                    taskId={task.id}
-                    devUserId={identity.userId}
-                    batchResult={pageBatchTaskIds.includes(task.id) ? {
-                      page: batchRuns.data?.get(task.id),
-                      unavailable: batchRuns.data === null,
-                      error: batchRuns.error,
-                      isFetching: batchRuns.isFetching,
-                    } : undefined}
-                  />
-                ) : null
-              }
+              expansion={({ task }) => graded.renderExpansion(task.id)}
             />
           </fieldset>
 
@@ -761,9 +707,6 @@ function BenchmarkDetailForDataset({
   );
 }
 
-const GRADED_RUN_PAGE_SIZE = 20;
-const BATCH_GRADED_RUN_PAGE_SIZE = 5;
-
 /** The Difficulty, Apps and Digest columns behind "Show task metadata". */
 const metadataColumns: readonly TaskSetColumn<{ task: CorpusTask }>[] = [
   { heading: "Difficulty", cell: ({ task }) => task.difficulty ?? <span className="text-faint">—</span>, cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px] text-muted" },
@@ -787,95 +730,3 @@ const metadataColumns: readonly TaskSetColumn<{ task: CorpusTask }>[] = [
     cell: ({ task }) => <>{task.digest.slice(0, 13)}…</>,
   },
 ];
-
-/** A task's graded-run count as the toggle for its expansion; unknown counts show a dash. */
-function GradedRunsToggle({
-  count,
-  expanded,
-  onToggle,
-}: {
-  count: number | undefined;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  if (count === undefined || count === 0) {
-    return expanded ? (
-      <button type="button" className="text-left underline decoration-dotted" aria-expanded onClick={onToggle}>
-        Hide graded runs
-      </button>
-    ) : count === 0 ? (
-      <span className="text-faint">0 graded runs</span>
-    ) : (
-      <span className="text-faint">—</span>
-    );
-  }
-  return (
-    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} onClick={onToggle}>
-      {count} graded {count === 1 ? "run" : "runs"}
-    </button>
-  );
-}
-
-function TaskRunExpansion({
-  taskId,
-  devUserId,
-  batchResult,
-}: {
-  taskId: string;
-  devUserId: string;
-  batchResult?: {
-    page?: TaskRunBatchPage;
-    unavailable: boolean;
-    error: Error | null;
-    isFetching: boolean;
-  };
-}) {
-  const [offset, setOffset] = useState(0);
-  const usesBatchPage = batchResult !== undefined && offset === 0;
-  const runs = useRuns(devUserId, {
-    taskId,
-    gradedOnly: true,
-    sort: "submitted_at",
-    order: "desc",
-    limit: GRADED_RUN_PAGE_SIZE,
-    offset,
-  }, {
-    enabled: !usesBatchPage,
-    refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
-  });
-  const error = usesBatchPage ? batchResult.error : runs.error;
-  const page = usesBatchPage
-    ? batchResult.unavailable
-      ? null
-      : batchResult.page
-    : runs.data;
-  const isFetching = usesBatchPage ? batchResult.isFetching : runs.isFetching;
-  if (error) return <p role="alert" className="text-err">{error.message}</p>;
-  if (page === undefined) return <p className="text-faint">loading…</p>;
-  if (page === null) return <p className="text-faint">Graded runs unavailable.</p>;
-  const isBatchPage = "hasMore" in page;
-  const hasNextPage = isBatchPage
-    ? page.hasMore
-    : page.offset + page.limit < page.total;
-  const pageSummary = isBatchPage
-    ? `${page.items.length === 0 ? "0" : `${page.offset + 1}–${page.offset + page.items.length}`}${page.hasMore ? "+" : ""} graded runs`
-    : `${page.items.length === 0 ? `0 of ${page.total}` : `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`} graded runs`;
-
-  return (
-    <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
-      <h3 className="section-label">completed graded runs</h3>
-      {page.items.length === 0 ? (
-        <p className="text-faint">No completed graded runs on this page.</p>
-      ) : (
-        <CompletedRunsTable runs={page.items} ariaLabel="Completed graded runs" />
-      )}
-      <div className="flex items-center gap-3 text-faint">
-        <span>{pageSummary}</span>
-        <Button size="sm" aria-label="Previous graded runs" disabled={offset === 0 || isFetching}
-          onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous</Button>
-        <Button size="sm" aria-label="Next graded runs" disabled={!hasNextPage || isFetching}
-          onClick={() => setOffset(offset + page.limit)}>Next</Button>
-      </div>
-    </section>
-  );
-}

@@ -221,6 +221,36 @@ class RunGroupTask(Base):
     archive_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
 
+class RunGroupTaskRevision(Base):
+    """A draft revision that runs in one member's slot of a group, in place of its
+    committed version; the slot keeps the member's task id."""
+
+    __tablename__ = "run_group_task_revisions"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("group_id", "task_id"),
+            ("run_group_tasks.group_id", "run_group_tasks.task_id"),
+            name="fk_run_group_task_revisions_slot",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("revision_id", "revision_digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_run_group_task_revisions_revision_digest",
+            ondelete="RESTRICT",
+        ),
+        digest_check("revision_digest"),
+        digest_check("manifest_digest"),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    draft_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    revision_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
 class RunGroupTarget(Base):
     """One normalized harness/model entry shared by every child job."""
 

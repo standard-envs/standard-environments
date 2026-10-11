@@ -34,6 +34,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
@@ -43,6 +44,7 @@ from ge_api.schemas import (
     TaskRunBatchRequest,
     TaskRunPage,
 )
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.runs import (
     RunSort,
     SortOrder,
@@ -50,6 +52,7 @@ from ge_api.services.runs import (
     list_runs,
     run_read,
 )
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -64,6 +67,32 @@ _GRADED_RUN_BATCH_DEADLINE_SECONDS = 10.0
 #: something the user asked for and is waiting on, and a strip that shows only
 #: `running` looks empty for exactly as long as the worker takes to claim.
 ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+async def _require_custom_benchmark_scope(
+    session: AsyncSession,
+    principal: Principal | None,
+    dataset: UUID | None,
+    custom_benchmark: UUID | None,
+) -> None:
+    """Refuse a custom-benchmark filter the caller may not use: 422, 401 or 404.
+
+    One task source per request; a benchmark is never public, so a visitor is
+    refused and a non-owner gets the same 404 as every other benchmark read.
+    """
+    if custom_benchmark is None:
+        return
+    if dataset is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="filter by dataset or custom_benchmark, not both",
+        )
+    if principal is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="sign in required")
+    try:
+        await load_owned(session, principal, custom_benchmark)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.get("", response_model=Page[RunRead], summary="Search runs")
@@ -81,6 +110,10 @@ async def list_runs_route(
     dataset: Annotated[
         UUID | None,
         Query(description="Canonical dataset (benchmark) the task belongs to"),
+    ] = None,
+    custom_benchmark: Annotated[
+        UUID | None,
+        Query(description="Your custom benchmark; its members' runs only"),
     ] = None,
     grouped: Annotated[
         bool | None, Query(description="Whether a run belongs to a run group")
@@ -145,12 +178,14 @@ async def list_runs_route(
     the platform's own bookkeeping is a bug with a query parameter for a cause.
     """
     limit = min(limit, settings.max_page_size)
+    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
     rows, total = await list_runs(
         session,
         principal,
         statuses=status,
         task_id=task_id,
         dataset_id=dataset,
+        custom_benchmark_id=custom_benchmark,
         grouped=grouped,
         graded_only=graded_only,
         agent=agent,
@@ -218,6 +253,7 @@ async def list_active_runs(
     settings: ApiConfig,
     task_id: Annotated[UUID | None, Query()] = None,
     dataset: Annotated[UUID | None, Query()] = None,
+    custom_benchmark: Annotated[UUID | None, Query()] = None,
     grouped: Annotated[bool | None, Query()] = None,
     submitted_by: Annotated[str | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
@@ -253,12 +289,14 @@ async def list_active_runs(
     any; it does not, and `active` is deliberately not a job id.
     """
     limit = min(limit, settings.max_page_size)
+    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
     rows, total = await list_runs(
         session,
         principal,
         statuses=ACTIVE_STATUSES,
         task_id=task_id,
         dataset_id=dataset,
+        custom_benchmark_id=custom_benchmark,
         grouped=grouped,
         submitted_by=submitted_by,
         q=q,

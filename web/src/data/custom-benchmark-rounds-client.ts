@@ -1,0 +1,143 @@
+import { z } from "zod";
+
+import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import {
+  leaderboardConfigurationFromWire,
+  leaderboardConfigurationWireSchema,
+  type LeaderboardConfiguration,
+} from "./dataset-client";
+
+const nullableCount = z.number().int().nonnegative().nullable();
+
+const roundWireSchema = z.object({
+  group_id: z.string().uuid(),
+  group_submitted_at: z.string().datetime({ offset: true }),
+  configuration: leaderboardConfigurationWireSchema,
+  round_number: z.number().int().positive(),
+  score: z.number(),
+  best_grade: z.number(),
+  task_count: z.number().int().positive(),
+  covered_tasks: z.number().int().nonnegative(),
+  complete: z.boolean(),
+  completed_at: z.string().datetime({ offset: true }),
+  full_marks_tasks: z.number().int().nonnegative(),
+  cost_usd: z.number().nullable(),
+  cost_covered_tasks: z.number().int().nonnegative(),
+  cost_per_full_marks_task: z.number().nullable(),
+  reward_per_dollar: z.number().nullable(),
+  input_tokens: nullableCount,
+  cache_tokens: nullableCount,
+  output_tokens: nullableCount,
+  token_covered_tasks: z.number().int().nonnegative(),
+  cache_ratio: z.number().nullable(),
+  runtime_seconds: z.number().nullable(),
+  runtime_covered_tasks: z.number().int().nonnegative(),
+  attempt_count: z.number().int().positive(),
+  retry_rate: z.number(),
+  timeout_trials: z.number().int().nonnegative(),
+  timeout_rate: z.number(),
+  error_trials: z.number().int().nonnegative(),
+  error_rate: z.number(),
+});
+
+const roundsPageWireSchema = z.object({
+  items: z.array(roundWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+  benchmark_id: z.string().uuid(),
+  unattributed_failures: z.array(
+    z.object({ group_id: z.string().uuid(), failed_trials: z.number().int().positive() }),
+  ),
+});
+
+/** One run group's attempt at one target configuration, scored over its tasks so far. */
+export interface CustomBenchmarkRound {
+  readonly groupId: string;
+  readonly groupSubmittedAt: string;
+  readonly configuration: LeaderboardConfiguration;
+  readonly roundNumber: number;
+  readonly score: number;
+  readonly bestGrade: number;
+  readonly taskCount: number;
+  readonly coveredTasks: number;
+  /** False while tasks are still unscored: the round is in progress. */
+  readonly complete: boolean;
+  readonly completedAt: string;
+  /** Tasks whose reward is 1.0 or more. */
+  readonly fullMarksTasks: number;
+  readonly costUsd: number | null;
+  readonly costCoveredTasks: number;
+  readonly costPerFullMarksTask: number | null;
+  readonly rewardPerDollar: number | null;
+  /** Includes cache; null when no trial reported it. */
+  readonly inputTokens: number | null;
+  readonly cacheTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly tokenCoveredTasks: number;
+  readonly cacheRatio: number | null;
+  readonly runtimeSeconds: number | null;
+  readonly runtimeCoveredTasks: number;
+  readonly attemptCount: number;
+  readonly retryRate: number;
+  readonly timeoutTrials: number;
+  readonly timeoutRate: number;
+  readonly errorTrials: number;
+  readonly errorRate: number;
+}
+
+export interface CustomBenchmarkRoundsPage {
+  readonly items: readonly CustomBenchmarkRound[];
+  readonly total: number;
+  /** Failed trials per group that never resolved a configuration, so no row owns them. */
+  readonly unattributedFailures: ReadonlyMap<string, number>;
+}
+
+/** The benchmark's rounds, complete ones first, as `GET /custom-benchmarks/{id}/rounds`. */
+export async function fetchCustomBenchmarkRounds(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<CustomBenchmarkRoundsPage> {
+  const wire = roundsPageWireSchema.parse(
+    await fetchCustomBenchmarkJson(
+      `/custom-benchmarks/${benchmarkId}/rounds?limit=500`,
+      { signal },
+    ),
+  );
+  return {
+    total: wire.total,
+    unattributedFailures: new Map(
+      wire.unattributed_failures.map((entry) => [entry.group_id, entry.failed_trials]),
+    ),
+    items: wire.items.map((item) => ({
+      groupId: item.group_id,
+      groupSubmittedAt: item.group_submitted_at,
+      configuration: leaderboardConfigurationFromWire(item.configuration),
+      roundNumber: item.round_number,
+      score: item.score,
+      bestGrade: item.best_grade,
+      taskCount: item.task_count,
+      coveredTasks: item.covered_tasks,
+      complete: item.complete,
+      completedAt: item.completed_at,
+      fullMarksTasks: item.full_marks_tasks,
+      costUsd: item.cost_usd,
+      costCoveredTasks: item.cost_covered_tasks,
+      costPerFullMarksTask: item.cost_per_full_marks_task,
+      rewardPerDollar: item.reward_per_dollar,
+      inputTokens: item.input_tokens,
+      cacheTokens: item.cache_tokens,
+      outputTokens: item.output_tokens,
+      tokenCoveredTasks: item.token_covered_tasks,
+      cacheRatio: item.cache_ratio,
+      runtimeSeconds: item.runtime_seconds,
+      runtimeCoveredTasks: item.runtime_covered_tasks,
+      attemptCount: item.attempt_count,
+      retryRate: item.retry_rate,
+      timeoutTrials: item.timeout_trials,
+      timeoutRate: item.timeout_rate,
+      errorTrials: item.error_trials,
+      errorRate: item.error_rate,
+    })),
+  };
+}

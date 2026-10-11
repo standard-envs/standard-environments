@@ -1471,6 +1471,39 @@
         "title": "AppSelectionRead",
         "type": "object"
       },
+      "AppendInstructions": {
+        "description": "Add `text` as a closing paragraph of each selected instruction.",
+        "properties": {
+          "op": {
+            "const": "append",
+            "title": "Op",
+            "type": "string"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "task_ids",
+          "text"
+        ],
+        "title": "AppendInstructions",
+        "type": "object"
+      },
       "AppendOwnedTasks": {
         "description": "Ordered owned task versions to append to a benchmark.",
         "properties": {
@@ -3942,6 +3975,265 @@
         "title": "CustomBenchmarkRead",
         "type": "object"
       },
+      "CustomBenchmarkRoundRead": {
+        "description": "One private round: a run group's attempt at one target configuration.",
+        "properties": {
+          "attempt_count": {
+            "minimum": 1.0,
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "best_grade": {
+            "title": "Best Grade",
+            "type": "number"
+          },
+          "cache_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Ratio"
+          },
+          "cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Tokens"
+          },
+          "complete": {
+            "description": "False while the round is in progress.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "cost_covered_tasks": {
+            "minimum": 0.0,
+            "title": "Cost Covered Tasks",
+            "type": "integer"
+          },
+          "cost_per_full_marks_task": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Full Marks Task"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "covered_tasks": {
+            "minimum": 0.0,
+            "title": "Covered Tasks",
+            "type": "integer"
+          },
+          "error_rate": {
+            "title": "Error Rate",
+            "type": "number"
+          },
+          "error_trials": {
+            "description": "Per target configuration in the group.",
+            "minimum": 0.0,
+            "title": "Error Trials",
+            "type": "integer"
+          },
+          "full_marks_tasks": {
+            "description": "Tasks whose reward is 1.0 or more.",
+            "minimum": 0.0,
+            "title": "Full Marks Tasks",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_submitted_at": {
+            "format": "date-time",
+            "title": "Group Submitted At",
+            "type": "string"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Includes cache.",
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "retry_rate": {
+            "title": "Retry Rate",
+            "type": "number"
+          },
+          "reward_per_dollar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward Per Dollar"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "runtime_covered_tasks": {
+            "minimum": 0.0,
+            "title": "Runtime Covered Tasks",
+            "type": "integer"
+          },
+          "runtime_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Seconds"
+          },
+          "score": {
+            "description": "Mean reward over the tasks scored so far.",
+            "title": "Score",
+            "type": "number"
+          },
+          "task_count": {
+            "description": "Tasks the run group selected.",
+            "minimum": 1.0,
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "timeout_rate": {
+            "title": "Timeout Rate",
+            "type": "number"
+          },
+          "timeout_trials": {
+            "minimum": 0.0,
+            "title": "Timeout Trials",
+            "type": "integer"
+          },
+          "token_covered_tasks": {
+            "minimum": 0.0,
+            "title": "Token Covered Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "group_submitted_at",
+          "configuration",
+          "round_number",
+          "score",
+          "best_grade",
+          "task_count",
+          "covered_tasks",
+          "complete",
+          "completed_at",
+          "full_marks_tasks",
+          "cost_covered_tasks",
+          "token_covered_tasks",
+          "runtime_covered_tasks",
+          "attempt_count",
+          "retry_rate",
+          "timeout_trials",
+          "timeout_rate",
+          "error_trials",
+          "error_rate"
+        ],
+        "title": "CustomBenchmarkRoundRead",
+        "type": "object"
+      },
+      "CustomBenchmarkRoundsPage": {
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomBenchmarkRoundRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unattributed_failures": {
+            "items": {
+              "$ref": "#/components/schemas/CustomBenchmarkUnattributedFailuresRead"
+            },
+            "title": "Unattributed Failures",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "benchmark_id"
+        ],
+        "title": "CustomBenchmarkRoundsPage",
+        "type": "object"
+      },
       "CustomBenchmarkTaskRead": {
         "description": "One member at its ordinal, with the caller's graded run count on it.",
         "properties": {
@@ -3963,6 +4255,27 @@
           "task"
         ],
         "title": "CustomBenchmarkTaskRead",
+        "type": "object"
+      },
+      "CustomBenchmarkUnattributedFailuresRead": {
+        "description": "Failed trials of a group that never resolved a configuration.",
+        "properties": {
+          "failed_trials": {
+            "minimum": 1.0,
+            "title": "Failed Trials",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "failed_trials"
+        ],
+        "title": "CustomBenchmarkUnattributedFailuresRead",
         "type": "object"
       },
       "CustomBenchmarkWrite": {
@@ -8994,6 +9307,71 @@
         "title": "ImageOrigin",
         "type": "string"
       },
+      "InstructionOutcome": {
+        "description": "What a bulk edit did to one task.",
+        "properties": {
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "path",
+          "edited"
+        ],
+        "title": "InstructionOutcome",
+        "type": "object"
+      },
+      "InstructionsEditRead": {
+        "description": "The tasks a bulk edit changed and the ones it left alone.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstructionOutcome"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "InstructionsEditRead",
+        "type": "object"
+      },
       "InvitationCreate": {
         "additionalProperties": false,
         "properties": {
@@ -11765,6 +12143,440 @@
         "title": "ProjectedTranscriptRead",
         "type": "object"
       },
+      "PromptEditRead": {
+        "description": "A saved edit: the path, and for an instruction the draft that holds it.",
+        "properties": {
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "edited",
+          "size"
+        ],
+        "title": "PromptEditRead",
+        "type": "object"
+      },
+      "PromptFileRead": {
+        "description": "One prompt file of the repository, marked when the workspace edited it.",
+        "properties": {
+          "changed_upstream": {
+            "default": false,
+            "title": "Changed Upstream",
+            "type": "boolean"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size"
+        ],
+        "title": "PromptFileRead",
+        "type": "object"
+      },
+      "PromptListingRead": {
+        "description": "What a benchmark's repository declares as prompts at the imported commit.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PromptFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "picked": {
+            "default": false,
+            "title": "Picked",
+            "type": "boolean"
+          },
+          "pull_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptPullRequestLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/PromptSkillRead"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/PromptTaskRead"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "source_id",
+          "full_name",
+          "commit",
+          "skills",
+          "files",
+          "tasks"
+        ],
+        "title": "PromptListingRead",
+        "type": "object"
+      },
+      "PromptOverlaysRead": {
+        "description": "The skill overlays a comparison runs; both None when no skills are declared.",
+        "properties": {
+          "committed_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Overlay Id"
+          },
+          "edited_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Overlay Id"
+          }
+        },
+        "title": "PromptOverlaysRead",
+        "type": "object"
+      },
+      "PromptPicks": {
+        "description": "The prompts a benchmark edits: skill folders (or folders of them) and files.",
+        "properties": {
+          "files": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Files",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "title": "PromptPicks",
+        "type": "object"
+      },
+      "PromptPullRequestLink": {
+        "description": "The pull request a workspace opened on its repository.",
+        "properties": {
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url",
+          "branch"
+        ],
+        "title": "PromptPullRequestLink",
+        "type": "object"
+      },
+      "PromptPullRequestPush": {
+        "description": "GitHub's sign-in code and the state the start handed out.",
+        "properties": {
+          "code": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "title": "PromptPullRequestPush",
+        "type": "object"
+      },
+      "PromptPullRequestRead": {
+        "description": "The pushed commit and the repository paths it wrote.",
+        "properties": {
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url",
+          "branch",
+          "commit",
+          "files"
+        ],
+        "title": "PromptPullRequestRead",
+        "type": "object"
+      },
+      "PromptPullRequestStart": {
+        "description": "Where to send the owner to sign in to GitHub for the pull request.",
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "PromptPullRequestStart",
+        "type": "object"
+      },
+      "PromptSkillRead": {
+        "description": "One skill folder under a declared skills root, with its files.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PromptFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "path",
+          "files"
+        ],
+        "title": "PromptSkillRead",
+        "type": "object"
+      },
+      "PromptTaskRead": {
+        "description": "One imported task and where its instruction lives in the repository.",
+        "properties": {
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "other_changes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Other Changes",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "name",
+          "folder",
+          "path"
+        ],
+        "title": "PromptTaskRead",
+        "type": "object"
+      },
+      "PromptTreeEntry": {
+        "description": "One folder or file of the repository at the imported commit.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "folder",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "default": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "kind"
+        ],
+        "title": "PromptTreeEntry",
+        "type": "object"
+      },
+      "PromptTreeRead": {
+        "description": "The repository's folders and files at the commit, to pick prompts from.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PromptTreeEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commit",
+          "entries"
+        ],
+        "title": "PromptTreeRead",
+        "type": "object"
+      },
       "QualityCheckCriterionRead": {
         "description": "One bounded criterion from Harbor's retained analyze report.",
         "properties": {
@@ -11832,6 +12644,45 @@
           "criteria"
         ],
         "title": "QualityCheckReportRead",
+        "type": "object"
+      },
+      "ReplaceInstructions": {
+        "description": "Replace every occurrence of `old` with `new` in each selected instruction.",
+        "properties": {
+          "new": {
+            "maxLength": 100000,
+            "title": "New",
+            "type": "string"
+          },
+          "old": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Old",
+            "type": "string"
+          },
+          "op": {
+            "const": "replace",
+            "title": "Op",
+            "type": "string"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "task_ids",
+          "old",
+          "new"
+        ],
+        "title": "ReplaceInstructions",
         "type": "object"
       },
       "RepoBenchmarkLink": {
@@ -13315,6 +14166,17 @@
               }
             ],
             "title": "Targets"
+          },
+          "task_drafts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RunGroupTaskDraft"
+            },
+            "maxProperties": 500,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Task Drafts",
+            "type": "object"
           }
         },
         "required": [
@@ -13531,6 +14393,17 @@
               }
             ],
             "title": "Targets"
+          },
+          "task_drafts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RunGroupTaskDraft"
+            },
+            "maxProperties": 500,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Task Drafts",
+            "type": "object"
           }
         },
         "required": [
@@ -14421,6 +15294,28 @@
           "model_name"
         ],
         "title": "RunGroupTargetRead",
+        "type": "object"
+      },
+      "RunGroupTaskDraft": {
+        "additionalProperties": false,
+        "description": "The draft revision that runs in one member's slot of a run group.",
+        "properties": {
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "expected_revision_id": {
+            "format": "uuid",
+            "title": "Expected Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "expected_revision_id"
+        ],
+        "title": "RunGroupTaskDraft",
         "type": "object"
       },
       "RunPurgeCountRead": {
@@ -21897,6 +22792,656 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/prompts": {
+      "get": {
+        "description": "Skill folders and template files at the imported commit, and each task's\ninstruction, with the workspace's edits marked.",
+        "operationId": "readPrompts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptListingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "The prompts a repository benchmark's repository declares",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/files/{path}": {
+      "delete": {
+        "description": "Drops the edited copy, or writes an instruction's committed text back.",
+        "operationId": "discardFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Discard an edit and return the file to its committed content",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "get": {
+        "description": "The edit when the workspace holds one, else the committed file.",
+        "operationId": "readFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "One prompt file as the workspace has it",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "description": "The body is the file's whole new content; saving what the commit holds clears\nthe edit.",
+        "operationId": "putFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/plain": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptEditRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "413": {
+            "description": "The body passes the file cap"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Keep an edited prompt file on the platform",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/instructions": {
+      "post": {
+        "description": "One edit for every selected task, kept in each task's draft; tasks the edit\nleaves as they were are listed with the reason.",
+        "operationId": "postInstructions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "append": "#/components/schemas/AppendInstructions",
+                    "replace": "#/components/schemas/ReplaceInstructions"
+                  },
+                  "propertyName": "op"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReplaceInstructions"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AppendInstructions"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionsEditRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Replace or append text in many tasks' instructions at once",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/overlays": {
+      "post": {
+        "description": "Whole skill folders for both arms of a comparison, each overlay the benchmark\nowner's; the edited arm is the committed overlay when no skill file is edited.",
+        "operationId": "postOverlays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptOverlaysRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Build the skill overlays of the committed and the edited prompts",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/picks": {
+      "delete": {
+        "description": "The manifest's `[prompts]` lists this benchmark's prompts again.",
+        "operationId": "deletePicks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Forget the picked prompts, so ge.toml applies again",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "description": "Skill folders and files of the imported commit; each must exist there.",
+        "operationId": "putPicks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptPicks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptPicks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Pick the prompts this benchmark edits, in place of ge.toml",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/pull-request": {
+      "post": {
+        "description": "Exchanges GitHub's code for a user token, pushes one commit and revokes the\ntoken; a state started for another benchmark or user is refused first.",
+        "operationId": "postPullRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptPullRequestPush"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptPullRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The sign-in is not this caller's"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Commit the edits as the owner and open or update the pull request",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/pull-request/start": {
+      "post": {
+        "description": "GitHub's sign-in, with a state naming this benchmark that only the caller can\ncomplete; the callback hands the code to the push route.",
+        "operationId": "startPullRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptPullRequestStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Where to sign in to GitHub to open this benchmark's pull request",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/prompts/tree": {
+      "get": {
+        "description": "Every folder and file of the imported commit, to pick prompts from.",
+        "operationId": "readTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "The repository's folders and files at the imported commit",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/rounds": {
+      "get": {
+        "description": "Scored rounds of the owner's run groups, complete first; others get 404.",
+        "operationId": "listBenchmarkRounds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRoundsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "A custom benchmark's rounds: one run group's attempt per target",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/tasks": {
       "get": {
         "description": "One page of members in saved order, each with the caller's graded run count.",
@@ -27272,6 +28817,25 @@
             }
           },
           {
+            "description": "Your custom benchmark; its members' runs only",
+            "in": "query",
+            "name": "custom_benchmark",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Your custom benchmark; its members' runs only",
+              "title": "Custom Benchmark"
+            }
+          },
+          {
             "description": "Whether a run belongs to a run group",
             "in": "query",
             "name": "grouped",
@@ -27492,6 +29056,23 @@
                 }
               ],
               "title": "Dataset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "custom_benchmark",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Custom Benchmark"
             }
           },
           {

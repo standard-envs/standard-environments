@@ -1,0 +1,258 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
+import {
+  BENCHMARK,
+  DRAFT,
+  REVISION,
+  TASK,
+  listingWire,
+} from "@/data/prompt-workspaces.test-support";
+
+import { PromptsWorkspace } from "./prompts-workspace";
+
+const launched: ComponentProps<typeof BenchmarkRunLauncher>[] = [];
+
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: (props: ComponentProps<typeof BenchmarkRunLauncher>) => {
+    launched.push(props);
+    return <p>launcher for {props.promptArms ? "two arms" : "one run"}</p>;
+  },
+}));
+
+const SKILL = "src/plugin/skills/review-orchestrator/SKILL.md";
+const OTHER_TASK = "f07f28e8-da90-4480-8e4e-f9d278a876f3";
+
+/** A second, unedited task beside the fixture's edited one. */
+const twoTasks = (edited = true) =>
+  listingWire({
+    skills: [
+      {
+        folder: "review-orchestrator",
+        path: "src/plugin/skills/review-orchestrator",
+        files: [{ path: SKILL, size: 120, edited: false, changed_upstream: false }],
+      },
+    ],
+    tasks: [
+      { ...listingWire().tasks[0], edited, ...(edited ? {} : { draft_id: null, revision_id: null, other_changes: [] }) },
+      {
+        task_id: OTHER_TASK,
+        name: "dev-contributor/ge-002",
+        folder: "evals/tasks/ge-002",
+        path: "evals/tasks/ge-002/instruction.md",
+        edited: false,
+        draft_id: null,
+        revision_id: null,
+        other_changes: [],
+      },
+    ],
+  });
+
+let listing: unknown;
+const calls: { method: string; url: string; body?: unknown }[] = [];
+
+beforeEach(() => {
+  launched.length = 0;
+  calls.length = 0;
+  listing = twoTasks();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ method, url, body: init?.body });
+      if (url.endsWith("/prompts") && method === "GET") return Response.json(listing);
+      if (url.includes("/prompts/files/") && method === "GET") return new Response("# Orchestrator\n");
+      if (url.includes("/prompts/files/") && method === "PUT") {
+        return Response.json({ path: SKILL, edited: true, size: 4, draft_id: null });
+      }
+      if (url.endsWith("/prompts/instructions")) {
+        return Response.json({
+          items: [
+            { task_id: TASK, path: "evals/tasks/ge-001/instruction.md", edited: true, reason: null, draft_id: DRAFT },
+            {
+              task_id: OTHER_TASK,
+              path: "evals/tasks/ge-002/instruction.md",
+              edited: false,
+              reason: "the text to replace is not in this instruction",
+              draft_id: null,
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/prompts/tree")) {
+        return Response.json({
+          commit: "a".repeat(40),
+          entries: [
+            { path: "src", kind: "folder", size: 0 },
+            { path: "src/plugin/skills", kind: "folder", size: 0 },
+            { path: "src/plugin/skills/review-orchestrator", kind: "folder", size: 0 },
+            { path: SKILL, kind: "file", size: 120 },
+            { path: "src/plugin/skills/review-security", kind: "folder", size: 0 },
+            { path: "src/plugin/skills/review-security/SKILL.md", kind: "file", size: 90 },
+          ],
+        });
+      }
+      if (url.endsWith("/prompts/picks") && method === "PUT") {
+        return Response.json(JSON.parse(String(init?.body)));
+      }
+      if (url.endsWith("/prompts/pull-request/start")) {
+        return Response.json({ authorize_url: "https://github.com/login/oauth/authorize?state=pr.x" });
+      }
+      if (url.endsWith("/prompts/overlays")) {
+        return Response.json({
+          committed_overlay_id: "1f0e2d3c-4b5a-4968-8776-655443322110",
+          edited_overlay_id: "2a1b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
+        });
+      }
+      return new Response("not stubbed", { status: 500 });
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderWorkspace(onLaunched = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={onLaunched} />
+    </QueryClientProvider>,
+  );
+  return onLaunched;
+}
+
+it("opens a ticked skill file in an editor and saves it", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.clear(editor);
+  await user.type(editor, "tighter");
+  await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")).toMatchObject({ body: "tighter" }),
+  );
+});
+
+it("replaces text in the selected tasks and lists the ones left alone", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  expect(screen.queryByRole("radio", { name: "Append" })).not.toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "Review the diff.");
+  await user.type(screen.getByRole("textbox", { name: "With" }), "Review with the plugin.");
+  await user.click(screen.getByRole("button", { name: "Apply to 2 tasks" }));
+
+  const outcome = await screen.findByRole("region", { name: "Bulk edit outcome" });
+  expect(within(outcome).getByText(/Edited 1/)).toBeInTheDocument();
+  expect(within(outcome).getByText(/Left as they were 1/)).toBeInTheDocument();
+  expect(within(outcome).getByText(/not in this instruction/)).toBeInTheDocument();
+  const sent = calls.find((call) => call.url.endsWith("/instructions"));
+  expect(JSON.parse(String(sent?.body))).toEqual({
+    op: "replace",
+    task_ids: [TASK, OTHER_TASK],
+    old: "Review the diff.",
+    new: "Review with the plugin.",
+  });
+});
+
+it("keeps Run disabled, with its reason, until something is edited", async () => {
+  listing = twoTasks(false);
+  renderWorkspace();
+
+  const run = await screen.findByRole("button", { name: "Run edited against committed" });
+  expect(run).toBeDisabled();
+  expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
+});
+
+it("launches both arms with the drafts and names a draft that changes its grader", async () => {
+  const user = userEvent.setup();
+  const onLaunched = renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Run edited against committed" }));
+
+  await screen.findByText("launcher for two arms");
+  const props = launched.at(-1)!;
+  expect(props.promptArms).toEqual({
+    committedOverlayId: "1f0e2d3c-4b5a-4968-8776-655443322110",
+    editedOverlayId: "2a1b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
+    taskDrafts: { [TASK]: { draftId: DRAFT, expectedRevisionId: REVISION } },
+  });
+  expect(props.taskSelection).toEqual({ mode: "all" });
+  expect(screen.getByText(/dev-contributor\/ge-001 also changes tests\/test\.sh/)).toBeInTheDocument();
+  props.onLaunched?.();
+  expect(onLaunched).toHaveBeenCalledOnce();
+});
+
+it("picks prompts from the repository tree, starting from the current ones", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Pick prompts" }));
+  const picker = await screen.findByRole("region", { name: "Pick prompts" });
+  await user.type(within(picker).getByRole("searchbox", { name: "Filter paths" }), "review-");
+  expect(
+    within(picker).getByRole("checkbox", { name: "src/plugin/skills/review-orchestrator" }),
+  ).toBeChecked();
+  await user.click(
+    within(picker).getByRole("checkbox", { name: "src/plugin/skills/review-security" }),
+  );
+  await user.click(within(picker).getByRole("button", { name: "Save picks" }));
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.url.endsWith("/prompts/picks"))).toBeDefined(),
+  );
+  const saved = calls.find((call) => call.url.endsWith("/prompts/picks"));
+  expect(JSON.parse(String(saved?.body))).toEqual({
+    skills: ["src/plugin/skills/review-orchestrator", "src/plugin/skills/review-security"],
+    files: ["src/review_core/launcher/prompt.md"],
+  });
+});
+
+it("leaves an excluded task out of both arms", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: "Run dev-contributor/ge-002" }));
+  await user.click(screen.getByRole("button", { name: "Run edited against committed" }));
+
+  await screen.findByText("launcher for two arms");
+  const props = launched.at(-1)!;
+  expect(props.taskSelection).toEqual({ mode: "subset", taskIds: [TASK] });
+  expect(props.selectedTaskCount).toBe(1);
+  expect(Object.keys(props.promptArms!.taskDrafts)).toEqual([TASK]);
+});
+
+it("sends the owner to GitHub to open the pull request, or names the open one", async () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Open pull request" }));
+  await waitFor(() =>
+    expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?state=pr.x"),
+  );
+
+  cleanup();
+  listing = {
+    ...twoTasks(),
+    pull_request: { number: 7, url: "https://github.com/o/r/pull/7", branch: "ge/prompts/x" },
+  };
+  renderWorkspace();
+  expect(await screen.findByRole("button", { name: "Push edits to GitHub" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "#7" })).toHaveAttribute("href", "https://github.com/o/r/pull/7");
+});

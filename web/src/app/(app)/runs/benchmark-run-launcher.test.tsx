@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential } from "@/contracts";
@@ -215,6 +215,7 @@ async function renderLauncher(
   datasetId = DATASET_ID,
   devUserId = "dev-contributor",
   selectLocalDocker = true,
+  extra: Partial<ComponentProps<typeof BenchmarkRunLauncher>> = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -226,6 +227,7 @@ async function renderLauncher(
     <BenchmarkRunLauncher
       source={datasetSource(datasetId)}
       devUserId={devUserId}
+      {...extra}
     />,
     { wrapper: Wrapper },
   );
@@ -1814,7 +1816,10 @@ describe("BenchmarkRunLauncher", () => {
     }) satisfies AgentRosterEntry;
 
   /** Render the launcher over two tasks with a gateway model picked. */
-  async function pickGatewayTarget(user: ReturnType<typeof userEvent.setup>) {
+  async function pickGatewayTarget(
+    user: ReturnType<typeof userEvent.setup>,
+    extra: Partial<ComponentProps<typeof BenchmarkRunLauncher>> = {},
+  ) {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2)],
       total: 2,
@@ -1822,7 +1827,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     stubAgentRoster({ items: [gatewayOnlyEntry()], total: 1, limit: 100, offset: 0 });
-    await renderLauncher();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, extra);
     await screen.findByRole("option", { name: /grok-build/ });
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Harness" }),
@@ -1867,6 +1872,61 @@ describe("BenchmarkRunLauncher", () => {
     expect(
       await screen.findByText(/compare the image's skills with the uploaded ones/),
     ).toBeInTheDocument();
+  });
+
+  it("runs the committed and edited prompt arms as one labelled comparison", async () => {
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const taskDrafts = {
+      [task(1).id]: {
+        draftId: "0b9d6f1e-6a0c-4b8e-9d3e-2f7a1c5e8b40",
+        expectedRevisionId: "7c2e4a91-3b5d-4f6e-8a1c-9d0b2e4f6a73",
+      },
+    };
+    const user = userEvent.setup();
+    await pickGatewayTarget(user, {
+      promptArms: {
+        committedOverlayId: "1f0e2d3c-4b5a-4968-8776-655443322110",
+        editedOverlayId: "2a1b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
+        taskDrafts,
+      },
+    });
+
+    expect(screen.queryByRole("combobox", { name: "Prompts" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Committed prompts and Edited prompts/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [committed, edited] = submit.mock.calls[0]![0].runs;
+    expect(committed?.skillOverlayId).toBe("1f0e2d3c-4b5a-4968-8776-655443322110");
+    expect(committed?.taskDrafts).toBeUndefined();
+    expect(edited).toEqual({
+      ...committed,
+      skillOverlayId: "2a1b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
+      taskDrafts,
+    });
+    expect(await screen.findByText(/compare committed prompts with edited prompts/)).toBeInTheDocument();
+  });
+
+  it("runs arms with no overlay when the repository declares no skills, then reports the launch", async () => {
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const onLaunched = vi.fn();
+    const taskDrafts = {
+      [task(1).id]: {
+        draftId: "0b9d6f1e-6a0c-4b8e-9d3e-2f7a1c5e8b40",
+        expectedRevisionId: "7c2e4a91-3b5d-4f6e-8a1c-9d0b2e4f6a73",
+      },
+    };
+    const user = userEvent.setup();
+    await pickGatewayTarget(user, {
+      promptArms: { committedOverlayId: null, editedOverlayId: null, taskDrafts },
+      onLaunched,
+    });
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(onLaunched).toHaveBeenCalledOnce());
+    const [committed, edited] = submit.mock.calls[0]![0].runs;
+    expect(committed).not.toHaveProperty("skillOverlayId");
+    expect(edited).toEqual({ ...committed, taskDrafts });
   });
 
   it("counts the image's-skills run in a prompt comparison's shared cap", async () => {

@@ -1164,6 +1164,22 @@ async def read_draft_revision_file(
     return AuthoringFile(revision_id=revision.revision_id, path=path, content=content)
 
 
+async def read_bundle_text(
+    storage: ObjectStorage, manifest_digest: str, raw_path: str
+) -> str:
+    """The UTF-8 text of *raw_path* in the stored bundle at *manifest_digest*, such as
+    a task version's `archive_digest`."""
+    storage = _require_layered_storage(storage)
+    path = _canonical_path(raw_path)
+    raw = await storage.get_prefix(manifest_digest, MAX_MANIFEST_BYTES + 1)
+    entries = await asyncio.to_thread(_decode_manifest_entries, raw, manifest_digest)
+    data = await _read_entry(storage, entries, path)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AuthoringValidationError(f"draft file {path} is not UTF-8 text") from exc
+
+
 async def read_draft_revision_texts(
     storage: ObjectStorage,
     entries: tuple[AuthoringTreeEntry, ...],

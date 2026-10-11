@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import PurePosixPath
 from typing import Any, TypeIs, cast
 from uuid import UUID, uuid4
 
@@ -23,6 +25,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    DraftRevision,
     EnvironmentImage,
     Job,
     JobSubmission,
@@ -37,7 +40,9 @@ from ge_api.db.tables import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
+    RunGroupTaskRevision,
     Task,
+    TaskDraft,
     TaskEnvironmentImage,
     Trial,
     TrialReward,
@@ -53,6 +58,7 @@ from ge_api.schemas import (
     RunGroupCohortRead,
     RunGroupComparisonFingerprintRead,
     RunGroupHarborAggregateRead,
+    RunGroupLaunchRequest,
     RunGroupProgressRead,
     RunGroupQuotaPacedRead,
     RunGroupRead,
@@ -69,7 +75,7 @@ from ge_api.services.custom_benchmarks import (
     member_rows_query,
     require_live,
 )
-from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
@@ -80,7 +86,7 @@ from ge_api.services.sandbox_stage import (
 from ge_api.services.trial_policy import counted_evidence
 from ge_api.services.visibility import visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
-from ge_core.bundle import skill_reference_digests
+from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
@@ -110,12 +116,14 @@ from ge_core.harbor.provider_support import (
     harness_takes_compaction,
 )
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import is_self_hosted_model
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
@@ -145,6 +153,13 @@ class RunGroupCohortIneligible(RuntimeError):
 class SelectedTask:
     ordinal: int
     task: Task
+    #: The caller's draft revision that runs in this member's slot, if any.
+    draft: DraftRunSubject | None = None
+
+    @property
+    def ran(self) -> Task | DraftRunSubject:
+        """What this slot runs: the draft revision when one is mapped, else the task."""
+        return self.draft if self.draft is not None else self.task
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +278,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
     if body.run.skill_overlay_id is None:
         run.pop("skill_overlay_id", None)  # the image's own skills keep older digests
+    if not body.run.task_drafts:
+        run.pop("task_drafts", None)  # committed versions keep older digests
     if body.run.continue_until_budget is None:
         run.pop("continue_until_budget", None)  # the task default keeps older digests
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
@@ -358,7 +375,7 @@ def _group_comparison_fingerprint(
     ]
     environment = _canonical_environment(snapshot, task_images, dataset_images)
     task_digests = [
-        {"task_digest": row.task.digest, "archive_digest": row.task.archive_digest}
+        {"task_digest": row.ran.digest, "archive_digest": row.ran.archive_digest}
         for row in prepared.tasks
     ]
     return build_comparison_fingerprint(
@@ -660,6 +677,106 @@ async def select_tasks(
     return publication.manifest_digest, rows, dataset.task_count
 
 
+_INSTRUCTION = re.compile(r"(steps/[^/]+/)?instruction\.md")
+_BUILD_FILE = re.compile(
+    r"(.*\.)?dockerfile(\..*)?|(docker-)?compose(\..*)?\.ya?ml", re.IGNORECASE
+)
+
+
+def _admission_changes(
+    base: Sequence[LayerEntry], draft: Sequence[LayerEntry]
+) -> list[str]:
+    """Changed paths that could change what images run, judged by names alone so no
+    parser can read a build file differently from Docker. With a Compose file or a
+    top-level build file, a build may read any folder, so only instructions change."""
+    before = {entry.path: entry for entry in base}
+    after = {entry.path: entry for entry in draft}
+    paths = before.keys() | after.keys()
+    builds = [path for path in paths if _BUILD_FILE.fullmatch(PurePosixPath(path).name)]
+    # A Compose file, or a build file at the top, may read every folder.
+    composed = any(
+        "compose" in PurePosixPath(path).name.lower() or "/" not in path
+        for path in builds
+    )
+    folders = {"environment", *(str(PurePosixPath(path).parent) for path in builds)}
+    return sorted(
+        path
+        for path in paths
+        if before.get(path) != after.get(path)
+        and (
+            (composed and not _INSTRUCTION.fullmatch(path))
+            or path == "task.toml"
+            or path in builds
+            or any(
+                path.startswith(f"{folder}/") or path == folder for folder in folders
+            )
+        )
+    )
+
+
+async def with_task_drafts(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    run: RunGroupLaunchRequest,
+    prepared: PreparedRunGroup,
+) -> PreparedRunGroup:
+    """`prepared` with each mapped member carrying the caller's current draft revision.
+
+    A draft inherits its member's admission only while nothing that decides its
+    images changed (`_admission_changes`); others are refused before a job exists."""
+    selected = {row.task.task_id: row.task for row in prepared.tasks}
+    subjects: dict[UUID, DraftRunSubject] = {}
+    for task_id, pick in run.task_drafts.items():
+        task = selected.get(task_id)
+        if task is None:
+            raise RunGroupRefused(f"task_drafts names {task_id}, which is not selected")
+        # The draft's trials are stamped with this slot's task, so only the task's
+        # owner may run a draft in it; another's task keeps only its own results.
+        if task.contributor_id != principal.user_id:
+            raise RunGroupRefused(f"task {task_id} is not yours to run a draft in")
+        draft = await session.scalar(
+            sa.select(TaskDraft).where(
+                TaskDraft.draft_id == pick.draft_id,
+                TaskDraft.contributor_id == principal.user_id,
+                TaskDraft.base_task_id == task_id,
+            )
+        )
+        revision = await session.get(DraftRevision, pick.expected_revision_id)
+        if draft is None or revision is None or revision.draft_id != draft.draft_id:
+            raise RunGroupRefused(f"no draft {pick.draft_id} of task {task_id}")
+        if draft.current_revision_id != revision.revision_id:
+            raise RunGroupRefused(
+                f"draft of task {task_id} changed since it was read; "
+                "reload before running"
+            )
+        if task.archive_digest is None:
+            raise RunGroupRefused(f"task {task_id} has no stored bundle to edit")
+        if changed := _admission_changes(
+            await bundle_entries(storage, task.archive_digest),
+            await bundle_entries(storage, revision.manifest_digest),
+        ):
+            raise RunGroupRefused(
+                f"draft of task {task_id} changes {', '.join(changed[:5])}, which "
+                "decide the images it runs, so the task's admission does not cover "
+                "it; run it as its own task"
+            )
+        subjects[task_id] = DraftRunSubject(
+            task_id=task_id,
+            draft_id=draft.draft_id,
+            draft_revision_id=revision.revision_id,
+            archive_digest=revision.manifest_digest,
+            digest=revision.harbor_digest,
+            org=draft.org,
+        )
+    return replace(
+        prepared,
+        tasks=tuple(
+            replace(row, draft=subjects.get(row.task.task_id)) for row in prepared.tasks
+        ),
+    )
+
+
 async def prepare_run_group(
     session: AsyncSession,
     principal: Principal,
@@ -734,7 +851,7 @@ async def finalize_run_group(
     task_set_digest = canonical_run_group_digest(
         [prepared.source_digest]
         + [
-            [row.ordinal, str(row.task.task_id), row.task.digest]
+            [row.ordinal, str(row.task.task_id), row.ran.digest]
             for row in prepared.tasks
         ]
     )
@@ -880,6 +997,18 @@ async def finalize_run_group(
         ]
     )
     await session.flush()
+    session.add_all(
+        RunGroupTaskRevision(
+            group_id=group.group_id,
+            task_id=row.task.task_id,
+            draft_id=row.draft.draft_id,
+            revision_id=row.draft.draft_revision_id,
+            revision_digest=row.draft.digest,
+            manifest_digest=row.draft.archive_digest,
+        )
+        for row in prepared.tasks
+        if row.draft is not None
+    )
     initial_memberships = [
         RunGroupJob(
             group_id=group.group_id,

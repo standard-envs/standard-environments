@@ -1,0 +1,168 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  buildPromptOverlays,
+  clearPromptPicks,
+  editInstructions,
+  fetchPromptTree,
+  pushPullRequest,
+  startPullRequest,
+  fetchPromptFile,
+  fetchPromptListing,
+  savePromptFile,
+  savePromptPicks,
+} from "./prompt-workspaces-client";
+import { BENCHMARK, DRAFT, REVISION, TASK, listingWire } from "./prompt-workspaces.test-support";
+
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Stubs fetch with one response and returns the mock to inspect its call. */
+function respond(body: unknown, init: ResponseInit = {}) {
+  const fetchMock = vi.fn<typeof fetch>(
+    async () =>
+      new Response(
+        typeof body === "string" || body === null ? body : JSON.stringify(body),
+        init,
+      ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+it("maps the listing, keeping each draft's revision and other changes", async () => {
+  respond(listingWire());
+
+  const listing = await fetchPromptListing(BENCHMARK);
+
+  expect(listing.fullName).toBe("davidbzyk/code_review_private");
+  expect(listing.skills[0]?.files[0]).toEqual({
+    path: "src/plugin/skills/review-orchestrator/SKILL.md",
+    size: 120,
+    edited: true,
+    changedUpstream: false,
+  });
+  expect(listing.tasks[0]).toMatchObject({
+    taskId: TASK,
+    draftId: DRAFT,
+    revisionId: REVISION,
+    otherChanges: ["tests/test.sh"],
+  });
+});
+
+it("reads and saves a file as plain text under its encoded path", async () => {
+  const read = respond("# Orchestrator\n");
+  expect(await fetchPromptFile(BENCHMARK, "skills/a b/SKILL.md")).toBe("# Orchestrator\n");
+  expect(String(read.mock.calls[0]![0])).toContain(
+    `/custom-benchmarks/${BENCHMARK}/prompts/files/skills/a%20b/SKILL.md`,
+  );
+
+  const saved = respond({ path: "skills/a b/SKILL.md", edited: true, size: 4, draft_id: null });
+  await savePromptFile(BENCHMARK, "skills/a b/SKILL.md", "text");
+  const [, init] = saved.mock.calls[0]! as [string, RequestInit];
+  expect(init.method).toBe("PUT");
+  expect(init.body).toBe("text");
+  expect(new Headers(init.headers).get("content-type")).toBe("text/plain");
+});
+
+it("sends a bulk edit and maps each outcome", async () => {
+  const sent = respond({
+    items: [
+      {
+        task_id: TASK,
+        path: "evals/tasks/ge-001/instruction.md",
+        edited: false,
+        reason: "the text to replace is not in this instruction",
+        draft_id: null,
+      },
+    ],
+  });
+
+  const outcomes = await editInstructions(BENCHMARK, {
+    op: "replace",
+    taskIds: [TASK],
+    old: "a",
+    new: "b",
+  });
+
+  const [, init] = sent.mock.calls[0]! as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({
+    op: "replace",
+    task_ids: [TASK],
+    old: "a",
+    new: "b",
+  });
+  expect(outcomes[0]).toEqual({
+    taskId: TASK,
+    path: "evals/tasks/ge-001/instruction.md",
+    edited: false,
+    reason: "the text to replace is not in this instruction",
+    draftId: null,
+  });
+});
+
+it("builds both overlays and refuses with the server's message", async () => {
+  respond({ committed_overlay_id: DRAFT, edited_overlay_id: REVISION });
+  expect(await buildPromptOverlays(BENCHMARK)).toEqual({
+    committedOverlayId: DRAFT,
+    editedOverlayId: REVISION,
+  });
+
+  respond({ detail: "the owner no longer has access to it on GitHub" }, { status: 409 });
+  await expect(buildPromptOverlays(BENCHMARK)).rejects.toThrow(/no longer has access/);
+});
+
+it("reads the tree and saves or clears the picked prompts", async () => {
+  respond({
+    commit: "a".repeat(40),
+    entries: [
+      { path: "src/plugin/skills", kind: "folder", size: 0 },
+      { path: "src/plugin/skills/review-orchestrator/SKILL.md", kind: "file", size: 120 },
+    ],
+  });
+  const tree = await fetchPromptTree(BENCHMARK);
+  expect(tree.entries[1]).toEqual({
+    path: "src/plugin/skills/review-orchestrator/SKILL.md",
+    kind: "file",
+    size: 120,
+  });
+
+  const saved = respond({ skills: ["src/plugin/skills"], files: [] });
+  await savePromptPicks(BENCHMARK, { skills: ["src/plugin/skills"], files: [] });
+  const [url, init] = saved.mock.calls[0]! as [string, RequestInit];
+  expect(String(url)).toContain(`/custom-benchmarks/${BENCHMARK}/prompts/picks`);
+  expect(init.method).toBe("PUT");
+  expect(JSON.parse(String(init.body))).toEqual({ skills: ["src/plugin/skills"], files: [] });
+
+  const cleared = respond(null, { status: 204 });
+  await clearPromptPicks(BENCHMARK);
+  expect((cleared.mock.calls[0]! as [string, RequestInit])[1].method).toBe("DELETE");
+});
+
+it("starts the GitHub sign-in and pushes with the code it returns", async () => {
+  respond({ authorize_url: "https://github.com/login/oauth/authorize?state=pr.x" });
+  expect(await startPullRequest(BENCHMARK)).toBe(
+    "https://github.com/login/oauth/authorize?state=pr.x",
+  );
+
+  const pushed = respond({
+    number: 7,
+    url: "https://github.com/davidbzyk/code_review_private/pull/7",
+    branch: "ge/prompts/abc-1234567",
+    commit: "c".repeat(40),
+    files: ["src/plugin/skills/review-orchestrator/SKILL.md"],
+  });
+  const result = await pushPullRequest(BENCHMARK, { code: "c0de", state: "pr.x" });
+  const [url, init] = pushed.mock.calls[0]! as [string, RequestInit];
+  expect(String(url)).toContain(`/custom-benchmarks/${BENCHMARK}/prompts/pull-request`);
+  expect(JSON.parse(String(init.body))).toEqual({ code: "c0de", state: "pr.x" });
+  expect(result).toEqual({
+    number: 7,
+    url: "https://github.com/davidbzyk/code_review_private/pull/7",
+    branch: "ge/prompts/abc-1234567",
+    commit: "c".repeat(40),
+    files: ["src/plugin/skills/review-orchestrator/SKILL.md"],
+  });
+});

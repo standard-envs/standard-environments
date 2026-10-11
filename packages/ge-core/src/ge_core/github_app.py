@@ -1,5 +1,6 @@
-"""The platform's GitHub App: proving a user may use an installation, and reading a
-repository with a token minted per use. Shapes match the probe of 2026-10-09."""
+"""The platform's GitHub App: proving a user may use an installation, reading a
+repository with a token minted per use, and writing a pull request with a user token
+that lives for one request. Shapes match the probes of 2026-10-09 and 2026-10-11."""
 
 from __future__ import annotations
 
@@ -7,7 +8,8 @@ import base64
 import hashlib
 import hmac
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlencode
 
@@ -36,6 +38,18 @@ class GithubInstallationGone(LookupError):
 
 class GithubFileMissing(LookupError):
     """The file, or the ref itself, is not in the repository."""
+
+
+class GithubWriteRefused(PermissionError):
+    """GitHub refused a write (403 or 404): the App or the user cannot write there."""
+
+
+class GithubBranchExists(ValueError):
+    """The branch a new pull request would use already exists."""
+
+
+class GithubNotFastForward(ValueError):
+    """The branch moved since it was read, so the new commit does not follow it."""
 
 
 class GithubRepositoryUnavailable(LookupError):
@@ -154,6 +168,78 @@ def check_install_state(
         raise GithubAuthorizationFailed("that GitHub sign-in expired; connect again")
 
 
+def _pull_subject(user_id: str, benchmark_id: str) -> str:
+    """What a pull-request `state` binds; its tag keeps it apart from an install's."""
+    return f"pr\n{user_id}\n{benchmark_id}"
+
+
+def pull_state(
+    config: GithubAppConfig, user_id: str, benchmark_id: str, now: float | None = None
+) -> str:
+    """A `state` for opening *benchmark_id*'s pull request that only *user_id* can
+    complete; it names the benchmark so the callback knows where it returns."""
+    expires = int(time.time() if now is None else now) + STATE_SECONDS
+    mac = _state_mac(config, _pull_subject(user_id, benchmark_id), expires)
+    return f"pr.{benchmark_id}.{expires}.{mac}"
+
+
+def check_pull_state(
+    config: GithubAppConfig, user_id: str, state: str, now: float | None = None
+) -> str:
+    """The benchmark id *state* names, once it is shown to be *user_id*'s own and not
+    expired; `GithubAuthorizationFailed` otherwise."""
+    tag, _, rest = state.partition(".")
+    benchmark_id, _, stamped = rest.partition(".")
+    if tag != "pr" or not benchmark_id:
+        raise GithubAuthorizationFailed("start the pull request from its benchmark")
+    check_install_state(config, _pull_subject(user_id, benchmark_id), stamped, now)
+    return benchmark_id
+
+
+@dataclass(frozen=True)
+class UserToken:
+    """A signed-in GitHub user's token for one request, and who they are."""
+
+    token: str = field(repr=False)
+    user_id: int
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """A pull request as GitHub reports it."""
+
+    number: int
+    url: str
+    state: str
+    merged: bool
+
+
+def _pull(body: dict) -> PullRequest:
+    """A pull request from GitHub's JSON."""
+    return PullRequest(
+        number=int(body["number"]),
+        url=str(body["html_url"]),
+        state=str(body["state"]),
+        merged=bool(body.get("merged") or body.get("merged_at")),
+    )
+
+
+async def _base64_json(
+    chunks: AsyncIterable[bytes], prefix: bytes, suffix: bytes
+) -> AsyncIterator[bytes]:
+    """*chunks* base64-encoded between *prefix* and *suffix*, streamed three bytes at a
+    boundary so no file is held whole."""
+    yield prefix
+    carry = b""
+    async for chunk in chunks:
+        data = carry + chunk
+        cut = len(data) - len(data) % 3
+        carry = data[cut:]
+        if cut:
+            yield base64.b64encode(data[:cut])
+    yield base64.b64encode(carry) + suffix
+
+
 class GithubApp:
     """Calls GitHub as the App; holds no token between calls."""
 
@@ -188,23 +274,8 @@ class GithubApp:
     async def user_installations(self, code: str) -> Connection:
         """The GitHub login behind *code* and every installation of this App they may
         use, with the repositories they reach in each; their token is revoked anyway."""
-        exchanged = await self._client.post(
-            OAUTH_TOKEN_URL,
-            headers={"Accept": "application/json"},
-            data={
-                "client_id": self._config.client_id,
-                "client_secret": self._config.client_secret,
-                "code": code,
-            },
-        )
-        exchanged.raise_for_status()
-        body = exchanged.json()
-        # GitHub answers a bad or expired code with 200 and an `error` field.
-        if "access_token" not in body:
-            raise GithubAuthorizationFailed(
-                body.get("error_description") or "GitHub refused the sign-in code"
-            )
-        user = {**HEADERS, "Authorization": f"Bearer {body['access_token']}"}
+        access = await self._exchange(code)
+        user = {**HEADERS, "Authorization": f"Bearer {access}"}
         found: list[tuple[Installation, list[Repository]]] = []
         try:
             me = await self._client.get(f"{API}/user", headers=user)
@@ -225,8 +296,42 @@ class GithubApp:
                 )
                 found.append((installation, [_repository(r) for r in repositories]))
         finally:
-            await self._revoke(body["access_token"])
+            await self._revoke(access)
         return Connection(user_id=user_id, installations=found)
+
+    async def _exchange(self, code: str) -> str:
+        """The user token GitHub issues for sign-in *code*."""
+        exchanged = await self._client.post(
+            OAUTH_TOKEN_URL,
+            headers={"Accept": "application/json"},
+            data={
+                "client_id": self._config.client_id,
+                "client_secret": self._config.client_secret,
+                "code": code,
+            },
+        )
+        exchanged.raise_for_status()
+        body = exchanged.json()
+        # GitHub answers a bad or expired code with 200 and an `error` field.
+        if "access_token" not in body:
+            raise GithubAuthorizationFailed(
+                body.get("error_description") or "GitHub refused the sign-in code"
+            )
+        return str(body["access_token"])
+
+    @asynccontextmanager
+    async def user_session(self, code: str) -> AsyncIterator[UserToken]:
+        """The signed-in user's token for the block, revoked when it ends however it
+        ends; nothing stores it."""
+        access = await self._exchange(code)
+        try:
+            me = await self._client.get(
+                f"{API}/user", headers={**HEADERS, "Authorization": f"Bearer {access}"}
+            )
+            me.raise_for_status()
+            yield UserToken(token=access, user_id=int(me.json()["id"]))
+        finally:
+            await self._revoke(access)
 
     async def _revoke(self, user_token: str) -> None:
         """Revoke the user's token; nothing keeps it past the installation check, so a
@@ -370,3 +475,138 @@ class GithubApp:
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
                 yield chunk
+
+    async def _write(
+        self, method: str, token: str, full_name: str, path: str, **kwargs: object
+    ) -> httpx.Response:
+        """One write under *full_name*; 403 and 404 raise `GithubWriteRefused`."""
+        response = await self._client.request(
+            method,
+            f"{API}/repos/{full_name}/{path}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+            **kwargs,  # type: ignore[arg-type]
+        )
+        if response.status_code in (403, 404):
+            raise GithubWriteRefused(
+                f"the GitHub App or your account cannot write to {full_name}"
+            )
+        return response
+
+    async def create_blob(
+        self, token: str, full_name: str, chunks: AsyncIterable[bytes]
+    ) -> str:
+        """The sha of a new blob holding *chunks*, sent as streamed base64."""
+        response = await self._write(
+            "POST",
+            token,
+            full_name,
+            "git/blobs",
+            content=_base64_json(chunks, b'{"encoding":"base64","content":"', b'"}'),
+        )
+        response.raise_for_status()
+        return str(response.json()["sha"])
+
+    async def create_tree(
+        self, token: str, full_name: str, base_tree: str, files: dict[str, str]
+    ) -> str:
+        """The sha of *base_tree* with each path in *files* set to its blob sha."""
+        entries = [
+            {"path": path, "mode": "100644", "type": "blob", "sha": sha}
+            for path, sha in files.items()
+        ]
+        response = await self._write(
+            "POST",
+            token,
+            full_name,
+            "git/trees",
+            json={"base_tree": base_tree, "tree": entries},
+        )
+        response.raise_for_status()
+        return str(response.json()["sha"])
+
+    async def create_commit(
+        self, token: str, full_name: str, message: str, tree: str, parent: str
+    ) -> str:
+        """The sha of a new commit of *tree* on *parent*."""
+        response = await self._write(
+            "POST",
+            token,
+            full_name,
+            "git/commits",
+            json={"message": message, "tree": tree, "parents": [parent]},
+        )
+        response.raise_for_status()
+        return str(response.json()["sha"])
+
+    async def create_branch(
+        self, token: str, full_name: str, branch: str, sha: str
+    ) -> None:
+        """Make *branch* at *sha*; `GithubBranchExists` when the name is taken."""
+        response = await self._write(
+            "POST",
+            token,
+            full_name,
+            "git/refs",
+            json={"ref": f"refs/heads/{branch}", "sha": sha},
+        )
+        if response.status_code == 422:
+            raise GithubBranchExists(f"branch {branch} already exists in {full_name}")
+        response.raise_for_status()
+
+    async def move_branch(
+        self, token: str, full_name: str, branch: str, sha: str
+    ) -> None:
+        """Fast-forward *branch* to *sha*; `GithubNotFastForward` when it moved."""
+        response = await self._write(
+            "PATCH",
+            token,
+            full_name,
+            f"git/refs/heads/{quote(branch)}",
+            json={"sha": sha, "force": False},
+        )
+        if response.status_code == 422:
+            raise GithubNotFastForward(f"{branch} moved since it was read")
+        response.raise_for_status()
+
+    async def branch_head(self, token: str, full_name: str, branch: str) -> str | None:
+        """The commit *branch* points at, or None when there is no such branch."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/git/ref/heads/{quote(branch)}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return str(response.json()["object"]["sha"])
+
+    async def commit_tree(self, token: str, full_name: str, sha: str) -> str:
+        """The tree sha of commit *sha*."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/git/commits/{quote(sha, safe='')}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        return str(response.json()["tree"]["sha"])
+
+    async def open_pull(
+        self, token: str, full_name: str, branch: str, base: str, title: str, body: str
+    ) -> PullRequest:
+        """A new pull request from *branch* into *base*."""
+        response = await self._write(
+            "POST",
+            token,
+            full_name,
+            "pulls",
+            json={"title": title, "head": branch, "base": base, "body": body},
+        )
+        response.raise_for_status()
+        return _pull(response.json())
+
+    async def pull(self, token: str, full_name: str, number: int) -> PullRequest:
+        """Pull request *number* as it stands now."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/pulls/{number}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        return _pull(response.json())
