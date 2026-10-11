@@ -35,6 +35,10 @@ verified:
     details: "Attestation only (Run again, 2026-10-11): test_migrations.py allows run_groups.launch_request in the category-B no-JSONB check; nothing this note describes changed."
     method: "Read the test_migrations.py diff: one docstring entry and one (run_groups, launch_request) row."
     status: pass
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T21:50:07Z"
+    method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'
     method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import SkillOverlayRead
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.skill_overlays import (
@@ -57,8 +57,12 @@ async def upload_skill_overlay(
     session: DbSession,
     storage: Storage,
     request: Request,
+    services: CoreServices,
     _slot: UploadSlot,
     label: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+    allow: Annotated[
+        list[str] | None, Query(description="Repeatable path glob, as --allow")
+    ] = None,
 ) -> SkillOverlayRead:
     """The body is a `.tar.gz` whose top level is skill folders, each with a
     `SKILL.md`; it is stored file by file in CAS as it arrives."""
@@ -69,6 +73,8 @@ async def upload_skill_overlay(
             _capped(request, MAX_OVERLAY_UNPACKED_BYTES),
             owner_id=principal.user_id,
             label=label,
+            key_prefix=services.settings.identity.api_key_prefix,
+            allow=allow or (),
         )
     except _UploadTooLarge as exc:
         raise HTTPException(
