@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -32,24 +33,54 @@ def test_timing_logs_are_emitted_with_default_uvicorn_configuration():
     assert "api_request probe" in result.stderr
 
 
-async def test_real_app_reports_route_template_and_timings(client, users, caplog):
-    """The registered middleware must measure routed errors without exposing IDs."""
+@pytest.mark.parametrize(
+    "route_template",
+    ["/tasks/{task_id}", "/datasets/{dataset_id}/leaderboard"],
+)
+async def test_real_app_reports_route_template_and_timings(
+    client, api_app, users, caplog, monkeypatch, route_template
+):
+    """Required and optional authentication dependencies report their measured wait."""
+    from ge_api import performance
+
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
-    task_id = "00000000-0000-0000-0000-000000000001"
-    response = await client.get(f"/tasks/{task_id}", headers=as_user("dev-admin"))
+    clock_seconds = 0.0
+    original_authenticate = api_app.state.services.identity.authenticate
+
+    def clock():
+        """Read the controlled clock without depending on authentication speed."""
+        return clock_seconds
+
+    async def authenticate(headers):
+        """Advance 125 ms inside the real dependency's identity call."""
+        nonlocal clock_seconds
+        principal = await original_authenticate(headers)
+        clock_seconds += 0.125
+        return principal
+
+    monkeypatch.setattr(performance, "perf_counter", clock)
+    api_app.state.services = replace(
+        api_app.state.services, identity=SimpleNamespace(authenticate=authenticate)
+    )
+    resource_id = "00000000-0000-0000-0000-000000000001"
+    path = route_template.format(task_id=resource_id, dataset_id=resource_id)
+    response = await client.get(path, headers=as_user("dev-admin"))
     assert response.status_code == 404
     for stage in ("api", "db", "db_connect", "auth", "queue"):
         assert f"{stage};dur=" in response.headers["server-timing"]
+    assert "auth;dur=125.00" in response.headers["server-timing"]
     [record] = [
         record
         for record in caplog.records
         if record.name == "uvicorn.error.ge_api.performance"
     ]
     timing = json.loads(record.message.removeprefix("api_request "))
-    assert timing["route"] == "/tasks/{task_id}"
+    assert timing["route"] == route_template
     assert timing["status"] == 404
     assert timing["db_queries"] > 0
-    assert task_id not in record.message
+    assert timing["auth_ms"] == 125.0
+    assert timing["duration_ms"] == 125.0
+    assert resource_id not in record.message
 
 
 async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):

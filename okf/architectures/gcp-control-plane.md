@@ -214,7 +214,8 @@ text, parameters, actual URLs and user identifiers are not included. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot
-waits from the subsequent read time.
+waits from the subsequent read time. Required and optional authentication
+dependencies are checked through HTTP with a controlled identity-call duration.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for
