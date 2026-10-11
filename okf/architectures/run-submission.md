@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T15:13:45.518183+00:00"
+timestamp: "2026-10-11T15:16:09.810255+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T15:16:09Z"
+    details: "Merge of main (#814): analyses of every target (round, run group, jobs) run the credential check."
+    method: "Read the sentences against services/analyses.store_analysis (member_scan, check_upload_secrets) and routers/analyses.publish, which both the /analyses and the round routes call; test_dataset_reads_api's analysis credential tests pass through the round route."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T15:13:45Z"
     details: "Round 20: quoted npm placeholders, dotenv template values, and every tomllib error refused as unreadable TOML."
@@ -101,6 +106,11 @@ verified:
     at: "2026-10-11T00:10:55Z"
     details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
     method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:58:20Z"
+    details: "ge-analyze (2026-10-10): the skill-overlay paragraph's upload-slot list now says analysis uploads of a round, run group or jobs share the slots (POST /analyses joins POST /rounds/{id}/analyses); the analyses rename and ALEMBIC_HEAD move change nothing else here."
+    method: "ge-analyze (2026-10-10): read the upload-slot sentence against deps.upload_slot and publish_analysis in routers/analyses.py; searched the rest of the body for analyses, schema-head and SecretPayload claims, none moved."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
@@ -899,7 +909,7 @@ mid-upload surfaces as itself, never as an unreadable archive. The archive reade
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
-and `POST /skill-overlays` take `allow` globs; repository imports and round analyses take
+and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
 none, so any finding refuses an imported folder or a report. The draft editor checks each
 file it writes and each file a compile's mutations write, before the revision is stored, and
 a private save checks every file whose bytes differ from the base version's at that path;
@@ -924,7 +934,7 @@ parse, and `ge push` refuses it the same way before uploading; so is one, once r
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
 (strings, comments and values are skipped). A `task.toml` that is not UTF-8 or not valid
 TOML is refused too (any error tomllib raises, its integer-digit limit included), since a
-round analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
+analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
 escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
 and counts every extended header against the unpacked-byte limit, never in the reported size.
@@ -1676,7 +1686,7 @@ before sending. `ge skills
 push DIR` and the launcher's Prompts step upload the same shape and refuse a folder name
 the server would refuse before uploading. A browser cannot read file modes, so the Prompts step archives a
 file that starts with `#!` as 0755 and every other file as 0644. While it streams, the upload holds one of its uploader's two upload slots
-(`deps.upload_slot`, shared with bundle, round-analysis and Skill2Env uploads; 429 past that).
+(`deps.upload_slot`, shared with bundle, analysis (round, run group or jobs) and Skill2Env uploads; 429 past that).
 
 `POST /jobs`, a run group's `run` and the operator's `job-submit --skill-overlay` take
 `skill_overlay_id`. The launch writes `cas:<digest>/<folder>` for every folder into

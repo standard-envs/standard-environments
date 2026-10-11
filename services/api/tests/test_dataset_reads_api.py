@@ -37,6 +37,7 @@ import ge_api.routers.datasets as datasets_router
 import ge_api.services.completed_rounds as completed_rounds_service
 from ge_api.db.tables import (
     CLI_TASK_RUN,
+    Analysis,
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -47,7 +48,6 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RegistryComponent,
-    RoundAnalysis,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
@@ -2020,7 +2020,7 @@ async def test_a_round_analysis_upload_is_refused_when_it_cannot_be_recorded(
     assert future.status_code == 409, future.text
     assert unknown.status_code == 404
     assert visitor.status_code == 401
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_round_analysis_holding_a_credential_is_refused(
@@ -2048,7 +2048,7 @@ async def test_a_round_analysis_holding_a_credential_is_refused(
         "sections/tool_api_use/analysis.md: looks like a credential"
         in (refused.json()["detail"])
     )
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_round_analysis_with_an_unparseable_task_toml_is_refused(
@@ -2071,7 +2071,7 @@ async def test_a_round_analysis_with_an_unparseable_task_toml_is_refused(
 
     assert refused.status_code == 422, refused.text
     assert "task.toml is not valid TOML" in refused.json()["detail"]
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_round_analysis_goes_stale_when_its_round_changes(
@@ -2136,8 +2136,8 @@ async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
     assert late.status_code == 201, late.text
     # One transaction gives both rows the same now(); date the current one earlier.
     await session.execute(
-        sa.update(RoundAnalysis)
-        .where(RoundAnalysis.analysis_id == UUID(current.json()["analysis_id"]))
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(current.json()["analysis_id"]))
         .values(created_at=datetime(2026, 10, 1, tzinfo=UTC))
     )
     await session.commit()
@@ -2176,7 +2176,7 @@ async def test_an_upload_cannot_name_a_store_root(
     assert late.status_code == 201, late.text
     assert late.json()["membership_digest"] is None
     assert pinned not in await live_root_digests(session)
-    stored_row = (await session.scalars(sa.select(RoundAnalysis))).one()
+    stored_row = (await session.scalars(sa.select(Analysis))).one()
     assert stored_row.manifest_digest in await live_root_digests(session)
 
 
@@ -2185,7 +2185,7 @@ async def test_an_oversized_or_unreadable_upload_records_nothing(
 ) -> None:
     """Review (2026-10-08): a body past the cap is a 413 and one that is not a gzip
     archive a 422, and neither leaves a row."""
-    import ge_api.routers.rounds as rounds_router
+    import ge_api.routers.analyses as rounds_router
 
     stored = await _stored_round(session, two_publications["alpha"])
     headers = {**as_user(READER), "content-type": "application/gzip"}
@@ -2196,7 +2196,7 @@ async def test_an_oversized_or_unreadable_upload_records_nothing(
 
     assert garbage.status_code == 422, garbage.text
     assert oversized.status_code == 413, oversized.text
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_only_a_contributor_publishes_a_round_analysis(
@@ -2213,7 +2213,7 @@ async def test_only_a_contributor_publishes_a_round_analysis(
     )
 
     assert response.status_code == 403, response.text
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_an_analysis_keeps_contributor_credit_after_its_publisher_is_deleted(
@@ -2228,7 +2228,7 @@ async def test_an_analysis_keeps_contributor_credit_after_its_publisher_is_delet
         headers={**as_user(READER), "content-type": "application/gzip"},
     )
     assert published.status_code == 201, published.text
-    await session.execute(sa.update(RoundAnalysis).values(submitted_by=None))
+    await session.execute(sa.update(Analysis).values(submitted_by=None))
 
     listed = await client.get(
         f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
@@ -2258,7 +2258,7 @@ async def test_a_report_file_too_large_to_read_is_refused_at_publish(
 
     assert response.status_code == 422, response.text
     assert "results.csv" in response.json()["detail"]
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_round_lists_a_bounded_page_of_analyses(
@@ -2287,7 +2287,7 @@ async def test_a_report_the_page_cannot_open_is_refused_at_publish(
 ) -> None:
     """Review (Codex, PR 783): a `SUMMARY.md` that is not UTF-8, or a manifest past the
     reader's cap, would publish and never open, so either upload is refused."""
-    import ge_api.services.round_analyses as analyses_service
+    import ge_api.services.analyses as analyses_service
     from ge_api.services.bundles import archive_dir
 
     stored = await _stored_round(session, two_publications["alpha"])
@@ -2306,7 +2306,7 @@ async def test_a_report_the_page_cannot_open_is_refused_at_publish(
     assert "UTF-8" in not_utf8.json()["detail"]
     assert too_many_paths.status_code == 422, too_many_paths.text
     assert "manifest" in too_many_paths.json()["detail"]
-    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_default_revision_is_the_one_before_the_upload_streamed(
@@ -2314,7 +2314,7 @@ async def test_a_default_revision_is_the_one_before_the_upload_streamed(
 ) -> None:
     """Review (Codex, PR 783): the round moving on while the body streams leaves the
     analysis on the revision it started against, so it reads as stale."""
-    import ge_api.services.round_analyses as analyses_service
+    import ge_api.services.analyses as analyses_service
 
     stored = await _stored_round(session, two_publications["alpha"])
     original = analyses_service.store_streamed_bundle
@@ -2354,7 +2354,7 @@ async def test_a_round_analysis_manifest_is_a_live_store_root(
         headers={**as_user(READER), "content-type": "application/gzip"},
     )
 
-    row = (await session.scalars(sa.select(RoundAnalysis))).one()
+    row = (await session.scalars(sa.select(Analysis))).one()
     assert row.manifest_digest in await live_root_digests(session)
 
 
@@ -4718,3 +4718,33 @@ def test_contributor_label_names_a_share_without_an_email(
 ) -> None:
     """A blank or missing name reads "Contributor"; no submitter reads "Imported"."""
     assert contributor_label(display_name, attributed=attributed) == label
+
+
+async def test_the_generic_analyses_route_takes_a_round_target(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """CI review (PR 814): `POST /analyses?round_id=` records a round analysis; both
+    `GET /analyses?round_id=` and the round's own list return it."""
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    published = await client.post(
+        f"/analyses?round_id={stored.round_id}&producer=run-analysis",
+        content=_report(tmp_path / "report"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    generic = await client.get(
+        f"/analyses?round_id={stored.round_id}", headers=as_user(READER)
+    )
+    own = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
+    )
+
+    assert published.status_code == 201, published.text
+    body = published.json()
+    assert (body["target_kind"], body["round_id"], body["round_revision"]) == (
+        "round",
+        str(stored.round_id),
+        1,
+    )
+    ids = [[row["analysis_id"] for row in page.json()] for page in (generic, own)]
+    assert ids == [[body["analysis_id"]], [body["analysis_id"]]]
