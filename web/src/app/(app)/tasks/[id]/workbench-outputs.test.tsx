@@ -15,6 +15,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { GradeReport, Task, Transcript } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
+import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
@@ -635,4 +636,19 @@ it("keeps the sandbox stage visible once a trial replaces the pending panel (PR 
 
   expect(await screen.findByRole("tab", { name: "Outputs" })).toBeInTheDocument();
   expect(screen.getByTitle("sandbox stage")).toHaveTextContent("grading");
+});
+
+it.each([
+  ["succeeded", true],
+  ["running", false],
+] as const)("offers Analyze run on a %s exact run (CI review, PR 819)", async (status, offered) => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  await renderActiveWorkbench({ job: { status } });
+
+  if (offered) {
+    expect(await screen.findByRole("button", { name: "Analyze run" })).toBeEnabled();
+    expect(analysesApi.fetchAnalyses).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
+  } else {
+    expect(screen.queryByRole("button", { name: "Analyze run" })).toBeNull();
+  }
 });

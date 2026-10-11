@@ -19,6 +19,11 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   - by: "claude/ge-analyze-web"
+    at: "2026-10-11T13:14:21Z"
+    details: "ge-analyze web (PR 819 review): the card's launch names its 20-group window and the pending-retry skip."
+    method: "ge-analyze web: read the card sentence against AnalyzeBenchmark (RECENT_GROUPS, fetchRunGroupRetryState) and its test; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-web"
     at: "2026-10-11T11:17:29Z"
     details: "ge-analyze web (2026-10-11): each My benchmarks card launches an analysis of the newest finished run group."
     method: "ge-analyze web (2026-10-11): read the sentence against custom-benchmark-cards.tsx and AnalyzeBenchmark; the rest was not re-read."
@@ -210,7 +215,9 @@ A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 20
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private. The owner can also run one in
 the app (`POST /analyses/launch`), under the same rule. Each My benchmarks card has "Analyze latest run", which
-launches one on the benchmark's newest run group whose runs have all ended.
+launches one on the newest of the benchmark's 20 latest run groups whose runs have all ended and
+none of whose failures awaits an automatic retry; an older finished group is reached from its row
+in the runs table. These rules apply on every lane.
 
 ## Where it shows
 
