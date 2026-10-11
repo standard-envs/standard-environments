@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    method: "web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    status: pass
   - by: "claude/github-callback-origin"
     at: "2026-10-11T23:30:00Z"
     method: "Attestation only (GitHub callback per origin, 2026-10-11): services/api/openapi.json adds an optional callback query parameter to GET /repo-sources/github/start and POST /custom-benchmarks/{benchmark_id}/prompts/pull-request/start. Searched the body for callback, github/start, pull-request/start, redirect_uri and authorize; the one match is lock callbacks, and no passage describes those routes. Not re-read otherwise."
