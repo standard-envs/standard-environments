@@ -361,11 +361,8 @@ async def _backfill_graded_timeouts(
         )
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
-            # Review: a split-phase timeout stored as a failed attempt before this rule
-            # is not re-read; none exists (the 77 Batch failed attempts naming a timeout
-            # on 2026-10-10 are NonZeroAgentExitCodeError, not agent timeouts).
-            # Ingestion's own mark is trusted; a fresh 0 needs a null result, since
-            # ingestion already failed a NOT SCORED one (Codex and gitar, PR 815).
+            # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
+            # failed a NOT SCORED one). Review: a stored failed attempt is never re-read.
             zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
                 payload.get("verifier_result") is None
                 and ungraded_agent_timeout(payload)
@@ -429,9 +426,8 @@ async def _backfill_graded_timeouts(
                 submission is None
                 or submission.kind != "harbor_run"
                 or submission.status != RunStatus.FAILED
-                # Review: a stored error names a runner failure, so it is kept. A
-                # job that failed only on a timeout 0 stores none (all 18 such Docker
-                # jobs on 2026-10-10), so the backfill and the worker's promotion agree.
+                # Review: a stored error names a runner failure, so it is kept; a job
+                # that failed only on a timeout 0 stores none.
                 or submission.last_error
                 or submission.terminal_error
             ):
