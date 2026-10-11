@@ -228,7 +228,7 @@ async def launch_plugin_run(
         )
     except JobSubmissionRefused as exc:
         raise PluginRunRefused(str(exc), code="model_unknown") from exc
-    active = await _active_launch(session, spec, principal)
+    active = await _active_launch(session, spec, principal, found.name)
     if active is not None:
         return active
     try:
@@ -300,9 +300,9 @@ async def launch_plugin_run(
 
 
 async def _active_launch(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, name: str
 ) -> Analysis | None:
-    """The caller's launch of exactly *spec* whose job is running and not cancelled,
+    """The caller's running, uncancelled launch of plugin *name* on exactly *spec*,
     locked so two clicks cannot both start one; a second click returns it."""
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches (a whole run analyzes the whole run); the admin
@@ -311,12 +311,13 @@ async def _active_launch(
     named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"plugin-run:{principal.user_id}:{spec.kind}:{named}"},
+        {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
     )
     candidates = await session.scalars(
         sa.select(Analysis)
         .join(JobSubmission, JobSubmission.job_id == Analysis.job_id)
         .where(
+            Analysis.producer.startswith(f"{name}@"),
             Analysis.submitted_by == principal.user_id,
             Analysis.target_kind == spec.kind,
             Analysis.round_id.is_not_distinct_from(spec.round_id),
