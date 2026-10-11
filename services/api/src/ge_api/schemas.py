@@ -1119,6 +1119,67 @@ def require_one_task_source(
         raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
 
 
+class BenchmarkRoundTaskRead(BaseModel):
+    """One task version a round ran; `key` is its `org/name`, which rounds share."""
+
+    key: str
+    task_id: UUID
+    version: int
+    digest: str
+
+
+class BenchmarkRoundColumnRead(BaseModel):
+    """One evaluation config a round ran under; the judge is shown, never keyed on."""
+
+    config_digest: str
+    harness: str
+    harness_version: str | None = None
+    model_name: str | None = None
+    reasoning_effort: str | None = None
+    judge: JudgeSelectorsRead | None = None
+    #: The mean of this column's task means; None until a task in it scores.
+    mean_reward: float | None = None
+    scored_task_count: int = 0
+    #: The round's highest column mean, ties all marked.
+    best: bool = False
+
+
+class BenchmarkRoundCellRead(BaseModel):
+    """One task's mean reward under one config, over its scored trials."""
+
+    task_key: str
+    config_digest: str
+    mean_reward: float
+    trial_count: int
+    #: The task's highest mean in this round, ties all marked.
+    best: bool = False
+
+
+class BenchmarkRoundRead(BaseModel):
+    """One run group over the benchmark: what it ran and how each config scored."""
+
+    group_id: UUID
+    created_at: datetime
+    tasks: list[BenchmarkRoundTaskRead]
+    columns: list[BenchmarkRoundColumnRead]
+    cells: list[BenchmarkRoundCellRead]
+
+
+class BenchmarkRoundsRead(BaseModel):
+    """A custom benchmark's rounds, newest first."""
+
+    benchmark_id: UUID
+    rounds: list[BenchmarkRoundRead]
+
+
+class RunGroupRerunRequest(BaseModel):
+    """Run a finished group's launch again; the same key replays the same rerun."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
 class RunGroupSubmitRequest(BaseModel):
     """Create one immutable benchmark selection and its child jobs."""
 

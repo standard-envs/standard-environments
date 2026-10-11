@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
@@ -125,6 +127,8 @@ class RunGroup(Base):
     sandbox_region: Mapped[str | None] = mapped_column(sa.Text)
     sandbox_machine_type: Mapped[str | None] = mapped_column(sa.Text)
     sandbox_provisioning_model: Mapped[str | None] = mapped_column(sa.Text)
+    #: The `run` part of the submit request, replayed by Run again; null before it.
+    launch_request: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_at()
 
 

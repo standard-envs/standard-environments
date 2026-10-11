@@ -2219,6 +2219,221 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "BenchmarkRoundCellRead": {
+        "description": "One task's mean reward under one config, over its scored trials.",
+        "properties": {
+          "best": {
+            "default": false,
+            "title": "Best",
+            "type": "boolean"
+          },
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "mean_reward": {
+            "title": "Mean Reward",
+            "type": "number"
+          },
+          "task_key": {
+            "title": "Task Key",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_key",
+          "config_digest",
+          "mean_reward",
+          "trial_count"
+        ],
+        "title": "BenchmarkRoundCellRead",
+        "type": "object"
+      },
+      "BenchmarkRoundColumnRead": {
+        "description": "One evaluation config a round ran under; the judge is shown, never keyed on.",
+        "properties": {
+          "best": {
+            "default": false,
+            "title": "Best",
+            "type": "boolean"
+          },
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeSelectorsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mean_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Reward"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "scored_task_count": {
+            "default": 0,
+            "title": "Scored Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config_digest",
+          "harness"
+        ],
+        "title": "BenchmarkRoundColumnRead",
+        "type": "object"
+      },
+      "BenchmarkRoundRead": {
+        "description": "One run group over the benchmark: what it ran and how each config scored.",
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRoundCellRead"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRoundColumnRead"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRoundTaskRead"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "created_at",
+          "tasks",
+          "columns",
+          "cells"
+        ],
+        "title": "BenchmarkRoundRead",
+        "type": "object"
+      },
+      "BenchmarkRoundTaskRead": {
+        "description": "One task version a round ran; `key` is its `org/name`, which rounds share.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "task_id",
+          "version",
+          "digest"
+        ],
+        "title": "BenchmarkRoundTaskRead",
+        "type": "object"
+      },
+      "BenchmarkRoundsRead": {
+        "description": "A custom benchmark's rounds, newest first.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkRoundRead"
+            },
+            "title": "Rounds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "rounds"
+        ],
+        "title": "BenchmarkRoundsRead",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -14149,6 +14364,23 @@
         "title": "RunGroupRead",
         "type": "object"
       },
+      "RunGroupRerunRequest": {
+        "additionalProperties": false,
+        "description": "Run a finished group's launch again; the same key replays the same rerun.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "RunGroupRerunRequest",
+        "type": "object"
+      },
       "RunGroupResultRecoveryRead": {
         "properties": {
           "group_id": {
@@ -21874,6 +22106,61 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/rounds": {
+      "get": {
+        "description": "The newest run groups over the benchmark, each task's mean reward per config.",
+        "operationId": "readBenchmarkRounds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkRoundsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "A custom benchmark's runs side by side, one column per config",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/tasks": {
       "get": {
         "description": "One page of members in saved order, each with the caller's graded run count.",
@@ -27085,6 +27372,60 @@
           }
         },
         "summary": "Read finished results again for runs whose result processing failed",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/rerun": {
+      "post": {
+        "description": "A new group from the stored launch, every target included; a custom benchmark\nruns its current version of each task, so the new round lines up with the old.",
+        "operationId": "rerunRunGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupRerunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run a group's launch again over its source's current tasks",
         "tags": [
           "run-groups"
         ]

@@ -45,6 +45,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     JudgeSelectorsRead,
+    RunGroupAllSelection,
     RunGroupAttemptsRead,
     RunGroupAutomaticRetryPolicy,
     RunGroupAutomaticRetryPolicyRead,
@@ -53,6 +54,7 @@ from ge_api.schemas import (
     RunGroupCohortRead,
     RunGroupComparisonFingerprintRead,
     RunGroupHarborAggregateRead,
+    RunGroupLaunchRequest,
     RunGroupProgressRead,
     RunGroupQuotaPacedRead,
     RunGroupRead,
@@ -845,6 +847,7 @@ async def finalize_run_group(
         sandbox_region=snapshot.sandbox_region,
         sandbox_machine_type=snapshot.sandbox_machine_type,
         sandbox_provisioning_model=snapshot.sandbox_provisioning_model,
+        launch_request=body.run.model_dump(mode="json"),
     )
     # A one-target child carries only its own harness's version.
     frozen_versions = {
@@ -1009,6 +1012,59 @@ async def read_run_group(
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
+
+
+async def rerun_request(
+    session: AsyncSession, group_id: UUID, principal: Principal, idempotency_key: str
+) -> RunGroupSubmitRequest:
+    """*group_id*'s launch again, every target included, over its source's tasks now:
+    a custom benchmark's current version of each task the group ran."""
+    group = await session.get(RunGroup, group_id)
+    if not can_read_run_group(group, principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    if group.launch_request is None:
+        raise RunGroupRefused(
+            "this run was launched before runs kept their launch; launch it from its "
+            "benchmark instead"
+        )
+    return RunGroupSubmitRequest(
+        dataset_id=group.dataset_id,
+        custom_benchmark_id=group.custom_benchmark_id,
+        selection=await _rerun_selection(session, group, principal),
+        idempotency_key=idempotency_key,
+        run=RunGroupLaunchRequest.model_validate(group.launch_request),
+    )
+
+
+async def _rerun_selection(
+    session: AsyncSession, group: RunGroup, principal: Principal
+) -> RunGroupAllSelection | RunGroupSubsetSelection:
+    """All of the source when the group ran all of it; otherwise the same tasks,
+    which in a custom benchmark are its current members of the same `org/name`."""
+    if group.selected_task_count == group.total_task_count:
+        return RunGroupAllSelection(mode="all")
+    ran = (
+        sa.select(RunGroupTask.task_id)
+        .where(RunGroupTask.group_id == group.group_id)
+        .order_by(RunGroupTask.ordinal)
+    )
+    if group.custom_benchmark_id is None:
+        return RunGroupSubsetSelection(
+            mode="subset", task_ids=list(await session.scalars(ran))
+        )
+    names = {
+        (org, name)
+        for org, name in await session.execute(
+            sa.select(Task.org, Task.name).where(Task.task_id.in_(ran))
+        )
+    }
+    members = await session.execute(
+        member_rows_query(group.custom_benchmark_id, principal)
+    )
+    current = [task.task_id for _, task in members if (task.org, task.name) in names]
+    if not current:
+        raise RunGroupRefused("none of the tasks this run ran is in its benchmark now")
+    return RunGroupSubsetSelection(mode="subset", task_ids=current)
 
 
 async def read_run_groups(

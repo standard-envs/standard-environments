@@ -42,6 +42,7 @@ from ge_api.schemas import (
     RunGroupOperatorRetryRequest,
     RunGroupOperatorRetryStateRead,
     RunGroupRead,
+    RunGroupRerunRequest,
     RunGroupResultRecoveryRead,
     RunGroupSubmitRequest,
     require_one_task_source,
@@ -85,6 +86,7 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
+    rerun_request,
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
@@ -424,58 +426,116 @@ async def create_run_group(
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
     with _http_refusals():
-        prepared = await prepare_run_group(session, principal, body)
-        if prepared.replayed:
-            return await read_run_group(session, prepared.group_id, principal)
-        # One launch freezes one release per harness, so every child runs the same.
-        frozen_versions = await freeze_launch_versions(
+        return await _submit(
+            principal,
             session,
-            targets=[target.harness for target in body.run.targets or ()],
-            agents=body.run.agents,
-            requested=body.run.harness_versions,
-            enabled=services.settings.harness_versions_enabled,
-            refusal=RunGroupRefused,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            body,
+            image_publisher,
+            image_liveness,
         )
-        await _check_launch(session, principal, services, body.run)
-        await _preflight_lane(session, services, body.run)
-        credential_preflight = CredentialPreflight(
+
+
+@router.post(
+    "/{group_id}/rerun",
+    response_model=RunGroupRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run a group's launch again over its source's current tasks",
+)
+async def rerun_run_group(
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    body: RunGroupRerunRequest,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+) -> RunGroupRead:
+    """A new group from the stored launch, every target included; a custom benchmark
+    runs its current version of each task, so the new round lines up with the old."""
+    with _http_refusals():
+        submit = await rerun_request(session, group_id, principal, body.idempotency_key)
+        return await _submit(
+            principal,
             session,
-            services.secrets,
-            user_id=principal.user_id,
-            enabled=services.settings.secrets.live_probe,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            submit,
+            image_publisher,
+            image_liveness,
         )
-        await credential_preflight(
-            [body.run.credential_id, body.run.judge_credential_id]
-        )
-        resolved = await _resolve_sandboxes(
-            session=session,
-            principal=principal,
-            services=services,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
-            run=body.run,
-            prepared=prepared,
-        )
-        group, jobs = await _fan_out_group(
-            session=session,
-            principal=principal,
-            services=services,
-            settings=settings,
-            catalogs=catalogs,
-            harness_registry=harness_registry,
-            body=body,
-            prepared=prepared,
-            frozen_versions=frozen_versions,
-            comparison_id=None,
-            resolved_sandboxes=resolved,
-            credential_preflight=credential_preflight,
-        )
-        await enforce_ceiling(
-            services.meter,
-            user_id=principal.user_id,
-            estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
-        )
-        return await read_run_group(session, group.group_id, principal)
+
+
+async def _submit(
+    principal: Principal,
+    session: AsyncSession,
+    services: Services,
+    settings: ApiSettings,
+    catalogs: ModelCatalogService,
+    harness_registry: HarnessRegistryView,
+    body: RunGroupSubmitRequest,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+) -> RunGroupRead:
+    """Prepare, check and fan out one group, or replay the one its key already made."""
+    prepared = await prepare_run_group(session, principal, body)
+    if prepared.replayed:
+        return await read_run_group(session, prepared.group_id, principal)
+    # One launch freezes one release per harness, so every child runs the same.
+    frozen_versions = await freeze_launch_versions(
+        session,
+        targets=[target.harness for target in body.run.targets or ()],
+        agents=body.run.agents,
+        requested=body.run.harness_versions,
+        enabled=services.settings.harness_versions_enabled,
+        refusal=RunGroupRefused,
+    )
+    await _check_launch(session, principal, services, body.run)
+    await _preflight_lane(session, services, body.run)
+    credential_preflight = CredentialPreflight(
+        session,
+        services.secrets,
+        user_id=principal.user_id,
+        enabled=services.settings.secrets.live_probe,
+    )
+    await credential_preflight([body.run.credential_id, body.run.judge_credential_id])
+    resolved = await _resolve_sandboxes(
+        session=session,
+        principal=principal,
+        services=services,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
+        run=body.run,
+        prepared=prepared,
+    )
+    group, jobs = await _fan_out_group(
+        session=session,
+        principal=principal,
+        services=services,
+        settings=settings,
+        catalogs=catalogs,
+        harness_registry=harness_registry,
+        body=body,
+        prepared=prepared,
+        frozen_versions=frozen_versions,
+        comparison_id=None,
+        resolved_sandboxes=resolved,
+        credential_preflight=credential_preflight,
+    )
+    await enforce_ceiling(
+        services.meter,
+        user_id=principal.user_id,
+        estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
+    )
+    return await read_run_group(session, group.group_id, principal)
 
 
 def _comparison_siblings(
