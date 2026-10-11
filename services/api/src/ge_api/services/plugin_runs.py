@@ -235,10 +235,11 @@ async def launch_plugin_run(
         # The credential's owner pays, so their ceiling decides, as for any run.
         await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=0.0)
     except SpendRefused as exc:
-        reason = (
-            exc.decision.reason or "the credential's owner is over their spend ceiling"
-        )
-        raise PluginRunRefused(reason, code="spend_ceiling") from exc
+        # The figures are the payer's balance, so the launcher sees the refusal only.
+        raise PluginRunRefused(
+            "the analysis credential's owner is over their spend ceiling",
+            code="spend_ceiling",
+        ) from exc
     analysis_id = uuid4()
     instruction = found.instruction(spec.kind.value, _target_ids(spec), model=row.model)
     stored, _ = await store_task_scaffold(

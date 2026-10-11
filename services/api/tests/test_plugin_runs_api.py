@@ -315,7 +315,10 @@ async def test_a_revoked_credential_or_an_owner_over_their_ceiling_is_refused(
         async def check_ceiling(self, *, user_id, estimated_usd):  # noqa: ANN001, ANN201
             """Over budget."""
             return CeilingDecision(
-                allowed=False, estimated_usd=estimated_usd, reason="over the ceiling"
+                allowed=False,
+                estimated_usd=estimated_usd,
+                remaining_usd=12.5,
+                reason="estimated $0.00 exceeds the remaining balance of $12.50",
             )
 
     services = api_app.state.services
@@ -330,6 +333,7 @@ async def test_a_revoked_credential_or_an_owner_over_their_ceiling_is_refused(
     revoked = await _launch(client, group_id=group_id)
 
     assert (over.status_code, over.json()["detail"]["code"]) == (409, "spend_ceiling")
+    assert "$" not in over.json()["detail"]["message"]
     assert (revoked.status_code, revoked.json()["detail"]["code"]) == (
         409,
         "credential_unusable",
