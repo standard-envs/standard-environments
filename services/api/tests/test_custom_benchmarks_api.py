@@ -7,8 +7,10 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from ge_api.db.tables import CustomBenchmark, Task
+from ge_api.services import custom_benchmarks
 from ge_api.services.custom_benchmarks import append_forks
 from ge_api.testing import as_user
+from ge_core.models.review import ReviewState
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -418,3 +420,157 @@ async def test_taxonomy_keys_are_bounded_before_the_registry_reads_them(
     )
     assert many.status_code == 422, many.text
     assert "at most 32 items" in many.text
+
+
+def _runnable(tasks: list[Task]) -> list[Task]:
+    """Give *tasks* a stored bundle and an accepted review, so each reads runnable."""
+    for task in tasks:
+        task.archive_digest = "sha256:" + uuid4().hex + uuid4().hex
+        task.state = ReviewState.ACCEPTED
+    return tasks
+
+
+async def _ask_match(client, tasks: list[Task], user: str = OWNER):
+    """POST the exact versions of *tasks* to the match route as *user*."""
+    return await client.post(
+        "/custom-benchmarks/match",
+        json={
+            "tasks": [
+                {"task_id": str(task.task_id), "digest": task.digest} for task in tasks
+            ]
+        },
+        headers=as_user(user),
+    )
+
+
+async def _match(client, tasks: list[Task], user: str = OWNER):
+    """The benchmark the match route names for *tasks*; anything but 200 fails."""
+    response = await _ask_match(client, tasks, user)
+    assert response.status_code == 200, response.text
+    return response.json()["benchmark"]
+
+
+async def test_match_names_only_a_live_benchmark_of_exactly_those_versions(
+    client, session, users
+) -> None:
+    """Every member and no other, in any order: a superset, a subset, an archived or
+    another owner's benchmark never matches, and versions unseen read as gone."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
+    archived_id = (await _create(client, {**BODY, "name": "Retired"}))["benchmark_id"]
+    archived_forks = _runnable(await _forks(session, OWNER, 2))
+    _runnable(forks)
+    await append_forks(
+        session, await session.get(CustomBenchmark, archived_id), archived_forks
+    )
+    await session.commit()
+    await client.post(
+        f"/custom-benchmarks/{archived_id}/archive", headers=as_user(OWNER)
+    )
+
+    exact = await _match(client, list(reversed(forks)))
+    subset = await _match(client, forks[:1])
+    superset = await _match(client, [*forks, archived_forks[0]])
+    archived = await _match(client, archived_forks)
+    another = await _match(client, forks, user=ADMIN)
+    stranger = await _ask_match(client, forks, user=STRANGER)
+
+    assert exact is not None and exact["benchmark_id"] == benchmark_id
+    assert exact["task_count"] == 2
+    assert subset is None and superset is None
+    assert archived is None and another is None
+    assert stranger.status_code == 422 and "no longer there" in stranger.text
+
+
+async def test_match_refuses_a_version_named_twice(client, session, users) -> None:
+    """A repeated version is no selection, so it is refused like an append."""
+    _, forks = await _benchmark_with_forks(session, client, 1)
+    await session.commit()
+
+    response = await client.post(
+        "/custom-benchmarks/match",
+        json={
+            "tasks": [{"task_id": str(forks[0].task_id), "digest": forks[0].digest}] * 2
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 422, response.text
+
+
+async def test_match_refuses_a_version_that_cannot_run_or_is_gone(
+    client, session, users
+) -> None:
+    """A pick from a page the browser no longer shows may have stopped being runnable:
+    the match names it and its reason instead of configuring a run over it."""
+    _, forks = await _benchmark_with_forks(session, client, 2)
+    _runnable(forks[:1])
+    await session.commit()
+
+    blocked = await _ask_match(client, forks)
+    gone = await client.post(
+        "/custom-benchmarks/match",
+        json={
+            "tasks": [
+                {"task_id": str(forks[0].task_id), "digest": "sha256:" + "0" * 64}
+            ]
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert blocked.status_code == 422, blocked.text
+    assert f"{forks[1].org}/{forks[1].name} v1: " in blocked.json()["detail"]
+    assert "no stored bundle" in blocked.json()["detail"]
+    assert forks[0].name not in blocked.json()["detail"]
+    assert gone.status_code == 422 and "no longer there" in gone.json()["detail"]
+
+
+async def test_match_compares_only_the_newest_benchmarks_holding_the_first_version(
+    client, session, users, monkeypatch
+) -> None:
+    """The match reads a bounded number of the caller's benchmarks: past it, an older
+    exact match is not found and the selection makes a new benchmark."""
+    older_id, forks = await _benchmark_with_forks(session, client, 2)
+    newer_id = (await _create(client, {**BODY, "name": "Wider"}))["benchmark_id"]
+    extra = await _forks(session, OWNER, 1)
+    await append_forks(
+        session, await session.get(CustomBenchmark, newer_id), [*forks, *extra]
+    )
+    _runnable([*forks, *extra])
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == older_id)
+        .values(updated_at=sa.func.now() - sa.text("interval '1 hour'"))
+    )
+    await session.commit()
+
+    within = await _match(client, forks)
+    monkeypatch.setattr(custom_benchmarks, "MATCH_CANDIDATES", 1)
+    past = await _match(client, forks)
+
+    assert within is not None and within["benchmark_id"] == older_id
+    assert past is None
+
+
+async def test_match_refuses_a_task_named_twice_or_a_malformed_digest(
+    client, session, users
+) -> None:
+    """A task id repeated under another digest, or a digest that is no sha256, is
+    refused before anything is read with it."""
+    _, forks = await _benchmark_with_forks(session, client, 1)
+    _runnable(forks)
+    await session.commit()
+    reference = {"task_id": str(forks[0].task_id), "digest": forks[0].digest}
+
+    twice = await client.post(
+        "/custom-benchmarks/match",
+        json={"tasks": [reference, {**reference, "digest": "sha256:" + "0" * 64}]},
+        headers=as_user(OWNER),
+    )
+    malformed = await client.post(
+        "/custom-benchmarks/match",
+        json={"tasks": [{**reference, "digest": "x" * 4096}]},
+        headers=as_user(OWNER),
+    )
+
+    assert twice.status_code == 422 and "only once" in twice.json()["detail"]
+    assert malformed.status_code == 422, malformed.text

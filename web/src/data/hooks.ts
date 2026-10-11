@@ -29,6 +29,7 @@ import type { TrialSummary as TaskTrialSummary,
   EndpointPatch,
   StudioLoadRequest,
   StudioLoadStatus,
+  TaskProvenance,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -461,6 +462,35 @@ export function useTaskList(
       }),
     staleTime: 30_000,
     gcTime: 5 * 60_000,
+  });
+}
+
+/** The caller's own task versions as corpus rows, for pages that select and run them;
+ * keyed under `["tasks", devUserId]`, so every task-list refresh reaches it too. */
+export function useOwnTaskRows(
+  devUserId: string,
+  offset: number,
+  limit: number,
+  filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
+) {
+  const { provenance, forked } = filters;
+  return useQuery({
+    queryKey: [
+      "tasks",
+      devUserId,
+      "rows",
+      offset,
+      limit,
+      provenance,
+      forked === undefined ? "" : forked ? "forked" : "unforked",
+    ] as const,
+    queryFn: ({ signal }) =>
+      datasetApi.fetchOwnTaskPage(
+        { contributorId: devUserId, provenance, forked, limit, offset },
+        signal,
+      ),
+    staleTime: 30_000,
+    placeholderData: (previous) => previous,
   });
 }
 
