@@ -433,6 +433,75 @@ def test_missing_trial_is_not_yet_available(tmp_path: Path) -> None:
     }
 
 
+def _as_another_uid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every file and directory read as written by another uid, as when Harbor
+    runs the agent as a task's non-root `[agent] user` and the tailer runs as root."""
+    other = os.geteuid() + 1
+    monkeypatch.setattr(native_tail_module.os, "geteuid", lambda: other)
+
+
+def test_codex_session_written_by_a_non_root_agent_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent user creates the session directories and file, so neither is owned by
+    the tailer; ownership is no part of what makes the read safe."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "live") + "\n")
+    _as_another_uid(monkeypatch)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert [step["message"] for step in result.projection.steps] == ["live"]
+
+
+def test_claude_code_transcript_written_by_a_non_root_agent_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """claude-code tees its stream into `agent/claude-code.txt` as the task's agent."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    init = {"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}
+    transcript.write_text(json.dumps(init) + "\n")
+    _as_another_uid(monkeypatch)
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="claude-code")
+
+    assert result.projection.agent["model_name"] == "claude-haiku-5-5"
+
+
+def test_verifier_stdout_written_by_another_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task's verifier user writes its stdout the same way."""
+    trial = tmp_path / "task__trial"
+    (trial / "verifier").mkdir(parents=True)
+    (trial / "verifier" / "test-stdout.txt").write_text("grading\n")
+    _as_another_uid(monkeypatch)
+
+    result = RawTextNativeTailer().tail_verifier(
+        trial, last_step_id=0, agent_name=RAW_AGENT
+    )
+
+    assert result.projection.steps[-1]["message"] == "grading\n"
+
+
+def test_a_group_writable_file_of_another_user_is_tightened_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0664 log from the agent user is narrowed like the tailer's own would be."""
+    previous = os.umask(0o002)
+    try:
+        trial, native = _native_trial(tmp_path)
+        native.write_text(_message("user", "group") + "\n")
+    finally:
+        os.umask(previous)
+    _as_another_uid(monkeypatch)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "group"
+    assert native.stat().st_mode & 0o022 == 0
+
+
 def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> None:
     previous = os.umask(0o002)
     try:

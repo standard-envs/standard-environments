@@ -140,7 +140,12 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
-(tickets 181, 414). Most harness logs never echo the prompt they were started
+(tickets 181, 414). The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
+only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
+does not require the tailer to own the file or its directories: Harbor runs the agent as a task's
+`[agent] user` (the code-review tasks use `reviewer`) and chowns its logs only after the agent
+exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
+file" until the run ended. Most harness logs never echo the prompt they were started
 with, so the preview used to open on the agent's first message. Since ticket 446
 the watcher reads `task.path` from the trial `config.json` it already validates
 and the publisher puts that task's `instruction.md` first, as `user` step 1,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -900,9 +901,12 @@ def _require_descriptor_traversal() -> None:
 
 
 def _validate_native_stat(file_stat: os.stat_result) -> None:
+    """Refuse anything but a single-link regular file writable only by its owner."""
+    # Review note: the owner is not checked. Harbor runs the agent as a task's
+    # `[agent] user`, so its logs are not the tailer's own until the end-of-run chown;
+    # O_NOFOLLOW dirfd traversal, the type, link and mode checks carry the safety.
     if (
         not stat.S_ISREG(file_stat.st_mode)
-        or file_stat.st_uid != os.geteuid()
         or file_stat.st_nlink != 1
         or stat.S_IMODE(file_stat.st_mode) & 0o022
     ):
@@ -910,28 +914,26 @@ def _validate_native_stat(file_stat: os.stat_result) -> None:
 
 
 def _prepare_native_directory(descriptor: int) -> None:
+    """Refuse a traversal step that is not a directory."""
     directory_stat = os.fstat(descriptor)
-    # Harbor's mounted trial/agent trees are intentionally 0777. Directory
-    # descriptors and O_NOFOLLOW pin traversal; native files remain bounded,
-    # single-link, owner-checked, and revalidated after every read.
-    if (
-        not stat.S_ISDIR(directory_stat.st_mode)
-        or directory_stat.st_uid != os.geteuid()
-    ):
+    # Harbor's mounted trial/agent trees are 0777 and the agent user makes its own
+    # subdirectories; descriptors and O_NOFOLLOW pin traversal, so no owner is checked.
+    if not stat.S_ISDIR(directory_stat.st_mode):
         raise TailLimitError("native log is not in a safe directory")
 
 
 def _prepare_native_file(descriptor: int) -> os.stat_result:
+    """Narrow a group-writable log the tailer may change, then validate it."""
     file_stat = os.fstat(descriptor)
     mode = stat.S_IMODE(file_stat.st_mode)
     if (
         stat.S_ISREG(file_stat.st_mode)
-        and file_stat.st_uid == os.geteuid()
         and file_stat.st_nlink == 1
         and mode & 0o020
         and not mode & 0o002
     ):
-        os.fchmod(descriptor, mode & ~0o020)
+        with contextlib.suppress(PermissionError):
+            os.fchmod(descriptor, mode & ~0o020)
         file_stat = os.fstat(descriptor)
     _validate_native_stat(file_stat)
     return file_stat
