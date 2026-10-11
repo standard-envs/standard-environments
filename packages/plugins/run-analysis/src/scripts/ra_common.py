@@ -148,10 +148,14 @@ def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
+def report_path(task: dict[str, Any]) -> str:
+    """Where a task's analysis lives under the output folder, from its run.json record."""
+    return f"sections/{task['capability_key']}/tasks/{task['slug']}.md"
+
+
 def analysis_path(index: dict[str, Any], task_id: str) -> str:
     """Where a task's analysis lives under the output folder."""
-    task = index["tasks"][task_id]
-    return f"sections/{task['capability_key']}/tasks/{task['slug']}.md"
+    return report_path(index["tasks"][task_id])
 
 
 def rounds(index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import ra_common
 import ra_fetch
 from conftest import (
     DATASET,
@@ -496,3 +497,12 @@ def test_recorded_inputs_replay_the_same_index_and_files(api, tmp_path, capsys):
         return sorted(p.relative_to(root).as_posix() for p in (root / "raw").rglob("*") if p.is_file())
 
     assert files(replay) == files(live)
+
+
+def test_run_json_names_each_tasks_report_file(api, out, capsys):
+    """The app opens a task's report from this field, so the folder layout and slug rule
+    stay the plugin's own."""
+    _, _, index = fetch(out, capsys, EARLY)
+    for task_id, task in index["tasks"].items():
+        assert task["report"] == ra_common.analysis_path(index, task_id)
+        assert task["report"].startswith(f"sections/{task['capability_key']}/tasks/")

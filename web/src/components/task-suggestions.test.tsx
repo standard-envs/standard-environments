@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 
-import { TaskSuggestions, indexedReportPath, taskReportPath, taskSlug } from "./task-suggestions";
+import { TaskSuggestions, indexedReportPath } from "./task-suggestions";
 
 const TASK_ID = "0a1b2c3d-1111-4222-8333-944445555666";
 
@@ -16,39 +16,15 @@ function file(path: string) {
   return { path, directory: false, sizeBytes: 10, digest: null, mode: null };
 }
 
-it("slugs a task name the way the plugin names its report", () => {
-  expect(taskSlug("gws email/triage v2")).toBe("gws-email-triage-v2");
-  expect(taskSlug("..odd..")).toBe("odd");
-  expect(taskSlug("///")).toBe("unnamed");
-});
-
-it("reads the task's file from the report's own run.json, not its name", () => {
+it("reads the task's file from the path the report's run.json names", () => {
   const files = [file("SUMMARY.md"), file("sections/coding/tasks/renamed-on-disk.md")];
-  const index = JSON.stringify({
-    tasks: { [TASK_ID]: { slug: "renamed-on-disk", capability_key: "coding" } },
-  });
+  const index = JSON.stringify({ tasks: { [TASK_ID]: { report: "sections/coding/tasks/renamed-on-disk.md" } } });
 
   expect(indexedReportPath(index, files, TASK_ID)).toBe("sections/coding/tasks/renamed-on-disk.md");
   expect(indexedReportPath(index, files, "another-task")).toBeNull();
   expect(indexedReportPath("not json", files, TASK_ID)).toBeNull();
-});
-
-it("finds this task's own report when two task names share a slug", () => {
-  const files = [
-    file("SUMMARY.md"),
-    file("sections/tool_api_use/tasks/gws-email-triage-extra.md"),
-    file("sections/tool_api_use/tasks/gws-email-triage.md"),
-    file("sections/tool_api_use/tasks/gws-email-triage-0a1b2c3d.md"),
-  ];
-
-  // The plugin keeps the plain slug for the first task and suffixes the next with its id.
-  expect(taskReportPath(files, "gws-email-triage", "0a1b2c3d-1111-4222-8333-944445555666")).toBe(
-    "sections/tool_api_use/tasks/gws-email-triage-0a1b2c3d.md",
-  );
-  expect(taskReportPath(files, "gws-email-triage", "ffffeeee-1111-4222-8333-944445555666")).toBe(
-    "sections/tool_api_use/tasks/gws-email-triage.md",
-  );
-  expect(taskReportPath([file("SUMMARY.md")], "gws-email-triage", "0a1b2c3d")).toBeNull();
+  const unlisted = JSON.stringify({ tasks: { [TASK_ID]: { report: "sections/coding/tasks/gone.md" } } });
+  expect(indexedReportPath(unlisted, files, TASK_ID)).toBeNull();
 });
 
 /** A jobs analysis of one run, as the client maps it. */
@@ -74,8 +50,9 @@ function jobsAnalysis(analysisId: string, status: analysesApi.AnalysisStatus): a
   };
 }
 
-/** Render the panel over a newer queued analysis and an older ready one with *files*. */
-function renderPanel(files: string[]) {
+/** Render the panel over a newer queued analysis and an older ready one with *files*,
+ *  whose run.json names *report* as this task's file. */
+function renderPanel(files: string[], report: string | null) {
   const ready = jobsAnalysis("22222222-2222-4222-8222-222222222222", "ready");
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
     jobsAnalysis("11111111-1111-4111-8111-111111111111", "queued"),
@@ -92,7 +69,12 @@ function renderPanel(files: string[]) {
   } as analysesApi.AnalysisDetail);
   const read = vi.spyOn(analysesApi, "fetchAnalysisFile").mockImplementation(async (_id, path) => ({
     path,
-    content: path === "SUMMARY.md" ? "# Summary\n\nTwo of three passed." : "**S1:** read the whole diff.",
+    content:
+      path === "run.json"
+        ? JSON.stringify({ tasks: { [TASK_ID]: report === null ? {} : { report } } })
+        : path === "SUMMARY.md"
+          ? "# Summary\n\nTwo of three passed."
+          : "**S1:** read the whole diff.",
     digest: `sha256:${"a".repeat(64)}`,
     sizeBytes: 10,
     mode: "0644",
@@ -100,7 +82,7 @@ function renderPanel(files: string[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
     <QueryClientProvider client={client}>
-      <TaskSuggestions jobId="job-1" taskId={TASK_ID} taskName="review-depth" />
+      <TaskSuggestions jobId="job-1" taskId={TASK_ID} />
     </QueryClientProvider>,
   );
   return read;
@@ -108,7 +90,10 @@ function renderPanel(files: string[]) {
 
 it("shows this task's suggestions from the newest ready analysis", async () => {
   const user = userEvent.setup();
-  const read = renderPanel(["SUMMARY.md", "sections/coding/tasks/review-depth.md"]);
+  const read = renderPanel(
+    ["SUMMARY.md", "run.json", "sections/coding/tasks/review-depth.md"],
+    "sections/coding/tasks/review-depth.md",
+  );
 
   await user.click(await screen.findByText(/Suggestions from the .* analysis/));
 
@@ -121,7 +106,7 @@ it("shows this task's suggestions from the newest ready analysis", async () => {
 });
 
 it("falls back to the summary when the analysis has no report for this task", async () => {
-  renderPanel(["SUMMARY.md", "sections/coding/tasks/other-task.md"]);
+  renderPanel(["SUMMARY.md", "run.json", "sections/coding/tasks/other-task.md"], null);
 
   expect(await screen.findByText(/Suggestions from the .* analysis \(summary\)/)).toBeInTheDocument();
   expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(

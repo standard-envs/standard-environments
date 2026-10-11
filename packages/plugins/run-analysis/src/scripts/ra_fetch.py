@@ -35,6 +35,7 @@ from ra_common import (
     emit,
     load_config,
     passed,
+    report_path,
     slug,
     write_json,
 )
@@ -351,6 +352,7 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
     for task_id, task in tasks.items():
         if seen.setdefault(task["slug"], task_id) != task_id:
             task["slug"] = f"{task['slug']}-{task_id[:8]}"
+        task["report"] = report_path(task)
     for execution in executions:
         # Review 2026-10-07 asked to uid()-check ids the platform returns: they are UUID primary keys from the
         # caller's own platform, and file paths inside a trial are already confined by omit_reason's unsafe_path.
