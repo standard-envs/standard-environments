@@ -281,6 +281,9 @@ async def launch_plugin_run(
         )
     except JobSubmissionRefused as exc:
         raise PluginRunRefused(str(exc), code="not_configured") from exc
+    # Review (Codex security, PR 827), the principal's call: the agent holds the admin's
+    # credential while reading launcher-written artifacts; on this internal platform
+    # that is accepted with the settings-page warning, launch open to everyone.
     job = JobSubmission(
         job_id=uuid4(),
         credentials=[

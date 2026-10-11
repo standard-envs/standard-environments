@@ -210,6 +210,9 @@ async def _stage_trial(
     if resolved is None:
         return []
     entries: list[LayerEntry] = []
+    # Review (PR 827), the principal's call: these are the run's own artifacts, staged
+    # for a credentialed agent; the platform is internal, so that exposure is accepted
+    # (`plugin_runs.launch_plugin_run` names the decision).
     try:
         listing = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
         recorder.responses[f"/trials/{trial_id}/files"] = listing
