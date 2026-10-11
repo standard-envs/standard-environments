@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T03:36:13.764789+00:00"
+timestamp: "2026-10-11T03:51:18.893916+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T03:51:18Z"
+    details: "Allowed findings apart (2026-10-11): the parsing paragraph says zip members are read only stored or deflate, and allowed findings are listed and capped apart from refused ones."
+    method: "Read the two sentences against secret_scan._ZIP_METHODS, Findings and add_finding, upload_secrets._reasons and check_upload_secrets, and cli _push.unsafe_reasons."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T03:36:13Z"
     details: "Upload check rewritten (2026-10-11): the credential-check paragraph is now a budget list and a parsing paragraph, adding the per-archive cost, the stop once spent, refused zip compressions, multi-stream xz and the findings cap, and saying plainly that nested tar headers have the upload's 1 MiB cap."
@@ -842,11 +847,13 @@ All of an upload's archives share one inspection budget, and running out of it i
 
 Parsing is bounded too. A zip's central-directory records are counted before ZipFile builds
 them, and a directory that is not records, or is past 64 MiB, is refused; members are read in
-file order, and a member compressed other than stored, deflate or bzip2 is a finding, not
-opened. A tar's extended headers are capped at 1 MiB each, the same cap the upload's own tar
+file order, and a member compressed other than stored or deflate (zipfile decodes lzma and bzip2
+without an output bound) is a finding, not opened. A tar's extended headers are capped at 1 MiB each, the same cap the upload's own tar
 headers have. A `.tar.xz` is decoded stream after stream with liblzma held to 80 MiB. An
 archive inside an archive is copied into memory up to 64 MiB, and past that it is a finding.
-Findings are listed up to 1,000 or 1 MiB of text, and the rest are counted in one last entry.
+Findings an `allow` glob names are kept apart from the rest, and each kind is listed up to
+1,000 or 1 MiB of text with the remainder counted in one last entry, so allowed findings
+never turn into a refused count.
 
 Any finding that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512
 characters, matched as one compiled pattern) names refuses the upload with a 422 listing the

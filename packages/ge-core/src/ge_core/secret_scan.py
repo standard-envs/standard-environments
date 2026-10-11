@@ -13,7 +13,7 @@ import time
 import tomllib
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -87,8 +87,9 @@ _ARCHIVE_OPEN_BYTES = 64 * 1024
 _MAX_FINDINGS = 1000
 _MAX_FINDING_BYTES = 1024 * 1024
 _MORE = "more findings not listed: "
-#: Zip member compressions read here; others (lzma's unbounded decoder) are refused.
-_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2})
+#: Zip member compressions read here; zipfile decodes lzma and bzip2 without an output
+#: bound, so members in them are refused.
+_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 #: A zip's central directory, read whole by ZipFile; 100,000 records with long names.
 _MAX_ZIP_DIRECTORY_BYTES = 64 * 1024 * 1024
 #: liblzma's memory for one .tar.xz: enough for xz -9's 64 MiB dictionary.
@@ -239,9 +240,22 @@ def _stream_leaks(
     return scan.close()
 
 
+class Findings(list[str]):
+    """The refused findings, with those an `--allow` glob names kept apart in `allowed`,
+    so the caps never turn an allowed finding into a refused count."""
+
+    def __init__(self, allow: Sequence[str] = ()) -> None:
+        """Findings an upload's *allow* globs sort into `allowed`."""
+        super().__init__()
+        self.matches = allow_matcher(list(allow))
+        self.allowed: list[str] = []
+
+
 def add_finding(out: list[str], finding: str) -> None:
-    """Add *finding* to *out* while it lists under `_MAX_FINDINGS` and their bytes stay
-    under `_MAX_FINDING_BYTES`; past either, one last entry counts the rest."""
+    """Add *finding* to *out* (its `allowed` list if a glob names it) while that list is
+    under `_MAX_FINDINGS` and `_MAX_FINDING_BYTES`; past either, one entry counts on."""
+    if isinstance(out, Findings) and out.matches(finding):
+        out = out.allowed
     if out and out[-1].startswith(_MORE):
         count = int(out[-1].rpartition(" ")[2]) + 1
         out[-1] = f"{_MORE}{count}"

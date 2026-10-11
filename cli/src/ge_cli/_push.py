@@ -11,6 +11,7 @@ import io
 import json
 import os
 import tarfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,11 +28,16 @@ from ge_core.bundle import (
     is_skill_folder,
 )
 
-# `allow_matcher` and `key_prefix` are re-exported for `ge push` and `ge skills push`.
+# `key_prefix` is re-exported for `ge push` and `ge skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
-from ge_core.secret_scan import allow_matcher as allow_matcher
+from ge_core.secret_scan import (
+    Findings,
+    add_finding,
+    platform_key,
+    scan_file,
+    toml_secrets,
+)
 from ge_core.secret_scan import key_prefix as key_prefix
-from ge_core.secret_scan import platform_key, scan_file, toml_secrets
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
@@ -134,16 +140,21 @@ def check_url(url: str) -> None:
 
 
 def unsafe_reasons(
-    task_dir: Path, bundle: bytes | None = None, key_prefix: str = DEFAULT_KEY_PREFIX
-) -> list[str]:
+    task_dir: Path,
+    bundle: bytes | None = None,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
+    allow: Sequence[str] = (),
+) -> Findings:
     """Symlinks in *task_dir*, then credentials in *bundle* (its packed bytes by
-    default): the scan reads exactly what uploads."""
-    reasons: list[str] = []
+    default), those *allow* names apart: the scan reads exactly what uploads."""
+    reasons = Findings(allow)
     for root, dirs, files in os.walk(task_dir, followlinks=False):
         for name in sorted([*dirs, *files]):
             path = Path(root) / name
             if path.is_symlink():
-                reasons.append(f"{path.relative_to(task_dir).as_posix()}: symlink")
+                add_finding(
+                    reasons, f"{path.relative_to(task_dir).as_posix()}: symlink"
+                )
     platform = platform_key(key_prefix)
     data = pack(task_dir) if bundle is None else bundle
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -153,7 +164,8 @@ def unsafe_reasons(
                 scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
-                    reasons += toml_secrets(handle.read())
+                    for reason in toml_secrets(handle.read()):
+                        add_finding(reasons, reason)
     return reasons
 
 

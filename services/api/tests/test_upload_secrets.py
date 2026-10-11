@@ -326,3 +326,19 @@ async def test_a_configured_key_prefix_is_what_uploads_are_checked_for(
 
     assert refused.status_code == 422, refused.text
     assert "environment/key.txt: looks like a credential" in refused.json()["detail"]
+
+
+async def test_an_upload_whose_many_findings_are_all_allowed_is_accepted(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Allowed findings past the listing cap are counted as allowed, never refused."""
+    from ge_core import secret_scan
+
+    monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 2)
+    (bundle_dir / "environment" / "fixtures.tar.gz").write_bytes(
+        _tar_gz({f"case{index}/.env": b"KEY=x\n" for index in range(5)})
+    )
+
+    accepted = await _push(client, bundle_dir, "environment/fixtures.tar.gz!*")
+
+    assert accepted.status_code == 201, accepted.text

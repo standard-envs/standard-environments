@@ -12,11 +12,11 @@ from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
+    Findings,
     InspectionBudget,
     LeakScan,
     OverBudget,
     add_finding,
-    allow_matcher,
     platform_key,
     scan_archive_file,
     secret_name,
@@ -81,14 +81,17 @@ def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
 
 
 def _reasons(
-    storage: ObjectStorage, streamed: StreamedBundle, key_prefix: str
-) -> list[str]:
-    """Every finding for the stored files, worded as `ge push` words them (thread);
-    every archive in the upload shares one inspection budget."""
+    storage: ObjectStorage,
+    streamed: StreamedBundle,
+    key_prefix: str,
+    allow: Sequence[str] = (),
+) -> Findings:
+    """Every finding for the stored files, worded as `ge push` words them (thread),
+    sorted by *allow*; every archive in the upload shares one inspection budget."""
     platform = platform_key(key_prefix)
     budget = InspectionBudget()
     spent: str | None = None  # once the budget runs out, no further archive is opened
-    out: list[str] = []
+    out = Findings(allow)
     for entry in streamed.entries:
         if entry.directory or entry.digest is None:
             continue
@@ -132,12 +135,11 @@ async def check_upload_secrets(
             f"pass at most {MAX_ALLOW_GLOBS} allow globs of at most "
             f"{MAX_ALLOW_GLOB_CHARS} characters each"
         )
-    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix)
-    allowed = allow_matcher(patterns)
-    if refused := [reason for reason in reasons if not allowed(reason)]:
+    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix, patterns)
+    if refused := list(reasons):
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "
             "with ge push --allow; a ge from before the server check does not send "
             "--allow, so update it): " + "; ".join(refused[:10])
         )
-    return [reason for reason in reasons if allowed(reason)]
+    return reasons.allowed

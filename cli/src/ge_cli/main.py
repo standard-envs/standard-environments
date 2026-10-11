@@ -660,12 +660,10 @@ def _push_one(
     """Check, upload and optionally trust one task, printing its link and state."""
     typer.echo(f"{task_dir}")
     bundle = _push.pack(task_dir)
-    reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key))
-    matches = _push.allow_matcher(allow)
-    allowed = [r for r in reasons if matches(r)]
-    if refused := [r for r in reasons if r not in allowed]:
-        raise _push.PushRefused("; ".join(refused[:10]))
-    for reason in allowed:
+    reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
+    if reasons:
+        raise _push.PushRefused("; ".join(reasons[:10]))
+    for reason in reasons.allowed:
         typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
     structure = _profile.check_structure(task_dir)
     if not all(finding.ok for finding in structure):
@@ -747,11 +745,12 @@ def skills_push(
     try:
         login = _push.load_login()
         bundle = _push.pack_skills(skills_dir)
-        reasons = _push.unsafe_reasons(skills_dir, bundle, _push.key_prefix(login.key))
-        matches = _push.allow_matcher(allow)
-        if refused := [r for r in reasons if not matches(r)]:
-            raise _push.PushRefused("; ".join(refused[:10]))
-        for reason in reasons:
+        reasons = _push.unsafe_reasons(
+            skills_dir, bundle, _push.key_prefix(login.key), allow
+        )
+        if reasons:
+            raise _push.PushRefused("; ".join(reasons[:10]))
+        for reason in reasons.allowed:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
         with _push.client() as http:
             overlay = _push.upload_skills(login, http, bundle, label, allow)

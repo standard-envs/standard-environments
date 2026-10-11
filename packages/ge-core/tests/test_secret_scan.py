@@ -201,9 +201,8 @@ def test_a_large_archive_inside_an_archive_is_refused_before_it_is_copied(
 
 
 def test_an_archives_bytes_are_charged_once() -> None:
-    """The budget counts the bytes inspected: each member once, a nested archive's
-    own bytes once, the outer archive's packed bytes not at all, plus a fixed cost
-    for each archive opened."""
+    """Each member's bytes and a nested archive's own bytes are charged once, the outer
+    archive's packed bytes not at all, and each archive opened a fixed cost."""
     inner = _tar({"b.txt": b"y" * 300})
     outer = _tar({"a.txt": b"x" * 100, "inner.tar": inner})
     budget = InspectionBudget()
@@ -529,18 +528,23 @@ def test_findings_past_the_caps_are_counted_not_kept(
     ]
 
 
-def test_a_zip_member_in_an_unbounded_compression_is_refused_unread() -> None:
-    """lzma's zip decoder takes its memory from the member's own header, so such a
+@pytest.mark.parametrize(
+    "method", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2], ids=["lzma", "bzip2"]
+)
+def test_a_zip_member_in_an_unbounded_compression_is_refused_unread(
+    method: int,
+) -> None:
+    """zipfile decodes lzma and bzip2 members without an output bound, so such a
     member is a finding rather than opened."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_LZMA) as archive:
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
         archive.writestr("notes.txt", b"hello")
     data = buffer.getvalue()
     out: list[str] = []
 
     scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
 
-    assert out == ["d.zip!notes.txt: compression method 14 is not inspected"]
+    assert out == [f"d.zip!notes.txt: compression method {method} is not inspected"]
 
 
 def test_every_archive_opened_spends_the_budget() -> None:
@@ -571,3 +575,18 @@ def test_concatenated_xz_streams_are_read_as_one(
     scan_archive_file(io.BytesIO(data), "a.tar.xz", len(data), 0, PLATFORM, out)
 
     assert out == ["a.tar.xz!.netrc: credential file name"]
+
+
+def test_allowed_findings_never_count_toward_the_refused_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Findings an allow glob names are listed apart under their own cap, so many
+    allowed findings leave nothing refused."""
+    monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 3)
+    data = _tar({f"d{index}/.env": b"" for index in range(5)} | {"x/.netrc": b""})
+    out = secret_scan.Findings(["a.tar!d*"])
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert list(out) == ["a.tar!x/.netrc: credential file name"]
+    assert out.allowed[3:] == ["more findings not listed: 2"]
