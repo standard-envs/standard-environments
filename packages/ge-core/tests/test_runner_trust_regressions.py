@@ -16,6 +16,7 @@ from ge_core.config import Settings, TemporalSettings
         "control_task_queue",
         "local_task_queue",
         "dataset_task_queue",
+        "import_task_queue",
     ],
 )
 def test_signing_queue_refuses_every_explicit_activity_collision(queue):
@@ -24,7 +25,9 @@ def test_signing_queue_refuses_every_explicit_activity_collision(queue):
         TemporalSettings(**{queue: "same", "runner_image_task_queue": "same"})
 
 
-@pytest.mark.parametrize("queue", ["run_task_queue", "control_task_queue"])
+@pytest.mark.parametrize(
+    "queue", ["run_task_queue", "control_task_queue", "import_task_queue"]
+)
 def test_deployment_suffix_cannot_create_a_signing_queue_collision(queue):
     """Deployment scoping validates its effective names before serving work."""
     settings = TemporalSettings(
