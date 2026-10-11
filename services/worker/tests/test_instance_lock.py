@@ -231,6 +231,7 @@ def test_only_the_host_queue_is_locked(tmp_path: Path) -> None:
         "shared": "ge-runs",
         "host": "ge-runs-local-beast",
         "control": "ge-runs-control",
+        "imports": "ge-repo-imports",
     }
     assert worker_main.locked_queues(queues) == ["ge-runs-local-beast"]
     assert worker_main.served_queues(
@@ -244,13 +245,17 @@ def test_a_worker_that_serves_no_host_scope_writes_nothing(tmp_path: Path) -> No
     from ge_worker.settings import WorkerSettings
 
     work_dir = tmp_path / "never-created"
-    settings = WorkerSettings(serves=["shared", "control"])
+    settings = WorkerSettings(serves=["shared", "control", "imports"])
     temporal = TemporalSettings()
 
     queues = worker_main.served_queues(settings, temporal, work_dir)
     locks = acquire_instance_locks(work_dir, worker_main.locked_queues(queues))
 
-    assert queues == {"shared": "ge-runs", "control": "ge-runs-control"}
+    assert queues == {
+        "shared": "ge-runs",
+        "control": "ge-runs-control",
+        "imports": "ge-repo-imports",
+    }
     assert worker_main.host_queue_for(settings, temporal, work_dir) is None
     assert locks.paths == {}
     assert not work_dir.exists()
@@ -389,3 +394,44 @@ async def test_every_running_vms_poll_gets_its_handle_connection(
     finally:
         polled.set()
         await engine.dispose()
+
+
+def test_the_import_queue_is_named_per_deployment() -> None:
+    """Two stacks on one namespace never take each other's imports (TM-29)."""
+    temporal = TemporalSettings().for_deployment("dev")
+
+    assert temporal.import_task_queue == "ge-repo-imports.dev"
+
+
+def test_imports_get_their_own_capped_worker(monkeypatch) -> None:
+    """Imports poll their own queue with their own slots, so they never take the
+    control worker's; control keeps them registered so a run in flight drains."""
+    from ge_worker.settings import WorkerSettings
+    from ge_worker.workflows.repo_import import RepoImportWorkflow
+
+    built: dict[str, dict] = {}
+    monkeypatch.setattr(
+        worker_main,
+        "Worker",
+        lambda client, **kw: built.setdefault(kw["task_queue"], kw),
+    )
+
+    class NoJobs:
+        """`JobActivities` with no activities, enough to build a worker."""
+
+        def all(self) -> list:
+            """No job or control activities."""
+            return []
+
+    def read_folder() -> None:
+        """Stands in for an import activity."""
+
+    settings = WorkerSettings(max_concurrent_imports=7)
+    for scope, queue in (("control", "c"), ("imports", "i")):
+        worker_main._worker(None, scope, queue, NoJobs(), settings, [read_folder])
+
+    assert built["i"]["workflows"] == [RepoImportWorkflow]
+    assert built["i"]["activities"] == [read_folder]
+    assert built["i"]["max_concurrent_activities"] == 7
+    assert RepoImportWorkflow in built["c"]["workflows"]
+    assert read_folder in built["c"]["activities"]

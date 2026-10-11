@@ -1671,7 +1671,11 @@ async def test_concurrent_terminal_replays_leave_gate_history_and_projection_unc
                 setup,
                 bundle_storage,
                 principal,
-                write_bundle(tmp_path / "concurrent-terminal-replay"),
+                # Its own org: committed rows outlive the test; an org has one owner.
+                write_bundle(
+                    tmp_path / "concurrent-terminal-replay",
+                    name=f"{user_id}/concurrent-terminal-replay",
+                ),
             )
             task = result.task
             task_id = task.task_id
@@ -1832,6 +1836,9 @@ async def test_concurrent_terminal_replays_leave_gate_history_and_projection_unc
                     {"task": task_id},
                 )
                 await cleanup.execute(
+                    sa.text("DELETE FROM orgs WHERE name = :user"), {"user": user_id}
+                )
+                await cleanup.execute(
                     sa.text("DELETE FROM users WHERE user_id = :user"),
                     {"user": user_id},
                 )
@@ -1879,7 +1886,11 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 setup,
                 bundle_storage,
                 principal,
-                write_bundle(tmp_path / "submission-regate-concurrency"),
+                # Its own org: committed rows outlive the test; an org has one owner.
+                write_bundle(
+                    tmp_path / "submission-regate-concurrency",
+                    name=f"{user_id}/submission-regate-concurrency",
+                ),
             )
             task = result.task
             task_id = task.task_id
@@ -2140,6 +2151,9 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 await cleanup.execute(
                     sa.text("DELETE FROM tasks WHERE task_id = :task"),
                     {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM orgs WHERE name = :user"), {"user": user_id}
                 )
                 await cleanup.execute(
                     sa.text("DELETE FROM users WHERE user_id = :user"),

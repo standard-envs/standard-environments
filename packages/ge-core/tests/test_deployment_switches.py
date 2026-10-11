@@ -114,12 +114,13 @@ def test_the_dev_template_sets_every_dev_switch() -> None:
 
 
 def test_production_serves_no_host_queue() -> None:
-    """The hosted worker polls the shared and control queues only: a host queue keeps
-    its marker, locks and run trees on the worker's own disk."""
+    """The hosted worker polls the shared, control and import queues, never a host
+    queue: that one keeps its marker, locks and run trees on the worker's own disk."""
     row = next(row for row in DEPLOYMENT_SWITCHES if row.env == "GE_WORKER_SERVES")
     assert row.intent is SwitchIntent.PROD_ONLY
     assert row.prod_value is not None
-    assert json.loads(row.prod_value) == ["shared", "control"]
+    assert json.loads(row.prod_value) == ["shared", "control", "imports"]
+    assert "host" not in json.loads(row.prod_value)
     # In the compose file, beside the tmpfs: a secret written later would leave the
     # worker polling a host queue between the two changes.
     assert compose_values()["GE_WORKER_SERVES"] == row.prod_value

@@ -364,7 +364,7 @@ async def test_an_unreadable_client_certificate_is_a_dispatch_failure_and_fail_o
         await control.probe_liveness({"r/ds-env@sha256:" + "e" * 64})
 
 
-async def test_a_repository_import_starts_once_on_the_control_queue() -> None:
+async def test_a_repository_import_starts_once_on_the_import_queue() -> None:
     """`RepoImportWorkflow` by name, one id per import; a repeat joins the first."""
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
@@ -379,7 +379,7 @@ async def test_a_repository_import_starts_once_on_the_control_queue() -> None:
                 raise WorkflowAlreadyStartedError(kwargs["id"], args[0])
             calls.append((args, kwargs))
 
-    settings = TemporalSettings(control_task_queue="ge-runs-control.test")
+    settings = TemporalSettings(import_task_queue="ge-repo-imports.test")
     control = TemporalDatasetWorkflowClient(settings, client=Recording())  # type: ignore[arg-type]
     import_id = uuid4()
     await control.start_repo_import(import_id)
@@ -387,6 +387,6 @@ async def test_a_repository_import_starts_once_on_the_control_queue() -> None:
     assert calls == [
         (
             ("RepoImportWorkflow", str(import_id)),
-            {"id": f"repo-import-{import_id}", "task_queue": "ge-runs-control.test"},
+            {"id": f"repo-import-{import_id}", "task_queue": "ge-repo-imports.test"},
         )
     ]

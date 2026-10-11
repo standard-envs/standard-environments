@@ -265,6 +265,7 @@ class TemporalSettings(BaseModel):
                 **self.model_dump(),
                 "run_task_queue": f"{self.run_task_queue}.{deployment}",
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
+                "import_task_queue": f"{self.import_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
             }
         )
@@ -274,6 +275,8 @@ class TemporalSettings(BaseModel):
     run_task_queue: str = "ge-runs"
     #: Dispatcher and scheduled activities; served by exactly one process.
     control_task_queue: str = "ge-runs-control"
+    #: Repository imports, apart from the control queue so they never take its slots.
+    import_task_queue: str = "ge-repo-imports"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"

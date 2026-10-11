@@ -246,9 +246,13 @@ entrypoint reads settings from the environment, not `--concurrency` or
 uv run python -m ge_worker.main
 ```
 
-It serves the task queues in `GE_WORKER_SERVES` (default all three: `ge-runs.<deployment>`,
-`ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`; the hosted
-VM serves `["shared","control"]`, so it makes no marker and no work dir) on `GE_TEMPORAL__ENDPOINT` and
+It serves the task queues in `GE_WORKER_SERVES` (default all four: `ge-runs.<deployment>`,
+`ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`,
+`ge-repo-imports.<deployment>`; the hosted VM serves `["shared","control","imports"]`, so it makes no marker
+and no work dir). Each scope is its own Temporal worker with its own activity slots: repository imports run
+on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
+so they never take the control worker's slots (TM-29). The control worker still registers the import
+workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
 namespace, and on the control queue it creates or updates the Schedules
 (`schedules.housekeeping`; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0

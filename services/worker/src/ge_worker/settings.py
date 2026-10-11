@@ -50,12 +50,19 @@ class WorkerSettings(BaseSettings):
     #: Reviewed MCP components mounted into this worker deployment.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
-    #: Task queues this process serves (`main`); one process may serve all three.
-    serves: list[Literal["shared", "host", "control"]] = ["shared", "host", "control"]
+    #: Task queues this process serves (`main`); one process may serve all four.
+    serves: list[Literal["shared", "host", "control", "imports"]] = [
+        "shared",
+        "host",
+        "control",
+        "imports",
+    ]
     #: How often a launched job's runtime status is read by its poll activity.
     poll_interval_seconds: float = Field(default=10.0, gt=0)
     #: Poll activities one process runs at once: one per running job it serves.
     max_concurrent_activities: int = Field(default=1000, gt=0)
+    #: Import activities the imports worker runs at once; raise it as imports grow.
+    max_concurrent_imports: int = Field(default=100, gt=0)
     #: How long a long step may go unheard before Temporal retries it elsewhere.
     activity_heartbeat_seconds: float = Field(default=120.0, gt=0)
     #: Bounded so one tick cannot launch a hundred Harbor processes at once and
