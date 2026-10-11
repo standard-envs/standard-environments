@@ -81,6 +81,9 @@ async def _report_entries(
     named = (job.harbor_job_config or {}).get(PLUGIN_RUN_CONFIG_KEY) or {}
     if plugins_root is None:
         raise ReportRefused("this deployment ships no plugins")
+    # Review (PR 827), shown edge-case: a deploy mid-run files under the shipped manifest;
+    # a report folder or file list has not changed across versions, and one that does
+    # is a new plugin version to ship with its own filing contract, not a filing branch.
     try:
         found = load_plugin(str(named.get("plugin")), plugins_root)
     except PluginManifestError as exc:
