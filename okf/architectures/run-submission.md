@@ -1735,14 +1735,14 @@ report folder and files, instruction template and agent time. The control-plane 
 ships the folder at `/app/packages/plugins`. A second plugin is a second folder; one
 job kind, `plugin_run`, serves them all.
 
-`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job on the
-admin's `plugin_settings` row: its agent, model and credential, admitted on `gcpbatch`
-and submitted as the credential's owner, because `resolve_for_run` binds a credential to
-its submitter. The task is the standard scaffold told the plugin's instruction, with the
-manifest's agent time and its report folder collected as an artifact (minus the
-downloads it names in `exclude`). Runs still going or awaiting a retry do not hold a
-launch back, a launch reads every job it names (the upload's 200-job cap is not applied),
-and the same target still running returns the running launch.
+`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job. The job
+takes its agent, model and credential from the admin's `plugin_settings` row, runs on
+`gcpbatch`, and is submitted as the credential's owner, because `resolve_for_run` binds a
+credential to its submitter. The task is the standard scaffold with the plugin's instruction appended,
+the manifest's agent time, and its report folder collected as an artifact, minus the
+downloads the manifest's `exclude` names. Runs still going or awaiting a retry do not hold a
+launch back. A launch reads every job it names; the upload's 200-job cap does not apply.
+A second launch of a target whose run is still going returns that run's analysis.
 
 At launch the worker records the target as the launcher (`plugin_inputs.prepare_plugin_run`):
 the run-group, round, job, trial, task and file-listing routes are called as that user and

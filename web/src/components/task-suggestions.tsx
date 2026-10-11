@@ -22,8 +22,8 @@ export function taskReportPath(files: readonly ManifestEntry[], name: string, ta
   return (find(`${slug}-${taskId.slice(0, 8)}.md`) ?? find(`${slug}.md`))?.path ?? null;
 }
 
-/** The task's report as the analysis's own `run.json` files it: under its capability
- *  group, by the slug the plugin gave it; null when the index does not name the task. */
+/** The task's report path read from the analysis's `run.json` (its capability group and
+ *  the slug the plugin gave it); null when the index does not name the task. */
 export function indexedReportPath(index: string, files: readonly ManifestEntry[], taskId: string): string | null {
   let task: { slug?: unknown; capability_key?: unknown } | undefined;
   try {

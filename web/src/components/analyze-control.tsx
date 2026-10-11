@@ -249,7 +249,8 @@ export function AnalyzeTasks({ tasks }: { tasks: readonly PickedTask[] }) {
   );
 }
 
-/** Analyze a custom benchmark's newest run group, finished or not: failures are why. */
+/** Analyze a custom benchmark's newest run group, finished or not, since an analysis
+ *  explains the failures a run still has. */
 export function AnalyzeBenchmark({ benchmarkId }: { benchmarkId: string }) {
   return (
     <ResolvingAnalyze

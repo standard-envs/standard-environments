@@ -285,8 +285,8 @@ async def publish_skill(
 
 
 def run_task(found: Plugin, name: str, instruction: str) -> TaskScaffold:
-    """The task a plugin run executes: the standard scaffold, told *instruction*, with
-    the plugin's agent time and its report folder collected as an artifact."""
+    """A plugin run's task: the standard scaffold with *instruction* appended, the
+    plugin's agent time, and its report folder collected as an artifact."""
     scaffold = build_task_scaffold(
         org=RUN_TASK_ORG, name=name, description=found.manifest.title
     )
