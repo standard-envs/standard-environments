@@ -18,6 +18,26 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T04:02:25Z"
+    details: "Push follow moved (2026-10-11): the Private saves paragraph names follow_pushed_version, run by the push route after indexing, and says another org member's push moves nobody else's benchmark."
+    method: "Read the paragraph against private_versions.follow_pushed_version and _follow, routers/bundles.py, repoint_members' owner filter, and test_another_org_members_push_moves_no_one_elses_benchmark."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-11T03:09:17Z"
+    details: "Push image bindings (2026-10-11): the Private saves paragraph says a push carries the image bindings its new version still names before repointing."
+    method: "Read the sentence against index_prepared_bundle's repoint block (inherit_image_bindings with the new runtime references) and test_a_push_carries_the_images_its_new_version_still_names."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-11T02:37:10Z"
+    details: "Push-only repoint (2026-10-11): the Private saves sentence says only POST /bundles repoints, at any visibility, and imports and publication do not."
+    method: "Read the sentence against index_prepared_bundle's repoint_benchmarks flag, its callers in routers/bundles.py, repo_imports.py, forks.py and harbor_dataset_publish.py, and test_only_a_push_moves_the_owners_benchmarks."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-10T22:17:21Z"
+    details: "Run readiness (2026-10-10): the Private saves section says a push of the owner's next version repoints their live benchmarks as a save does."
+    method: "Read that sentence against index_prepared_bundle's supersede block in services/bundles.py and repoint_members; test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version fails without the bundles change and passes with it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T11:56:22Z"
     details: "Result key (2026-10-11): the launch sentence says the result stays under the launched selection and the next launch submits only runnable picks."
@@ -195,6 +215,15 @@ it still uses. The draft's base moves to the new version, so the same draft save
 again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
+A push of the owner's next version (`POST /bundles`, which `ge push` calls) is followed
+the same way (`private_versions.follow_pushed_version`, which the save shares): after
+indexing, in the same transaction and so under ingest's identity lock, once the old version
+is superseded, whatever that version's visibility. Only the push route calls it: repository
+imports and dataset publication index without following, and an import replaces its own
+benchmark whole. A version superseded by another org member's push moves nothing: only the
+pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
+the push first binds the new version to the superseded one's images it still names
+(`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
 
 ## Runs
 

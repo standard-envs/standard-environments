@@ -12399,6 +12399,22 @@
         "title": "RoundRegradeRead",
         "type": "object"
       },
+      "RunAdmission": {
+        "description": "How a version is admitted to run, or what it is missing.",
+        "enum": [
+          "image",
+          "accepted",
+          "trusted",
+          "generated",
+          "needs_trust",
+          "needs_review",
+          "needs_revalidation",
+          "no_bundle",
+          "unindexed"
+        ],
+        "title": "RunAdmission",
+        "type": "string"
+      },
       "RunContinuationRead": {
         "description": "A continue-until-budget run: harnesses given kwargs, and those without.",
         "properties": {
@@ -15235,6 +15251,40 @@
         "title": "RunRead",
         "type": "object"
       },
+      "RunReadinessRead": {
+        "description": "A pre-run check by the rule a launch applies (`services.run_admission`); lane\nreadiness is the launch's own and is not part of it.",
+        "properties": {
+          "admission": {
+            "$ref": "#/components/schemas/RunAdmission"
+          },
+          "can_trust": {
+            "default": false,
+            "title": "Can Trust",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "runnable",
+          "admission"
+        ],
+        "title": "RunReadinessRead",
+        "type": "object"
+      },
       "RunSkillOverlayRead": {
         "description": "The skill overlay a run injected, as its job config froze it at launch.",
         "properties": {
@@ -16970,6 +17020,9 @@
           "provenance": {
             "$ref": "#/components/schemas/TaskProvenance"
           },
+          "run_readiness": {
+            "$ref": "#/components/schemas/RunReadinessRead"
+          },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
           },
@@ -17065,7 +17118,8 @@
           "has_golden_trajectory",
           "app_slugs",
           "created_at",
-          "superseded_by_task_id"
+          "superseded_by_task_id",
+          "run_readiness"
         ],
         "title": "TaskDetail",
         "type": "object"
@@ -17461,6 +17515,9 @@
           "provenance": {
             "$ref": "#/components/schemas/TaskProvenance"
           },
+          "run_readiness": {
+            "$ref": "#/components/schemas/RunReadinessRead"
+          },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
           },
@@ -17546,7 +17603,8 @@
           "has_golden_trajectory",
           "app_slugs",
           "created_at",
-          "superseded_by_task_id"
+          "superseded_by_task_id",
+          "run_readiness"
         ],
         "title": "TaskRead",
         "type": "object"

@@ -20,12 +20,48 @@ from ge_api.services.authoring import (
 # across modules (ingest and cli_run_artifacts import results._read_trial_results).
 from ge_api.services.bundles import _write_gate, lock_task_identity
 from ge_api.services.custom_benchmarks import repoint_members
-from ge_api.services.forks import inherit_image_bindings
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
+from ge_api.services.task_images import inherit_image_bindings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+
+
+async def _follow(
+    session: AsyncSession, principal: Principal, old: Task, new: Task
+) -> None:
+    """The author's live benchmarks move from *old* to *new*, which keeps the image
+    bindings it still names, so a moved benchmark runs the digests it ran before."""
+    # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
+    # on the newest image of that name, on purpose; the principal: a task should
+    # change when its image changes.
+    await inherit_image_bindings(
+        session,
+        old.task_id,
+        new.task_id,
+        references=new.runtime_image_references or [],
+    )
+    await repoint_members(session, principal.user_id, old, new)
+
+
+async def follow_pushed_version(
+    session: AsyncSession, principal: Principal, pushed: Task
+) -> None:
+    """A push's new version, followed as a saved one is when the version it superseded
+    is the pusher's own; call it in ingest's transaction, under its identity lock."""
+    if pushed.version <= 1:
+        return
+    previous = await session.scalar(
+        sa.select(Task).where(
+            Task.org == pushed.org,
+            Task.name == pushed.name,
+            Task.version == pushed.version - 1,
+            Task.superseded_by_task_id == pushed.task_id,
+        )
+    )
+    if previous is not None and previous.contributor_id == principal.user_id:
+        await _follow(session, principal, previous, pushed)
 
 
 async def save_private_version(
@@ -109,16 +145,7 @@ async def save_private_version(
     except IllegalTransition as exc:
         raise AuthoringConflict("the draft no longer matches its task") from exc
     await _write_gate(session, task, metadata)
-    # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
-    # on the newest image of that name, on purpose; the principal: a task should
-    # change when its image changes.
-    await inherit_image_bindings(
-        session,
-        base.task_id,
-        task.task_id,
-        references=task.runtime_image_references or [],
-    )
-    await repoint_members(session, principal.user_id, base, task)
+    await _follow(session, principal, base, task)
     # The draft follows its newest version, so a further save mints the one after.
     draft.base_task_id = task.task_id
     await session.flush()

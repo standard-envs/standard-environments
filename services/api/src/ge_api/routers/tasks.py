@@ -67,7 +67,12 @@ from ge_api.services.gate import (
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.submission_eligibility import read_credential_provenance
-from ge_api.services.task_reads import attach_task_taxonomy, task_read, task_reads
+from ge_api.services.task_reads import (
+    attach_run_readiness,
+    attach_task_taxonomy,
+    task_read,
+    task_reads,
+)
 from ge_api.services.task_tree import (
     TaskFileNotFound,
     TaskFileTooLarge,
@@ -348,6 +353,7 @@ async def get_task(
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
     await attach_task_taxonomy(session, [detail])
+    await attach_run_readiness(session, [task], [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
     detail.validity_gate = await read_task_validity_gate(session, task_id)
     detail.credential_provenance = await read_credential_provenance(

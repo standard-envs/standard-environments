@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-10T22:17:22Z"
+    details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."
+    method: "Searched this note for readiness, trust, admission and task reads; its readiness and admission passages are about runner images and worker capacity, which this diff does not touch. Not re-read otherwise."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T11:57:12Z"
     details: "Attestation only (result key, 2026-10-11): run-submission.md's launch-hold section gained the launcher's resultKey, a web-only change."
