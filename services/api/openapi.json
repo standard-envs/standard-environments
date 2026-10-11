@@ -23322,6 +23322,24 @@
               "title": "Benchmark Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "callback",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "pattern": "^https?://[^/?#\\s]+/github/callback$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Callback"
+            }
           }
         ],
         "responses": {
@@ -27056,6 +27074,26 @@
       "get": {
         "description": "GitHub's sign-in (which returns whether or not the App is installed) and the\ninstall page, both with a `state` only this caller can complete.",
         "operationId": "githubStart",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "callback",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "pattern": "^https?://[^/?#\\s]+/github/callback$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Callback"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -27066,6 +27104,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Where to send the caller to connect GitHub",

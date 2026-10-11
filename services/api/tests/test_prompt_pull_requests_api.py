@@ -181,6 +181,22 @@ async def _start(client, benchmark_id: str, user: str = OWNER) -> httpx.Response
     )
 
 
+async def test_the_pull_request_sign_in_returns_to_the_callers_own_callback(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """Like Connect GitHub, the pull request's sign-in names the page's callback."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    back = "https://ge.example.com/github/callback"
+    started = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/prompts/pull-request/start",
+        params={"callback": back},
+        headers=as_user(OWNER),
+    )
+    assert started.status_code == 200, started.text
+    query = parse_qs(urlparse(started.json()["authorize_url"]).query)
+    assert query["redirect_uri"] == [back]
+
+
 async def _push(client, benchmark_id: str, state: str | None = None) -> httpx.Response:
     """Complete the sign-in with GitHub's code, as the owner."""
     if state is None:
