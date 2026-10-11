@@ -287,51 +287,6 @@ async def test_extended_headers_are_capped_together(tmp_path) -> None:
         )
 
 
-async def test_per_member_headers_count_toward_the_unpacked_cap(tmp_path) -> None:
-    """Each header resets the per-member cap, so headers before empty members are
-    charged as unpacked bytes, or such an upload would decode gigabytes free."""
-
-    def build(tar: tarfile.TarFile) -> None:
-        """A task.toml, then empty files each behind a 900 KiB PAX comment."""
-        _add_bytes(tar, "task.toml", b"")
-        for at in range(4):
-            info = tarfile.TarInfo(f"environment/empty{at}")
-            info.pax_headers = {"comment": "x" * (900 * 1024)}
-            tar.addfile(info, io.BytesIO(b""))
-
-    with pytest.raises(UploadRefused, match="unpacks past"):
-        await store_streamed_bundle(
-            LocalFileStorage(tmp_path / "cas"),
-            _chunks(_archive(build)),
-            max_unpacked=2 * MIB,
-        )
-
-
-async def test_header_bytes_are_charged_but_not_reported_as_size(tmp_path) -> None:
-    """The same files report the same size whatever headers their tar carries; the
-    headers count only against the unpacked limit."""
-
-    def build(comment: str):
-        """A task.toml and one file, the file behind a PAX *comment* if any."""
-
-        def add(tar: tarfile.TarFile) -> None:
-            """Write the two members."""
-            _add_bytes(tar, "task.toml", b"")
-            info = tarfile.TarInfo("environment/data.txt")
-            info.size = 5
-            if comment:
-                info.pax_headers = {"comment": comment}
-            tar.addfile(info, io.BytesIO(b"hello"))
-
-        return add
-
-    storage = LocalFileStorage(tmp_path / "cas")
-    plain = await store_streamed_bundle(storage, _chunks(_archive(build(""))))
-    headed = await store_streamed_bundle(storage, _chunks(_archive(build("x" * 4096))))
-
-    assert plain.unpacked_bytes == headed.unpacked_bytes == 5
-
-
 async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> None:
     """Review (Gitar, PR 783): parents of a very long path cost memory with the square
     of its length, so a path past the cap is refused before any parent is built."""
@@ -399,24 +354,3 @@ async def test_without_an_entry_file_the_tree_is_kept_as_uploaded(tmp_path) -> N
         "review-security/references",
         "review-security/references/owasp.md",
     ]
-
-
-def test_the_upload_stream_does_not_load_authoring() -> None:
-    """Authoring calls the upload credential check, so the stream it rests on must not
-    depend back on authoring; a fresh interpreter shows what importing it loads."""
-    import subprocess
-    import sys
-
-    loaded = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, ge_api.services.upload_secrets; "
-            "print('ge_api.services.authoring' in sys.modules)",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
-    assert loaded.stdout.strip() == "False", loaded.stderr

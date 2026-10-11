@@ -32,7 +32,6 @@ from ge_api.services.task_tree import (
     read_manifest,
     read_manifest_file,
 )
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -154,7 +153,6 @@ async def store_analysis(
     producer: str,
     model: str | None,
     revision: int | None,
-    key_prefix: str,
 ) -> Analysis:
     """Stream a packed report into CAS, then record it against its target; a round
     analysis's revision defaults to the round's current one."""
@@ -169,10 +167,7 @@ async def store_analysis(
         max_unpacked=MAX_ANALYSIS_UNPACKED_BYTES,
         max_entries=MAX_ANALYSIS_ENTRIES,
         entry_file=ENTRY_FILE,
-        member_scan=member_scan(key_prefix),
     )
-    # A report is no task fixture, so it takes no `allow` globs.
-    await check_upload_secrets(storage, streamed)
     too_large = next(
         (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
     )

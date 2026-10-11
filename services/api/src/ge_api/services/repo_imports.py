@@ -37,7 +37,6 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.repo_sources import load_repo_source, read_manifest
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import LegacyTarballBundle
 from ge_core.github_app import (
@@ -53,7 +52,6 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_TASKS_ROOT
 from ge_core.repo_tasks import folder_files, packed, task_folders
-from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.storage_stream import TooLarge
 
 #: A gate result larger than this is not read.
@@ -222,7 +220,6 @@ async def import_task(
     github: GithubApp,
     import_id: UUID,
     path: str,
-    key_prefix: str = DEFAULT_KEY_PREFIX,
 ) -> None:
     """Read one pending folder at its import's commit into the owner's private versions
     and trust it on its gate result; `TaskImportRefused` when it cannot become one."""
@@ -262,11 +259,7 @@ async def import_task(
             """Stream one file of the folder from GitHub."""
             return github.blob(token, source.full_name, entry.sha)
 
-        streamed = await store_streamed_bundle(
-            storage, packed(listing.files, read), member_scan=member_scan(key_prefix)
-        )
-        # An import carries no `allow` globs, so any finding refuses the folder.
-        await check_upload_secrets(storage, streamed)
+        streamed = await store_streamed_bundle(storage, packed(listing.files, read))
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )

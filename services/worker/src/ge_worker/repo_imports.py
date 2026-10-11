@@ -23,7 +23,6 @@ from ge_api.services.repo_imports import (
 )
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
-from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 
 
 class RepoImportActivities:
@@ -34,14 +33,11 @@ class RepoImportActivities:
         sessionmaker: async_sessionmaker[AsyncSession],
         storage: ObjectStorage,
         github: GithubAppConfig | None,
-        key_prefix: str = DEFAULT_KEY_PREFIX,
     ) -> None:
-        """Bind the database, the bundle store, the App (None when unset) and the API
-        key prefix imported files are checked for."""
+        """Bind the database, the bundle store and the App (None when unset)."""
         self._sessionmaker = sessionmaker
         self._storage = storage
         self._github = github
-        self._key_prefix = key_prefix
 
     @activity.defn(name="repo_import_pending")
     async def pending(
@@ -64,12 +60,7 @@ class RepoImportActivities:
                 # an import holds one connection; the row lock stops a racing retry.
                 async with self._sessionmaker() as session, session.begin():
                     await import_task(
-                        session,
-                        self._storage,
-                        github,
-                        UUID(import_id),
-                        path,
-                        self._key_prefix,
+                        session, self._storage, github, UUID(import_id), path
                     )
         except TaskImportRefused as exc:
             async with self._sessionmaker() as session, session.begin():

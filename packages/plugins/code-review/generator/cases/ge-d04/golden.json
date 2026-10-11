@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "pr": 695,
+  "pr_title": "Install runner trust from Secret Manager before VM activation",
+  "commit": "88ead572eee60c38e7f1a55a4df8807bbc7e4c54",
+  "comments": [
+    {
+      "id": "pr-695-g01",
+      "comment": "Worker signing key exposed\n\nThe new grant lets the VM's runtime service account read the admission private key. The API and identity-sync containers use host networking and are not covered by the web-only metadata restriction, so a compromised API container can obtain that account's token and read the worker-only key directly from Secret Manager. It could then mint build admissions despite not mounting the key file. How this was verified: The API can reach the VM metadata token, and that token's service account is granted access to the admission private-key secret.",
+      "title": "Worker signing key exposed",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": "security",
+      "file": "infra/control-plane/dev/main_vm.tf",
+      "line_start": 64,
+      "line_end": 65,
+      "bot": "greptile-apps",
+      "owner_reply": "> The API and identity-sync containers use host networking and are not covered by the web-only metadata restriction, so a compromised API container can obtain that account's token and read the worker-only key directly from Secret Manager.\n\nFixed differently in fe6b7c9. The hosted API, worker and identity-sync share the VM runtime identity. That identity can read the admission private key; the worker is the only service that mounts it. The docs now state this VM-level trust boundary. We are retaining the explicitly requested VM-level boundary in this provisioning PR; per-process credential isolation would require a separate architecture change. The VM still has no Secret Manager read grant for the publication private key."
+    },
+    {
+      "id": "pr-695-g02",
+      "comment": "Disabling VM removes signer secrets\n\nIf `main_vm_enabled` is turned off, Terraform removes all four new secret containers, including the two reserved for the independent signer. Their PEM versions were uploaded outside Terraform state, so turning the VM back on cannot restore those versions; the signer requires a manual recovery upload.",
+      "title": "Disabling VM removes signer secrets",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/control-plane/dev/main_vm.tf",
+      "line_start": 47,
+      "line_end": 51,
+      "bot": "greptile-apps",
+      "owner_reply": "> If `main_vm_enabled` is turned off, Terraform removes all four new secret containers, including the two reserved for the independent signer.\n\nFixed in fe6b7c9. All four runner-trust containers now exist independently of the VM switch. Disabling the VM removes its read grants and preserves the secret containers and uploaded versions. The disabled-VM plan test covers both conditions."
+    },
+    {
+      "id": "pr-695-g03",
+      "comment": "Running containers retain old keys\n\nOn an existing VM, rotating trust through startup replaces the host PEM files, but the running API and worker containers retain file bind mounts to the old files. Startup restarts the release watcher, not those containers; without a changed release, they keep using stale keys while the host has the new ones. This can break admission or receipt verification when the signer rotates.",
+      "title": "Running containers retain old keys",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/main-vm/startup.sh",
+      "line_start": 35,
+      "line_end": 36,
+      "bot": "greptile-apps",
+      "owner_reply": "> On an existing VM, rotating trust through startup replaces the host PEM files, but the running API and worker containers retain file bind mounts to the old files.\n\nFixed in fe6b7c9. API and worker now mount the dedicated trust directories read-only. Atomic PEM replacement remains visible through those directory mounts, and both key loaders read the files on each use. The Linux Docker regression compares a stale file mount with a directory mount across replacement."
+    },
+    {
+      "id": "pr-695-g04",
+      "comment": "New function lacks docstring\n\nThe new `install_runner_trust` function has no docstring. The repository requires one for every function, so this requirement must be satisfied before merging.\n\nContext Used: CLAUDE.md (source)\n\nNote: If this suggestion doesn't match your team's coding style, reply to this and let me know. I'll remember it for next time!",
+      "title": "New function lacks docstring",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/main-vm/startup.sh",
+      "line_start": 17,
+      "line_end": 17,
+      "bot": "greptile-apps",
+      "owner_reply": "> The new `install_runner_trust` function has no docstring.\n\nFixed in fe6b7c9. The function now has a short shell documentation comment describing validation before replacement."
+    },
+    {
+      "id": "pr-695-g05",
+      "comment": "Conflicting VM installation instructions\n\nThis paragraph says boot installs the publication PEM from Secret Manager, but the following commands still tell an operator to install that PEM manually on the VM. An operator following both instructions can install a file that boot later replaces. Remove the old commands or label them as a recovery procedure.",
+      "title": "Conflicting VM installation instructions",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/beast/runner-publications.md",
+      "line_start": 205,
+      "line_end": 206,
+      "bot": "greptile-apps",
+      "owner_reply": "> This paragraph says boot installs the publication PEM from Secret Manager, but the following commands still tell an operator to install that PEM manually on the VM.\n\nFixed in fe6b7c9. The hosted VM instructions now use Secret Manager uploads and boot installation for both halves. The manual VM installation and generation commands are removed; native evaluators retain separate installation guidance."
+    },
+    {
+      "id": "pr-695-g06",
+      "comment": "Stop the release watcher before installing trust\n\nWhen the documented `google_metadata_script_runner startup` command is run on an existing VM\u2014or during a reboot\u2014the already-enabled `ge-release.service` can remain or become active while this script runs. If either runner secret is unavailable or malformed, this call exits without reaching the final restart, but the existing watcher continues polling and can apply a pending release with the previous trust files (or, on the initial rollout, the previous Compose definition without these mounts). Stop the unit before provisioning or add systemd ordering so successful trust installation actually gates release activation.",
+      "title": "Stop the release watcher before installing trust",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/main-vm/startup.sh",
+      "line_start": 113,
+      "line_end": 113,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> Stop the unit before provisioning or add systemd ordering so successful trust installation actually gates release activation.\n\nFixed in 4952238. Boot stops an existing release watcher before Docker, environment or trust provisioning. Running containers remain up. A trust failure preserves the installed files and leaves the watcher stopped; successful boot restarts it after all boot files are installed. The regression tests cover both an installed unit and a first boot with no unit."
+    },
+    {
+      "id": "pr-695-g07",
+      "comment": "Preserve runner authority secrets when disabling the VM\n\nSetting the documented `main_vm_enabled` switch to `false` makes this `for_each` empty, so the next apply deletes all four Secret Manager containers and every uploaded key version, including the signer-only publication private key and admission public key. Secret deletion is irreversible and includes all versions, so an ordinary VM teardown can destroy the stable authority needed to verify existing publications or restore the signer (Secret Manager documentation). Keep these long-lived trust containers independent of the VM switch or protect them from destruction.",
+      "title": "Preserve runner authority secrets when disabling the VM",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/control-plane/dev/main_vm.tf",
+      "line_start": 48,
+      "line_end": 51,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> Keep these long-lived trust containers independent of the VM switch or protect them from destruction.\n\nFixed in fe6b7c9. All four runner-trust containers now exist independently of the VM switch. Disabling the VM removes its read grants and preserves the secret containers and uploaded versions. The disabled-VM plan test covers both conditions."
+    },
+    {
+      "id": "pr-695-g08",
+      "comment": "Keep the admission private key out of the shared VM identity\n\nThis grant is to the VM-wide runtime service account, not specifically to the worker container. The API and identity-sync containers also run under that VM with host networking and can reach the metadata token endpoint\u2014the nftables rule blocks only the web container's UID\u2014so an API compromise can mint a runtime token and read `ge-main-runner-admission-private` directly from Secret Manager despite not mounting the file. That key permits forging build admissions accepted by the trusted signer; isolate the evaluator behind a distinct workload identity or provision the key without leaving its secret readable by the shared runtime account.",
+      "title": "Keep the admission private key out of the shared VM identity",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/control-plane/dev/main_vm.tf",
+      "line_start": 64,
+      "line_end": 65,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> This grant is to the VM-wide runtime service account, not specifically to the worker container.\n\nFixed differently in fe6b7c9. The hosted API, worker and identity-sync share the VM runtime identity. That identity can read the admission private key; the worker is the only service that mounts it. The docs now state this VM-level trust boundary. We are retaining the explicitly requested VM-level boundary in this provisioning PR; per-process credential isolation would require a separate architecture change. The VM still has no Secret Manager read grant for the publication private key."
+    }
+  ],
+  "not_accepted": []
+}

@@ -3,7 +3,7 @@ task image's own, so edited prompts run before they are committed."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import SkillOverlay
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
     MAX_SKILL_OVERLAY_BYTES,
     SKILL_FILE,
@@ -78,24 +77,17 @@ async def store_skill_overlay(
     *,
     owner_id: str,
     label: str | None,
-    key_prefix: str,
-    allow: Sequence[str] = (),
 ) -> SkillOverlay:
-    """Stream a `.tar.gz` of skill folders into CAS, then record it for *owner_id*
-    unless a file looks like a credential no *allow* glob covers."""
+    """Stream a `.tar.gz` of skill folders into CAS, then record it for *owner_id*."""
     # The body may take a while to arrive; hold no pooled connection while it does.
     await session.rollback()
-    # Refuses bad `allow` limits before a byte of the body is read.
-    scan = member_scan(key_prefix, allow)
     streamed = await store_streamed_bundle(
         storage,
         body,
         max_unpacked=MAX_OVERLAY_UNPACKED_BYTES,
         max_entries=MAX_OVERLAY_ENTRIES,
         entry_file=None,
-        member_scan=scan,
     )
-    await check_upload_secrets(storage, streamed, allow=allow)
     row = SkillOverlay(
         owner_id=owner_id,
         manifest_digest=streamed.manifest.digest,

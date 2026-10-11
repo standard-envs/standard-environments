@@ -1,0 +1,19 @@
+# The code-review plugin's evals, read by general-environments when this repository is connected
+# with manifest path packages/plugins/code-review/ge.toml. Paths are relative to the repository
+# root, and the commands run from it.
+schema = 1
+
+[generate]
+# Rewrites the team tasks from the plugin's skills and generator/cases/; a second run changes nothing.
+command = ["python3", "packages/plugins/code-review/generator/generate.py"]
+output = "packages/plugins/code-review/evals/team-tasks"
+
+[pipeline]
+# Moves whenever the plugin, its review_core or the generator changes (src/review_core/pipeline.toml).
+digest_command = ["python3", "-c", "import sys; sys.path.insert(0, 'packages/plugins/code-review/src'); from review_core.pipeline_digest import pipeline_digest; print(pipeline_digest())"]
+
+[prompts]
+# The prompts the app's editor changes. Each skill is also baked into every task under `mirrors`,
+# so a prompt-edit pull request writes the same file there too, and the evals never fall behind.
+skills = ["packages/plugins/code-review/src/plugin/skills"]
+mirrors = ["packages/plugins/code-review/evals/team-tasks/*/environment/skills"]

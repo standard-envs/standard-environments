@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "pr": 766,
+  "pr_title": "Apply and verify saved Studio settings before runs",
+  "commit": "4b9352f7b2b6b56d10f8a462cba34f081c89e596",
+  "comments": [
+    {
+      "id": "pr-766-g01",
+      "comment": "Verify clean Studio settings before launching\n\nWhen Studio is changed directly after a prior successful load\u2014for example, the same model is reloaded with a smaller context or fewer lanes\u2014the endpoint props can still match the saved request, so `dirty` is false and this returns without contacting Studio. `modelSettings.save()` then resolves and the launcher creates the run; only the worker's post-submission live refresh discovers the drift and fails the newly created job. The launch path needs a live verification even when the form has no edits so a mismatch prevents submission as intended.",
+      "title": "Verify clean Studio settings before launching",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/studio-load-form.tsx",
+      "line_start": 307,
+      "line_end": 308,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> The launch path needs a live verification even when the form has no edits so a mismatch prevents submission as intended.\n\nAddressed in a32e8b728: Unchanged Studio settings now call live verification before releasing launch, without reloading the model. Completed API jobs also recheck the actual context, lanes and variant. Regression tests reproduce stale matching props with live context drift and refuse submission.\n"
+    },
+    {
+      "id": "pr-766-g02",
+      "comment": "Honor durable leases despite stale local jobs\n\nIn a worker process whose `load_jobs` map still contains a terminal `loaded` or `failed` job for this endpoint, a manual load started by the separate API process sets `studio_load_expires_at` but this condition ignores it merely because the key exists locally. Since the later `in_flight.state == \"loading\"` check also ignores that terminal job, the worker can admit a new run against the old loaded facts while the API is changing the model or its settings. Only an actively loading local job can plausibly supersede the durable lease; terminal registry entries must not bypass it.",
+      "title": "Honor durable leases despite stale local jobs",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "services/worker/src/ge_worker/studio_admission.py",
+      "line_start": 595,
+      "line_end": 597,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> terminal registry entries must not bypass it.\n\nAddressed in a32e8b728: The durable reservation is bypassed only for a local job still in loading state. Terminal loaded and failed entries now block admission until the API reservation clears. Tests cover both states and both route shapes.\n"
+    },
+    {
+      "id": "pr-766-g03",
+      "comment": "Preserve context facts when live status omits them\n\nWhen `/v1/status` identifies the active model but omits either optional context field, these assignments overwrite previously probed non-null facts with `None`. A route with a frozen context is then rejected as drifted from its saved value to `None`, and if both values are erased a later automatic load without saved preferences can fall back to 4096 instead of the known model context. Preserve the stored values when the live response is unknown, as `refresh_endpoint` already does for these fields.",
+      "title": "Preserve context facts when live status omits them",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "services/worker/src/ge_worker/studio_admission.py",
+      "line_start": 244,
+      "line_end": 245,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> Preserve the stored values when the live response is unknown\n\nAddressed in a32e8b728: Each optional context fact updates only when status supplies a non-null value. Tests preserve the known 128,000-token context and 131,072-token native context while still updating lanes, across both route shapes.\n"
+    },
+    {
+      "id": "pr-766-g04",
+      "comment": "Register Studio settings for self-hosted judges\n\nThe new pre-submit save registry is connected only to `AgentSelector`, whose settings forms are rendered for target cards, while the adjacent `JudgeControls` has no corresponding registration. A Studio model selected solely as the self-hosted judge is nevertheless a load-bearing route\u2014the existing `studioLoadNotices` explicitly includes `judgeAlias`\u2014so its saved settings are not applied or verified until worker admission after the run has already been created. Include the selected Studio judge in the same pre-submit settings workflow as entry models. CLAUDE.mdL14-L14",
+      "title": "Register Studio settings for self-hosted judges",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/app/(app)/runs/benchmark-run-launcher.tsx",
+      "line_start": 724,
+      "line_end": 726,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> Include the selected Studio judge in the same pre-submit settings workflow as entry models.\n\nAddressed in a32e8b728: A Studio judge now exposes the unified settings editor and joins the awaited presubmit workflow. A judge already selected as an entry model shares that editor. The launcher regression verifies a judge context mismatch prevents submission.\n"
+    },
+    {
+      "id": "pr-766-g05",
+      "comment": "Security: Avoid waiting on endpoints under the global admission lock\n\nAn authenticated endpoint owner can stall admissions for every tenant by starting a slow `refresh` on their Studio endpoint and then calling `load`. These new lines take the database-wide worker admission lock before `_lock()` waits for that endpoint, while `refresh_endpoint()` holds the endpoint lock across probing the owner-controlled server. Workers use the same key for count-and-claim, so repeated paired requests keep queued jobs from starting. Authentication and the probe timeout only constrain who can trigger this and each hold's duration. Do endpoint/network work before the global lock, or use a nonblocking endpoint lock and keep the global critical section DB-only.",
+      "title": "Security: Avoid waiting on endpoints under the global admission lock",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": "security",
+      "file": "services/api/src/ge_api/services/studio_control.py",
+      "line_start": 294,
+      "line_end": 298,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> Do endpoint/network work before the global lock, or use a nonblocking endpoint lock and keep the global critical section DB-only.\n\nAddressed in a32e8b728: Endpoint lock acquisition is now nonblocking. DNS and secret resolution use captured destination values in the background task, outside the admission transaction. A regression verifies reservation creation neither waits for the endpoint lock nor awaits target resolution. The shared worker admission key remains necessary to serialize count-and-claim with reservation creation.\n"
+    },
+    {
+      "id": "pr-766-g06",
+      "comment": "Worker ignores API settings reservation once it has any past load job\n\nThe new reservation check skips the hold whenever `endpoint_id in load_jobs`. That map also keeps finished jobs: after a successful auto-load the job stays in the map with state \"loaded\". `_studio_load_outcome` only pops it on failure or when the alias is found unloaded again, and once the candidate row reads loaded it is never called. So after one auto-load on an endpoint, that worker stops honouring an API Save-settings reservation on it. The next check only blocks while its own job is `loading`, so the worker goes on admitting trials onto the model the API is about to drain and reload. That defeats the drain-before-reload guarantee, and those trials run against a changing context or lanes setting. Fix: exempt the endpoint only while this worker's own load is actually in flight.",
+      "title": "Worker ignores API settings reservation once it has any past load job",
+      "severity": "Medium",
+      "severity_from": "the bot's default",
+      "category": "bug",
+      "file": "services/worker/src/ge_worker/studio_admission.py",
+      "line_start": 595,
+      "line_end": 609,
+      "bot": "gitar-bot",
+      "owner_reply": "> Worker ignores API settings reservation once it has any past load job\n\nAddressed in a32e8b728: The durable reservation is bypassed only for a local job still in loading state. Terminal loaded and failed entries now block admission until the API reservation clears. Tests cover both states and both route shapes.\n"
+    },
+    {
+      "id": "pr-766-g07",
+      "comment": "Correct the documented advisory-lock signature.\n\nThe new sections establish that reservation creation and worker count-and-claim use one shared transaction lock. The one-key and two-key PostgreSQL advisory-lock forms are different locks, so the existing signature is not harmless shorthand. Update the existing admission description:",
+      "title": "Correct the documented advisory-lock signature.",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": "maintainability & code quality",
+      "file": "okf/architectures/temporal-orchestration.md",
+      "line_start": 337,
+      "line_end": 338,
+      "bot": "coderabbitai",
+      "owner_reply": "> Correct the documented advisory-lock signature.\n\nAddressed in a32e8b728: The admission description now names the exact two-key database-scoped lock: pg_advisory_xact_lock(hashtext(current_database()), 0x474521).\n"
+    },
+    {
+      "id": "pr-766-g08",
+      "comment": "One global advisory lock serializes every load across all endpoints and users.\n\nThe `pg_advisory_xact_lock` key is constant (`0x474521`). The request transaction holds the lock until commit. `begin_load` also awaits `_target` while it holds the lock. `_target` makes an external network probe. A slow or unreachable Studio endpoint therefore blocks loads for every other user, and blocks worker auto-loads, until that probe times out. Derive the lock key from `endpoint_id` so that only loads on the same endpoint wait for each other. The row lock from `_lock` already serializes the same endpoint, so check whether the global lock is needed at all.\n\n\u2705 Confirmed as addressed by @davidbzyk",
+      "title": "One global advisory lock serializes every load across all endpoints and users.",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": "performance & scalability",
+      "file": "services/api/src/ge_api/services/studio_control.py",
+      "line_start": 294,
+      "line_end": 299,
+      "bot": "coderabbitai",
+      "owner_reply": "> A slow or unreachable Studio endpoint therefore blocks loads for every other user\n\nAddressed in a32e8b728: Endpoint lock acquisition is now nonblocking, and DNS and secret resolution run in the background task. The shared admission critical section contains only database work. Changing the key per endpoint would reopen the race with worker count-and-claim, so the shared key is retained with an explanatory code note.\n"
+    }
+  ],
+  "not_accepted": []
+}

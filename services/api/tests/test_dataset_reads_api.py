@@ -2023,57 +2023,6 @@ async def test_a_round_analysis_upload_is_refused_when_it_cannot_be_recorded(
     assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
-async def test_a_round_analysis_holding_a_credential_is_refused(
-    client, session, two_publications, tmp_path: Path
-) -> None:
-    """Reports get the credential check bundles get, with no `allow` globs: a report
-    is no task fixture, so nothing in it may look like a credential."""
-    from ge_api.services.bundles import archive_dir
-
-    stored = await _stored_round(session, two_publications["alpha"])
-    leaked = tmp_path / "report"
-    _report(leaked)
-    (leaked / "sections" / "tool_api_use" / "analysis.md").write_text(
-        "the agent printed ghp_" + "a1B2c3D4e5F6g7H8" * 2 + "\n"
-    )
-
-    refused = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
-        content=archive_dir(leaked),
-        headers={**as_user(READER), "content-type": "application/gzip"},
-    )
-
-    assert refused.status_code == 422, refused.text
-    assert (
-        "sections/tool_api_use/analysis.md: looks like a credential"
-        in (refused.json()["detail"])
-    )
-    assert (await session.scalars(sa.select(Analysis))).all() == []
-
-
-async def test_a_round_analysis_with_an_unparseable_task_toml_is_refused(
-    client, session, two_publications, tmp_path: Path
-) -> None:
-    """Nothing on the analysis path parses a root task.toml again, so one the scan
-    cannot read is refused instead of passing with its keys unchecked."""
-    from ge_api.services.bundles import archive_dir
-
-    stored = await _stored_round(session, two_publications["alpha"])
-    report = tmp_path / "report"
-    _report(report)
-    (report / "task.toml").write_text('api_key = "opaque-value-1"\n[broken\n')
-
-    refused = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
-        content=archive_dir(report),
-        headers={**as_user(READER), "content-type": "application/gzip"},
-    )
-
-    assert refused.status_code == 422, refused.text
-    assert "task.toml is not valid TOML" in refused.json()["detail"]
-    assert (await session.scalars(sa.select(Analysis))).all() == []
-
-
 async def test_a_round_analysis_goes_stale_when_its_round_changes(
     client, session, two_publications, tmp_path: Path
 ) -> None:

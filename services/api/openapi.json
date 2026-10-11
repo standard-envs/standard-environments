@@ -21169,31 +21169,8 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle file by file and index it under Harbor's per-file digest; a file\nthat looks like a credential refuses it unless an `allow` glob names its path.",
+        "description": "Store a bundle file by file as it arrives and index it; identity is Harbor's\nper-file digest, so any packing of the same tree gets the same digest.",
         "operationId": "ingest",
-        "parameters": [
-          {
-            "description": "Repeatable path glob, as ge push --allow",
-            "in": "query",
-            "name": "allow",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Repeatable path glob, as ge push --allow",
-              "title": "Allow"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -29064,27 +29041,6 @@
                 }
               ],
               "title": "Label"
-            }
-          },
-          {
-            "description": "Repeatable path glob, as --allow",
-            "in": "query",
-            "name": "allow",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Repeatable path glob, as --allow",
-              "title": "Allow"
             }
           }
         ],

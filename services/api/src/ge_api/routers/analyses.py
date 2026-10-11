@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
-from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
@@ -144,7 +144,6 @@ async def publish(
     producer: str,
     model: str | None,
     revision: int | None,
-    key_prefix: str,
 ) -> AnalysisRead:
     """Check the target before the body is read, stream it into CAS, record it."""
     if spec.kind is AnalysisTarget.ROUND and not (
@@ -179,7 +178,6 @@ async def publish(
             producer=producer,
             model=model,
             revision=revision,
-            key_prefix=key_prefix,
         )
     except _UploadTooLarge as exc:
         raise HTTPException(
@@ -225,7 +223,6 @@ async def publish_analysis(
     storage: Storage,
     request: Request,
     _slot: UploadSlot,
-    services: CoreServices,
     producer: Annotated[str, Query(min_length=1, max_length=200)],
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
@@ -249,7 +246,6 @@ async def publish_analysis(
         producer=producer,
         model=model,
         revision=revision,
-        key_prefix=services.settings.identity.api_key_prefix,
     )
 
 

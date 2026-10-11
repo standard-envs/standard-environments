@@ -36,7 +36,6 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
-from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
@@ -48,11 +47,9 @@ from ge_api.services.bundles import (
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
-from ge_api.services.upload_secrets import check_written_files
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
     DIGEST_FILES,
-    MAX_TREE_ENTRIES,
     CorruptBundleObject,
     LegacyTarballBundle,
     derive_bundle,
@@ -85,12 +82,12 @@ from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_TREE_ENTRIES = 100_000
 MAX_AUTHORING_READ_CONCURRENCY = 8
 MAX_PATH_BYTES = 1024
 MAX_PATH_COMPONENT_BYTES = 255
@@ -468,16 +465,11 @@ async def _manifest_entries(
     storage: ObjectStorage, revision: DraftRevision
 ) -> tuple[LayerEntry, ...]:
     """The entries of a draft revision's manifest, checked and decoded."""
-    return await manifest_entries_at(storage, revision.manifest_digest)
+    raw = await storage.get_prefix(revision.manifest_digest, MAX_MANIFEST_BYTES + 1)
 
-
-async def manifest_entries_at(
-    storage: ObjectStorage, manifest_digest: str
-) -> tuple[LayerEntry, ...]:
-    """The entries of the stored manifest at *manifest_digest*, checked and decoded."""
-    raw = await storage.get_prefix(manifest_digest, MAX_MANIFEST_BYTES + 1)
-
-    return await asyncio.to_thread(_decode_manifest_entries, raw, manifest_digest)
+    return await asyncio.to_thread(
+        _decode_manifest_entries, raw, revision.manifest_digest
+    )
 
 
 def _decode_manifest_entries(
@@ -570,17 +562,7 @@ def _enforce_rewardkit_policy(entries: tuple[LayerEntry, ...], path: str) -> Non
         )
 
 
-def _bounded_task_toml(data: bytes) -> None:
-    """Refuse a task.toml past the upload bound on size or nesting before any parse,
-    which could otherwise spend unbounded memory on it."""
-    if refusal := task_toml_refusal(len(data), data):
-        raise AuthoringValidationError(refusal)
-
-
 def _enforce_task_identity(data: bytes, draft: TaskDraft) -> None:
-    """Refuse a task.toml past the size or nesting bound before parsing it, then one
-    that does not parse or renames the draft's `[task].name`."""
-    _bounded_task_toml(data)
     try:
         raw = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
@@ -1247,8 +1229,6 @@ async def write_draft_file(
     *,
     expected_revision: UUID,
 ) -> AuthoringDraft:
-    """Write one editable file as the draft's next revision; refused (validation error)
-    for a bad path, oversize or ignored file, or a file holding a credential."""
     storage = _require_layered_storage(storage)
     path = _editable_path(raw_path)
     try:
@@ -1282,10 +1262,6 @@ async def write_draft_file(
     stored = await storage.put_bytes(data)
     if stored.digest != digest:
         raise AuthoringValidationError("object storage returned the wrong file digest")
-    try:
-        await check_written_files(storage, [LayerEntry(path, digest, len(data))])
-    except UploadRefused as exc:
-        raise AuthoringValidationError(str(exc)) from exc
 
     updated = [entry for entry in entries if entry.path != path]
     for parent in PurePosixPath(path).parents:
@@ -1340,7 +1316,6 @@ async def patch_draft_config(
         raise AuthoringValidationError(
             "task.toml contains reserved app-selection metadata; deselect apps first"
         )
-    _bounded_task_toml(file.content.encode("utf-8"))
     try:
         doc = tomlkit.parse(file.content)
     except tomlkit.exceptions.ParseError as exc:
@@ -1486,8 +1461,6 @@ async def compile_draft(
     *,
     persist: bool,
 ) -> AuthoringCompilePreview:
-    """Apply config and file edits to the draft and preview the result; with *persist*,
-    store it as the next revision, refusing any written file that holds a credential."""
     storage = _require_layered_storage(storage)
     current_schema = task_authoring_schema()["schema_digest"]
     if request.schema_digest != current_schema:
@@ -1532,7 +1505,6 @@ async def compile_draft(
         )
     entries = list(await _manifest_entries(storage, current))
     task_data = await _read_entry(storage, tuple(entries), "task.toml")
-    _bounded_task_toml(task_data)
     if APP_SELECTION_BASE_MARKER in task_data.decode("utf-8"):
         raise AuthoringValidationError(
             "task.toml contains reserved app-selection metadata; deselect apps first"
@@ -1636,16 +1608,6 @@ async def compile_draft(
             raise AuthoringValidationError(
                 "object storage returned the wrong file digest"
             )
-    try:
-        await check_written_files(
-            storage,
-            [
-                LayerEntry(path, digest_bytes(data), len(data))
-                for path, (data, _mode) in replacements.items()
-            ],
-        )
-    except UploadRefused as exc:
-        raise AuthoringValidationError(str(exc)) from exc
     stored_manifest = await storage.put_bytes(manifest, content_type=CONTENT_TYPE)
     manifest_digest = digest_bytes(manifest)
     if stored_manifest.digest != manifest_digest:

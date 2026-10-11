@@ -184,49 +184,6 @@ async def test_schema_preview_and_compile_are_revision_coherent(
     )
 
 
-@pytest.mark.parametrize(
-    ("path", "content", "reason"),
-    [
-        ("environment/credentials.json", "{}\n", "credential file name"),
-        (
-            "environment/notes.txt",
-            "key ghp_" + "a1B2c3D4e5F6g7H8" * 2 + "\n",
-            "looks like a credential",
-        ),
-    ],
-    ids=["name", "content"],
-)
-async def test_compile_refuses_a_file_mutation_holding_a_credential(
-    client, session, users, bundle_storage, path: str, content: str, reason: str
-) -> None:
-    """A compile's file mutations get the editor's credential check before the new
-    revision is stored; with no `allow` globs, a finding refuses the compile."""
-    headers = as_user(users["contributor"])
-    created = await client.post(
-        "/drafts", headers=headers, json={"org": "acme", "name": "compile-leak"}
-    )
-    draft = created.json()
-    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
-
-    refused = await client.post(
-        f"/drafts/{draft['draft_id']}/compile",
-        headers=headers,
-        json={
-            "expected_revision_id": draft["current"]["revision_id"],
-            "schema_digest": SCHEMA_DIGEST,
-            "config_operations": [],
-            "file_mutations": [{"op": "write_text", "path": path, "content": content}],
-        },
-    )
-
-    assert refused.status_code == 422, refused.text
-    assert f"{path}: {reason}" in refused.json()["detail"]
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
-        == before
-    )
-
-
 async def test_compile_noop_does_not_append_a_revision(
     client, session, users, bundle_storage
 ) -> None:

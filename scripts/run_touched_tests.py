@@ -221,6 +221,9 @@ def python_surface(path: str) -> str | None:
     if path.startswith("cli/"):
         return "cli/tests"
     parts = Path(path).parts
+    if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
+        # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit beside it.
+        return f"packages/plugins/{parts[2]}/tests"
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None
@@ -276,6 +279,9 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.append("cli/tests")
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
+            if path.startswith("packages/plugins/"):
+                # A plugin's prompts are Markdown; its suite checks the evals that bake them in.
+                python_roots.append(python_surface(path) or "cli/tests")
             continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))
@@ -295,9 +301,6 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
             python_roots.extend(("packages/ge-core/tests", "cli/tests"))
-        elif path.startswith(".code-review/"):
-            # The vendored code-review tool: tested in its own repository, linted here.
-            pass
         elif root := python_surface(path):
             python_roots.append(root)
         else:

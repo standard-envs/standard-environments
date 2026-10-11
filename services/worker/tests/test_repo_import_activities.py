@@ -174,35 +174,3 @@ async def test_pending_folders_page_in_order_without_gaps_or_repeats(
         ["evals/t2", "evals/t3"],
         ["evals/t4"],
     ]
-
-
-async def test_a_folder_is_checked_for_the_deployments_own_key_prefix(
-    session, users, tmp_path, monkeypatch
-) -> None:
-    """The activity hands each folder's credential check the configured key prefix,
-    so keys this deployment issues are found under a non-default prefix."""
-    from ge_core.github_app import GithubAppConfig
-    from ge_worker import repo_imports
-
-    seen: list[str] = []
-
-    async def record(*args, **_kwargs) -> None:
-        """Note the key prefix the import was given."""
-        seen.append(args[5])
-
-    monkeypatch.setattr(repo_imports, "import_task", record)
-    sessions = async_sessionmaker(
-        bind=await session.connection(),
-        expire_on_commit=False,
-        join_transaction_mode="create_savepoint",
-    )
-    config = GithubAppConfig(
-        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
-    )
-    activities = RepoImportActivities(
-        sessions, LocalFileStorage(tmp_path), config, "acme-sk-"
-    )
-
-    await activities.task(str(uuid4()), "evals/a")
-
-    assert seen == ["acme-sk-"]

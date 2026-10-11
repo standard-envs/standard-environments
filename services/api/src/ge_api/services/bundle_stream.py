@@ -7,19 +7,15 @@ import asyncio
 import io
 import queue
 import tarfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, Any, Protocol, TypeVar
+from typing import IO, Any, TypeVar
 
-from ge_core.bounded_tar import BoundedTarInfo
-from ge_core.bundle import (
-    MAX_BUNDLE_DECOMPRESSED_BYTES,
-    MAX_BUNDLE_ENTRIES,
-    MAX_TREE_ENTRIES,
-)
+from ge_api.services.authoring import MAX_TREE_ENTRIES
+from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES, MAX_BUNDLE_ENTRIES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -31,6 +27,8 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
+#: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
+MAX_TAR_HEADER_BYTES = 1024 * 1024
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
 MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
@@ -46,17 +44,6 @@ class UploadRefused(ValueError):
     """The upload is not a storable task bundle; the message names why."""
 
 
-class MemberScan(Protocol):
-    """A check one member's bytes pass through as they stream; `close` says whether
-    it flags the member."""
-
-    def feed(self, chunk: bytes) -> None:
-        """See the next bytes of the member."""
-
-    def close(self) -> bool:
-        """Whether the member, now read whole, is flagged."""
-
-
 @dataclass
 class StreamedBundle:
     """What a streamed upload stored: its manifest and the bytes it unpacked."""
@@ -64,8 +51,6 @@ class StreamedBundle:
     manifest: StoredObject
     entries: tuple[LayerEntry, ...]
     unpacked_bytes: int
-    #: Rooted paths the caller's member scan flagged as their bytes streamed past.
-    flagged: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -76,12 +61,8 @@ class _Collected:
     #: Every member read, a repeated path included: each one costs a storage write.
     members: int = 0
     unpacked: int = 0
-    #: Extended-header bytes read: charged to the limit, never reported as size.
-    headers: int = 0
     #: Every path the written tree will list, its folders included, as members arrive.
     listed: set[str] = field(default_factory=set)
-    #: Member paths the caller's member scan flagged, when it passes one.
-    flagged: set[str] = field(default_factory=set)
 
 
 class _QueueReader(io.RawIOBase):
@@ -119,11 +100,10 @@ class _StoreFailed(Exception):
 class _ArchiveReader(io.RawIOBase):
     """A member's bytes; a failure to read them is the archive's, so a refusal."""
 
-    def __init__(self, member: IO[bytes], scan: MemberScan | None = None) -> None:
-        """Read through *member*, an extracted tar member, feeding *scan* if any."""
+    def __init__(self, member: IO[bytes]) -> None:
+        """Read through *member*, an extracted tar member."""
         super().__init__()
         self._member = member
-        self._scan = scan
 
     def readable(self) -> bool:
         """This reader only reads."""
@@ -135,17 +115,58 @@ class _ArchiveReader(io.RawIOBase):
             data = self._member.read(len(target))
         except (tarfile.TarError, EOFError, OSError) as exc:
             raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
-        if self._scan is not None:
-            self._scan.feed(data)
         target[: len(data)] = data
         return len(data)
 
 
-class _BoundedTarInfo(BoundedTarInfo):
-    """The upload's tar headers, refused as the upload."""
+_EXTENDED_HEADERS = (
+    tarfile.GNUTYPE_LONGNAME,
+    tarfile.GNUTYPE_LONGLINK,
+    tarfile.XHDTYPE,
+    tarfile.XGLTYPE,
+    tarfile.SOLARIS_XHDTYPE,
+)
 
-    refusal = UploadRefused
-    subject = "bundle"
+
+#: Headers one member may carry (a PAX record and a GNU long name or link, in practice).
+MAX_TAR_HEADER_CHAIN = 8
+
+
+@dataclass
+class _HeaderBudget:
+    """Extended-header bytes read so far: global ones for the whole stream, local
+    ones since the last member, since tarfile holds both in memory."""
+
+    global_bytes: int = 0
+    local_bytes: int = 0
+    local_count: int = 0
+
+
+class _BoundedTarInfo(tarfile.TarInfo):
+    """A tar header that refuses extended headers past the caps before reading them."""
+
+    def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
+        """Charge an extended header to its budget, then parse as tarfile does."""
+        budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
+        cost = tarfile.BLOCKSIZE + self.size
+        if self.type == tarfile.XGLTYPE:
+            budget.global_bytes += cost
+            over = budget.global_bytes > MAX_TAR_HEADER_BYTES
+        elif self.type in _EXTENDED_HEADERS:
+            budget.local_bytes += cost
+            budget.local_count += 1
+            over = (
+                budget.local_bytes > MAX_TAR_HEADER_BYTES
+                or budget.local_count > MAX_TAR_HEADER_CHAIN
+            )
+        else:
+            budget.local_bytes = budget.local_count = 0
+            over = False
+        if over:
+            raise UploadRefused(
+                f"bundle's tar headers pass {MAX_TAR_HEADER_BYTES} bytes; refused"
+            )
+        return super()._proc_member(tarfile_)  # type: ignore[misc]
 
 
 def _count_folders(collected: _Collected, path: str) -> None:
@@ -188,10 +209,8 @@ def _consume(
     loop: asyncio.AbstractEventLoop,
     max_unpacked: int,
     max_entries: int,
-    member_scan: Callable[[str, int], MemberScan] | None,
 ) -> _Collected:
-    """Read the archive stream and store every regular member (worker thread),
-    noting each one *member_scan*, if any, flags."""
+    """Read the archive stream and store every regular member (worker thread)."""
 
     def wait(coroutine: Awaitable[_T]) -> _T:
         """Run a storage call on the loop; a failure there is the store's."""
@@ -203,27 +222,10 @@ def _consume(
             raise _StoreFailed from exc
 
     collected = _Collected()
-
-    def unpack(size: int, *, header: bool = False) -> None:
-        """Count *size* member bytes, or *header* bytes the reported size leaves out,
-        refusing the upload once both together pass *max_unpacked*."""
-        if header:
-            collected.headers += size
-        else:
-            collected.unpacked += size
-        if collected.unpacked + collected.headers > max_unpacked:
-            raise UploadRefused(f"bundle unpacks past {max_unpacked} bytes; refused")
-
-    class _Charged(_BoundedTarInfo):
-        """Extended headers count as unpacked bytes, as the files they precede do."""
-
-        @classmethod
-        def charge(cls, cost: int) -> None:
-            """Count *cost* header bytes against the upload's unpacked limit."""
-            unpack(cost, header=True)
-
     try:
-        with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
+        with tarfile.open(
+            fileobj=body, mode="r|gz", tarinfo=_BoundedTarInfo
+        ) as archive:
             for member in archive:
                 if collected.members >= max_entries:
                     raise UploadRefused(f"bundle has more than {max_entries} entries")
@@ -242,20 +244,18 @@ def _consume(
                         "link" if member.issym() or member.islnk() else "special file"
                     )
                     raise UploadRefused(f"bundle contains a {kind}: {path}")
-                unpack(member.size)
+                collected.unpacked += member.size
+                if collected.unpacked > max_unpacked:
+                    raise UploadRefused(
+                        f"bundle unpacks past {max_unpacked} bytes; refused"
+                    )
                 extracted = archive.extractfile(member)
                 assert extracted is not None
-                scan = None if member_scan is None else member_scan(path, member.size)
-                source = io.BufferedReader(_ArchiveReader(extracted, scan))
+                source = io.BufferedReader(_ArchiveReader(extracted))
                 if member.size <= SMALL_OBJECT_BYTES:
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
                 else:
                     stored = wait(storage.put_stream(source, size=member.size))
-                # A repeated path keeps its last member, so its last scan decides.
-                if scan is not None and scan.close():
-                    collected.flagged.add(path)
-                else:
-                    collected.flagged.discard(path)
                 mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
                 collected.entries[path] = LayerEntry(
                     path, stored.digest, member.size, mode=mode
@@ -285,10 +285,11 @@ def _bundle_prefix(entries: dict[str, LayerEntry], entry_file: str) -> str:
 
 
 def _rooted(
-    entries: dict[str, LayerEntry], entry_file: str | None, prefix: str
+    entries: dict[str, LayerEntry], entry_file: str | None
 ) -> tuple[LayerEntry, ...]:
-    """Entries under the bundle root *prefix*, re-rooted, with every parent directory
+    """Entries under the bundle root, re-rooted, with every parent directory
     present, as the written tree would list them; no entry file keeps the root."""
+    prefix = "" if entry_file is None else _bundle_prefix(entries, entry_file)
     rooted: dict[str, LayerEntry] = {}
     for path, entry in entries.items():
         if not path.startswith(prefix) or path == prefix.rstrip("/"):
@@ -301,8 +302,6 @@ def _rooted(
             rooted.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    # Review note: *entry_file* is used here, to refuse a rooted tree whose entry file
-    # is missing or a directory, so the parameter stays.
     top = None if entry_file is None else rooted.get(entry_file)
     if entry_file is not None and (top is None or top.directory):
         raise UploadRefused(f"bundle has no {entry_file} at its root")
@@ -316,23 +315,15 @@ async def store_streamed_bundle(
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
     entry_file: str | None = "task.toml",
-    member_scan: Callable[[str, int], MemberScan] | None = None,
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
-    (None keeps the archive's own root); *member_scan* gets each file's path, size."""
+    (None keeps the archive's own root); return its layer manifest."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
     consumer = asyncio.ensure_future(
         loop.run_in_executor(
-            _READERS,
-            _consume,
-            reader,
-            storage,
-            loop,
-            max_unpacked,
-            max_entries,
-            member_scan,
+            _READERS, _consume, reader, storage, loop, max_unpacked, max_entries
         )
     )
 
@@ -362,20 +353,10 @@ async def store_streamed_bundle(
     await put(_END)
     collected = await consumer
     try:
-        prefix = (
-            "" if entry_file is None else _bundle_prefix(collected.entries, entry_file)
-        )
-        entries = _rooted(collected.entries, entry_file, prefix)
+        entries = _rooted(collected.entries, entry_file)
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )
     except LayerManifestError as exc:
         raise UploadRefused(str(exc)) from exc
-    # Review note: `prefix` is "" or "<folder>/", so this matches the whole segment;
-    # a sibling such as `.task-extra/` never starts with `task/` (tested).
-    flagged = frozenset(
-        path.removeprefix(prefix)
-        for path in collected.flagged
-        if path.startswith(prefix)
-    )
-    return StreamedBundle(manifest, entries, collected.unpacked, flagged)
+    return StreamedBundle(manifest, entries, collected.unpacked)

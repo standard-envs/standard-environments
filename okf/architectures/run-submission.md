@@ -4,119 +4,9 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T17:19:03.027962+00:00"
+timestamp: "2026-10-11T11:56:58.883624+00:00"
 status: stable
 verified:
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T17:19:03Z"
-    details: "Round 22: dotenv templates read as python-dotenv reads them, npm inline comments, a root task.toml its size refuses streams unscanned, allow limits refused before the body, the 8-header chain, and the private save scanning before its locks."
-    method: "Read the sentences against secret_scan (_dotenv_bindings, _before_comment, _npmrc_value, _SECRET_NAMES), upload_secrets.member_scan (_Unscanned, allow_limits_refusal), bounded_tar._proc_member and private_versions.save_private_version; the new tests fail on ec98ed791 and pass."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T16:22:36Z"
-    details: "Round 21: .pypirc continuation lines join their option; quoted dotenv keys are checked by name; the draft editor bounds task.toml before parsing it."
-    method: "Read the sentences against secret_scan._pypirc_auth_values, _DOTENV_LINE, _template_secret and authoring._bounded_task_toml (write_draft_file, patch_draft_config, compile_draft); the continuation, quoted-key and deep-task.toml tests fail on 81d37b93c and pass."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T15:16:09Z"
-    details: "Merge of main (#814): analyses of every target (round, run group, jobs) run the credential check."
-    method: "Read the sentences against services/analyses.store_analysis (member_scan, check_upload_secrets) and routers/analyses.publish, which both the /analyses and the round routes call; test_dataset_reads_api's analysis credential tests pass through the round route."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T15:13:45Z"
-    details: "Round 20: quoted npm placeholders, dotenv template values, and every tomllib error refused as unreadable TOML."
-    method: "Read the sentences against secret_scan._unquoted, _config_auth, _template_secret, _DUMMY_VALUE and toml_secrets; the quoted-npm, dotenv-template and tomllib-ValueError tests fail on 67b633084 and pass."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T12:28:17Z"
-    details: "Round 19: package-config auth keys match in any case; ge push refuses a task.toml it cannot parse, with the API's words."
-    method: "Read the sentence against secret_scan._CONFIG_AUTH (re.IGNORECASE) and cli/_push._findings (toml_secrets' refusal raised); test_a_pypirc_password_is_found_whatever_its_case and test_an_unreadable_task_toml_is_refused_before_any_upload failed before and pass."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T11:48:42Z"
-    details: "Round 18: a task.toml the credential scan cannot parse (not UTF-8 or not valid TOML) is refused."
-    method: "Read the sentence against secret_scan.toml_secrets and upload_secrets._reasons; test_a_round_analysis_with_an_unparseable_task_toml_is_refused failed before and passes."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T11:14:47Z"
-    details: "Round 17: a non-string value under a sensitive task.toml key is a finding; an empty package-config auth value is not."
-    method: "Read the sentence against secret_scan.toml_secrets and _config_auth at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T07:11:58Z"
-    details: "Round 16: compile mutations checked; inherited files' assurance qualified; scan time charged per window, excluding I/O; placeholder defaults and package-config placeholders."
-    method: "Read the passage against authoring.compile_draft (check_written_files on replacements), upload_secrets (ScanTime, _UploadScan), secret_scan (_PLACEHOLDER, _config_auth, LeakScan._check) and private_versions._changed_files at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T06:52:31Z"
-    details: "Round 15: the server's byte scan runs under one 120 s deadline per upload."
-    method: "Read the sentence against upload_secrets.member_scan/_UploadScan and secret_scan.LeakScan/scan_deadline; test_an_upload_whose_scan_runs_past_its_deadline_is_refused fails on the prior source."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T06:22:53Z"
-    details: "Round 14: the credential-check passage rewritten as the current contract, adding the draft editor's per-write check and the private save's check of changed files."
-    method: "Read the passage against upload_secrets (check_upload_secrets, check_written_files, _reasons, _flagged), authoring.write_draft_file, private_versions.save_private_version/_changed_files, repo_imports.import_task, round_analyses.store_round_analysis and secret_scan at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T06:00:54Z"
-    details: "Round 13: repository imports and round analyses run the credential check with no allow globs; task.toml nesting counts only keys, headers and brackets; allow-glob matching work is budgeted; extended headers stay out of the reported size."
-    method: "Read the credential-check text against repo_imports.import_task, round_analyses.store_round_analysis, secret_scan (_toml_too_deep, _toml_string_end, allow_matcher, AllowWorkSpent) and bundle_stream._consume at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T05:40:13Z"
-    details: "Round 12: task.toml nesting refused outright like its size (shared task_toml_refusal, server and ge push); every key normalized, with escapes decoded in one linear pass."
-    method: "Read the credential-check text against secret_scan.task_toml_refusal/toml_secrets, upload_secrets._reasons, _push.unsafe_reasons, and scrubber._unescaped/is_sensitive_key at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T05:19:01Z"
-    details: "Round 11: task.toml past 256 KiB refused on the server before scan and parse, and by ge push before upload (shared task_toml_refusal); extended headers charged to the upload's unpacked limit; sensitive-key names capped at 256 characters and normalized in linear time."
-    method: "Read the credential-check text against upload_secrets._reasons and _push.unsafe_reasons (task_toml_refusal), bundle_stream._consume (unpack, _Charged.charge), and scrubber.is_sensitive_key/_normalized_key at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T04:58:58Z"
-    details: "Round 10: every sparse form refused by the upload's tar reader; nested links checked by name in ge push; allow globs matched against the finding path."
-    method: "Read the credential-check text against bounded_tar.BoundedTarInfo (_refuse_sparse, _apply_pax_info), bundle_stream's link refusal, and secret_scan (add_finding, allow_matcher, the tar branch of _scan_archive) at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T04:41:28Z"
-    details: "Server scope narrowed (2026-10-11): the credential-check text says the server opens no nested archive (one finding each, allowed by X!*), bounds task.toml before parsing, refuses sparse upload members, and leaves nested scanning to ge push."
-    method: "Read the new text against upload_secrets._reasons and NESTED_NOT_SCANNED, bundle_stream's flagged handling, bounded_tar.BoundedTarInfo, and secret_scan (allow_matcher, toml_secrets, _toml_too_complex, refusal_summary, _open_tar) at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T04:23:54Z"
-    details: "Omitted count and CLI limits (2026-10-11): the paragraph says findings past the caps are counted in a field and the CLI checks the allow limits before packing."
-    method: "Read the sentences against secret_scan.FindingList, Findings, add_finding and allow_limits_refusal, upload_secrets.check_upload_secrets, and cli _push.check_allow and refusal_text."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T04:06:39Z"
-    details: "Names and TOML (2026-10-11): the parsing paragraph adds non-UTF-8 tar member names as findings and task.toml literals capped while walked."
-    method: "Read the two sentences against secret_scan._scan_archive's tar loop, _undecodable and toml_secrets."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T03:51:18Z"
-    details: "Allowed findings apart (2026-10-11): the parsing paragraph says zip members are read only stored or deflate, and allowed findings are listed and capped apart from refused ones."
-    method: "Read the two sentences against secret_scan._ZIP_METHODS, Findings and add_finding, upload_secrets._reasons and check_upload_secrets, and cli _push.unsafe_reasons."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T03:36:13Z"
-    details: "Upload check rewritten (2026-10-11): the credential-check paragraph is now a budget list and a parsing paragraph, adding the per-archive cost, the stop once spent, refused zip compressions, multi-stream xz and the findings cap, and saying plainly that nested tar headers have the upload's 1 MiB cap."
-    method: "Read the new text against secret_scan (InspectionBudget, add_finding, scan_file, scan_archive_file, _scan_archive, _zip_records, _open_tar, _XzReader, _has_jwt) and upload_secrets._reasons and check_upload_secrets at this branch's head."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T03:18:45Z"
-    details: "Scan bounds (2026-10-11): the upload paragraph adds the 120-second budget, tar header and zip directory bytes charged, the 64 MiB directory cap and the 80 MiB xz decoder limit."
-    method: "Read the changed sentences against secret_scan.InspectionBudget.spend, _zip_records, _open_tar, _XzReader and bounded_tar.BoundedTarInfo.charge at this branch's head. Not re-read otherwise."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T02:19:08Z"
-    details: "Upload check review fixes (2026-10-11): the upload paragraph adds single charging (a skipped or unsupported member charged in full), zip folders as members, the 64-glob allow cap, the counted zip records (malformed ones unreadable) and file order, dotenv templates matched without a regex, the 64 MiB nested copy, the tar header cap, and the unread oversized task.toml."
-    method: "Read the changed sentences against secret_scan.scan_file, _stream_leaks, allow_matcher, scan_archive_file, _scan_archive and _zip_records, bounded_tar.BoundedTarInfo, and upload_secrets._reasons and check_upload_secrets at this branch's head. Not re-read otherwise."
-    status: pass
-  - by: "claude/server-secret-scan"
-    at: "2026-10-11T00:10:55Z"
-    details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
-    method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
-    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T03:45:33Z"
     details: "Unindexed blocked (2026-10-11): the run_readiness paragraph says an unindexed version is not runnable, with its reason."
@@ -945,66 +835,7 @@ tarfile reads them: global PAX headers summed over the upload, a member's own su
 most 8, a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
-their own executor, so concurrent uploads never hold the threads their storage calls need.
-The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
-what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
-and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
-none, so any finding refuses an imported folder or a report. The draft editor checks each
-file it writes and each file a compile's mutations write, before the revision is stored, and
-a private save checks every file whose bytes differ from the base version's at that path,
-before it takes the task identity and row locks (a revision and a version never change, and
-the locked rechecks refuse unless they are still the ones saved);
-none of these takes globs, so a finding refuses the write, the compile or the save. Files
-inherited unchanged are not checked again. That rests on the base having passed the check:
-a version indexed before the check existed, or by a path that runs none (dataset
-publication, review approval), carries its files as they were.
-
-The check finds a credential file name, bytes that look like a credential (each file scanned
-as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
-window so time waiting on the network or storage never counts, past which the upload is
-refused; a repeated path is judged by its last copy, the one stored), a platform key under
-this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
-`${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,
-as Twine reads `.pypirc`; one pair of outer quotes dropped, or the value cut at an unescaped
-`#` or `;`, as npm reads `.npmrc`), a sensitive name, quoted or bare, in a dotenv template
-(`.env.example`, `.sample`, `.template`, `.dist`, read a line at a time as python-dotenv
-reads it: CRLF, quotes, an unquoted ` #` comment, an unclosed quote judged a literal) set to
-anything but empty, `${NAME}` or an obvious dummy (`changeme`, `xxx`, `<...>`, `your-...`),
-and a literal string, or any list, table or other non-string value, under a
-sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
-secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
-`task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
-parse; a root `task.toml` (or `<folder>/task.toml`) whose declared size passes that is not
-scanned as it streams either, only flagged, and `ge push` refuses it the same way before uploading; so is one, once read, with more
-than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
-(strings, comments and values are skipped). The draft editor applies the same bound before it
-parses a `task.toml` on a write, a settings save or a compile. A `task.toml` that is not UTF-8 or not valid
-TOML is refused too (any error tomllib raises, its integer-digit limit included), since a
-analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
-escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
-1 MiB, a member carrying more than 8 of them, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
-and counts every extended header against the unpacked-byte limit, never in the reported size.
-
-The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
-`.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
-with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
-holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. `ge push`
-opens nested archives on the author's machine, under one budget per shipped archive (512 MiB,
-100,000 members, 3 levels, 120 seconds, with skipped members, headers, zip directories and
-each archive opened charged) and parsing bounds: zip directories counted and capped at 64 MiB,
-members only stored or deflate, compressed tars opened by their magic, xz held to 80 MiB; a
-nested hardlink or symlink is checked by its own name.
-
-An `allow` glob is matched against a finding's path, kept apart from its diagnostic. At most
-64 globs of at most 512 characters are accepted (`ge push` and `ge skills push` check that
-before packing, `POST /bundles` and `POST /skill-overlays` before reading the body), matched as one compiled pattern whose work past a budget refuses the push.
-Findings a glob names are kept apart from refused ones. Each kind is listed up to 1,000 or
-1 MiB of text, and the rest are counted in a separate field (`omitted`). Any refused finding
-refuses the upload with a 422 that names the first ten and how many more, so nothing is
-indexed. The byte check uses the scrubber's shapes except its PEM and JWT forms, whose search
-time grows with the square of a hostile input: a PEM key's BEGIN line alone is a finding, and
-a JWT is found at each word boundary by a linear search. The stored files stay in the CAS
-unreferenced, as after any other refusal. Forks and drafts derive a new
+their own executor, so concurrent uploads never hold the threads their storage calls need. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static
@@ -1734,9 +1565,7 @@ A run may replace a task image's own skills with uploaded ones, so edited prompt
 before they are committed. `POST /skill-overlays` takes a `.tar.gz` whose top level is
 skill folders, each holding a `SKILL.md` (Harbor injects only such a folder); a file at
 the top level, a hidden folder name and compiled Python are refused. It streams into
-the CAS through `store_streamed_bundle` with no entry file, passes the same credential check
-as `POST /bundles` (with its own `allow` globs, which `ge skills push --allow` sends; the
-Prompts step sends none), and a `skill_overlays` row
+the CAS through `store_streamed_bundle` with no entry file, and a `skill_overlays` row
 (migration b4e8f2a61c09) records the owner, manifest digest and folder names. Only the
 owner or an admin reads or launches one; anyone else gets 404, and both reads are
 `private, no-store` with `Vary: X-Dev-User`. An overlay is capped at 64 MiB

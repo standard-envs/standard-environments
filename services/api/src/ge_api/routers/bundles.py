@@ -17,14 +17,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from ge_api.db.tables import Task, ValidityGateResult
-from ge_api.deps import Contributor, CoreServices, DbSession, Storage, UploadSlot
+from ge_api.deps import Contributor, DbSession, Storage, UploadSlot
 from ge_api.schemas import BundleIngestResponse, ValidityGateRead
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
@@ -36,7 +36,6 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.task_reads import task_read
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
 from ge_core.storage_stream import TooLarge
@@ -107,22 +106,14 @@ async def ingest(
     storage: Storage,
     request: Request,
     response: Response,
-    services: CoreServices,
     _slot: UploadSlot,
-    allow: Annotated[
-        list[str] | None, Query(description="Repeatable path glob, as ge push --allow")
-    ] = None,
 ) -> BundleIngestResponse:
-    """Store a bundle file by file and index it under Harbor's per-file digest; a file
-    that looks like a credential refuses it unless an `allow` glob names its path."""
-    key_prefix = services.settings.identity.api_key_prefix
+    """Store a bundle file by file as it arrives and index it; identity is Harbor's
+    per-file digest, so any packing of the same tree gets the same digest."""
     try:
         streamed = await store_streamed_bundle(
-            storage,
-            _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES),
-            member_scan=member_scan(key_prefix, allow or ()),
+            storage, _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
         )
-        await check_upload_secrets(storage, streamed, allow=allow or ())
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )

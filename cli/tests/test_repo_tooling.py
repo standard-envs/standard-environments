@@ -357,14 +357,18 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
 
 
-def test_pre_push_vendored_code_review_markdown_still_runs_cli_tests(
+def test_pre_push_code_review_plugin_markdown_still_runs_cli_tests(
     tmp_path: Path,
 ):
-    """Docs under .code-review/ still run the temp-folder guard on their code blocks."""
+    """A prompt (SKILL.md) in the code-review plugin runs the temp-folder guard on its code
+    blocks, and the plugin's own suite, which fails when its evals were not regenerated."""
     calls, _output = _hook_make_calls_for_change(
-        tmp_path, ".code-review/README.md", capture_all=True
+        tmp_path,
+        "packages/plugins/code-review/src/plugin/skills/review-tests/SKILL.md",
+        capture_all=True,
     )
     assert "<cli/tests>" in calls[-1]
+    assert "<packages/plugins/code-review/tests>" in calls[-1]
 
 
 def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
@@ -397,7 +401,7 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
         "edited",
     }
     review = job["steps"][1]
-    assert review["uses"] == "./.code-review"
+    assert review["uses"] == "./packages/plugins/code-review"
     assert review["with"] == {
         "auth": "${{ vars.CODE_REVIEW_AUTH || 'subscription' }}",
         "codex-auth-json-b64": "${{ secrets.CODEX_AUTH_JSON_B64 }}",
@@ -1232,15 +1236,14 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
     assert "runs in CI" not in output
 
 
-def test_pre_push_vendored_code_review_tool_gets_lint_not_the_full_gate(
-    tmp_path: Path,
-):
-    """Code under .code-review/ is linted here, never sent to the full gate; its
-    Markdown still runs cli/tests, whose temp-folder guard reads doc code blocks."""
+def test_pre_push_code_review_plugin_code_runs_its_own_suite(tmp_path: Path):
+    """Code in the code-review plugin runs the plugin's tests, never the full gate."""
     calls, output = _hook_make_calls_for_change(
-        tmp_path, ".code-review/src/review_core/cli.py", capture_all=True
+        tmp_path,
+        "packages/plugins/code-review/generator/generate.py",
+        capture_all=True,
     )
-    assert calls == ["make <contracts> <lint>"]
+    assert "<packages/plugins/code-review/tests>" in calls[-1]
     assert "running the full gate" not in output
 
 

@@ -18,11 +18,6 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
-  - by: "claude/server-secret-scan"
-    at: "2026-10-10T22:10:00Z"
-    details: "Attestation only (server credential check, 2026-10-10): run-submission.md, which this note depends on, gained sentences on the API's credential check for bundle and skill-overlay uploads; nothing this note describes changed."
-    method: "Server credential check (2026-10-10): searched the body for upload, /bundles, skill-overlays, credential check and --allow; it names none of them. Not re-read otherwise."
-    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:22Z"
     details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."
