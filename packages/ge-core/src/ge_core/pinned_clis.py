@@ -84,6 +84,30 @@ class Artifact:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginRun:
+    """How a CLI runs one in-app plugin once: where its skills go, its one-shot argv
+    (`{prompt}`, `{model}`, `{effort_args}`), and the env name an API key takes."""
+
+    skills_dir: str
+    argv: tuple[str, ...]
+    effort: tuple[str, ...] = ()
+    api_key_env: str | None = None
+
+    def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
+        """The argv after the binary, effort flags dropped when no effort is picked."""
+        rendered: list[str] = []
+        for part in self.argv:
+            if part == "{effort_args}":
+                if effort:
+                    rendered += [
+                        flag.replace("{effort}", effort) for flag in self.effort
+                    ]
+                continue
+            rendered.append(part.replace("{model}", model).replace("{prompt}", prompt))
+        return rendered
+
+
+@dataclass(frozen=True, slots=True)
 class PinnedCli:
     """One vendor CLI row: command name, pinned version and per-platform artifacts."""
 
@@ -95,6 +119,8 @@ class PinnedCli:
     signin_file: str | None = None
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
+    #: How the CLI runs an in-app plugin; None when it cannot yet.
+    run: PluginRun | None = None
 
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
@@ -111,6 +137,27 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
     if not member or member.startswith("/") or ".." in parts:
         raise ValueError(f"{cli} {target}: member must be a path inside the archive")
     return Artifact(url=url, digest=digest, member=member)
+
+
+def _run(cli: str, raw: object) -> PluginRun | None:
+    """Check one `[cli.run]` table: skills stay inside HOME, argv takes the prompt."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{cli}: run must be a table")
+    skills = PurePosixPath(str(raw.get("skills_dir", "")))
+    if not str(skills) or skills.is_absolute() or ".." in skills.parts:
+        raise ValueError(f"{cli}: run.skills_dir must stay inside HOME")
+    argv = tuple(str(part) for part in raw.get("argv") or ())
+    if not any("{prompt}" in part for part in argv):
+        raise ValueError(f"{cli}: run.argv must pass the {{prompt}}")
+    key = raw.get("api_key_env")
+    return PluginRun(
+        skills_dir=str(skills),
+        argv=argv,
+        effort=tuple(str(part) for part in raw.get("effort") or ()),
+        api_key_env=None if key is None else str(key),
+    )
 
 
 def _row(raw: Mapping[str, object]) -> PinnedCli:
@@ -142,6 +189,7 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
         env=MappingProxyType({str(k): str(v) for k, v in env.items()}),
         signin_file=None if signin is None else str(signin),
         signin_refusal=None if refusal is None else str(refusal),
+        run=_run(name, raw.get("run")),
     )
 
 

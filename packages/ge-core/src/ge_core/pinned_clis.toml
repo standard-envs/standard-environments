@@ -16,6 +16,17 @@ url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-x86
 digest = "sha256:26586b0d246d41a799b0ef8ee1add370f0fb0721b3709340f28db612381616ea"
 member = "codex-x86_64-unknown-linux-musl"
 
+# How codex runs an in-app plugin once (`ge_core.plugin_exec`): the skill lands in
+# `.agents/skills`, JSON events carry token usage, an API key goes in OPENAI_API_KEY.
+[cli.run]
+skills_dir = ".agents/skills"
+argv = [
+  "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+  "--json", "--model", "{model}", "{effort_args}", "--", "{prompt}",
+]
+effort = ["-c", "model_reasoning_effort={effort}"]
+api_key_env = "OPENAI_API_KEY"
+
 [[cli]]
 name = "agy"
 version = "1.2.14"
