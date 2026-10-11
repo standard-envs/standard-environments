@@ -24,12 +24,11 @@ export const repoImportKeys = {
     ["repo-sources", userId, sourceId, "imports"] as const,
 };
 
-/** "12 of 16 read · 11 trusted", then the import's own reason when it gives one: why it
- *  failed, or that a finished import could not move its benchmark. */
+/** "12 of 16 read", then the import's own reason when it gives one: why it failed, or
+ *  that a finished import could not move its benchmark. */
 export function importSummary(item: RepoImport): string {
   const read = item.tasks.filter((task) => task.state === "done").length;
-  const trusted = item.tasks.filter((task) => task.trusted).length;
-  const counts = `${read} of ${item.tasks.length} read · ${trusted} trusted`;
+  const counts = `${read} of ${item.tasks.length} read`;
   return item.reason ? `${counts} · ${item.reason}` : counts;
 }
 
@@ -294,9 +293,11 @@ function RepoBenchmarkSource({
   );
 }
 
-/** The folders that failed or were not trusted, each with its reason. */
+/** The folders that failed or whose gate file was refused, each with its reason. */
 function ImportFolders({ item }: { readonly item: RepoImport }) {
-  const notable = item.tasks.filter((task) => task.state === "failed" || !task.trusted);
+  const notable = item.tasks.filter(
+    (task) => task.state === "failed" || (!task.trusted && task.reason !== null),
+  );
   if (item.state === "running" || notable.length === 0) return null;
   return (
     <details className="mt-1">
@@ -306,7 +307,7 @@ function ImportFolders({ item }: { readonly item: RepoImport }) {
       <ul className="mt-1 grid gap-0.5 font-mono text-[10.5px]">
         {notable.map((task) => (
           <li key={task.path}>
-            {task.path}: {task.reason ?? (task.state === "failed" ? "failed" : "not trusted")}
+            {task.path}: {task.reason ?? "failed"}
           </li>
         ))}
       </ul>

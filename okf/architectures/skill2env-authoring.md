@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    method: "web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."

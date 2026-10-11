@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence that CorpusTask carries run_readiness as runReadiness still holds."
+    method: "web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence that CorpusTask carries run_readiness as runReadiness still holds."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."

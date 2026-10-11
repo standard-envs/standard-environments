@@ -1306,19 +1306,23 @@ result. Docker
 and GCP Batch apply this exception to standalone and grouped submissions; a
 missing or invalidated receipt requires revalidation. Execution keeps the task
 private and does not grant security approval for sharing.
-An author's trust receipt (`task_owner_trusts`, `POST /tasks/{task_id}/trust`) admits a
-contributed private, shared or collaborative version the same way, for its exact digest
-and only while it keeps one of those visibilities.
+A contributed private, shared or collaborative version that passed the server's schema
+check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
+exact digest and only while it keeps one of those visibilities; the launch still checks its
+image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
+`POST /tasks/{task_id}/trust`, `ge push --trust`) only records their local nop and oracle scores. A draft revision builds the same way, alone or in a run-group slot
+(`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a
+slot's draft may not change what decides its images. A comparison resolves each distinct set
+of slot drafts on its own, so a committed arm never shares a draft arm's admission.
 Every task read (detail, lists, dataset and custom benchmark members, forks) carries
 `run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
-sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
+sandbox applies, read from task columns, schema-check results and Skill2Env origins, with no
 storage read, so a creation receipt reads as runnable and the launch still checks its
 evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
-`needs_trust` (`can_trust`: its author may trust it, false when the version failed the
-schema check that trust requires; trust's own check of the bundle's image sources against
-the approved bases happens in the call), `needs_review`, `needs_revalidation` or `no_bundle` with a
+`needs_trust` (an author-scoped version that failed the schema check, so its author fixes
+and re-pushes it), `needs_review`, `needs_revalidation` or `no_bundle` with a
 reason. A version whose runtime was never indexed reads `unindexed`, not runnable, with a
-reason (re-push it, or have it accepted or trusted): only a launch, reading its bundle, could
+reason (re-push it, or have it accepted): only a launch, reading its bundle, could
 tell whether it builds its images on demand. A missing image policy means a published image
 only once the runtime is indexed. The published schema requires the field on `TaskRead` and `TaskDetail`. Lane readiness stays
 with the launch.

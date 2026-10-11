@@ -71,7 +71,6 @@ describe("TasksPage selection runs", () => {
       runnable: false,
       admission: "blocked",
       reason: "image not approved",
-      canTrust: false,
     },
   });
   /** A one-page listing holding *items*. */

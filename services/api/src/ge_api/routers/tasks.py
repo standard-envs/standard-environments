@@ -730,7 +730,7 @@ async def update_visibility(
 @router.post(
     "/{task_id}/trust",
     response_model=TrustRead,
-    summary="Trust a private version so it may build its images on demand",
+    summary="Record the author's local gate scores for a private version",
 )
 async def create_trust(
     principal: CurrentUser,
@@ -739,10 +739,10 @@ async def create_trust(
     task_id: UUID,
     body: TrustCreate,
 ) -> TrustRead:
-    """Admit on-demand image builds for this exact version, for anyone who can see it.
+    """Record a trust receipt holding this exact version's local nop and oracle scores.
 
-    Author-only, and only for a private, shared or collaborative version whose server
-    and local gates passed (`services.owner_trust`); a refusal is a 409 naming why.
+    Author-only, for a private, shared or collaborative version whose server and local
+    gates passed; running it never needs the receipt. A refusal is a 409 naming why.
     """
     task = await _own_task(session, principal, task_id)
     try:

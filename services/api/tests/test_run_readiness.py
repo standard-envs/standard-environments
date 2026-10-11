@@ -62,31 +62,24 @@ async def _readiness(client, task_id: str) -> dict:
     return response.json()["run_readiness"]
 
 
-async def test_an_on_demand_private_version_needs_trust_until_its_author_trusts_it(
+async def test_an_on_demand_private_version_runs_without_a_trust_receipt(
     client, users, tmp_path
 ) -> None:
-    """The read says what the launch would refuse, and why, before any launch."""
+    """The author's own version reads runnable at once; the launch checks its bases."""
     task = await _upload(client, _on_demand(tmp_path / "task"))
 
-    before = await _readiness(client, task["task_id"])
-    assert before["runnable"] is False
-    assert before["admission"] == RunAdmission.NEEDS_TRUST
-    assert before["can_trust"] is True and "ge push --trust" in before["reason"]
-
-    trusted = await client.post(
-        f"/tasks/{task['task_id']}/trust",
-        json={"evidence": GATE},
-        headers=as_user(OWNER),
+    readiness = await _readiness(client, task["task_id"])
+    assert (readiness["runnable"], readiness["admission"], readiness["reason"]) == (
+        True,
+        RunAdmission.TRUSTED,
+        None,
     )
-    assert trusted.status_code == 200, trusted.text
-    after = await _readiness(client, task["task_id"])
-    assert (after["runnable"], after["admission"]) == (True, RunAdmission.TRUSTED)
 
 
 async def test_a_wider_on_demand_version_needs_review_and_cannot_be_trusted(
     client, users, tmp_path
 ) -> None:
-    """Trust is for the author's private, shared or collaborative rungs only."""
+    """Only the author's private, shared or collaborative rungs run unreviewed."""
     task = await _upload(client, _on_demand(tmp_path / "task"), visibility=None)
     assert task["visibility"] not in ("private", "shared", "collaborative")
 
@@ -95,7 +88,6 @@ async def test_a_wider_on_demand_version_needs_review_and_cannot_be_trusted(
         False,
         RunAdmission.NEEDS_REVIEW,
     )
-    assert readiness["can_trust"] is False
 
 
 async def test_a_version_on_published_images_reads_runnable_in_every_list(
@@ -114,7 +106,6 @@ async def test_a_version_on_published_images_reads_runnable_in_every_list(
         "runnable": True,
         "admission": "image",
         "reason": None,
-        "can_trust": False,
     }
 
 
@@ -258,10 +249,10 @@ async def test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image(
     assert indexed.admission is RunAdmission.IMAGE
 
 
-async def test_a_version_that_failed_the_schema_check_is_not_offered_trust(
+async def test_a_version_that_failed_the_schema_check_reads_not_runnable(
     client, session, users, tmp_path
 ) -> None:
-    """Trust refuses such a version, so the read does not point its author at it."""
+    """A version that failed the schema check does not run, and the read says why."""
     import sqlalchemy as sa
 
     from ge_api.db.tables import ValidityGateResult
@@ -275,7 +266,7 @@ async def test_a_version_that_failed_the_schema_check_is_not_offered_trust(
     await session.flush()
 
     readiness = await _readiness(client, task["task_id"])
-    assert (readiness["runnable"], readiness["can_trust"]) == (False, False)
+    assert readiness["runnable"] is False
     assert "schema check" in readiness["reason"]
 
 
