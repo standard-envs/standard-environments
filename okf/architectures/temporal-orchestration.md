@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-11T01:30:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -20,8 +20,17 @@ sources:
 verified:
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:22Z"
-    method: "Searched this note for readiness, trust, admission and task reads; its readiness and admission passages are about runner images and worker capacity, which this diff does not touch. Not re-read otherwise."
     details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."
+    method: "Searched this note for readiness, trust, admission and task reads; its readiness and admission passages are about runner images and worker capacity, which this diff does not touch. Not re-read otherwise."
+    status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:45:35Z"
+    method: "Attestation only: run-submission.md gained a verification stamp for the orgs migration; no run-submission claim this note relies on changed, and task orgs add no workflow, queue or worker activity."
+    status: pass
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): run-submission.md, which this note depends on, now says an unchanged-judge regrade keeps only its judge's route and that bounded_tree_digest admits in-tree symlinks; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route and artifacts_digest; the regrade rehash sentences still hold. Not re-read otherwise."
     status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"

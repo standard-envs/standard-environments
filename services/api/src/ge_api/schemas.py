@@ -54,6 +54,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
@@ -888,6 +889,66 @@ class RepoSourceCreate(BaseModel):
     def _relative_manifest_path(cls, value: str | None) -> str | None:
         """A relative path inside the repository, when one is given."""
         return None if value is None else relative_repo_path(value)
+
+
+class OrgMemberRead(BaseModel):
+    """One member of an org; `via_github` marks membership through its GitHub org."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    display_name: str | None
+    email: str | None
+    role: Literal["owner", "member"]
+    via_github: bool
+
+
+class OrgRead(BaseModel):
+    """An org the caller belongs to: the `org` of the tasks its members publish."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    display_name: str | None
+    github_login: str | None
+    role: Literal["owner", "member"]
+    members: list[OrgMemberRead]
+
+
+class OrgsRead(BaseModel):
+    """The caller's orgs, and the GitHub Organizations their grants could link."""
+
+    # Review note (PR 811): unpaged on purpose. A user belongs to a handful of orgs,
+    # each with its invited members; paging can be added beside this list later.
+    orgs: list[OrgRead]
+    github_organizations: list[str]
+
+
+class OrgCreate(BaseModel):
+    """Claim an unused org name, as a first push under it would."""
+
+    name: str
+    display_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _claimable(cls, value: str) -> str:
+        """The one org name rule every claim path applies (`org_name_problem`)."""
+        if (problem := org_name_problem(value)) is not None:
+            raise ValueError(problem)
+        return value
+
+
+class OrgMemberAdd(BaseModel):
+    """Add a member by the email they signed in with."""
+
+    email: str = Field(min_length=3, max_length=320)
+
+
+class OrgGithubLink(BaseModel):
+    """Link the org to one of the owner's GitHub Organizations, or null to unlink."""
+
+    github_login: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class RepoSourceRead(BaseModel):

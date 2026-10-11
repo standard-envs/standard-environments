@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-07T11:55:37Z"
+timestamp: "2026-10-11T02:20:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -35,6 +35,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T02:20:00Z"
+    details: "Regrade route, symlinks, messages (2026-10-10): the spend-gate sentence names _regrade_source_judge_route, which refuses a non-owner a kept platform-billed judge."
+    method: "Regrade route, symlinks, messages (2026-10-10): read that sentence against _regrade_source_judge_route in services/api/src/ge_api/services/jobs.py (platform_funded on the judge alias). The rest of the note was not re-read."
+    status: pass
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:49:08.547979+00:00"
     method: "Attestation only: manifest.py adds the GE_BATCH_SECRET_VERSION environment-name constant; payload and PhaseManifest schemas are unchanged. Searched this note's body for secret, credential, manifest and environment variable, and read the matching passages. None names the Batch secret environment transport; source-build and gateway contracts are unchanged. No whole-note verification."
@@ -548,7 +553,7 @@ not depend on metadata. Local authentication behavior remains unchanged.
 
 Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the platform model route for a non-owner and says why, and the judge picker lists no platform-billed judges for them. Devs and contributors launch with their own provider credentials.
 
-Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
+Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
 
 ## Self-hosted deployment sampling (2026-10-04)
 

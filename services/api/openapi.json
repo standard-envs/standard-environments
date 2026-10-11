@@ -10155,6 +10155,200 @@
         "title": "OperatorRetryReason",
         "type": "string"
       },
+      "OrgCreate": {
+        "description": "Claim an unused org name, as a first push under it would.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "OrgCreate",
+        "type": "object"
+      },
+      "OrgGithubLink": {
+        "description": "Link the org to one of the owner's GitHub Organizations, or null to unlink.",
+        "properties": {
+          "github_login": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Login"
+          }
+        },
+        "title": "OrgGithubLink",
+        "type": "object"
+      },
+      "OrgMemberAdd": {
+        "description": "Add a member by the email they signed in with.",
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "OrgMemberAdd",
+        "type": "object"
+      },
+      "OrgMemberRead": {
+        "description": "One member of an org; `via_github` marks membership through its GitHub org.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "via_github": {
+            "title": "Via Github",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "email",
+          "role",
+          "via_github"
+        ],
+        "title": "OrgMemberRead",
+        "type": "object"
+      },
+      "OrgRead": {
+        "description": "An org the caller belongs to: the `org` of the tasks its members publish.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "github_login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Login"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/OrgMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "github_login",
+          "role",
+          "members"
+        ],
+        "title": "OrgRead",
+        "type": "object"
+      },
+      "OrgsRead": {
+        "description": "The caller's orgs, and the GitHub Organizations their grants could link.",
+        "properties": {
+          "github_organizations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Github Organizations",
+            "type": "array"
+          },
+          "orgs": {
+            "items": {
+              "$ref": "#/components/schemas/OrgRead"
+            },
+            "title": "Orgs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "orgs",
+          "github_organizations"
+        ],
+        "title": "OrgsRead",
+        "type": "object"
+      },
       "OwnedRunDeletionPreviewRead": {
         "description": "Confirmation for the terminal runs selected by their owner.",
         "properties": {
@@ -24426,6 +24620,226 @@
         "summary": "Judge catalogs and source metadata, from the provider table",
         "tags": [
           "judges"
+        ]
+      }
+    },
+    "/orgs": {
+      "get": {
+        "description": "The caller's orgs and the GitHub Organizations they could link one to.",
+        "operationId": "readOrgs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Orgs",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "post": {
+        "description": "Claim an unused org name for the caller, who becomes its owner.",
+        "operationId": "claimOrg",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Org",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/orgs/{org}/github": {
+      "put": {
+        "description": "Link the org to a GitHub Organization in the owner's grants, or unlink it.",
+        "operationId": "linkOrgGithub",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "title": "Org",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgGithubLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Link Org Github",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/orgs/{org}/members": {
+      "post": {
+        "description": "Add a member by email; an owner's act.",
+        "operationId": "addOrgMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "title": "Org",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgMemberAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Org Member",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/orgs/{org}/members/{user_id}": {
+      "delete": {
+        "description": "Remove a named member; an owner's act.",
+        "operationId": "removeOrgMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "title": "Org",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Org Member",
+        "tags": [
+          "orgs"
         ]
       }
     },

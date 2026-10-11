@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   SETTINGS_SECTIONS,
+  sectionVisibleTo,
   settingsSectionFrom,
   settingsSectionHref,
 } from "./settings-sections";
@@ -27,5 +28,12 @@ describe("settings sections", () => {
     const profile = SETTINGS_SECTIONS.find((section) => section.id === "profile");
     expect(profile).toMatchObject({ label: "Profile", audience: "all" });
     expect(settingsSectionHref("profile")).toBe("/settings?section=profile");
+  });
+
+  it("shows Organizations only to accounts that can write, since its routes need it", () => {
+    const orgs = SETTINGS_SECTIONS.find((section) => section.id === "organizations");
+    expect(orgs?.audience).toBe("write");
+    expect(sectionVisibleTo("write", { isAdmin: false, isOwner: false, canWrite: false })).toBe(false);
+    expect(sectionVisibleTo("write", { isAdmin: false, isOwner: false, canWrite: true })).toBe(true);
   });
 });

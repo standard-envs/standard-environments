@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { RepoImportCell, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
+import { orgKeys } from "@/data/orgs-hooks";
 import {
   fetchRepoManifest,
   MAX_REPO_SOURCES,
@@ -129,6 +130,8 @@ export function Repositories() {
       const parsed = parseGithubConnection(data.connection);
       if (!parsed) return;
       setReceived({ userId, value: parsed });
+      // The connect rewrote the user's grants, which name their GitHub orgs and memberships.
+      void queryClient.invalidateQueries({ queryKey: orgKeys.own(userId) });
       (event.source as Window | null)?.postMessage(
         { type: GITHUB_CONNECTION_ACK },
         window.location.origin,
@@ -136,7 +139,7 @@ export function Repositories() {
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [userId]);
+  }, [userId, queryClient]);
 
   /** Open GitHub's sign-in in a popup (a full redirect when blocked); it returns
    *  whether or not the App is installed. */

@@ -566,6 +566,25 @@ async def test_bytes_another_user_owns_fail_the_folder(
     assert beta_row["reason"] == "another user already owns this exact task version"
 
 
+async def test_a_folder_naming_another_authors_task_fails_with_why(
+    client, session, users, repo, tmp_path: Path
+) -> None:
+    """Imports share the org guard: new content under another author's name fails."""
+    theirs = write_bundle(tmp_path / "theirs", name="acme/beta")
+    uploaded = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(theirs), "application/gzip")},
+        headers=as_user(STRANGER),
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta_row = done["tasks"][1]
+    assert (beta_row["state"], beta_row["task_id"]) == ("failed", None)
+    assert "belongs to another author" in beta_row["reason"]
+
+
 async def test_a_folder_with_a_link_is_refused(client, session, users, repo) -> None:
     """A symlink would be missing from the version the gate vouched for."""
     (repo.folders["evals/tasks/beta"] / "shortcut").symlink_to("task.toml")
