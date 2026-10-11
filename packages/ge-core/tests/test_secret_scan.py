@@ -247,3 +247,66 @@ def test_a_quoted_dotenv_key_is_checked_by_its_name(line: bytes, found: bool) ->
     scan = LeakScan("app/.env.example", PLATFORM)
     scan.feed(line)
     assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"OPENAI_API_KEY=changeme # replace this value\n", False),
+        (b"OPENAI_API_KEY=${OPENAI_API_KEY} # supplied at runtime\n", False),
+        (b'OPENAI_API_KEY="${OPENAI_API_KEY}" # quoted, then a comment\n', False),
+        (b"OPENAI_API_KEY=\r\nPORT=8080\r\n", False),
+        (b"OPENAI_API_KEY=opaque-value\r\n", True),
+        (b"OPENAI_API_KEY=opaque#not-a-comment\n", True),
+        (b'OPENAI_API_KEY="opaque # inside quotes"\n', True),
+        (b'OPENAI_API_KEY="opens and never closes\nsecret"\n', True),
+        (b"OPENAI_API_KEY=opaque" + b" " * 200_000 + b"x\n", True),
+    ],
+    ids=[
+        "comment-after-dummy",
+        "comment-after-placeholder",
+        "comment-after-quoted-placeholder",
+        "crlf-empty",
+        "crlf-literal",
+        "hash-without-space",
+        "hash-in-quotes",
+        "multi-line-quote",
+        "long-blank-run",
+    ],
+)
+def test_a_dotenv_template_is_read_as_python_dotenv_reads_it(
+    text: bytes, found: bool
+) -> None:
+    """CRLF, quotes and unquoted ` #` comments are read as python-dotenv reads them,
+    so only the value itself is held to the placeholder rule."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(text)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (
+            b"//registry.npmjs.org/:_authToken=${NPM_TOKEN} # supplied at runtime\n",
+            False,
+        ),
+        (
+            b"//registry.npmjs.org/:_authToken=${NPM_TOKEN} ; supplied at runtime\n",
+            False,
+        ),
+        (b"//registry.npmjs.org/:_authToken=npm-literal\\#value\n", True),
+    ],
+)
+def test_an_npmrc_value_stops_at_its_inline_comment(line: bytes, found: bool) -> None:
+    """npm's ini parser ends an unquoted value at an unescaped `#` or `;`."""
+    scan = LeakScan("environment/.npmrc", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found
+
+
+def test_an_application_default_credentials_file_is_a_credential_file() -> None:
+    """Google's ADC file holds a client secret and refresh token no shape matches."""
+    assert secret_scan.secret_name(
+        "home/.config/gcloud/application_default_credentials.json"
+    )

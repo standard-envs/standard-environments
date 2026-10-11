@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T16:22:36.308566+00:00"
+timestamp: "2026-10-11T17:19:03.027962+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T17:19:03Z"
+    details: "Round 22: dotenv templates read as python-dotenv reads them, npm inline comments, a root task.toml its size refuses streams unscanned, allow limits refused before the body, the 8-header chain, and the private save scanning before its locks."
+    method: "Read the sentences against secret_scan (_dotenv_bindings, _before_comment, _npmrc_value, _SECRET_NAMES), upload_secrets.member_scan (_Unscanned, allow_limits_refusal), bounded_tar._proc_member and private_versions.save_private_version; the new tests fail on ec98ed791 and pass."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T16:22:36Z"
     details: "Round 21: .pypirc continuation lines join their option; quoted dotenv keys are checked by name; the draft editor bounds task.toml before parsing it."
@@ -946,7 +951,9 @@ what it stored, before anything indexes it (`services/upload_secrets.py`). `POST
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
 none, so any finding refuses an imported folder or a report. The draft editor checks each
 file it writes and each file a compile's mutations write, before the revision is stored, and
-a private save checks every file whose bytes differ from the base version's at that path;
+a private save checks every file whose bytes differ from the base version's at that path,
+before it takes the task identity and row locks (a revision and a version never change, and
+the locked rechecks refuse unless they are still the ones saved);
 none of these takes globs, so a finding refuses the write, the compile or the save. Files
 inherited unchanged are not checked again. That rests on the base having passed the check:
 a version indexed before the check existed, or by a path that runs none (dataset
@@ -958,21 +965,24 @@ window so time waiting on the network or storage never counts, past which the up
 refused; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
 `${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,
-as Twine reads `.pypirc`, and one pair of outer quotes dropped, as npm reads it), a
-sensitive name, quoted or bare, in a dotenv template (`.env.example`,
-`.sample`, `.template`, `.dist`) set to anything but empty, `${NAME}` or an obvious dummy
-(`changeme`, `xxx`, `<...>`, `your-...`), and a literal string, or any list, table or other non-string value, under a
+as Twine reads `.pypirc`; one pair of outer quotes dropped, or the value cut at an unescaped
+`#` or `;`, as npm reads `.npmrc`), a sensitive name, quoted or bare, in a dotenv template
+(`.env.example`, `.sample`, `.template`, `.dist`, read a line at a time as python-dotenv
+reads it: CRLF, quotes, an unquoted ` #` comment, an unclosed quote judged a literal) set to
+anything but empty, `${NAME}` or an obvious dummy (`changeme`, `xxx`, `<...>`, `your-...`),
+and a literal string, or any list, table or other non-string value, under a
 sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
 secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
-parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
+parse; a root `task.toml` (or `<folder>/task.toml`) whose declared size passes that is not
+scanned as it streams either, only flagged, and `ge push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
 (strings, comments and values are skipped). The draft editor applies the same bound before it
 parses a `task.toml` on a write, a settings save or a compile. A `task.toml` that is not UTF-8 or not valid
 TOML is refused too (any error tomllib raises, its integer-digit limit included), since a
 analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
 escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
-1 MiB, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
+1 MiB, a member carrying more than 8 of them, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
 and counts every extended header against the unpacked-byte limit, never in the reported size.
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
@@ -987,7 +997,7 @@ nested hardlink or symlink is checked by its own name.
 
 An `allow` glob is matched against a finding's path, kept apart from its diagnostic. At most
 64 globs of at most 512 characters are accepted (`ge push` and `ge skills push` check that
-before packing), matched as one compiled pattern whose work past a budget refuses the push.
+before packing, `POST /bundles` and `POST /skill-overlays` before reading the body), matched as one compiled pattern whose work past a budget refuses the push.
 Findings a glob names are kept apart from refused ones. Each kind is listed up to 1,000 or
 1 MiB of text, and the rest are counted in a separate field (`omitted`). Any refused finding
 refuses the upload with a 422 that names the first ten and how many more, so nothing is

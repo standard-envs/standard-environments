@@ -85,15 +85,17 @@ async def store_skill_overlay(
     unless a file looks like a credential no *allow* glob covers."""
     # The body may take a while to arrive; hold no pooled connection while it does.
     await session.rollback()
+    # Refuses bad `allow` limits before a byte of the body is read.
+    scan = member_scan(key_prefix, allow)
     streamed = await store_streamed_bundle(
         storage,
         body,
         max_unpacked=MAX_OVERLAY_UNPACKED_BYTES,
         max_entries=MAX_OVERLAY_ENTRIES,
         entry_file=None,
-        member_scan=member_scan(key_prefix),
+        member_scan=scan,
     )
-    await check_upload_secrets(storage, streamed, key_prefix=key_prefix, allow=allow)
+    await check_upload_secrets(storage, streamed, allow=allow)
     row = SkillOverlay(
         owner_id=owner_id,
         manifest_digest=streamed.manifest.digest,

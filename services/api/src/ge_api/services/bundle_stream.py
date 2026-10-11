@@ -188,7 +188,7 @@ def _consume(
     loop: asyncio.AbstractEventLoop,
     max_unpacked: int,
     max_entries: int,
-    member_scan: Callable[[str], MemberScan] | None,
+    member_scan: Callable[[str, int], MemberScan] | None,
 ) -> _Collected:
     """Read the archive stream and store every regular member (worker thread),
     noting each one *member_scan*, if any, flags."""
@@ -245,7 +245,7 @@ def _consume(
                 unpack(member.size)
                 extracted = archive.extractfile(member)
                 assert extracted is not None
-                scan = None if member_scan is None else member_scan(path)
+                scan = None if member_scan is None else member_scan(path, member.size)
                 source = io.BufferedReader(_ArchiveReader(extracted, scan))
                 if member.size <= SMALL_OBJECT_BYTES:
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
@@ -316,10 +316,10 @@ async def store_streamed_bundle(
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
     entry_file: str | None = "task.toml",
-    member_scan: Callable[[str], MemberScan] | None = None,
+    member_scan: Callable[[str, int], MemberScan] | None = None,
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
-    (None keeps the archive's own root); *member_scan* sees each file's bytes."""
+    (None keeps the archive's own root); *member_scan* gets each file's path, size."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()

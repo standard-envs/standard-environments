@@ -488,3 +488,37 @@ async def test_a_save_checks_a_replaced_file_at_an_inherited_path(
 
     assert refused.status_code == 422, refused.text
     assert f"{inherited}: looks like a credential" in refused.json()["detail"]
+
+
+async def test_a_save_scans_its_files_before_taking_the_identity_lock(
+    session, client, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """The scan may take its whole time budget, so it runs before the save locks the
+    task identity, which pushes and approvals of the same name wait on."""
+    from ge_api.services import private_versions
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
+    order: list[str] = []
+    scan, lock = (
+        private_versions.check_written_files,
+        private_versions.lock_task_identity,
+    )
+
+    async def scanned(*args: object) -> None:
+        """Note the scan, then run it."""
+        order.append("scan")
+        await scan(*args)  # type: ignore[arg-type]
+
+    async def locked(*args: object) -> None:
+        """Note the lock, then take it."""
+        order.append("lock")
+        await lock(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(private_versions, "check_written_files", scanned)
+    monkeypatch.setattr(private_versions, "lock_task_identity", locked)
+
+    saved = await _save(client, draft)
+
+    assert saved.status_code == 201, saved.text
+    assert order == ["scan", "lock"]

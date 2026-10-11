@@ -90,6 +90,21 @@ async def save_private_version(
     base_task_id = draft.base_task_id
     if base_task_id is None:
         raise AuthoringConflict("a new task is published through review")
+    # Scanned before the locks, since a revision and a task version never change; the
+    # locked rechecks below refuse unless these are still the ones this save mints.
+    unlocked_base = await session.get(Task, base_task_id)
+    scanned = await session.get(DraftRevision, expected_revision_id)
+    if (
+        unlocked_base is not None
+        and scanned is not None
+        and scanned.draft_id == draft_id
+    ):
+        try:
+            await check_written_files(
+                storage, await _changed_files(storage, unlocked_base, scanned)
+            )
+        except UploadRefused as exc:
+            raise AuthoringValidationError(str(exc)) from exc
     # Lock order (approval follows it): identity, task, draft, benchmarks by id. The
     # task lock is NO KEY UPDATE, so a launch's job-row key check never waits on it.
     await lock_task_identity(session, draft.org, draft.name)
@@ -136,12 +151,6 @@ async def save_private_version(
         raise AuthoringConflict(
             "nothing changed since a saved version; edit the draft before saving"
         )
-    try:
-        await check_written_files(
-            storage, await _changed_files(storage, base, revision)
-        )
-    except UploadRefused as exc:
-        raise AuthoringValidationError(str(exc)) from exc
     try:
         task, metadata = await mint_task_from_revision(
             session,

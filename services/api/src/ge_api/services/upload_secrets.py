@@ -50,12 +50,37 @@ class _UploadScan(LeakScan):
             raise UploadRefused(str(exc)) from exc
 
 
-def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
+class _Unscanned:
+    """A file left unread because its declared size is refused anyway; flagged, so a
+    file that turns out not to be the root task.toml still needs an `allow`."""
+
+    def feed(self, chunk: bytes) -> None:
+        """Read nothing."""
+
+    def close(self) -> bool:
+        """Flagged."""
+        return True
+
+
+def member_scan(
+    key_prefix: str, allow: Sequence[str] = ()
+) -> Callable[[str, int], LeakScan | _Unscanned]:
     """The byte check `store_streamed_bundle` runs on each file as it streams in, all
-    of one upload's files sharing one scan-time budget."""
+    of one upload's files sharing one scan-time budget; *allow* is refused up front."""
+    if refusal := allow_limits_refusal(list(allow)):
+        raise UploadRefused(refusal)
     platform = platform_key(key_prefix)
     spent = ScanTime()
-    return lambda path: _UploadScan(path, platform, spent)
+
+    def scan(path: str, size: int) -> LeakScan | _Unscanned:
+        """A scan of *path*, or none for a root task.toml its size already refuses."""
+        # The root is `task.toml` or, in a wrapped bundle, `<folder>/task.toml`.
+        root_toml = path.count("/") <= 1 and path.rpartition("/")[2] == "task.toml"
+        if root_toml and task_toml_refusal(size):
+            return _Unscanned()
+        return _UploadScan(path, platform, spent)
+
+    return scan
 
 
 def _reasons(
@@ -93,7 +118,6 @@ async def check_upload_secrets(
     storage: ObjectStorage,
     streamed: StreamedBundle,
     *,
-    key_prefix: str,
     allow: Sequence[str] = (),
 ) -> list[str]:
     """Refuse *streamed* when a finding matches no *allow* glob; returns the findings

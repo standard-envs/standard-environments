@@ -13,7 +13,7 @@ import time
 import tomllib
 import zipfile
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +23,7 @@ from ge_core.scrubber import SHAPES, is_sensitive_key
 #: File names that only ever hold credentials.
 _SECRET_NAMES = re.compile(
     r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|\.netrc|auth\.json|credentials(\.json)?|"
+    r"application_default_credentials\.json|"
     r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
 )
 #: Committed dotenv templates carry placeholders, so they ship.
@@ -62,13 +63,8 @@ _UPLOAD_SHAPES = (
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
-#: One `NAME=value` line of a dotenv file, `export` allowed, `#` comments skipped; the
-#: key is quoted or any run python-dotenv reads as one (no space, `=` or `#`).
-_DOTENV_LINE = re.compile(
-    rb"^[ \t]*(?:export[ \t]+)?('[^'\r\n]+'|\"[^\"\r\n]+\"|[^\s=#'\"]+)[ \t]*="
-    rb"[ \t]*([^\r\n]*)$",
-    re.MULTILINE,
-)
+#: A bare dotenv key: any run python-dotenv reads as one (no space, `=` or `#`).
+_DOTENV_KEY = re.compile(r"[^\s=#'\"]+")
 #: Values a template uses to say "put yours here"; anything else is a credential.
 _DUMMY_VALUE = re.compile(
     r"(?:x+|\*+|\.{3}|changeme|change[-_]me|placeholder|dummy|example|todo|"
@@ -181,16 +177,37 @@ def _unquoted(value: str) -> str:
 def _config_auth(name: str, data: bytes) -> bool:
     """Whether a package config sets auth to anything but nothing or an environment
     placeholder, the form npm documents for a committed `.npmrc`."""
-    values = (
-        _pypirc_auth_values(data)
-        if name.endswith(".pypirc")
-        else (match[1] for match in _CONFIG_AUTH.finditer(data))
-    )
-    return any(
-        (value := _unquoted(raw.strip().decode("latin-1")))
-        and not _PLACEHOLDER.fullmatch(value)
-        for raw in values
-    )
+    if name.endswith(".pypirc"):
+        values = [
+            _unquoted(raw.strip().decode("latin-1"))
+            for raw in _pypirc_auth_values(data)
+        ]
+    else:
+        values = [
+            _npmrc_value(match[1].decode("latin-1"))
+            for match in _CONFIG_AUTH.finditer(data)
+        ]
+    return any(value and not _PLACEHOLDER.fullmatch(value) for value in values)
+
+
+def _npmrc_value(raw: str) -> str:
+    """An `.npmrc` value as npm's ini parser reads it: one pair of outer quotes dropped,
+    else cut at the first unescaped `#` or `;` with backslash escapes resolved."""
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        return raw[1:-1]
+    value, escaped = [], False
+    for char in raw:
+        if escaped:
+            value.append(char)
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char in "#;":
+            break
+        else:
+            value.append(char)
+    return "".join(value).strip()
 
 
 def _pypirc_auth_values(data: bytes) -> list[bytes]:
@@ -221,16 +238,53 @@ def _pypirc_auth_values(data: bytes) -> list[bytes]:
 def _template_secret(data: bytes) -> bool:
     """Whether a dotenv template sets a sensitive name to a value that is not a
     placeholder: empty, `${NAME}`, or an obvious dummy such as `changeme` or `xxx`."""
-    for match in _DOTENV_LINE.finditer(data):
-        value = _unquoted(match[2].strip().decode("latin-1"))
-        if (
-            is_sensitive_key(_unquoted(match[1].decode("latin-1")))
-            and value
-            and not _PLACEHOLDER.fullmatch(value)
-            and not _DUMMY_VALUE.fullmatch(value)
-        ):
-            return True
-    return False
+    return any(
+        is_sensitive_key(key)
+        and (
+            value is None
+            or (
+                value
+                and not _PLACEHOLDER.fullmatch(value)
+                and not _DUMMY_VALUE.fullmatch(value)
+            )
+        )
+        for key, value in _dotenv_bindings(data.decode("latin-1"))
+    )
+
+
+def _dotenv_bindings(text: str) -> Iterator[tuple[str, str | None]]:
+    """Each `NAME=value` of a dotenv file as python-dotenv reads it (CRLF, quotes, ` #`
+    comments), a line at a time; an unclosed quote (multi-line value) reads as None."""
+    for line in text.splitlines():
+        rest = line.strip()
+        if rest.startswith("export ") or rest.startswith("export\t"):
+            rest = rest[7:].lstrip()
+        if rest[:1] in ("'", '"'):
+            end = rest.find(rest[0], 1)
+            if end < 1:
+                continue
+            key, rest = rest[1:end], rest[end + 1 :]
+        elif match := _DOTENV_KEY.match(rest):
+            key, rest = match[0], rest[match.end() :]
+        else:
+            continue
+        rest = rest.lstrip(" \t")
+        if not rest.startswith("="):
+            continue
+        rest = rest[1:].lstrip(" \t")
+        if rest[:1] in ("'", '"'):
+            end = rest.find(rest[0], 1)
+            yield key, (rest[1:end] if end > 0 else None)
+        else:
+            yield key, _before_comment(rest)
+
+
+def _before_comment(value: str) -> str:
+    """*value* up to its first `#` that follows a space or tab, found in linear time."""
+    at = value.find("#")
+    while at > 0 and value[at - 1] not in " \t":
+        at = value.find("#", at + 1)
+    return (value if at < 0 else value[:at]).strip()
 
 
 _SCAN_BYTES = 4 * 1024 * 1024

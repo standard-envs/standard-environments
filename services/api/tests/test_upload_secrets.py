@@ -13,6 +13,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import SkillOverlay, Task
 from ge_api.services import upload_secrets
+from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
@@ -249,17 +250,37 @@ async def test_a_padded_task_toml_is_refused_whatever_is_allowed(
     assert await _task_count(session) == 0
 
 
-async def test_too_many_allow_globs_are_refused(
-    client, session, users, bundle_dir: Path
+async def test_too_many_allow_globs_are_refused_before_the_body_is_read(
+    client, session, users, bundle_dir: Path, tmp_path: Path, monkeypatch
 ) -> None:
     """Every finding is matched against every glob, so their number and length are
-    capped before any is matched."""
+    capped, on bundles and skill overlays alike, before any byte is stored."""
+    from ge_api.routers import bundles
+    from ge_api.services import skill_overlays
+
+    streamed: list[str] = []
+
+    async def never(*args: object, **kwargs: object) -> None:
+        """Note that a body was streamed; the refusal must come first."""
+        streamed.append("body")
+
+    monkeypatch.setattr(bundles, "store_streamed_bundle", never)
+    monkeypatch.setattr(skill_overlays, "store_streamed_bundle", never)
     globs = [f"g{index}/*" for index in range(secret_scan.MAX_ALLOW_GLOBS + 1)]
 
     refused = await _push(client, bundle_dir, *globs)
+    overlay = await client.post(
+        "/skill-overlays",
+        params={"allow": globs},
+        content=_skills(tmp_path / "skills", **{"review/notes.txt": "hi"}),
+        headers={**as_user(OWNER), "content-type": "application/gzip"},
+    )
 
     assert refused.status_code == 422, refused.text
     assert "allow globs" in refused.json()["detail"]
+    assert overlay.status_code == 422, overlay.text
+    assert "allow globs" in overlay.json()["detail"]
+    assert streamed == []
     assert await _task_count(session) == 0
 
 
@@ -530,3 +551,44 @@ async def test_a_wrapped_bundle_keeps_only_its_own_folders_flagged_paths(
 
     assert streamed.flagged == frozenset({"leak.txt"})
     assert {entry.path for entry in streamed.entries} >= streamed.flagged
+
+
+@pytest.mark.parametrize("root", ["", "task/"])
+async def test_an_oversized_root_task_toml_is_never_scanned(
+    root: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root task.toml its declared size already refuses streams past no scan, so it
+    cannot spend the upload's scan time; the upload is refused for its size."""
+    from ge_api.services.bundle_stream import store_streamed_bundle
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    scanned: list[str] = []
+
+    class Recording(upload_secrets._UploadScan):
+        """The upload scan, noting each path it is made for."""
+
+        def __init__(self, path: str, *args: object) -> None:
+            """Note *path*, then scan as usual."""
+            scanned.append(path)
+            super().__init__(path, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(upload_secrets, "_UploadScan", Recording)
+    body = _tar_gz(
+        {
+            f"{root}task.toml": b"#" * secret_scan.MAX_TASK_TOML_BYTES + b"\n",
+            f"{root}notes.txt": b"hello\n",
+        }
+    )
+
+    async def chunks():
+        """The archive in one chunk."""
+        yield body
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    streamed = await store_streamed_bundle(
+        storage, chunks(), member_scan=upload_secrets.member_scan("ge-sk-")
+    )
+
+    assert scanned == [f"{root}notes.txt"]
+    with pytest.raises(UploadRefused, match="task.toml is past"):
+        await upload_secrets.check_upload_secrets(storage, streamed)

@@ -266,7 +266,7 @@ async def import_task(
             storage, packed(listing.files, read), member_scan=member_scan(key_prefix)
         )
         # An import carries no `allow` globs, so any finding refuses the folder.
-        await check_upload_secrets(storage, streamed, key_prefix=key_prefix)
+        await check_upload_secrets(storage, streamed)
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )

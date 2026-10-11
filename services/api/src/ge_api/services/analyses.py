@@ -172,7 +172,7 @@ async def store_analysis(
         member_scan=member_scan(key_prefix),
     )
     # A report is no task fixture, so it takes no `allow` globs.
-    await check_upload_secrets(storage, streamed, key_prefix=key_prefix)
+    await check_upload_secrets(storage, streamed)
     too_large = next(
         (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
     )

@@ -81,6 +81,11 @@ class BoundedTarInfo(tarfile.TarInfo):
         else:
             budget.local_bytes = budget.local_count = 0
             over = False
+        if budget.local_count > MAX_TAR_HEADER_CHAIN:
+            raise self.refusal(
+                f"{self.subject} has a member with more than {MAX_TAR_HEADER_CHAIN} "
+                "tar headers; refused"
+            )
         if over:
             cap = MAX_TAR_HEADER_BYTES
             raise self.refusal(

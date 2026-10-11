@@ -578,6 +578,8 @@ def _bounded_task_toml(data: bytes) -> None:
 
 
 def _enforce_task_identity(data: bytes, draft: TaskDraft) -> None:
+    """Refuse a task.toml past the size or nesting bound before parsing it, then one
+    that does not parse or renames the draft's `[task].name`."""
     _bounded_task_toml(data)
     try:
         raw = tomllib.loads(data.decode("utf-8"))

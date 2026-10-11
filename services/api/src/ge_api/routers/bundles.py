@@ -120,11 +120,9 @@ async def ingest(
         streamed = await store_streamed_bundle(
             storage,
             _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES),
-            member_scan=member_scan(key_prefix),
+            member_scan=member_scan(key_prefix, allow or ()),
         )
-        await check_upload_secrets(
-            storage, streamed, key_prefix=key_prefix, allow=allow or ()
-        )
+        await check_upload_secrets(storage, streamed, allow=allow or ())
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
