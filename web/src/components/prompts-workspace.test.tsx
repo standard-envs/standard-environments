@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -183,6 +183,27 @@ it("opens a binary file read-only instead of decoding it as text", async () => {
   expect(await screen.findByText(/not UTF-8 text/)).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: `Save ${SKILL}` })).not.toBeInTheDocument();
+});
+
+it("rereads the listing when the window regains focus, unlike the app default", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: 0, refetchOnWindowFocus: false, retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("button", { name: "Pick prompts" });
+  const listings = () => calls.filter((call) => call.url.endsWith("/prompts")).length;
+  expect(listings()).toBe(1);
+
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
+  await waitFor(() => expect(listings()).toBe(2));
 });
 
 it("replaces text in the selected tasks and lists the ones left alone", async () => {

@@ -20,6 +20,8 @@ export function usePromptListing(devUserId: string, benchmarkId: string) {
   return useQuery({
     queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchPromptListing(benchmarkId, signal),
+    // Edits made in another tab show on return, so built arms are checked against them.
+    refetchOnWindowFocus: true,
   });
 }
 
