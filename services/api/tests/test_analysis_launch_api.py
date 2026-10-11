@@ -22,6 +22,7 @@ from ge_api.services.analysis_launch import (
     KEY_ENV,
     LAUNCH_ENV,
     URL_ENV,
+    AnalysisLaunchRefused,
     launch_secrets,
     record_launch_end,
     register_analysis_plugin,
@@ -884,3 +885,28 @@ async def test_the_cli_registers_the_plugin_and_refuses_a_missing_folder(
         ["claude-code", "codex"],
     )
     assert "run-analysis: analyze-runs@0.3.0" in capsys.readouterr().out
+
+
+async def test_a_plugin_version_too_long_for_its_producer_is_refused(
+    session, users
+) -> None:
+    """Codex (PR 817): every launch writes `run-analysis@<version>` into a 200-char
+    column, so a version that cannot fit is refused at registration, not per launch."""
+    overlay = SkillOverlay(
+        owner_id="dev-admin",
+        manifest_digest=OVERLAY_DIGEST,
+        folders=["analyze-runs"],
+        file_count=12,
+        unpacked_bytes=40_000,
+    )
+    session.add(overlay)
+    await session.flush()
+
+    with pytest.raises(AnalysisLaunchRefused, match="version"):
+        await register_analysis_plugin(
+            session,
+            overlay_id=overlay.overlay_id,
+            folder="analyze-runs",
+            version="9" * 200,
+            agents=["claude-code"],
+        )

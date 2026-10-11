@@ -57,6 +57,8 @@ from ge_core.ports.storage import ObjectStorage
 GE_ANALYZE_KIND = "ge_analyze"
 #: The registry row the launch reads; another plugin would be another row.
 PLUGIN_NAME = "run-analysis"
+#: The `analyses.producer` column's length cap (`producer_length`).
+PRODUCER_MAX = 200
 #: The web bridge path that forwards an API key to the API (`proxy.ts`).
 API_BRIDGE_PATH = "/api/ge"
 #: Where the agent writes the analysis on its machine.
@@ -426,6 +428,12 @@ async def register_analysis_plugin(
         )
     if not agents:
         raise AnalysisLaunchRefused("name at least one harness", code="not_configured")
+    # Every launch writes `<name>@<version>` to the 200-character `producer` column.
+    if not version or len(f"{name}@{version}") > PRODUCER_MAX:
+        raise AnalysisLaunchRefused(
+            f"plugin version must be 1 to {PRODUCER_MAX - len(name) - 1} characters",
+            code="not_configured",
+        )
     row = await session.get(AnalysisPlugin, name, with_for_update=True)
     if row is None:
         row = AnalysisPlugin(name=name)
