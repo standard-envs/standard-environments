@@ -217,6 +217,8 @@ function BenchmarkDetailForDataset({
   }
 
   const rows = page?.items.map((task) => ({ task })) ?? [];
+  // A whole-benchmark launch would include a task known to be blocked, so the control is withheld.
+  const pageHasBlockedTask = rows.some(({ task }) => !isSelectable(task));
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
@@ -526,7 +528,7 @@ function BenchmarkDetailForDataset({
                 Clear selection
               </Button>
             ) : null}
-            {!wholeBenchmarkSelected && totalTaskCount > 0 ? (
+            {!wholeBenchmarkSelected && totalTaskCount > 0 && !pageHasBlockedTask ? (
               <Button size="sm" variant="ghost" onClick={selectWholeBenchmark}>
                 Select entire benchmark ({totalTaskCount} tasks)
               </Button>

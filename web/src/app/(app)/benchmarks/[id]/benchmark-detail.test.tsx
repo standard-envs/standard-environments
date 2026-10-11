@@ -317,6 +317,7 @@ describe("BenchmarkDetail", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all tasks on this page" }));
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
     expect(blocked).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
   });
 
   it("keeps optional metadata available without crowding the default table", async () => {

@@ -500,9 +500,10 @@ function MemberTable({
     return !row || isSelectable(row.task);
   });
   const allRunnableSelected = runnableIds.length > 0 && runnableIds.every((id) => selected.has(id));
-  const headerCannotFit =
-    !allRunnableSelected && runnableIds.length < order.length && runnableIds.length > MAX_SUBSET_TASKS;
   const someRunnableSelected = runnableIds.some((id) => selected.has(id));
+  const runnableSetOverCap = runnableIds.length < order.length && runnableIds.length > MAX_SUBSET_TASKS;
+  // Over the cap the header cannot select, but once some rows are picked it clears them.
+  const headerCannotFit = runnableSetOverCap && !someRunnableSelected;
   const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
   const launchable = selected.size > 0 && !dirty && !overLimit;
   // Mounted on first use and hidden after, so run settings survive order edits.
@@ -591,7 +592,8 @@ function MemberTable({
                     title: headerCannotFit
                       ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
                       : undefined,
-                    onToggle: () => setSelected(allRunnableSelected ? new Set() : new Set(runnableIds)),
+                    onToggle: () =>
+                      setSelected(allRunnableSelected || runnableSetOverCap ? new Set() : new Set(runnableIds)),
                   },
                 }
               : undefined

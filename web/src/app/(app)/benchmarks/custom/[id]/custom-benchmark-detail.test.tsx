@@ -274,6 +274,12 @@ it("refuses a header select-all that would exceed the subset cap when a member i
   const header = await screen.findByRole("checkbox", { name: "Select every task" });
   expect(header).toBeDisabled();
   expect(header).toHaveAttribute("title", expect.stringContaining(`${MAX_SUBSET_TASKS}-task subset limit`));
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  expect(header).toBeEnabled();
+  await userEvent.click(header);
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+  expect(header).toBeDisabled();
 });
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
