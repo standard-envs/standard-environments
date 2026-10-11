@@ -33,6 +33,7 @@ verified:
   - by: "claude/import-queue"
     at: "2026-10-11T03:10:00Z"
     method: "Attestation only: TM-29 in the threat model now records repository imports on their own queue (import_task_queue, the worker's imports scope). Searched this note for the control queue, repository imports and TM-29; its import wording is Skill2Env output import, which runs as a job kind on the run queue, so no claim here changed."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."

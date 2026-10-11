@@ -22,6 +22,7 @@ verified:
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the agent-time-limit paragraph now says a rewardless timeout scores 0 and the worker promotes its Harbor-failed job to succeeded once every trial is graded."
     method: "Timeout scores zero (2026-10-10): read that paragraph against _promote_graded_timeouts and its call before usage reconciliation and _demote_failed_attempts in ge_worker/service.py, and the worker tests; the rest of the note was not re-read."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "Attestation only (ge-analyze launch, 2026-10-10): a note this one depends on (auth-byok-run-security-spec or dataset-loading-pipeline) gained only an attestation stamp; nothing this note describes changed."
