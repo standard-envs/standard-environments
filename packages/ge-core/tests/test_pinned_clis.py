@@ -376,3 +376,19 @@ def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
 def test_only_rows_with_run_instructions_run_plugins() -> None:
     """Codex ships first; a CLI without a `run` table cannot run a plugin."""
     assert [row.name for row in PINNED_CLIS if row.run is not None] == ["codex"]
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"),
+    [
+        ("--config=x", None),
+        ("gpt-6 luna", None),
+        ("gpt-6-luna", 'high"\nsandbox_mode="danger-full-access'),
+        ("gpt-6-luna", "-c"),
+    ],
+)
+def test_a_model_or_effort_that_could_carry_a_flag_is_refused(model, effort):
+    codex = pinned_clis.pinned_cli("codex")
+    assert codex is not None and codex.run is not None
+    with pytest.raises(ValueError, match="not a plain"):
+        codex.run.argv_for(prompt="Analyze.", model=model, effort=effort)

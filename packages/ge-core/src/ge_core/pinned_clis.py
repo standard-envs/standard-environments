@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,8 @@ INHERITED_ENV = (
     "no_proxy",
 )
 _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
+#: A model or effort id: it lands in argv and in `-c key=value`, so never a flag.
+_PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
 
 Fetch = Callable[[str, Path], None]
 
@@ -95,6 +98,9 @@ class PluginRun:
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
+        for value in (model, effort or "x"):
+            if _PLAIN_ID.fullmatch(value) is None:
+                raise ValueError(f"{value!r} is not a plain model or effort id")
         rendered: list[str] = []
         for part in self.argv:
             if part == "{effort_args}":

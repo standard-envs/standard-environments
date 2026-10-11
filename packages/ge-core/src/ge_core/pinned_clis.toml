@@ -18,6 +18,9 @@ member = "codex-x86_64-unknown-linux-musl"
 
 # How codex runs an in-app plugin once (`ge_core.plugin_exec`): the skill lands in
 # `.agents/skills`, JSON events carry token usage, an API key goes in OPENAI_API_KEY.
+# Review note: codex runs unsandboxed with the run's own credential by design. The container
+# is one Cloud Run execution per run holding only that credential, as Harbor runs codex, and
+# the principal accepted its network reach for plugins (plan 2026-10-11, scope).
 [cli.run]
 skills_dir = ".agents/skills"
 argv = [
