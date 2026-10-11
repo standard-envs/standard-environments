@@ -34,6 +34,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
+from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.task_reads import task_read
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
@@ -116,9 +117,9 @@ async def ingest(
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
-        result = await index_prepared_bundle(
-            session, principal, prepared, repoint_benchmarks=True
-        )
+        result = await index_prepared_bundle(session, principal, prepared)
+        if result.created:
+            await follow_pushed_version(session, principal, result.task)
     except _UploadTooLarge as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)

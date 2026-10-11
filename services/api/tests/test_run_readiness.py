@@ -359,3 +359,43 @@ def test_the_published_schema_requires_readiness_on_every_task_read() -> None:
         schema = model.model_json_schema(mode="serialization")
         assert "run_readiness" in schema["required"]
         assert "anyOf" not in schema["properties"]["run_readiness"]
+
+
+async def test_another_org_members_push_moves_no_one_elses_benchmark(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A member who supersedes the author's version follows only their own benchmarks,
+    and those hold only their own tasks, so the author's benchmark keeps v1."""
+    from ge_api.db.tables import OrgMember
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.services.private_versions import follow_pushed_version
+    from ge_core.ports.identity import Principal, Role
+
+    root = write_bundle(tmp_path / "task", name="acme/widget")
+    first = await _upload(client, root)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark = created.json()["benchmark_id"]
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark}/tasks/append",
+        json={"tasks": [{"task_id": first["task_id"], "digest": first["digest"]}]},
+        headers=as_user(OWNER),
+    )
+    assert appended.status_code == 200, appended.text
+    member = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+    session.add(OrgMember(org="acme", user_id=member.user_id, added_by=OWNER))
+    await session.flush()
+
+    (root / "instruction.md").write_text("A member's version.\n")
+    second = await ingest_bundle(session, bundle_storage, member, root)
+    await follow_pushed_version(session, member, second.task)
+    await session.flush()
+    assert second.task.version == 2
+
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark}/tasks", headers=as_user(OWNER)
+    )
+    assert [item["task"]["task_id"] for item in page.json()["items"]] == [
+        first["task_id"]
+    ]

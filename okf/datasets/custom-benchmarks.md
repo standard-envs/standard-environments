@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T03:09:17.157401+00:00"
+timestamp: "2026-10-11T04:02:25.363622+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T04:02:25Z"
+    details: "Push follow moved (2026-10-11): the Private saves paragraph names follow_pushed_version, run by the push route after indexing, and says another org member's push moves nobody else's benchmark."
+    method: "Read the paragraph against private_versions.follow_pushed_version and _follow, routers/bundles.py, repoint_members' owner filter, and test_another_org_members_push_moves_no_one_elses_benchmark."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T03:09:17Z"
     details: "Push image bindings (2026-10-11): the Private saves paragraph says a push carries the image bindings its new version still names before repointing."
@@ -190,12 +195,15 @@ it still uses. The draft's base moves to the new version, so the same draft save
 again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
-A push of the owner's next version (`POST /bundles`, which `ge push` calls) repoints
-the same way, inside ingest's identity lock, once the old version is superseded, whatever
-that version's visibility. Repository imports and dataset publication index through the
-same function without repointing: an import replaces its own benchmark whole.
-Like a save, the push first binds the new version to the superseded one's images it still
-names (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
+A push of the owner's next version (`POST /bundles`, which `ge push` calls) is followed
+the same way (`private_versions.follow_pushed_version`, which the save shares): after
+indexing, in the same transaction and so under ingest's identity lock, once the old version
+is superseded, whatever that version's visibility. Only the push route calls it: repository
+imports and dataset publication index without following, and an import replaces its own
+benchmark whole. A version superseded by another org member's push moves nothing: only the
+pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
+the push first binds the new version to the superseded one's images it still names
+(`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
 
 ## Runs
 
