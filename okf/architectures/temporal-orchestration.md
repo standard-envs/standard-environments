@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T16:57:22.166182+00:00"
+timestamp: "2026-10-11T12:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,11 +18,6 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T16:57:22Z"
-    details: "Attestation only (Run again, 2026-10-11): run-submission.md gained a paragraph on run_groups.launch_request and POST /run-groups/{id}/rerun, which submits through the same steps as POST /run-groups; nothing this note describes changed."
-    method: "Searched this note for rerun, launch_request and run_groups; the rerun reuses the existing submit path and its workflow start, which this note already describes."
-    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T22:10:00Z"
     details: "Attestation only (server credential check, 2026-10-10): run-submission.md, which this note depends on, gained sentences on the API's credential check for bundle and skill-overlay uploads; nothing this note describes changed."
@@ -37,6 +32,10 @@ verified:
     at: "2026-10-11T11:57:12Z"
     details: "Attestation only (result key, 2026-10-11): run-submission.md's launch-hold section gained the launcher's resultKey, a web-only change."
     method: "Searched this note's body for launcher, resultKey, onLaunchingChange and selection; nothing here describes the web launcher, so nothing it says changed. The rest of the note was not re-read."
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Attestation only (custom benchmark runs filter, 2026-10-11): run-submission.md gained a section on the custom_benchmark filter of GET /runs and /runs/active; no workflow, queue or job-state claim here moves."
+    method: "Searched this note for runs.py, list_runs, GET /runs and run listing; it describes only the job_submissions state machine and workflows, which the filter does not touch."
     status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
@@ -334,6 +333,9 @@ shared CAS. The storage map documents this distinction; no conversion purge or
 hosted admission is introduced by the phase adapter.
 
 ## Signed runner publications (2026-10-01)
+
+API startup binds publication consumers to the configured trusted Temporal
+authority before capability probes, without starting a build or workflow.
 
 `RunnerImageWorkflow` prepares clean committed runner snapshots on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must

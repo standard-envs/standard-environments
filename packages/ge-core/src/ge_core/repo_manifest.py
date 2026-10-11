@@ -5,9 +5,15 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from ge_core.bundle import REQUIRED_TASK_FILES
 
@@ -88,6 +94,28 @@ class Gate(BaseModel):
         return value
 
 
+def _normalised_repo_path(value: str) -> str:
+    """*value* as a relative repository path with no trailing slash."""
+    return PurePosixPath(relative_repo_path(value)).as_posix()
+
+
+#: A repository path or glob, held to the relative-path rule.
+PromptPath = Annotated[str, AfterValidator(_normalised_repo_path)]
+#: Most entries in one prompts list, declared or picked; bounds a listing's match work.
+MAX_PROMPT_PATHS = 200
+
+
+class Prompts(BaseModel):
+    """Where a repository keeps prompts: folders whose children are skill folders, and
+    other prompt files by path or glob (a generator template)."""
+
+    skills: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
+    files: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
+    #: Folder globs each baked with a copy of every skill folder, by the skill's name; a
+    #: skill edit's pull request writes the same file there too.
+    mirrors: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
+
+
 class RepoManifest(BaseModel):
     """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest
     still reads on an older platform."""
@@ -98,6 +126,7 @@ class RepoManifest(BaseModel):
     images: list[Image] = Field(default_factory=list)
     arms: list[Arm] = Field(default_factory=list)
     gate: Gate = Field(default_factory=Gate)
+    prompts: Prompts = Field(default_factory=Prompts)
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:

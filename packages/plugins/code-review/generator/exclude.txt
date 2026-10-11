@@ -1,0 +1,86 @@
+# Paths removed from every snapshot of the platform repository (general-environments), by the
+# same rule as exclude.txt (KTD12): one glob per line, matched against repo-relative POSIX
+# paths, and what is removed is absent from the diff, the vector store and the notes alike.
+# Surveyed read-only from the repository's tree at main.
+
+# Review notes, plans, tickets and release notes: these describe bugs and their fixes.
+# The repository's own knowledge graph (okf/: ADRs, architecture notes, research, runbooks and
+# the graph itself) is given to one arm as a store and must not sit in the tree every arm reads.
+CHANGELOG.md
+docs/plans/**
+docs/solutions/**
+okf/**
+.notes
+.notes/**
+.review/**
+.restless/**
+
+# Instructions written for coding agents and review bots; edited alongside bug fixes.
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+.claude/**
+.codex/**
+.agents/**
+.cursor/**
+.devin/**
+.greptile/**
+.coderabbit.yaml
+greptile.json
+.github/copilot-instructions.md
+.github/instructions/**
+.github/workflows/claude*.yml
+
+# The owner's review-gate tooling: hooks and the review-receipt script.
+.githooks/**
+scripts/review_receipt.py
+
+# Lock files: nothing to review, and large.
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+**/*.lock
+**/*.lock.hcl
+
+# Generated API descriptions and generated or recorded data: large, nothing to review.
+**/openapi.json
+web/public/trials/**
+web/src/data/real/*.json
+**/fixtures/**/*.json
+**/fixtures/**/*.jsonl
+**/fixtures/**/*.tsv
+**/fixtures/**/*.stderr
+**/tests/data/**
+**/*.jsonl
+**/*.csv
+**/*.tsv
+**/*.log
+**/*.stderr
+
+# Binary assets and archives.
+**/*.png
+**/*.jpg
+**/*.jpeg
+**/*.gif
+**/*.webp
+**/*.svg
+**/*.ico
+**/*.icns
+**/*.excalidraw
+**/*.woff
+**/*.woff2
+**/*.pdf
+**/*.gz
+**/*.zip
+**/*.tar
+**/*.whl
+**/*.wasm
+**/*.bin
+**/*.so
+**/*.dylib
+
+# The code-review plugin's own answer keys and generated evals: a later case must not hand the
+# reviewers other cases' golden comments or thousands of baked prompt copies.
+packages/plugins/code-review/evals/**
+packages/plugins/code-review/generator/cases/**

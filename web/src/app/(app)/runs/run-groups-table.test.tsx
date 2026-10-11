@@ -1905,7 +1905,7 @@ it("runs a finished group again under one key, and offers no Run again while it 
   });
 });
 
-it("marks a custom benchmark's rounds stale after a rerun from its Runs list", async () => {
+it("marks a custom benchmark's run scores stale after a rerun from its Runs list", async () => {
   const finished = groupWire();
   const done = {
     ...finished,
@@ -1926,7 +1926,7 @@ it("marks a custom benchmark's rounds stale after a rerun from its Runs list", a
     ),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const roundsKey = [...customBenchmarkKeys.detail("dev-contributor", DATASET_ID), "rounds"];
+  const roundsKey = customBenchmarkKeys.rounds("dev-contributor", DATASET_ID);
   client.setQueryData(roundsKey, []);
   renderTable(client, undefined, customBenchmarkSource(DATASET_ID));
 

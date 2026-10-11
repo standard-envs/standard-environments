@@ -74,3 +74,54 @@ def test_an_invalid_manifest_says_what_is_wrong(raw: bytes, reason: str) -> None
     """The settings page shows this reason beside the repository."""
     with pytest.raises(ManifestInvalid, match=reason):
         parse_manifest(raw)
+
+
+def test_a_prompts_table_names_skill_folders_and_other_prompt_files() -> None:
+    """`[prompts]` lists folders of skills and other prompt paths or globs; absent, both
+    are empty and the workspace shows each task's instruction alone."""
+    declared = parse_manifest(
+        VALID
+        + b'\n[prompts]\nskills = ["src/plugin/skills/"]\n'
+        + b'files = ["scripts/templates/*.md.tmpl"]\n'
+    )
+    assert declared.prompts.skills == ["src/plugin/skills"]
+    assert declared.prompts.files == ["scripts/templates/*.md.tmpl"]
+    assert parse_manifest(VALID).prompts.skills == []
+    assert parse_manifest(VALID).prompts.files == []
+
+
+@pytest.mark.parametrize(
+    ("table", "reason"),
+    [
+        ('skills = ["../x"]', "prompts.skills.0"),
+        ('files = ["/etc/x"]', "prompts.files.0"),
+        ('files = ["a..b"]', "prompts.files.0"),
+        ('skills = [""]', "prompts.skills.0"),
+    ],
+)
+def test_a_prompts_path_cannot_leave_the_repository(table: str, reason: str) -> None:
+    """Paths are held to the same relative-path rule as `[generate].output`."""
+    with pytest.raises(ManifestInvalid, match=reason):
+        parse_manifest(VALID + b"\n[prompts]\n" + table.encode())
+
+
+@pytest.mark.parametrize("key", ["skills", "files", "mirrors"])
+def test_a_prompts_list_is_capped_so_matching_stays_bounded(key: str) -> None:
+    """Each `[prompts]` list holds at most `MAX_PROMPT_PATHS` entries, the picks cap, so
+    a listing's match work over the tree stays bounded."""
+    from ge_core.repo_manifest import MAX_PROMPT_PATHS
+
+    paths = ", ".join(f'"p/{n}"' for n in range(MAX_PROMPT_PATHS + 1))
+    with pytest.raises(ManifestInvalid, match=f"prompts.{key}"):
+        parse_manifest(VALID + f"\n[prompts]\n{key} = [{paths}]\n".encode())
+
+
+def test_prompts_mirrors_name_folders_baked_with_the_skills() -> None:
+    """`mirrors` lists folder globs each baked with every skill; absent, it is empty."""
+    declared = parse_manifest(
+        VALID
+        + b'\n[prompts]\nskills = ["src/plugin/skills"]\n'
+        + b'mirrors = ["evals/team-tasks/*/environment/skills/"]\n'
+    )
+    assert declared.prompts.mirrors == ["evals/team-tasks/*/environment/skills"]
+    assert parse_manifest(VALID).prompts.mirrors == []

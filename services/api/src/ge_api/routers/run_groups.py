@@ -87,6 +87,7 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
+    with_task_drafts,
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
@@ -328,7 +329,7 @@ async def _fan_out_group(
     try:
         continuations = await read_task_continuations(
             services.storage,
-            (selected.task.archive_digest for selected in prepared.tasks),
+            (selected.ran.archive_digest for selected in prepared.tasks),
         )
     except ValueError as exc:
         raise RunGroupRefused(str(exc)) from exc
@@ -347,7 +348,7 @@ async def _fan_out_group(
             child_environment, child_kwargs = resolved
         job = await submit_task_job(
             session,
-            selected.task,
+            selected.ran,
             meter=services.meter,
             agents=launch.agents,
             targets=(
@@ -393,7 +394,7 @@ async def _fan_out_group(
             ),
             sandbox_preflight_pending=preflight_pending,
             harness_versions=frozen_versions,
-            task_continuation=continuations[selected.task.archive_digest],
+            task_continuation=continuations[selected.ran.archive_digest],
             continue_until_budget=launch.continue_until_budget,
             compaction=launch.compaction,
             max_spend_per_run_usd=launch.max_spend_per_run_usd,
@@ -468,6 +469,9 @@ async def submit_group(
         refusal=RunGroupRefused,
     )
     await _check_launch(session, principal, services, body.run)
+    prepared = await with_task_drafts(
+        session, services.storage, principal, body.run, prepared
+    )
     await _preflight_lane(session, services, body.run)
     credential_preflight = CredentialPreflight(
         session,
@@ -627,7 +631,7 @@ async def submit_comparison(
         refusal=RunGroupRefused,
     )
     frozen: list[dict[str, str]] = []
-    tested: list[tuple[dict[str, str], str | None]] = []
+    tested: list[tuple[dict[str, str], str | None, list[tuple[str, str]]]] = []
     identities: set[str] = set()
     for index, sibling in enumerate(siblings, start=1):
         harnesses = [target.harness for target in sibling.run.targets or ()]
@@ -645,6 +649,13 @@ async def submit_comparison(
                 refusal=RunGroupRefused,
             )
             overlay = await _check_launch(session, principal, services, sibling.run)
+            prepared[index - 1] = await with_task_drafts(
+                session,
+                services.storage,
+                principal,
+                sibling.run,
+                prepared[index - 1],
+            )
         identity = json.dumps(
             [
                 sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
@@ -658,8 +669,16 @@ async def submit_comparison(
             )
         identities.add(identity)
         # A prompt A/B keeps the releases and changes the skills it injects, which a
-        # launch names by digest: two uploads of one folder are the same skills.
-        under_test = (versions, overlay["manifest_digest"] if overlay else None)
+        # launch names by digest, or the task revisions it runs.
+        under_test = (
+            versions,
+            overlay["manifest_digest"] if overlay else None,
+            sorted(
+                (str(row.task.task_id), row.draft.digest)
+                for row in prepared[index - 1].tasks
+                if row.draft is not None
+            ),
+        )
         if under_test in tested:
             raise RunGroupRefused(
                 f"compared version {index} runs the same harness releases "

@@ -5,10 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
-import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
+import { PromptsWorkspace } from "@/components/prompts-workspace";
+import { RepoBenchmarkPanel, repoImportKeys, useRepoSources } from "@/components/repo-imports";
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
+import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -35,7 +38,6 @@ import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
-import { BenchmarkRounds } from "./benchmark-rounds";
 import { useMountedRef } from "@/lib/use-mounted";
 
 
@@ -85,11 +87,18 @@ function CustomBenchmarkDetailView({
   const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
   const [view, selectView] = useUrlView(initialView);
+  // Set during render, React's pattern for state that follows a prop, so no effect pass.
+  const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
+  if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
+  // Shares the repository panel's query: a benchmark a repository keeps has prompts.
+  const keptByRepository = (useRepoSources().data ?? []).some(
+    (item) => item.benchmark_id === benchmarkId,
+  );
   // The Runs view never shows members, so they are read only once Tasks opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
-  useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
+  const working = useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -290,7 +299,8 @@ function CustomBenchmarkDetailView({
               [
                 ["tasks", `Tasks · ${data.taskCount}`],
                 ["runs", "Runs"],
-                ["rounds", "Rounds"],
+                ["scores", "Run scores"],
+                ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
               ] as const
             ).map(([id, text]) => (
               <button
@@ -311,11 +321,22 @@ function CustomBenchmarkDetailView({
             ))}
           </div>
 
+          {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
+          {promptsOpened && keptByRepository ? (
+            <div hidden={view !== "prompts"} data-view="prompts">
+              <PromptsWorkspace
+                benchmarkId={benchmarkId}
+                devUserId={identity.userId}
+                onLaunched={() => selectView("scores")}
+                readOnly={!editable}
+              />
+            </div>
+          ) : null}
+          {view === "scores" ? (
+            <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
+          ) : null}
           {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
-          ) : null}
-          {view === "rounds" ? (
-            <BenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>
@@ -435,6 +456,10 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
+  const gradedTaskIds = order
+    .slice(pageStart, pageStart + MEMBER_PAGE_SIZE)
+    .filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds);
 
   /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {
@@ -586,9 +611,17 @@ function MemberTable({
 
       {/* A launch captured this selection; nothing in the table moves until it lands. */}
       <fieldset disabled={launching} className="contents">
+        {gradedTaskIds.length > 0 ? (
+          <div className="flex justify-end px-3.5 py-2">
+            <Button size="sm" variant="ghost" onClick={graded.toggleAll}>
+              {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
+            </Button>
+          </div>
+        ) : null}
         <TaskSetTable
           rows={pageRows}
           taskHref={(task) => `/tasks/${task.id}`}
+          expansion={({ task }) => graded.renderExpansion(task.id)}
           selection={
             editable
               ? {
@@ -625,7 +658,13 @@ function MemberTable({
             capabilityColumn(),
             {
               heading: "Runs",
-              cell: ({ runCount }) => runCount,
+              cell: ({ task, runCount }) => (
+                <GradedRunsToggle
+                  count={runCount}
+                  expanded={graded.isExpanded(task.id)}
+                  onToggle={() => graded.toggleTask(task.id)}
+                />
+              ),
               cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
             },
           ]}

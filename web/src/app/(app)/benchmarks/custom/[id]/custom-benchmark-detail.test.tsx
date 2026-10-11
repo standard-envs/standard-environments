@@ -2,14 +2,19 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 
 import * as runGroupsApi from "@/data/run-groups-client";
+import type { Run } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
 import type { BenchmarkSource } from "@/data/run-groups-client";
+import * as promptsApi from "@/data/prompt-workspaces-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
+import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -119,6 +124,137 @@ it("removes a task only after confirming, then saves without it", async () => {
     [member(1).task.id, member(2).task.id],
   );
 });
+
+it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
+  const blocked = member(1);
+  serve([
+    {
+      ...blocked,
+      task: {
+        ...blocked.task,
+        runReadiness: {
+          runnable: false,
+          admission: "needs_review",
+          reason: "Not accepted yet.",
+          canTrust: false,
+        },
+      },
+    },
+    member(2),
+  ]);
+
+  renderDetail();
+  const box = await screen.findByRole("checkbox", { name: "Select Task 1" });
+  expect(box).toBeDisabled();
+  expect(box).toHaveAttribute("title", "Not accepted yet.");
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+  expect(box).not.toBeChecked();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
+    selection: { mode: "subset", taskIds: [member(2).task.id] },
+    count: "1/2",
+  });
+});
+
+it("clears the header selection on a second click when a member is not runnable", async () => {
+  const blocked = member(1);
+  serve([
+    {
+      ...blocked,
+      task: {
+        ...blocked.task,
+        runReadiness: {
+          runnable: false,
+          admission: "needs_review",
+          reason: "Not accepted yet.",
+          canTrust: false,
+        },
+      },
+    },
+    member(2),
+  ]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  const header = await screen.findByRole("checkbox", { name: "Select every task" });
+  await user.click(header);
+  expect(header).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+  await user.click(header);
+  expect(header).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+});
+
+const blockedReadiness = {
+  runnable: false,
+  admission: "needs_review",
+  reason: "Not accepted yet.",
+  canTrust: false,
+};
+
+it("disables the header select-all when every member is not runnable", async () => {
+  serve([1, 2].map((i) => ({ ...member(i), task: { ...member(i).task, runReadiness: blockedReadiness } })));
+
+  renderDetail();
+  expect(await screen.findByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+});
+
+it("refuses a header select-all that would exceed the subset cap when a member is blocked", async () => {
+  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
+  members[0] = { ...members[0], task: { ...members[0].task, runReadiness: blockedReadiness } };
+  serve(members);
+
+  renderDetail();
+  const header = await screen.findByRole("checkbox", { name: "Select every task" });
+  expect(header).toBeDisabled();
+  expect(header).toHaveAttribute("title", expect.stringContaining(`${MAX_SUBSET_TASKS}-task subset limit`));
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  expect(header).toBeEnabled();
+  await userEvent.click(header);
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+  expect(header).toBeDisabled();
+});
+
+it("drops a picked member from the launch once a refetch reports it unrunnable", async () => {
+  serve([member(1), member(2), member(3)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2), member(3)]);
+  await act(() => client.invalidateQueries());
+
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toEqual({
+    source: { kind: "custom", id: BENCHMARK_ID },
+    selection: { mode: "subset", taskIds: [member(2).task.id] },
+    count: "1/3",
+  });
+});
+
+it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {
+  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
+  serve(members);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  serve([
+    members[0],
+    members[1],
+    { ...members[2], task: { ...members[2].task, runReadiness: blockedReadiness } },
+    ...members.slice(3),
+  ]);
+  await act(() => client.invalidateQueries());
+
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+}, 60000);
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
@@ -677,20 +813,6 @@ it("keeps an unsaved order when the tab's URL update comes back as props", async
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
 });
 
-it("opens the Rounds view and names it in the URL", async () => {
-  serve([member(1)]);
-  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([]);
-  const user = userEvent.setup();
-  renderDetail();
-
-  await user.click(await screen.findByRole("tab", { name: "Rounds" }));
-
-  expect(await screen.findByText(/No runs over this benchmark yet/)).toBeInTheDocument();
-  expect(routerReplace).toHaveBeenLastCalledWith(expect.stringContaining("view=rounds"), {
-    scroll: false,
-  });
-});
-
 it("tells an empty benchmark how to fill it and offers no launch", async () => {
   serve([]);
 
@@ -819,4 +941,159 @@ it("says so when the benchmark is not the caller's", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     `no custom benchmark ${BENCHMARK_ID}`,
   );
+});
+
+/** A finished graded run of a member task, as the runs API returns it. */
+function gradedRun(taskId: string): Run {
+  return {
+    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    taskId,
+    taskName: "task-1-fork",
+    org: "dev-contributor",
+    dataset: null,
+    agent: "codex",
+    model: "openai/gpt-5.5",
+    status: "succeeded",
+    cancelRequestedAt: null,
+    reward: 0.75,
+    costUsd: 0.36,
+    lastError: null,
+    failureStage: null,
+    failureReason: null,
+    failureRetryable: null,
+    retryOfJobId: null,
+    retryOfTrialId: null,
+    replacedByJobId: null,
+    replacedByJobStatus: null,
+    submittedAt: "2026-08-27T02:15:00Z",
+    startedAt: "2026-08-27T02:15:04Z",
+    finishedAt: "2026-08-27T02:17:41Z",
+    submittedBy: "dev-contributor",
+    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
+  };
+}
+
+it("expands a member's graded runs into the completed runs table", async () => {
+  const first = { ...member(1), runCount: 2 };
+  serve([first, member(2)]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    items: [gradedRun(first.task.id)],
+    total: 1,
+    limit: 20,
+    offset: 0,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  expect(await screen.findByText("0 graded runs")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
+
+  const table = await screen.findByRole("table", { name: "Completed graded runs" });
+  expect(within(table).getByRole("link", { name: "View run" })).toHaveAttribute(
+    "href",
+    "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+  );
+  expect(within(table).getByText("0.75")).toBeInTheDocument();
+  expect(fetchRuns).toHaveBeenCalledWith(
+    expect.objectContaining({ taskId: first.task.id, gradedOnly: true, limit: 20 }),
+    expect.anything(),
+  );
+  await user.click(screen.getByRole("button", { name: "2 graded runs" }));
+  expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
+});
+
+it("shows every graded task's runs from one batch read", async () => {
+  const first = { ...member(1), runCount: 2 };
+  serve([first, member(2)]);
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 5, offset: 0 }]]),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+
+  expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+  expect(batch).toHaveBeenCalledWith([first.task.id], 5, expect.anything());
+});
+
+it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {
+  serve([member(1)]);
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({
+    items: [],
+    total: 0,
+    unattributedFailures: new Map(),
+  });
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("tab", { name: "Run scores" }));
+
+  expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
+  expect(routerReplace).toHaveBeenCalledWith("/?view=scores", { scroll: false });
+  expect(roundsApi.fetchCustomBenchmarkRounds).toHaveBeenCalledWith(
+    BENCHMARK_ID,
+    expect.anything(),
+  );
+});
+
+it("opens on the Run scores tab when the URL asks for it", async () => {
+  serve([member(1)]);
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({
+    items: [],
+    total: 0,
+    unattributedFailures: new Map(),
+  });
+
+  renderDetail("scores");
+
+  expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Run scores" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+it("shows a Prompts tab only on a benchmark a repository keeps", async () => {
+  serve([member(1)]);
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
+    {
+      source_id: "1f0e2d3c-4b5a-4968-8776-655443322110",
+      installation_id: 7,
+      github_repo_id: 9,
+      full_name: "davidbzyk/code_review_private",
+      default_branch: "main",
+      manifest_path: "ge.toml",
+      created_at: "2026-10-11T00:00:00Z",
+      benchmark_id: BENCHMARK_ID,
+      current_import_id: null,
+    },
+  ]);
+  vi.spyOn(repoSourcesApi, "fetchRepoImports").mockResolvedValue([]);
+  const listing = vi
+    .spyOn(promptsApi, "fetchPromptListing")
+    .mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("tab", { name: "Prompts" }));
+
+  expect(routerReplace).toHaveBeenCalledWith("/?view=prompts", { scroll: false });
+  expect(listing).toHaveBeenCalledWith(BENCHMARK_ID, expect.anything());
+
+  // Leaving the tab hides the workspace rather than unmounting it, so unsaved editor
+  // text survives a look at Tasks.
+  await user.click(screen.getByRole("tab", { name: /^Tasks/ }));
+  const kept = document.querySelector('[data-view="prompts"]');
+  expect(kept).not.toBeNull();
+  expect(kept).toHaveAttribute("hidden");
+});
+
+it("has no Prompts tab without a repository", async () => {
+  serve([member(1)]);
+  renderDetail();
+
+  await screen.findByRole("tab", { name: "Run scores" });
+  expect(screen.queryByRole("tab", { name: "Prompts" })).not.toBeInTheDocument();
 });

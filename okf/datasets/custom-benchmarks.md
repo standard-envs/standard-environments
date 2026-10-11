@@ -8,46 +8,18 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T19:17:03.386139+00:00"
+timestamp: "2026-10-11T16:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
+  - "services/api/src/ge_api/services/run_groups.py"
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T19:17:03Z"
-    details: "Benchmark rounds review round 4 (2026-10-11): the rounds paragraph says trials join each group's current jobs once each."
-    method: "Read the sentence against benchmark_rounds.current_jobs, _trials and _configs; test_a_job_that_runs_several_slots_is_joined_to_its_trials_once covers it. The rest of the note was not re-read."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T18:54:02Z"
-    details: "Benchmark rounds review round 3 (2026-10-11): the rounds paragraph says a column lists every judge of its trials, the read follows a trial to its standalone regrade, and running lasts until the job's own status is final."
-    method: "Read the sentences against benchmark_rounds._trials (the regraded branch), _configs and _column, and run_group_reruns.unsettled_groups; test_benchmark_rounds covers the three. The rest of the note was not re-read."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T18:25:13Z"
-    details: "Benchmark rounds review round 2 (2026-10-11): the rounds paragraph says cells are read per round's own listed tasks, column summaries are summed in SQL and a round carries running; the rerun paragraph says the key is bound to its source, a subset keeps one member per task, implicitly bound credentials refuse another caller, and an undecided automatic retry refuses a rerun."
-    method: "Read both paragraphs against services/benchmark_rounds.py and services/run_group_reruns.py (rerun_request, _rerun_key, unsettled_groups, _rerun_selection); test_benchmark_rounds covers each, and the retried-attempt test fails when _trials joins every execution. The rest of the note was not re-read."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T17:45:23Z"
-    details: "Review round 1 (2026-10-11): rounds aggregate in SQL per task version with a 200-row cap and run-group visibility; rerun replays first, keeps the launch's selection mode, refuses a credentialed run to anyone but its submitter and a run still going."
-    method: "Read both paragraphs against services/benchmark_rounds.py (_trials, _cells, _round, MAX_ROUND_TASKS) and services/run_groups.py (rerun_request, _still_running, _rerun_selection, launch_record); the new tests in test_benchmark_rounds.py fail on d40ae5fbb."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T17:09:58Z"
-    details: "Review fixes (2026-10-11): best overall needs the most scored tasks; a comparison sibling reruns the whole comparison; a stale stored launch is refused."
-    method: "Read both paragraphs against benchmark_rounds._round (scored, most, best_mean) and run_groups.rerun_request; test_a_config_that_scored_fewer_tasks_is_never_best_overall and the rerun tests fail on f0faa746d and pass."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T16:57:21Z"
-    details: "Rounds read and Run again (2026-10-11): two paragraphs on GET /custom-benchmarks/{id}/rounds and POST /run-groups/{id}/rerun."
-    method: "Read both paragraphs against services/benchmark_rounds.py, routers/custom_benchmarks.py and routers/run_groups.py; test_benchmark_rounds covers both. The rest of the note was not re-read."
-    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
     details: "Round 16: the private save's assurance for unchanged inherited files is qualified. The rest of the note was not re-read."
@@ -87,6 +59,19 @@ verified:
     at: "2026-10-11T11:44:13Z"
     details: "Held launch (2026-10-11): the launch sentence says the launcher keeps the launched selection until the live one moves after the launch."
     method: "Read that sentence against custom-benchmark-detail.tsx and lib/held-launch.ts and its test. The rest of the note was not re-read."
+  - by: "claude/benchmark-prompts-workspace"
+    at: "2026-10-11T16:00:00Z"
+    details: "Drafts in run groups (2026-10-11): launches take task_drafts, slots record run_group_task_revisions, retries keep the draft, ingest stamps the slot task id, and Run scores count a slot's recorded draft digest."
+    method: "Wrote the task_drafts paragraph and the Run scores sentence from with_task_drafts and finalize_run_group in services/run_groups.py, the router's comparison check, run_group_retries.py, results.py and the worker call site, and private_group_scope; ran test_run_groups_drafts.py, test_custom_benchmark_rounds_api.py and the worker's test_draft_slot_ingest.py. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Graded runs and the Runs tab (2026-10-11): a member row's Runs cell is the graded-run toggle that expands the dataset page's completed-runs table, and the Runs tab lists every individual run of the members through GET /runs?custom_benchmark=."
+    method: "Read the /benchmarks/custom/{id} bullet against custom-benchmark-detail.tsx, components/task-graded-runs.tsx and runs/benchmark-runs.tsx, and the filter against list_runs and _require_custom_benchmark_scope in services/runs.py and routers/runs.py. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-run-scores"
+    at: "2026-10-11T12:00:00Z"
+    method: "Wrote the Run scores section from services/custom_benchmark_run_scores.py, the RoundScope refactor in dataset_leaderboard.py and the rounds route, and ran the new rounds tests; the rest of the note was not re-read."
     status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T02:00:00Z"
@@ -289,34 +274,28 @@ A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 20
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private.
 
-`GET /custom-benchmarks/{id}/rounds` (owner only, the newest 20 groups the caller
-may read: their own, or any for an admin, as a run-group read) lines a
-benchmark's run groups up as rounds (`services/benchmark_rounds.py`). Each group is
-one round; each `trials.evaluation_config_digest` its current-execution trials
-carry is one column, labelled by harness, model and effort. The digest leaves the
-judge out, so a column lists every judge its trials named (`judges`) and says when
-some named none and used their task's default (`task_default_judge`); the judge is
-shown and never part of the key. A trial regraded on its own
-(`POST /trials/{id}/retry-grading`) keeps its slot's job, so the read also follows a
-current execution's trials to their successful regrades, and the cell shows the
-regraded score. Each task version is a row, keyed by its task
-id, so two versions of one task keep their own cells; its `org/name` lines rounds up
-across versions. Trials are joined to each group's current jobs taken once each
-(`current_jobs`), since one job runs every attempt slot of its task. A cell is aggregated in SQL per group, task version and config: the
-mean reward over its authoritative scored trials (the `pick_reward` rule), the scored
-trial count, and the count that scored nothing. A round returns its first 200 task
-rows in run order (`MAX_ROUND_TASKS`) with their cells, and `task_count` says how
-many it ran. Only those listed tasks' cells are read, joined to each round's own
-listed tasks in SQL, so a task another round lists brings no cell here; each column's
-mean and scored-task count are summed in SQL over every task it scored. A round's
-`running` is true while a current execution of its group has no final status yet
-(the runner's terminal status lands first, before results are ingested) or has
-failed with a reason the automatic scheduler has yet to decide on
-(`run_group_reruns.unsettled_groups`), which is when its scores can still change. The
-highest cell per task and the highest column mean are marked best, ties all
-marked. Only a column that scored as many tasks as any other can be best overall, so
-a target missing on a task, or whose trial errored there, does not win on a mean over
-fewer tasks. The page's Rounds tab shows it (ui-lab-consoles.md).
+A launch may name `task_drafts`, a map from member task id to the caller's draft of
+that task and its expected current revision (`with_task_drafts` in
+`services/run_groups.py`). The child job in that slot runs the revision's bundle
+under the member's `task_id`, writes a `draft_revision_runs` row, and the group
+records the slot in `run_group_task_revisions`. That row keeps the job and its trials
+the submitter's even when the member is public: `ran_a_draft` in `services/visibility.py`
+takes them out of `public_task_trial_clause` and `job_visible_to`. A draft runs in a slot only when
+nothing that decides its images changed, judged by file names so no parser can read
+a build file differently from Docker (`_admission_changes`): never `task.toml`,
+`environment/`, any Dockerfile or Compose file, or a folder holding one; and when
+either bundle has a Compose file or a top-level build file, nothing but
+`instruction.md` and `steps/*/instruction.md`. Paths compare after NFC and case
+folding, as the Mac docker lane's filesystem places them, so `Environment/` or
+`TASK.TOML` counts too. A grader edit under a `tests/` with no build file runs. Any
+other draft, a stale revision, a draft of another task, or a draft in a task the
+caller does not own (its trials would be stamped with that task) is refused with 409
+before a job exists. The draft's Harbor digest replaces the
+member's in the task-set digest and the comparison fingerprint, and the comparison
+route's sameness check includes the map, so a committed arm and an edited arm are
+distinct siblings. A group retry copies the source's `draft_revision_runs` row, and
+the worker's ingest stamps such a job's trials with the slot's task id
+(`slot_task_id`), because the draft's digest names no task row.
 
 `POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
 stores its launch (`run_groups.launch_request`: the selection mode and the request's
@@ -333,10 +312,44 @@ a member, else the newest member of its `org/name`, so an edited task runs at it
 version and a second version of the name never widens the run. A run that stored
 credentials, or was given one it did not name (`agent_credential_id`,
 `judge_credential_id` on the group), is rerun by its submitter only (403 for anyone
-else), and none is rerun while a task of it, or of a comparison sibling, is still
-going or awaits the automatic retry decision (409). A comparison sibling reruns the whole comparison, linked again
-(run-submission.md). A group launched before the column existed, or whose stored
-launch the launch form no longer accepts, is refused (409).
+else), and none is rerun while a task of it, or of a comparison sibling, has no final
+status yet (the runner's terminal status lands before results are ingested) or awaits
+the automatic retry decision (409). A trial's standalone regrade is not awaited: it
+runs no agent. A stored launch that named `task_drafts` names them again, so it is
+refused once a draft has moved past the revision it ran. A comparison sibling reruns
+the whole comparison, linked again (run-submission.md). A group launched before the
+column existed, or whose stored launch the launch form no longer accepts, is refused
+(409). The per-task grid of rounds is not built: Run scores below is the scores read.
+
+## Run scores
+
+`GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
+scores the owner's run groups per target configuration. A round is one run group, one
+evaluation-config digest and one attempt number; nothing is stored, so it writes no
+`completed_rounds` or `round_analyses` rows. It reuses the public leaderboard's
+`eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
+dataset-member join and the public-task clause with the owner's groups of this
+benchmark, pools rounds by group id, and finds a trial's group through its lineage root
+job, because `run_group_jobs` holds only each task's initial job and an agent retry job
+is not a member. Only the owner's (or an admin's view of the owner's) groups count. A
+trial counts in a slot when its digest is the member's pinned one or the draft revision
+that same group recorded for the slot, so a draft trial never joins another group.
+The denominator is the group's `selected_task_count`; a round with tasks still unscored
+is returned with `complete = false` and shown "in progress".
+
+Each row carries mean score, best grade, and a "full marks" count (reward of 1.0 or more).
+There is no pass rate: the platform defines no passing threshold and rubric scores are
+fractional, so a rate would invent one. Cost per full-marks task is all cost over the
+round divided by that count. Tokens (input includes cache, as Harbor reports it), cost
+and runtime are sums over the trials that reported them, shown with a covered count; a
+null stays a dash. Reward per dollar and the cache ratio use only trials reporting both
+terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored timeouts
+(`_ge_timeout_zero`); error rate counts a target's failed or ungraded trials against its
+graded ones. A failed trial that never resolved an evaluation config belongs to no
+target, so the page reports those per run group as unattributed failures, shown even
+when no round has graded yet and limited to the requested group under `group_id`; the page reads the rounds 500 at a time until it holds
+them all. Judge cost,
+phase timings and ATIF step counts are not stored today, so they are not shown.
 
 ## Where it shows
 
@@ -367,7 +380,12 @@ launch the launch form no longer accepts, is refused (409).
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked) with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
-  and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it
+  and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
+  page, into that task's completed graded runs (the same `TaskRunExpansion`, with
+  "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
+  and every individual run of the members, group children included (unlike a dataset's tab,
+  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member
+  repointed to a newer task version takes its older runs out of both lists. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
   A repository benchmark also shows its repository, Import newest commit, and each
@@ -397,7 +415,8 @@ launch the launch form no longer accepts, is refused (409).
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
   that settles: one seen going inactive, one first seen already inactive, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. Never on a timer, since a reread walks every member page. While a launch is pending,
+  until it settles. A settle rereads Run scores too, and Run scores polls every 10 s
+  while any watched group is still working, so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and
   the selection survive the save. A membership change under an unsaved order

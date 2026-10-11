@@ -575,6 +575,10 @@ export interface SubmitRunGroupInput {
     readonly sandboxDiskGb?: number;
     /** Uploaded skills every child injects in place of the image's own. */
     readonly skillOverlayId?: string;
+    /** Member task id -> the caller's draft revision that runs in its slot instead. */
+    readonly taskDrafts?: Readonly<
+      Record<string, { readonly draftId: string; readonly expectedRevisionId: string }>
+    >;
   };
 }
 
@@ -895,6 +899,16 @@ function runBody(run: SubmitRunGroupInput["run"]) {
       : {}),
     ...(run.env ? { env: run.env } : {}),
     ...(run.skillOverlayId ? { skill_overlay_id: run.skillOverlayId } : {}),
+    ...(run.taskDrafts && Object.keys(run.taskDrafts).length > 0
+      ? {
+          task_drafts: Object.fromEntries(
+            Object.entries(run.taskDrafts).map(([taskId, draft]) => [
+              taskId,
+              { draft_id: draft.draftId, expected_revision_id: draft.expectedRevisionId },
+            ]),
+          ),
+        }
+      : {}),
     sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb),
   };
 }

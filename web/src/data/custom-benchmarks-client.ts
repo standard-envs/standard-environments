@@ -20,7 +20,7 @@ export class CustomBenchmarkRequestError extends Error {
 }
 
 /** Fetches an API path as JSON, throwing `CustomBenchmarkRequestError` on a non-2xx. */
-async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
+export async function fetchCustomBenchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
@@ -71,7 +71,7 @@ export async function fetchTaxonomyRegistry(
   signal?: AbortSignal,
 ): Promise<TaxonomyRegistry> {
   const wire = taxonomyWireSchema.parse(
-    await benchmarkJson("/custom-benchmarks/taxonomy", { signal }),
+    await fetchCustomBenchmarkJson("/custom-benchmarks/taxonomy", { signal }),
   );
   return {
     version: wire.version,
@@ -168,7 +168,7 @@ export async function fetchCustomBenchmarks(
   for (;;) {
     const params = new URLSearchParams({ limit: "200", offset: String(benchmarks.length) });
     const page = benchmarkPageWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks?${params}`, { signal }),
+      await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
     );
     benchmarks.push(...page.items.map(benchmarkFromWire));
     if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
@@ -182,7 +182,7 @@ export async function fetchCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, { signal }),
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}`, { signal }),
     ),
   );
 }
@@ -194,7 +194,7 @@ export async function createCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson("/custom-benchmarks", {
+      await fetchCustomBenchmarkJson("/custom-benchmarks", {
         method: "POST",
         signal,
         body: JSON.stringify(fieldsBody(fields)),
@@ -210,7 +210,7 @@ export async function updateCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, {
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}`, {
         method: "PATCH",
         body: JSON.stringify(fieldsBody(fields)),
       }),
@@ -224,7 +224,7 @@ export async function archiveCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}/archive`, {
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/archive`, {
         method: "POST",
       }),
     ),
@@ -270,7 +270,7 @@ export async function fetchCustomBenchmarkMembers(
     offset: String(page.offset ?? 0),
   });
   const wire = memberPageWireSchema.parse(
-    await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks?${params}`, {
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks?${params}`, {
       signal,
     }),
   );
@@ -295,155 +295,10 @@ export async function setCustomBenchmarkOrder(
   taskIds: readonly string[],
   expectedTaskIds: readonly string[],
 ): Promise<void> {
-  await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks`, {
+  await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks`, {
     method: "PUT",
     body: JSON.stringify({ task_ids: taskIds, expected_task_ids: expectedTaskIds }),
   });
-}
-
-/* ── rounds ────────────────────────────────────────────────────────────── */
-
-const judgeWireSchema = z.object({
-  backend: z.string(),
-  model: z.string().nullish(),
-  effort: z.string().nullish(),
-});
-
-const roundsWireSchema = z.object({
-  benchmark_id: z.string(),
-  rounds: z.array(
-    z.object({
-      group_id: z.string(),
-      created_at: z.string(),
-      running: z.boolean(),
-      task_count: z.number().int(),
-      tasks: z.array(
-        z.object({
-          key: z.string(),
-          task_id: z.string(),
-          version: z.number().int(),
-          digest: z.string(),
-        }),
-      ),
-      columns: z.array(
-        z.object({
-          config_digest: z.string(),
-          harness: z.string(),
-          harness_version: z.string().nullish(),
-          model_name: z.string().nullish(),
-          reasoning_effort: z.string().nullish(),
-          judges: z.array(judgeWireSchema),
-          task_default_judge: z.boolean(),
-          mean_reward: z.number().nullish(),
-          scored_task_count: z.number().int(),
-          best: z.boolean(),
-        }),
-      ),
-      cells: z.array(
-        z.object({
-          task_id: z.string(),
-          config_digest: z.string(),
-          mean_reward: z.number().nullable(),
-          trial_count: z.number().int(),
-          error_count: z.number().int(),
-          best: z.boolean(),
-        }),
-      ),
-    }),
-  ),
-});
-
-export interface RoundJudge {
-  readonly backend: string;
-  readonly model: string | null;
-  readonly effort: string | null;
-}
-
-/** One evaluation config a round ran under, with its mean over the tasks it scored. */
-export interface RoundColumn {
-  readonly configDigest: string;
-  readonly harness: string;
-  readonly harnessVersion: string | null;
-  readonly modelName: string | null;
-  readonly reasoningEffort: string | null;
-  /** Every judge its tasks ran under; null stands for a task's own default judge. */
-  readonly judges: readonly (RoundJudge | null)[];
-  readonly meanReward: number | null;
-  readonly scoredTaskCount: number;
-  readonly best: boolean;
-}
-
-/** One task version's mean under one config; null when its trials scored nothing. */
-export interface RoundCell {
-  readonly taskId: string;
-  readonly configDigest: string;
-  readonly meanReward: number | null;
-  readonly trialCount: number;
-  readonly errorCount: number;
-  readonly best: boolean;
-}
-
-/** One run group over the benchmark: the versions it ran and each config's scores;
- * `tasks` holds the first rows of `taskCount`, and column means cover every task. */
-export interface BenchmarkRound {
-  readonly groupId: string;
-  readonly createdAt: string;
-  /** True while a task is still going or may yet be retried: its scores can change. */
-  readonly running: boolean;
-  readonly taskCount: number;
-  readonly tasks: readonly { key: string; taskId: string; version: number; digest: string }[];
-  readonly columns: readonly RoundColumn[];
-  readonly cells: readonly RoundCell[];
-}
-
-/** The benchmark's newest rounds, newest first. */
-export async function fetchBenchmarkRounds(
-  benchmarkId: string,
-  signal?: AbortSignal,
-): Promise<readonly BenchmarkRound[]> {
-  const wire = roundsWireSchema.parse(
-    await benchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/rounds`, {
-      signal,
-    }),
-  );
-  return wire.rounds.map((round) => ({
-    groupId: round.group_id,
-    createdAt: round.created_at,
-    running: round.running,
-    taskCount: round.task_count,
-    tasks: round.tasks.map((task) => ({
-      key: task.key,
-      taskId: task.task_id,
-      version: task.version,
-      digest: task.digest,
-    })),
-    columns: round.columns.map((column) => ({
-      configDigest: column.config_digest,
-      harness: column.harness,
-      harnessVersion: column.harness_version ?? null,
-      modelName: column.model_name ?? null,
-      reasoningEffort: column.reasoning_effort ?? null,
-      judges: [
-        ...column.judges.map((judge) => ({
-          backend: judge.backend,
-          model: judge.model ?? null,
-          effort: judge.effort ?? null,
-        })),
-        ...(column.task_default_judge ? [null] : []),
-      ],
-      meanReward: column.mean_reward ?? null,
-      scoredTaskCount: column.scored_task_count,
-      best: column.best,
-    })),
-    cells: round.cells.map((cell) => ({
-      taskId: cell.task_id,
-      configDigest: cell.config_digest,
-      meanReward: cell.mean_reward,
-      trialCount: cell.trial_count,
-      errorCount: cell.error_count,
-      best: cell.best,
-    })),
-  }));
 }
 
 /* ── forks ─────────────────────────────────────────────────────────────── */
@@ -470,7 +325,7 @@ export async function forkTasks(
   signal?: AbortSignal,
 ): Promise<ForkResult> {
   const wire = forkResultWireSchema.parse(
-    await benchmarkJson("/forks", {
+    await fetchCustomBenchmarkJson("/forks", {
       method: "POST",
       signal,
       body: JSON.stringify({

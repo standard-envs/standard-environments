@@ -113,7 +113,7 @@ async def rerun_request(
             "this run used its submitter's stored credentials, so only they can run "
             "it again"
         )
-    if await unsettled_groups(session, [sibling.group_id for sibling in siblings]):
+    if await _unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
             "this run is still going, or may yet retry a failed task; run it again "
             "once every task has finished"
@@ -146,15 +146,18 @@ def _rerun_key(scope: UUID, idempotency_key: str) -> str:
     return f"rerun-{bound}"
 
 
-async def unsettled_groups(session: AsyncSession, group_ids: list[UUID]) -> set[UUID]:
-    """Those of *group_ids* with a current execution still going, or failed with a
+async def _unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
+    """Whether any current execution of *group_ids* is still going, or failed with a
     reason the automatic scheduler has yet to decide whether to retry."""
     current = RunGroupAttemptCurrentExecution
     # The status alone: the runner's terminal status lands before results are ingested.
     going = JobSubmission.status.not_in(_FINAL)
-    return set(
-        await session.scalars(
-            sa.select(RunGroupAttemptSlot.group_id)
+    # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
+    # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
+    return bool(
+        await session.scalar(
+            sa.select(sa.literal(True))
+            .select_from(RunGroupAttemptSlot)
             .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
             .join(
                 RunGroupAttemptExecution,
@@ -177,7 +180,8 @@ async def unsettled_groups(session: AsyncSession, group_ids: list[UUID]) -> set[
                     ),
                 ),
             )
-            .distinct()
+            # One row answers it, so a wide group is never read whole.
+            .limit(1)
         )
     )
 

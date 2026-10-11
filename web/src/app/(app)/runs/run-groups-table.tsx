@@ -244,14 +244,14 @@ function GroupRow({
       ]);
     },
   });
-  // A custom benchmark's Rounds tab lists the new run too, so its read goes stale with it.
+  // A custom benchmark's Run scores lists the new run too, so its read goes stale with it.
   const rerun = useRunAgain(() =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId, sourceKey(source)] }),
       ...(source.kind === "custom"
         ? [
             queryClient.invalidateQueries({
-              queryKey: [...customBenchmarkKeys.detail(devUserId, source.id), "rounds"],
+              queryKey: customBenchmarkKeys.rounds(devUserId, source.id),
             }),
           ]
         : []),
