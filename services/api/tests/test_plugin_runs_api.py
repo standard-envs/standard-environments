@@ -531,3 +531,37 @@ async def test_a_round_launch_is_for_contributors_and_names_its_round(
     body = launched.json()
     assert (body["target_kind"], body["round_id"]) == ("round", str(stored.round_id))
     assert body["round_revision"] == stored.revision
+
+
+async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
+    client, session, users, monkeypatch
+) -> None:
+    """The launch refreshes and probes the configured credential, as an ordinary job's
+    submit does, so a rejected key never starts a six-hour run."""
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key is rejected."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced, raising=False)
+    await _set_up(client)
+    job = await _job(session, OWNER)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+    queued = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+
+    assert launched.status_code == 409, launched.text
+    assert launched.json()["detail"]["code"] == "credential_unusable"
+    assert queued == 0

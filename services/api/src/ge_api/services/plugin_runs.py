@@ -29,6 +29,7 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.authoring import store_task_scaffold
 from ge_api.services.credentials import (
+    CredentialPreflight,
     CredentialUnusable,
     credential_health,
     read_credential,
@@ -51,6 +52,7 @@ from ge_core.models.task import ReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     PLUGIN_RUN_CONFIG_KEY,
@@ -191,6 +193,8 @@ async def launch_plugin_run(
     tokens_per_trial: int,
     usd_per_million_tokens: float,
     catalogs: ModelCatalogService | None,
+    secrets: SecretStore,
+    live_probe: bool,
     model_catalogs: tuple[CredentialModelCatalog, ...] = (),
 ) -> Analysis:
     """Queue one run of plugin *name* over *spec* on the admin's agent, model and
@@ -225,6 +229,10 @@ async def launch_plugin_run(
             code="credential_unusable",
         )
     try:
+        # Refresh, then probe, the credential, as an ordinary job's submit does.
+        await CredentialPreflight(
+            session, secrets, user_id=credential.user_id, enabled=live_probe
+        )([credential.credential_id])
         # The provider and kind the pinned agent needs, as an ordinary run's named key.
         await select_credentials_for_job(
             session,

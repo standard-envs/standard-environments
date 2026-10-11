@@ -78,6 +78,8 @@ async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: AN
         tokens_per_trial=100_000,
         usd_per_million_tokens=15.0,
         catalogs=None,
+        secrets=service._services.secrets,
+        live_probe=False,
     )
     await session.commit()
 
