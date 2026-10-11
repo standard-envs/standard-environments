@@ -156,9 +156,11 @@ async def record_inputs(
     principal: Principal,
     spec: AnalysisTargetSpec,
     found: Plugin,
+    *,
+    seen: dict[str, Any] | None = None,
 ) -> list[LayerEntry]:
-    """Record *spec*'s responses as *principal* and stage each served run file;
-    returns the inputs folder's entries, every one already in the shared CAS."""
+    """Record *spec*'s responses as *principal* (copied into *seen* when given) and
+    stage each served run file; returns the inputs folder's entries, all in the CAS."""
     recorder = _Recorder(session, reads, principal)
     if spec.kind is AnalysisTarget.ROUND:
         assert spec.round_id is not None
@@ -179,6 +181,8 @@ async def record_inputs(
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):
         entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
+    if seen is not None:
+        seen.update(recorder.responses)
     body = json.dumps(recorder.responses, sort_keys=True).encode()
     stored = await reads.services.storage.put_bytes(body)
     entries.append(LayerEntry(RESPONSES_FILE, stored.digest, len(body)))
@@ -297,6 +301,15 @@ class _ChunkReader(io.RawIOBase):
         return count
 
 
+def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
+    """Label a round analysis with the revision and membership its inputs recorded,
+    which the round may have moved to since the click."""
+    found = recorded.get(f"/rounds/{analysis.round_id}") if analysis.round_id else None
+    if found:
+        analysis.round_revision = found["revision"]
+        analysis.membership_digest = found["membership_digest"]
+
+
 async def prepare_plugin_run(
     session: AsyncSession,
     job: JobSubmission,
@@ -331,8 +344,12 @@ async def prepare_plugin_run(
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
     principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
     # The routes close their session before storage reads; this one is the recorder's.
+    recorded: dict[str, Any] = {}
     async with sessionmaker() as reading:
-        entries = await record_inputs(reading, reads, principal, spec, found)
+        entries = await record_inputs(
+            reading, reads, principal, spec, found, seen=recorded
+        )
+    bind_recorded_round(analysis, recorded)
     reference = await publish_skill(found, reads.services.storage, entries)
     config = dict(job.harbor_job_config)
     config["agents"] = [

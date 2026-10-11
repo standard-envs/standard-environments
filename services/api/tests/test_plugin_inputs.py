@@ -269,3 +269,36 @@ async def test_a_cut_listing_is_walked_by_directory_into_every_file(
     assert len(expected) > 2
     assert listed == expected
     assert {e.path for e in walked} == {e.path for e in whole}
+
+
+def test_a_round_analysis_takes_the_revision_its_inputs_recorded() -> None:
+    """The worker records the round as it stands when the job starts; the analysis is
+    relabeled to that revision and membership, not the one seen at the click."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import bind_recorded_round
+
+    round_id = uuid4()
+    analysis = Analysis(
+        target_kind=AnalysisTarget.ROUND,
+        round_id=round_id,
+        round_revision=1,
+        membership_digest="sha256:" + "a" * 64,
+        producer="run-analysis@0.3.0",
+    )
+    recorded = {
+        f"/rounds/{round_id}": {
+            "round_id": str(round_id),
+            "revision": 2,
+            "membership_digest": "sha256:" + "b" * 64,
+            "members": [],
+        }
+    }
+
+    bind_recorded_round(analysis, recorded)
+
+    assert (analysis.round_revision, analysis.membership_digest) == (
+        2,
+        "sha256:" + "b" * 64,
+    )
