@@ -507,7 +507,7 @@ async def test_a_launch_charges_the_ordinary_job_estimate_to_the_ceiling(
 
 
 async def test_a_round_launch_is_for_contributors_and_names_its_round(
-    client, session, users, two_publications
+    client, session, users, two_publications  # noqa: F811 (the imported fixture)
 ) -> None:
     """A contributor's round launch ties the analysis to that round at its revision; a
     lab user, who may read the leaderboard but not publish to it, queues nothing."""
