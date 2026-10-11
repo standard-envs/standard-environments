@@ -1095,9 +1095,8 @@ async def _regrade_source_judge_route(
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
-    # Review (no test for these two guards): a self-hosted judge is never platform
-    # funded, and ck_job_gateway_routes_funding_route_coherent bars a BYOK route from
-    # carrying one, so only a hosted gateway judge reaches them, as in the clone.
+    # ck_job_gateway_routes_funding_route_coherent bars a BYOK route from carrying a
+    # self-hosted judge, so only a hosted gateway judge reaches this, as in the clone.
     if source.funding_route == "byo_api_key":
         raise JobSubmissionRefused(_byok_retry_refusal(source))
     # A route freezes no judge load settings, so they come live, as in 445's rebuild.

@@ -115,7 +115,7 @@ def _link_target(root: Path, path: Path) -> Path:
 def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
     """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
     _link_target(root, path)
-    text = os.readlink(path).encode()
+    text = os.fsencode(os.readlink(path))
     return LayerEntry(
         path=relative,
         digest=digest_bytes(_SYMLINK_DIGEST_PREFIX + text),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -176,3 +177,12 @@ def test_internal_symlinks_charge_their_target_to_the_byte_bound(
 
     with pytest.raises(LayerManifestError, match="exceeds"):
         strict_tree_digest(tmp_path, max_bytes=total * 2, internal_symlinks=True)
+
+
+def test_internal_symlinks_digest_a_non_utf8_link_text(tmp_path: Path) -> None:
+    """A target's raw bytes are digested; strict UTF-8 raised on a surrogate escape."""
+    _tree(tmp_path)
+    # Only the link text: APFS refuses a non-UTF-8 file name, not a link's target.
+    os.symlink(b"caf\xe9", os.fsencode(tmp_path / "link"))
+
+    assert strict_tree_digest(tmp_path, internal_symlinks=True).startswith("sha256:")

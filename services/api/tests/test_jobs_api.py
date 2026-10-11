@@ -8385,6 +8385,50 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
 
 
 @pytest.mark.parametrize("local_oidc", [False, True])
+async def test_a_non_owner_cannot_regrade_keeping_a_platform_billed_judge(
+    client, api_app, session, users, task, tmp_path, local_oidc
+) -> None:
+    """PR 813 review: a kept billed judge takes `_regrade_source_judge_route`, which
+    needs the same owner check as a switch to one."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-judge-kept"
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="openai/cheaperinference/glm-5.3-flash")
+    ]
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model="cheaperinference/glm-5.3-flash",
+        judge_model="cheaperinference/glm-5.3-flash",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
     client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
