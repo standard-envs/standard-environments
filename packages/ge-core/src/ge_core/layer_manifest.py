@@ -142,8 +142,6 @@ def tree_entries(
     The reader refuses them outright, so a writer that read through one would
     describe a tree the reader will not accept -- and the tree that produced
     the description would no longer be the tree anyone could reconstruct.
-    With `internal_symlinks` (fingerprints only, never a CAS tree), a link to a file
-    inside *root* is recorded by its link text and charged its target's bytes.
     """
     entries: list[LayerEntry] = []
     total = 0
@@ -185,6 +183,8 @@ def tree_entries(
             entries.append(LayerEntry(path=relative, directory=True))
             continue
         if internal_symlinks and stat.S_ISLNK(mode):
+            # Fingerprints only (never a CAS tree): an in-tree file link is digested
+            # by its link text; `_link_target` refuses every other link.
             entries.append(_symlink_entry(root, path, relative))
             continue
         if not stat.S_ISREG(mode):
