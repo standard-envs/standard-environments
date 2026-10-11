@@ -606,7 +606,10 @@ async def test_an_ungraded_timeout_backfills_to_a_finished_zero(
         assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
 
 
-async def test_a_rerun_flips_the_job_of_an_already_scored_timeout_zero(session, users):
+@pytest.mark.parametrize("verifier_result", [None, {"rewards": {}}])
+async def test_a_rerun_flips_the_job_of_an_already_scored_timeout_zero(
+    session, users, verifier_result
+):
     """Ingestion already wrote the 0 and cleared the error; a job left failed (the
     worker predates the promotion) is still repaired by the backfill."""
     from ge_api.db.tables import Job, JobSubmission
@@ -634,7 +637,7 @@ async def test_a_rerun_flips_the_job_of_an_already_scored_timeout_zero(session, 
         payload_extra={
             "finished_at": finished.isoformat(),
             "exception_info": {"exception_type": "AgentTimeoutError"},
-            "verifier_result": None,
+            "verifier_result": verifier_result,
             "verifier": {"started_at": "2026-10-08T13:29:57Z"},
             "_ge_evidence_authority": "invalid",
             "_ge_evidence_reason": "verifier_isolation_unproven",
