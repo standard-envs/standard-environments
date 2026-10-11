@@ -367,6 +367,7 @@ async def launch_analysis(
             spec,
             principal,
             body.plugin,
+            meter=services.meter,
             catalogs=catalogs,
             model_catalogs=tuple(settings.credential_model_catalogs),
         )

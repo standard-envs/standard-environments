@@ -289,3 +289,52 @@ async def test_a_launch_reads_every_job_it_names(client, session, users) -> None
 
     assert launched.status_code == 201, launched.text
     assert len(launched.json()["job_ids"]) == 201
+
+
+async def test_a_revoked_credential_or_an_owner_over_their_ceiling_is_refused(
+    client, api_app, session, users
+) -> None:
+    """The checks every run passes before a machine starts: a usable credential, and
+    its owner's spend ceiling, which the admin pays against here."""
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import UserCredential
+    from ge_core.ports.meter import CeilingDecision
+
+    credential_id = await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    class _OverCeiling:
+        """A meter that refuses every pre-flight check."""
+
+        def __getattr__(self, name):  # noqa: ANN001, ANN204
+            """Everything else the meter does is the real one's."""
+            return getattr(real, name)
+
+        async def check_ceiling(self, *, user_id, estimated_usd):  # noqa: ANN001, ANN201
+            """Over budget."""
+            return CeilingDecision(
+                allowed=False, estimated_usd=estimated_usd, reason="over the ceiling"
+            )
+
+    services = api_app.state.services
+    real = services.meter
+    api_app.state.services = replace(services, meter=_OverCeiling())
+    over = await _launch(client, group_id=group_id)
+    api_app.state.services = services
+    row = await session.get(UserCredential, UUID(credential_id))
+    assert row is not None
+    row.revoked_at = datetime.now(UTC)
+    await session.flush()
+    revoked = await _launch(client, group_id=group_id)
+
+    assert (over.status_code, over.json()["detail"]["code"]) == (409, "spend_ceiling")
+    assert (revoked.status_code, revoked.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    jobs = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+    assert jobs == 0

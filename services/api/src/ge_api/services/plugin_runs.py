@@ -28,7 +28,7 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.authoring import store_task_scaffold
-from ge_api.services.credentials import read_credential
+from ge_api.services.credentials import credential_health, read_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     request_job_cancellation,
@@ -40,9 +40,10 @@ from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
 from ge_core.models.task import ReviewState
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -180,6 +181,7 @@ async def launch_plugin_run(
     principal: Principal,
     name: str,
     *,
+    meter: CostMeter,
     catalogs: ModelCatalogService | None,
     model_catalogs: tuple[CredentialModelCatalog, ...] = (),
 ) -> Analysis:
@@ -209,6 +211,11 @@ async def launch_plugin_run(
     credential = await session.get(UserCredential, row.credential_id)
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise PluginRunRefused(
+            "the analysis credential is not usable; an admin must replace it",
+            code="credential_unusable",
+        )
     try:
         # The catalog check an ordinary job's model passes, before a machine starts.
         await validate_models_for_selected_credential(
@@ -224,6 +231,14 @@ async def launch_plugin_run(
     active = await _active_launch(session, spec, principal)
     if active is not None:
         return active
+    try:
+        # The admin who owns the credential pays, so their ceiling decides, as for any run.
+        await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=0.0)
+    except SpendRefused as exc:
+        reason = (
+            exc.decision.reason or "the credential's owner is over their spend ceiling"
+        )
+        raise PluginRunRefused(reason, code="spend_ceiling") from exc
     analysis_id = uuid4()
     instruction = found.instruction(spec.kind.value, _target_ids(spec), model=row.model)
     stored, _ = await store_task_scaffold(

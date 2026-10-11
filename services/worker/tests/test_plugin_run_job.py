@@ -73,6 +73,7 @@ async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: AN
         target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
         CONTRIBUTOR,
         "run-analysis",
+        meter=service._services.meter,
         catalogs=None,
     )
     await session.commit()
