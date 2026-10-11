@@ -184,13 +184,21 @@ function BenchmarkDetailForDataset({
   const page = tasks.data;
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
   const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());
-  const [blockedFrom, setBlockedFrom] = useState({ page, datasetId });
+  const [blockedFrom, setBlockedFrom] = useState<{ page: typeof page; datasetId: string }>({ page: undefined, datasetId });
   if (page !== blockedFrom.page || datasetId !== blockedFrom.datasetId) {
     setBlockedFrom({ page, datasetId });
     const next = new Set(datasetId === blockedFrom.datasetId ? blockedSeen : []);
     for (const task of page?.items ?? []) {
       if (isSelectable(task)) next.delete(task.id);
       else next.add(task.id);
+    }
+    // An all-mode selection cannot name which tasks to leave out, so a newly known blocked task ends it.
+    if (next.size > 0) {
+      setSelectionState((current) =>
+        current.wholeBenchmarkSelected
+          ? { ...current, selectedTaskIds: new Set<string>(), wholeBenchmarkSelected: false }
+          : current,
+      );
     }
     if (next.size !== blockedSeen.size || [...next].some((id) => !blockedSeen.has(id))) setBlockedSeen(next);
   }
@@ -285,9 +293,10 @@ function BenchmarkDetailForDataset({
   const pageAllSelected = wholeBenchmarkSelected || pageFullySelected;
   const pageSomeSelected =
     !wholeBenchmarkSelected && pageSelectedCount > 0 && !pageAllSelected;
+  const onPageIds = new Set(rows.map(({ task }) => task.id));
   const selectedOffPageCount = wholeBenchmarkSelected
     ? 0
-    : selectedTaskCount - pageSelectedCount;
+    : [...selectedTaskIds].filter((id) => !onPageIds.has(id)).length;
   const headerDisabled =
     wholeBenchmarkSelected || pageTaskIds.length === 0 || pageCannotFitSelection;
   const headerTitle = pageCannotFitSelection

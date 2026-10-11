@@ -371,6 +371,52 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
   });
 
+  it("ends an all-mode selection when a visited page turns out to hold a blocked task", async () => {
+    const blocked = {
+      ...task(51),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
+      items: (query?.offset ?? 0) === 0 ? [task(1)] : [blocked],
+      total: 120, limit: 50, offset: query?.offset ?? 0,
+    }));
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: /Select entire benchmark/ }));
+    expect(screen.getByTestId("task-selection").textContent).toContain("all");
+    await user.click(corpusPageButton("Next page"));
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+
+    expect(screen.getByTestId("task-selection").textContent).not.toContain("all");
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+  });
+
+  it("returns a pick to the launch once a refetch reports it runnable again", async () => {
+    const blockedNow = {
+      ...task(1),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    let rows = [task(1), task(2)];
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
+      items: rows, total: 2, limit: 50, offset: 0,
+    }));
+    const user = userEvent.setup();
+    const { client } = renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+    rows = [blockedNow, task(2)];
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    expect(screen.queryByText(/outside this page/)).toBeNull();
+    rows = [task(1), task(2)];
+    await act(() => client.invalidateQueries());
+
+    await waitFor(() => expect(screen.queryByText(/not runnable/)).toBeNull());
+    expect(screen.getByTestId("task-selection").textContent).toContain(task(1).id);
+  });
+
   it("keeps optional metadata available without crowding the default table", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
