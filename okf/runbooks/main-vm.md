@@ -468,11 +468,17 @@ folder (128 MiB of sources at most, not yet called by any service). Each is remo
 its writer before the call returns. The cap is a ceiling, not a reservation: the VM had
 6.1 GiB of memory available on 2026-10-05.
 
-The worker serves the shared and control queues only (`GE_WORKER_SERVES`, set in the
-compose file's worker service, not the secret), so it makes no host-queue marker and no
-lock file; the database lease refuses a second control worker. Both arrive with the
+The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set in the
+compose file's worker service, not the secret), never a host queue, so it makes no host-queue
+marker and no lock file; the database lease refuses a second control worker. Both arrive with the
 compose file: after an apply puts it in the VM's metadata, the boot
 script rerun recreates the containers with the folder and the setting at once.
+
+A release that adds a worker scope (the `imports` scope did) is applied after the merge's
+`deploy.yml` has released the new image, then the boot script is rerun at once. In the other
+order the old image refuses the unknown scope and restarts until the image lands. In between,
+the new API starts imports on a queue nothing polls yet; they wait and resume once the apply
+lands.
 
 `startup.sh` still mounts the 50 GiB disk at `/mnt/ge-data` until it is removed. Nothing
 reads it: on 2026-10-05 it held an 11 GiB bundle cache last changed on 2026-10-03, old

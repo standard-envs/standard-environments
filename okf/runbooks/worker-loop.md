@@ -246,9 +246,13 @@ entrypoint reads settings from the environment, not `--concurrency` or
 uv run python -m ge_worker.main
 ```
 
-It serves the task queues in `GE_WORKER_SERVES` (default all three: `ge-runs.<deployment>`,
-`ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`; the hosted
-VM serves `["shared","control"]`, so it makes no marker and no work dir) on `GE_TEMPORAL__ENDPOINT` and
+It serves the task queues in `GE_WORKER_SERVES` (default all four: `ge-runs.<deployment>`,
+`ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`,
+`ge-repo-imports.<deployment>`; the hosted VM serves `["shared","control","imports"]`, so it makes no marker
+and no work dir). Each scope is its own Temporal worker with its own activity slots: repository imports run
+on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
+so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
+workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
 namespace, and on the control queue it creates or updates the Schedules
 (`schedules.housekeeping`; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
@@ -257,9 +261,10 @@ disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antig
 `cli-model-listing`, which claims users' requested model lists only where
 `GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM, and runs at most
 `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) a pass, and the five-minute `round-registry`,
-which records complete community rounds under stored ids) and starts the dispatcher. The control
-queue also hosts `RepoImportWorkflow`, which the API starts per repository import and which reads
-the import's task folders one activity each (`okf/architectures/repo-imports.md`). Before polling any queue it checks schema currency and
+which records complete community rounds under stored ids) and starts the dispatcher. The API
+starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
+task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only
+finishes imports started on the control queue before the split. Before polling any queue it checks schema currency and
 verifier image parity, and takes an instance lock on the host queue when it serves one. Importing
 `ge_worker` first defaults `GRPC_VERBOSITY` to ERROR (`ge_core.grpc_logging`), so the
 gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the log. The control

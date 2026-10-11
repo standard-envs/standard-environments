@@ -380,7 +380,7 @@ class TemporalDatasetWorkflowClient:
         return {str(reference) for reference in dead}
 
     async def start_repo_import(self, import_id: UUID) -> None:
-        """Start reading an import's task folders on the control queue; starting the
+        """Start reading an import's task folders on the import queue; starting the
         same import twice joins the first run."""
         client = await self._client()
         with suppress(WorkflowAlreadyStartedError):
@@ -388,7 +388,7 @@ class TemporalDatasetWorkflowClient:
                 "RepoImportWorkflow",
                 str(import_id),
                 id=f"repo-import-{import_id}",
-                task_queue=self._settings.control_task_queue,
+                task_queue=self._settings.import_task_queue,
             )
 
     async def wake_dispatcher(self) -> None:
