@@ -485,6 +485,21 @@ def test_several_jobs_are_indexed_as_one_set_of_tasks(api, out, capsys):
     assert {e["task_id"] for e in index["executions"]} == {TASK_PASSED_ONCE, TASK_NEVER_PASSED}
 
 
+def test_a_job_with_no_trial_is_left_out_of_a_jobs_target(api, out, capsys):
+    """A cancelled job that never ran leaves the selection's other jobs to analyze; run.json
+    names it, and a target with nothing that ran at all is still refused."""
+    ran, empty = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2", "eb9b5c4f-00d6-43d2-83e7-c607667a60a7"
+
+    code = ra_fetch.main(["--job", ran, "--job", empty, "--out", str(out), "--json"])
+    index = json.loads((out / "run.json").read_text())
+    alone = ra_fetch.main(["--job", empty, "--out", str(out / "alone"), "--json"])
+
+    assert code == 0 and index["job_ids"] == [ran, empty]
+    assert index["jobs_not_run"] == [empty]
+    assert {e["job_id"] for e in index["executions"]} == {ran}
+    assert alone == 2 and "nothing to analyze" in capsys.readouterr().err
+
+
 def _recording(world, root):
     """The app's recorded inputs for a world: each read body by path, and each served file
     under files/<trial_id>/<path>, as the platform stages them for an in-app run."""

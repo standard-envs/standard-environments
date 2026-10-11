@@ -279,19 +279,25 @@ def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar:
             job = api.json(f"/jobs/{uid(row['job_id'], 'job')}")
             uid(row["task_id"], "task")
             executions += job_executions(api, job, bar, group_id=group["group_id"], row=row, target=target)
+    not_run: list[str] = []
     for job_id in dict.fromkeys(job_ids):
         job = api.json(f"/jobs/{uid(job_id, 'job')}")
         ran = job_executions(api, job, bar)
         if not ran:
-            raise Fatal(f"job {job_id} did not run, so there is nothing to analyze")
+            # A selection may name a job that never ran (cancelled before a trial); the rest still count.
+            not_run.append(job_id)
+            continue
         executions += ran
         task_ids.append(job["task_id"])
+    if job_ids and not executions:
+        raise Fatal(f"none of jobs {', '.join(dict.fromkeys(job_ids))} ran, so there is nothing to analyze")
     tasks = file_tasks(api, executions, task_ids)
     first = groups[0] if groups else None
     return {
         "schema": 1,
         "mode": "job" if job_ids else "groups",
         "job_ids": list(dict.fromkeys(job_ids)),
+        "jobs_not_run": not_run,
         "benchmark": first
         and {
             "kind": "dataset" if first["dataset_id"] else "custom_benchmark",
