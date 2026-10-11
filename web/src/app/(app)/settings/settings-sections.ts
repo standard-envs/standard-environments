@@ -1,5 +1,5 @@
-/** Who sees a section: everyone, the owner and devs, or the owner alone. */
-export type SettingsAudience = "all" | "admin" | "owner";
+/** Who sees a section: everyone, anyone who can write, the owner and devs, or the owner alone. */
+export type SettingsAudience = "all" | "write" | "admin" | "owner";
 
 /** The settings sections, one row each. Server-safe: `page.tsx` reads it too. */
 export const SETTINGS_SECTIONS = [
@@ -8,7 +8,7 @@ export const SETTINGS_SECTIONS = [
   { id: "spend-limit", label: "Spend limit", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
-  { id: "organizations", label: "Organizations", audience: "all" },
+  { id: "organizations", label: "Organizations", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
   { id: "people", label: "People", audience: "owner" },
@@ -33,8 +33,9 @@ export function settingsSectionHref(section: SettingsSection): string {
 
 export function sectionVisibleTo(
   audience: SettingsAudience,
-  capabilities: { readonly isAdmin: boolean; readonly isOwner: boolean },
+  capabilities: { readonly isAdmin: boolean; readonly isOwner: boolean; readonly canWrite: boolean },
 ): boolean {
   if (audience === "owner") return capabilities.isOwner;
+  if (audience === "write") return capabilities.canWrite;
   return audience === "all" || capabilities.isAdmin;
 }

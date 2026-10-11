@@ -49,13 +49,14 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 For an existing `org/name`:
 
 - An admin (`Role.ADMIN` or `Role.DEV`) may always add a version.
-- Nobody else supersedes a version an admin published. Canonical publication stays current, even against the name's first author.
+- Nobody else supersedes a canonical version (provenance `benchmark_reference`, which Harbor dataset publish writes). Canonical publication stays current, even against the name's first author. Provenance is fixed at publication, so demoting the publisher later changes nothing.
 - Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author. A fork is the exception: it skipped membership to land in the org, so only its own author versions it, and org members cannot.
 
 For a new name:
 
-- A fork that keeps its parent's org is never refused here, since forks already refuse an occupied name and so cannot supersede anyone. A fork into another org, like the benchmark fork button's caller-owned `org = user_id` or a fork draft's chosen org, follows the new-name rules below. Otherwise a stranger could plant a task in someone else's unclaimed org and block its claim. `fork_task` passes the org reason through as `ForkRefused`.
-- In an org with no `orgs` row, the writer claims it and becomes its owner. A non-admin cannot claim an org where another author has a task that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
+- A fork that names no org lands in its parent's org when the caller may publish there (unclaimed, member or admin), and otherwise in the caller's own org, their user id (`fork_org`). Nobody chooses an org to fork, and no fork squats a name in a claimed org.
+- A fork kept in an unclaimed parent org is never refused and claims nothing, since forks already refuse an occupied name. A fork into any other org follows the new-name rules below. `fork_task` passes the org reason through as `ForkRefused`.
+- In an org with no `orgs` row, the writer claims it and becomes its owner. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
 - In a claimed org, an admin or a member may publish.
 
 Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
@@ -73,9 +74,9 @@ GitHub's `/user/installations` lists every installation the user can reach: the 
 
 `/orgs` backs the section. All routes need the contributor role, and only an owner changes an org (otherwise 409; an org the caller is not in is a 404):
 
-- `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name. Only an owner sees members' emails; a member sees names and roles, as the People page shows them.
-- `POST /orgs` claims an unused name. A taken name is a 409.
-- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
+- `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name. Each member's email reaches only that member (ADR-0010); everyone else sees names and roles. The responses are `private, no-store`. The section shows only to roles that can write, since every route needs the contributor role.
+- `POST /orgs` claims an unused name, in the task identifier shape without `..`, so every claimed org can hold tasks. A taken name is a 409.
+- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. An email two accounts share is refused by name rather than picking one. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
 - `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
 - `PUT /orgs/{org}/github` links a GitHub Organization from the owner's own recent grants, storing its login for display and its installation id, or unlinks with null.
 

@@ -189,8 +189,8 @@ async def test_a_removed_member_loses_the_org(client, session, users) -> None:
     assert theirs.json()["orgs"] == []
 
 
-async def test_only_owners_see_member_emails(client, session, users) -> None:
-    """Members see names and roles, as the People page shows them; owners see emails."""
+async def test_members_see_only_their_own_email(client, session, users) -> None:
+    """Emails reach only the account itself (ADR-0010), owners included."""
     await _emails(session)
     await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
     await client.post(
@@ -202,8 +202,71 @@ async def test_only_owners_see_member_emails(client, session, users) -> None:
     owner_view = await client.get("/orgs", headers=as_user(OWNER))
     member_view = await client.get("/orgs", headers=as_user(OTHER))
 
-    assert {m["email"] for m in owner_view.json()["orgs"][0]["members"]} == {
-        "owner@example.com",
-        "other@example.com",
+    assert {
+        m["user_id"]: m["email"] for m in owner_view.json()["orgs"][0]["members"]
+    } == {
+        OWNER: "owner@example.com",
+        OTHER: None,
     }
-    assert {m["email"] for m in member_view.json()["orgs"][0]["members"]} == {None}
+    assert {
+        m["user_id"]: m["email"] for m in member_view.json()["orgs"][0]["members"]
+    } == {
+        OWNER: None,
+        OTHER: "other@example.com",
+    }
+    assert owner_view.headers["cache-control"] == "private, no-store"
+
+
+async def test_an_email_two_accounts_share_is_refused_by_name(
+    client, session, users
+) -> None:
+    """Shared emails are allowed, so the owner is told rather than handed a 500."""
+    await _emails(session)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == "dev-lab")
+        .values(email="OTHER@example.com")
+    )
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    added = await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    assert added.status_code == 409
+    assert "more than one account" in added.json()["detail"]
+
+
+async def test_an_org_name_authoring_rejects_cannot_be_claimed(
+    client, session, users
+) -> None:
+    """Names follow the task identifier rules, so every claimed org can hold tasks."""
+    await session.commit()
+
+    for name in ("acme!", "bad..org", ".hidden"):
+        refused = await client.post(
+            "/orgs", json={"name": name}, headers=as_user(OWNER)
+        )
+        assert refused.status_code == 422, name
+
+
+async def test_unlinking_github_drops_github_members(client, session, users) -> None:
+    """Clearing the link revokes membership that came only through GitHub."""
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    session.add_all([_grant(OWNER, "acme-inc"), _grant(OTHER, "acme-inc")])
+    await session.commit()
+    await client.put(
+        "/orgs/acme/github", json={"github_login": "acme-inc"}, headers=as_user(OWNER)
+    )
+
+    unlinked = await client.put(
+        "/orgs/acme/github", json={"github_login": None}, headers=as_user(OWNER)
+    )
+    theirs = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert [m["user_id"] for m in unlinked.json()["members"]] == [OWNER]
+    assert theirs.json()["orgs"] == []

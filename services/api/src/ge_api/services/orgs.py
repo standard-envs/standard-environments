@@ -12,7 +12,15 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import GithubInstallationGrant, Org, OrgMember, Task, User
+from ge_api.db.tables import (
+    GithubInstallationGrant,
+    Org,
+    OrgMember,
+    Task,
+    TaskDraft,
+    User,
+)
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import ADMIN_ROLES
 
 __all__ = [
@@ -22,6 +30,7 @@ __all__ = [
     "OrgView",
     "add_member",
     "create_org",
+    "fork_org",
     "github_organizations",
     "is_member",
     "link_github",
@@ -121,16 +130,24 @@ async def _claim(
 ) -> str | None:
     """Create *org* owned by the user unless another author's non-fork task uses it,
     since an owner may version every task in the org and forks never supersede."""
+    if org != user_id and await session.get(User, org) is not None:
+        # Drafts and forks default to `org = user_id`, so a user's id is theirs alone.
+        return f"org {org!r} is another user's id: publish under an org of yours"
     if not admin:
-        if org != user_id and await session.get(User, org) is not None:
-            # Drafts and forks default to `org = user_id`, so a user's id is theirs.
-            return f"org {org!r} is another user's id: publish under an org of yours"
         others = await session.scalar(
             sa.select(sa.literal(True)).where(
-                sa.exists().where(
-                    Task.org == org,
-                    Task.contributor_id != user_id,
-                    Task.forked_from_digest.is_(None),
+                sa.or_(
+                    sa.exists().where(
+                        Task.org == org,
+                        Task.contributor_id != user_id,
+                        Task.forked_from_digest.is_(None),
+                    ),
+                    sa.exists().where(
+                        TaskDraft.org == org,
+                        TaskDraft.contributor_id != user_id,
+                        TaskDraft.base_task_id.is_(None),
+                        TaskDraft.forked_from_digest.is_(None),
+                    ),
                 )
             )
         )
@@ -153,21 +170,19 @@ async def org_refusal(
     unclaimed org claims it, and a fork kept in its parent's org is never refused."""
     admin = await _is_admin(session, user_id)
     await _lock_org(session, org)
-    newest = (
-        await session.execute(
-            sa.select(Task.contributor_id, User.role)
-            .join(User, User.user_id == Task.contributor_id)
-            .where(Task.org == org, Task.name == name)
-            .order_by(Task.version.desc())
-            .limit(1)
-        )
-    ).first()
+    newest = await session.scalar(
+        sa.select(Task.provenance)
+        .where(Task.org == org, Task.name == name)
+        .order_by(Task.version.desc())
+        .limit(1)
+    )
     if newest is not None:
         if admin:
             return None
-        if newest.role in ADMIN_ROLES:
+        # Provenance is fixed at publication, unlike the publisher's role.
+        if newest is TaskProvenance.BENCHMARK_REFERENCE:
             return (
-                f"{org}/{name}'s current version was published by an admin; "
+                f"{org}/{name}'s current version is canonical; "
                 "only an admin publishes its next version"
             )
         first = (
@@ -187,16 +202,28 @@ async def org_refusal(
             f"{org}/{name} belongs to another author: publish under an org of "
             f"yours, or ask an owner of {org!r} to add you"
         )
-    if fork:
-        return None
-    if await session.get(Org, org) is None:
-        return await _claim(session, user_id, org, admin)
+    claimed = await session.get(Org, org) is not None
+    if not claimed:
+        # A fork kept in its parent's org lands without claiming it.
+        return None if fork else await _claim(session, user_id, org, admin)
     if admin or await is_member(session, user_id, org):
         return None
     return (
         f"{org!r} is an organization you are not a member of: publish under one "
         "of yours, or ask an owner to add you"
     )
+
+
+async def fork_org(session: AsyncSession, user_id: str, parent_org: str) -> str:
+    """The org a fork lands in when none is chosen: its parent's when the user may
+    publish there (unclaimed, member or admin), else the user's own id."""
+    if (
+        await session.get(Org, parent_org) is None
+        or await _is_admin(session, user_id)
+        or await is_member(session, user_id, parent_org)
+    ):
+        return parent_org
+    return user_id
 
 
 async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
@@ -237,11 +264,12 @@ async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
 
 
 async def _view(session: AsyncSession, org: Org, user_id: str) -> OrgView:
-    """The org as its member *user_id* sees it; only owners see members' emails."""
-    members = await _members(session, org)
+    """The org as its member *user_id* sees it; each email reaches only its account."""
+    members = [
+        member if member.user_id == user_id else replace(member, email=None)
+        for member in await _members(session, org)
+    ]
     role = next((m.role for m in members if m.user_id == user_id), "member")
-    if role != "owner":
-        members = [replace(member, email=None) for member in members]
     return OrgView(org.name, org.display_name, org.github_login, role, members)
 
 
@@ -321,11 +349,16 @@ async def add_member(
 ) -> OrgView:
     """Add the user registered with *email* as a member; an owner's act."""
     row = await _owned(session, user_id, org)
-    added = await session.scalar(
-        sa.select(User.user_id).where(sa.func.lower(User.email) == email.lower())
-    )
-    if added is None:
+    matches = (
+        await session.scalars(
+            sa.select(User.user_id).where(sa.func.lower(User.email) == email.lower())
+        )
+    ).all()
+    if not matches:
         raise OrgRefused(f"nobody has signed in with {email}")
+    if len(matches) > 1:
+        raise OrgRefused(f"more than one account uses {email}; ask them for another")
+    added = matches[0]
     await session.execute(
         pg_insert(OrgMember)
         .values(org=org, user_id=added, role="member", added_by=user_id)

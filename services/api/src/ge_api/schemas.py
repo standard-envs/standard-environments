@@ -898,8 +898,16 @@ class OrgsRead(BaseModel):
 class OrgCreate(BaseModel):
     """Claim an unused org name, as a first push under it would."""
 
-    name: str = Field(min_length=1, max_length=128, pattern=r"^[^/\s]+$")
+    name: str = Field(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     display_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _no_double_dot(cls, value: str) -> str:
+        """Refuses `..`, which task identities reject (`harbor.scaffold`)."""
+        if ".." in value:
+            raise ValueError("an org name may not contain '..'")
+        return value
 
 
 class OrgMemberAdd(BaseModel):

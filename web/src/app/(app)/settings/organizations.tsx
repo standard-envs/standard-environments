@@ -7,6 +7,9 @@ import type { Org } from "@/data/orgs-client";
 import { useOrgChanges, useOrgs } from "@/data/orgs-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 
+/** The task identifier shape `OrgCreate` accepts; `..` is refused too. */
+const ORG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 /** The orgs the user publishes tasks under: claim one, manage members, link GitHub. */
 export function Organizations() {
   const { identity } = useIdentity();
@@ -62,7 +65,7 @@ export function Organizations() {
             </label>
             <Button
               variant="primary"
-              disabled={!name.trim() || /[\s/]/.test(name.trim()) || changes.create.isPending}
+              disabled={!ORG_NAME.test(name.trim()) || name.includes("..") || changes.create.isPending}
               onClick={() => changes.create.mutate(
                 { name: name.trim(), displayName: displayName.trim() || null },
                 { onSuccess: () => { setName(""); setDisplayName(""); } },

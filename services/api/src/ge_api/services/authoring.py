@@ -45,7 +45,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
-from ge_api.services.orgs import org_refusal
+from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
@@ -816,7 +816,11 @@ async def create_or_resume_fork_draft(
     parent_digest = parent.digest
     parent_archive_digest = parent.archive_digest
     try:
-        resolved_org, resolved_name = fork_identity(parent, name=name, org=org)
+        resolved_org, resolved_name = fork_identity(
+            parent,
+            name=name,
+            org=org or await fork_org(session, principal.user_id, parent.org),
+        )
     except ForkRefused as exc:
         raise AuthoringValidationError(str(exc)) from exc
 

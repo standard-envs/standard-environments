@@ -65,6 +65,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
 )
+from ge_api.services.orgs import fork_org
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import (
     CorruptBundleObject,
@@ -244,7 +245,11 @@ async def fork_task(
     # is not half a check, it is none: `org` is joined with a slash and
     # `parse_bundle` splits on the *first* one, so a slash in `org` re-splits
     # the identity and the fork lands under an org and a name nobody asked for.
-    resolved_org, name = fork_identity(parent, name=name, org=org)
+    resolved_org, name = fork_identity(
+        parent,
+        name=name,
+        org=org or await fork_org(session, principal.user_id, parent.org),
+    )
     qualified = f"{resolved_org}/{name}"
 
     # **A fork never lands as version N+1 of somebody else's task.** Without

@@ -14,11 +14,14 @@ from ge_api.db.tables import GithubInstallationGrant, Org, OrgMember, Task, User
 from ge_api.services.authoring import AuthoringConflict, create_or_resume_new_draft
 from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
+    index_prepared_bundle,
     ingest_bundle,
+    prepare_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_task
-from ge_api.services.orgs import org_refusal
+from ge_api.services.orgs import OrgRefused, create_org, org_refusal
 from ge_api.testing import write_bundle
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
 AUTHOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -190,24 +193,6 @@ async def test_another_users_fork_does_not_block_claiming_an_org(
     assert (await session.get(OrgMember, ("mine", AUTHOR.user_id))).role == "owner"
 
 
-async def test_an_admin_version_is_not_superseded_by_its_first_author(
-    session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """Admins publish anywhere, and a canonical version outranks its first author."""
-    root = write_bundle(tmp_path / "t", name="acme/widget")
-    await ingest_bundle(session, bundle_storage, AUTHOR, root)
-    canonical = await ingest_bundle(
-        session, bundle_storage, ADMIN, _revise(root, "Canonical.")
-    )
-
-    with pytest.raises(TaskIdentityInAuthoring, match="published by an admin"):
-        await ingest_bundle(
-            session, bundle_storage, AUTHOR, _revise(root, "Back to mine.")
-        )
-
-    assert (await _current(session, "acme", "widget")).task_id == canonical.task.task_id
-
-
 async def test_identical_bytes_from_a_stranger_mint_nothing(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -275,32 +260,6 @@ async def test_a_new_task_draft_in_someone_elses_org_is_refused_at_creation(
             session, bundle_storage, STRANGER, org="acme", name="second"
         )
     assert (await session.get(OrgMember, ("acme", AUTHOR.user_id))).role == "owner"
-
-
-async def test_a_fork_into_a_catalog_org_stays_its_authors_to_version(
-    session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """A fork keeps its parent's org without membership; its author versions it."""
-    parent = await ingest_bundle(
-        session,
-        bundle_storage,
-        ADMIN,
-        write_bundle(tmp_path / "p", name="catalog/widget"),
-        layered=True,
-    )
-    fork = await fork_task(
-        session, bundle_storage, STRANGER, parent.task, name="widget-mine"
-    )
-
-    second = await ingest_bundle(
-        session,
-        bundle_storage,
-        STRANGER,
-        _revise(write_bundle(tmp_path / "f", name="catalog/widget-mine"), "Mine."),
-    )
-
-    assert fork.task.qualified_name == "catalog/widget-mine"
-    assert second.created and second.task.version == 2
 
 
 async def _link_acme(session, bundle_storage, root: Path) -> None:
@@ -381,30 +340,6 @@ async def test_a_fork_into_another_org_needs_its_membership(
         )
 
 
-async def test_an_org_member_cannot_supersede_a_strangers_fork_in_the_org(
-    session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """A fork kept in its parent's org stays its author's; members cannot version it."""
-    parent = await ingest_bundle(
-        session,
-        bundle_storage,
-        AUTHOR,
-        write_bundle(tmp_path / "p", name="acme/widget"),
-        layered=True,
-    )
-    fork = await fork_task(session, bundle_storage, STRANGER, parent.task, name="copy")
-
-    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
-        await ingest_bundle(
-            session,
-            bundle_storage,
-            AUTHOR,
-            _revise(write_bundle(tmp_path / "f", name="acme/copy"), "Hide it."),
-        )
-
-    assert (await _current(session, "acme", "copy")).task_id == fork.task.task_id
-
-
 async def test_a_fork_does_not_make_its_author_a_claimant_of_the_org(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -441,3 +376,148 @@ async def test_another_users_id_is_never_claimable_as_an_org(
     )
 
     assert (await session.get(Org, AUTHOR.user_id)).created_by == AUTHOR.user_id
+
+
+async def _canonical(session, bundle_storage, root: Path):
+    """An admin's canonical publication of *root*, as Harbor dataset publish does."""
+    prepared = await prepare_bundle(bundle_storage, root, layered=True)
+    return await index_prepared_bundle(
+        session, ADMIN, prepared, provenance=TaskProvenance.BENCHMARK_REFERENCE
+    )
+
+
+async def test_a_canonical_version_is_not_superseded_by_its_first_author(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A canonical version outranks the name's first author."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    canonical = await _canonical(session, bundle_storage, _revise(root, "Canonical."))
+
+    with pytest.raises(TaskIdentityInAuthoring, match="canonical"):
+        await ingest_bundle(
+            session, bundle_storage, AUTHOR, _revise(root, "Back to mine.")
+        )
+
+    assert (await _current(session, "acme", "widget")).task_id == canonical.task.task_id
+
+
+async def test_a_canonical_version_stays_protected_after_its_publisher_is_demoted(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Protection is a fact of the version, not of its publisher's role today."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    await _canonical(session, bundle_storage, _revise(root, "Canonical."))
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == ADMIN.user_id)
+        .values(role=Role.CONTRIBUTOR)
+    )
+
+    with pytest.raises(TaskIdentityInAuthoring, match="canonical"):
+        await ingest_bundle(
+            session, bundle_storage, AUTHOR, _revise(root, "Back to mine.")
+        )
+
+
+async def test_a_fork_kept_in_an_unclaimed_org_stays_its_authors_to_version(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork needs no membership in an unclaimed org, and its author versions it."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "p", name="open/widget"),
+        layered=True,
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "open"))
+    fork = await fork_task(
+        session, bundle_storage, STRANGER, parent.task, name="widget-mine"
+    )
+
+    second = await ingest_bundle(
+        session,
+        bundle_storage,
+        STRANGER,
+        _revise(write_bundle(tmp_path / "f", name="open/widget-mine"), "Mine."),
+    )
+
+    assert fork.task.qualified_name == "open/widget-mine"
+    assert second.created and second.task.version == 2
+
+
+async def test_a_non_member_cannot_fork_into_a_claimed_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Forks would otherwise squat names its members then cannot use."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "p", name="acme/widget"),
+        layered=True,
+    )
+
+    with pytest.raises(ForkRefused, match="not a member"):
+        await fork_task(
+            session, bundle_storage, STRANGER, parent.task, name="squat", org="acme"
+        )
+    # Without a chosen org, the fork lands in the stranger's own instead.
+    landed = await fork_task(session, bundle_storage, STRANGER, parent.task, name="w")
+    assert landed.task.qualified_name == f"{STRANGER.user_id}/w"
+
+
+async def test_an_org_member_cannot_supersede_a_strangers_fork_in_the_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork made while the org was unclaimed stays its author's after the claim."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "p", name="acme/widget"),
+        layered=True,
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "acme"))
+    fork = await fork_task(session, bundle_storage, STRANGER, parent.task, name="copy")
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "n", name="acme/n")
+    )
+
+    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            _revise(write_bundle(tmp_path / "f", name="acme/copy"), "Hide it."),
+        )
+
+    assert (await _current(session, "acme", "copy")).task_id == fork.task.task_id
+
+
+async def test_another_authors_open_draft_blocks_a_claim(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A new-task draft from before the guard is prior use of the org, like a task."""
+    await create_or_resume_new_draft(
+        session, bundle_storage, STRANGER, org="shared", name="theirs"
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "shared"))
+
+    with pytest.raises(TaskIdentityInAuthoring, match="other authors"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            write_bundle(tmp_path / "t", name="shared/mine"),
+        )
+
+
+async def test_not_even_an_admin_claims_another_users_id(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A user's id is their default org; not even an admin may claim it."""
+    with pytest.raises(OrgRefused, match="another user"):
+        await create_org(session, ADMIN.user_id, AUTHOR.user_id, None)

@@ -424,6 +424,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Connect and add return the caller's GitHub repositories, as reads do.
         or path == "/repo-sources"
         or path.startswith("/repo-sources/")
+        # Each caller's orgs, and their own email among the members.
+        or path == "/orgs"
+        or path.startswith("/orgs/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {

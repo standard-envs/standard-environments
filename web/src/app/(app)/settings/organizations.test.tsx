@@ -71,14 +71,17 @@ describe("Organizations", () => {
     expect(await screen.findByRole("article", { name: "Org general-environments" })).toBeInTheDocument();
   });
 
-  it("refuses a name with a space before asking the API", async () => {
+  it("refuses a name authoring would reject before asking the API", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ orgs: [], github_organizations: [] })));
     const user = userEvent.setup();
     mount();
 
-    await user.type(await screen.findByPlaceholderText("general-environments"), "General Environments");
-
-    expect(screen.getByRole("button", { name: "Create org" })).toBeDisabled();
+    const field = await screen.findByPlaceholderText("general-environments");
+    for (const bad of ["General Environments", "acme!", "bad..org"]) {
+      await user.clear(field);
+      await user.type(field, bad);
+      expect(screen.getByRole("button", { name: "Create org" })).toBeDisabled();
+    }
   });
 
   it("lets an owner add a member by email and shows the API's refusal", async () => {
