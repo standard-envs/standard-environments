@@ -19,7 +19,7 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   - by: "claude/ge-analyze-web"
-    at: "2026-10-11T06:40:00Z"
+    at: "2026-10-11T11:17:29Z"
     details: "ge-analyze web (2026-10-11): each My benchmarks card launches an analysis of the newest finished run group."
     method: "ge-analyze web (2026-10-11): read the sentence against custom-benchmark-cards.tsx and AnalyzeBenchmark; the rest was not re-read."
     status: pass
