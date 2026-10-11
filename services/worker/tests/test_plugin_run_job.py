@@ -19,11 +19,9 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.testing import drive
 
 
-async def test_launch_publishes_the_recorded_inputs_and_the_end_files_the_analysis(
-    session, users, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """The submitted agent names the plugin's skill, whose inputs hold the target's
-    recorded responses; a run that left no trial ends its analysis failed."""
+async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: ANN001, ANN202
+    """A run-analysis launch over one finished job on the caller's own credential;
+    returns the worker service, its runner, the analysis and the source job."""
 
     async def admit(session, **_):  # noqa: ANN001, ANN202
         """The credential's catalog, admitting the model."""
@@ -77,8 +75,20 @@ async def test_launch_publishes_the_recorded_inputs_and_the_end_files_the_analys
         "run-analysis",
         catalogs=None,
     )
-    analysis_id = analysis.analysis_id
     await session.commit()
+
+    return service, runner, analysis, source
+
+
+async def test_launch_publishes_the_recorded_inputs_and_the_end_files_the_analysis(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The submitted agent names the plugin's skill, whose inputs hold the target's
+    recorded responses; a run that left no trial ends its analysis failed."""
+    service, runner, analysis, source = await _launched(
+        session, bundle_storage, tmp_path, monkeypatch
+    )
+    analysis_id = analysis.analysis_id
 
     await drive(service)
 
@@ -140,3 +150,24 @@ async def test_a_launch_refused_before_harbor_starts_fails_its_analysis(
         AnalysisStatus.FAILED,
         "owner suspended",
     )
+
+
+async def test_a_launch_cancelled_before_its_claim_ends_cancelled(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """R12: Cancel before the worker claims the run: nothing launches, and the
+    analysis ends cancelled rather than staying queued."""
+    from ge_api.services.jobs import request_job_cancellation
+
+    service, runner, analysis, _ = await _launched(
+        session, bundle_storage, tmp_path, monkeypatch
+    )
+    job = await session.get(JobSubmission, analysis.job_id)
+    assert job is not None
+    await request_job_cancellation(session, job)
+
+    await drive(service)
+
+    row = await session.get(Analysis, analysis.analysis_id, populate_existing=True)
+    assert runner.submissions == []
+    assert row is not None and row.status == AnalysisStatus.CANCELLED
