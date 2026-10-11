@@ -25,6 +25,7 @@ from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
+from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.task_runtime import (
     COMPOSE_FILES,
     inspect_image_references,
@@ -193,9 +194,7 @@ def _approved_sources(
     trusted_runtime: bool = False,
 ) -> dict[str, str]:
     """Approve source bases for accepted tasks or exactly retained private creations."""
-    if task.task_id is None or (
-        task.state is not ReviewState.ACCEPTED and not trusted_runtime
-    ):
+    if task.task_id is None or not source_build_admitted(task.state, trusted_runtime):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
         )

@@ -112,6 +112,26 @@ verified:
     details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
     method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
     status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-11T03:45:33Z"
+    details: "Unindexed blocked (2026-10-11): the run_readiness paragraph says an unindexed version is not runnable, with its reason."
+    method: "Read the sentence against run_admission's UNINDEXED branch and test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-11T03:09:17Z"
+    details: "Readiness contract (2026-10-11): the paragraph says trust checks image sources in the call and the published schema requires run_readiness."
+    method: "Read it against run_admission's NEEDS_TRUST branch, owner_trust.trust_task's admission_view block, schemas._readiness_required and services/api/openapi.json."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-11T02:37:05Z"
+    details: "Review fixes (2026-10-11): the run_readiness paragraph adds unindexed runtimes and can_trust following the schema check."
+    method: "Read the paragraph against run_admission.run_readiness and _runtime_indexed, owner_trust.trust_task's schema check, and sandbox's unindexed-runtime path. Not re-read otherwise."
+    status: pass
+  - by: "claude/run-readiness"
+    at: "2026-10-10T22:17:22Z"
+    details: "Run readiness (2026-10-10): the Immutable source dependencies section gains a paragraph on run_readiness: every task read carries it, from services/run_admission.py, with its values and what it leaves to the launch."
+    method: "Read that paragraph against run_admission.run_readiness and source_build_admitted, sandbox._require_generated_validation and skill2env.runnable_generated_tasks, task_reads.attach_run_readiness and the detail route; test_run_readiness.py covers needs_trust then trusted, needs_review, image on list and detail, no_bundle and the generated receipts. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T11:56:58Z"
     details: "Result key (2026-10-11): the launch-hold section says the launcher can show its result under resultKey while submitting the live selection."
@@ -1275,6 +1295,19 @@ private and does not grant security approval for sharing.
 An author's trust receipt (`task_owner_trusts`, `POST /tasks/{task_id}/trust`) admits a
 contributed private, shared or collaborative version the same way, for its exact digest
 and only while it keeps one of those visibilities.
+Every task read (detail, lists, dataset and custom benchmark members, forks) carries
+`run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
+sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
+storage read, so a creation receipt reads as runnable and the launch still checks its
+evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
+`needs_trust` (`can_trust`: its author may trust it, false when the version failed the
+schema check that trust requires; trust's own check of the bundle's image sources against
+the approved bases happens in the call), `needs_review`, `needs_revalidation` or `no_bundle` with a
+reason. A version whose runtime was never indexed reads `unindexed`, not runnable, with a
+reason (re-push it, or have it accepted or trusted): only a launch, reading its bundle, could
+tell whether it builds its images on demand. A missing image policy means a published image
+only once the runtime is indexed. The published schema requires the field on `TaskRead` and `TaskDetail`. Lane readiness stays
+with the launch.
 An admin benchmark import counts as that acceptance. `benchmark_reference`
 imports land `accepted` (`TaskProvenance.imported_state`), and migration
 `1c2a3b4d5e6f` moved existing imports. Forks and uploads stay `draft` until reviewed.
