@@ -128,6 +128,12 @@ export function analysesKey(userId: string | undefined, target: AnalysisTarget) 
 /** The most jobs one launch may name (`AnalysisLaunchCreate.job_ids`). */
 export const MAX_ANALYSIS_JOBS = 200;
 
+/** Whether *entry* analyzed *target* itself: a jobs list also holds analyses of larger
+ *  job sets that include these jobs. */
+export function analyzedTarget(entry: Analysis, target: AnalysisTarget): boolean {
+  return target.kind !== "jobs" || readsSameJobs(entry, target.jobIds);
+}
+
 /** Whether *entry* read exactly *jobIds*, not just one of them. */
 export function readsSameJobs(entry: Analysis, jobIds: readonly string[]): boolean {
   return entry.jobIds.length === jobIds.length && jobIds.every((jobId) => entry.jobIds.includes(jobId));

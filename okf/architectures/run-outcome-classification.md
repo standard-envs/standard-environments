@@ -30,6 +30,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/ge-analyze-web"
+    at: "2026-10-11T12:49:03Z"
+    details: "ge-analyze web (PR 819 review): a benchmark card skips a group whose failures await an automatic retry."
+    method: "ge-analyze web: read the card clause against AnalyzeBenchmark's retry-state check and its test; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T12:34:32Z"
     details: "ge-analyze launch (PR 819 review): a run group with retries still pending is refused like one with a run going."
@@ -997,7 +1002,7 @@ page beside a finished run, on My tasks for the selected tasks (each task's newe
 of the caller's, from `GET /runs?task_id=&submitted_by=` with the finished statuses; a task with
 none is named and left out, and more than 200 tasks, the launch's job cap, is refused before the
 dialog), and on each My benchmarks card (the newest of the benchmark's 20 latest run groups with
-no run still active). The dialog offers the credentials the roster lists for the chosen harness.
+no run still active and no failure awaiting an automatic retry, the launch's own rule). The dialog offers the credentials the roster lists for the chosen harness.
 A jobs analysis lists as "other analyses" only those of the same job set, and a run's Analyze
 control links and waits on only those. The task page folds
 the newest `ready` analysis of its run above the task definition, opening the plugin's report

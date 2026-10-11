@@ -53,6 +53,9 @@ function renderWith(ui: ReactNode) {
     runnable: true,
     blockedReason: null,
   });
+  vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue({
+    pendingCount: 0,
+  } as runGroupsApi.RunGroupOperatorRetryState);
   vi.spyOn(client, "fetchAgentVerdicts").mockResolvedValue({
     verdicts: [
       { name: "claude-code", state: "available", credentialKinds: [], credentialChoices: [CHOICE("cred-ant", "Anthropic key")] },
@@ -320,4 +323,28 @@ it("starts the model over when the harness changes (Codex, PR 819)", async () =>
   await user.selectOptions(screen.getByLabelText("harness"), "codex");
 
   expect(screen.getByLabelText("model")).toHaveValue("");
+});
+
+it("skips a benchmark's finished group whose failures still await a retry (CI review, PR 819)", async () => {
+  const user = userEvent.setup();
+  const OLDER = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue({
+    items: [
+      { groupId: GROUP_ID, children: [{ status: "failed" }] },
+      { groupId: OLDER, children: [{ status: "succeeded" }] },
+    ] as unknown as runGroupsApi.RunGroup[],
+    total: 2,
+    limit: 20,
+    offset: 0,
+  });
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeBenchmark benchmarkId="bench-1" />);
+  vi.mocked(runGroupsApi.fetchRunGroupRetryState).mockImplementation(
+    async (groupId) => ({ pendingCount: groupId === GROUP_ID ? 1 : 0 }) as runGroupsApi.RunGroupOperatorRetryState,
+  );
+
+  await user.click(screen.getByRole("button", { name: "Analyze latest run" }));
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  expect(launch.mock.calls[0][0]).toEqual({ kind: "run_group", groupId: OLDER });
 });

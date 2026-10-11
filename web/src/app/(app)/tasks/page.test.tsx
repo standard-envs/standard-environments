@@ -163,6 +163,35 @@ describe("TasksPage", () => {
     );
   });
 
+  it("analyzes tasks picked on different pages together (CI review, PR 819)", async () => {
+    mockTaskLists((offset) => (offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one")));
+    const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
+      items: [{ jobId: `job-${query?.taskId}`, status: "succeeded" }] as unknown as runsApi.Run[],
+      total: 1,
+      limit: 1,
+      offset: 0,
+    }));
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      agents: ["claude-code"],
+      pluginVersion: "0.3.0",
+      runnable: true,
+      blockedReason: null,
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-zero" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-one" }));
+    await user.click(screen.getByRole("button", { name: "Analyze 2 selected" }));
+
+    expect(await screen.findByRole("dialog", { name: "Analyze runs" })).toBeInTheDocument();
+    expect(runs.mock.calls.map(([query]) => query?.taskId).sort()).toEqual([
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+    ]);
+  });
+
   it("keeps only the current bounded visible page", async () => {
     mockTaskLists((offset) =>
       offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),

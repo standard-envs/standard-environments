@@ -12,12 +12,12 @@ import {
   fetchAnalysisLaunchOptions,
   launchAnalysis,
   MAX_ANALYSIS_JOBS,
-  readsSameJobs,
+  analyzedTarget,
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useAgentRoster } from "@/data/hooks";
-import { fetchRunGroups } from "@/data/run-groups-client";
+import { fetchRunGroupRetryState, fetchRunGroups } from "@/data/run-groups-client";
 import { FINISHED_RUN_STATUSES, fetchRuns, isActiveRunStatus } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
@@ -72,11 +72,6 @@ export function AnalyzeButton({
   );
 }
 
-/** Whether *entry* analyzed *target* itself, not a larger job set that includes it. */
-function ownTarget(entry: Analysis, target: AnalysisTarget): boolean {
-  return target.kind !== "jobs" || readsSameJobs(entry, target.jobIds);
-}
-
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running. */
 export function AnalyzeControl({
@@ -96,9 +91,9 @@ export function AnalyzeControl({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyses(target, signal),
     // A jobs list holds every analysis naming any of these jobs; this target's are the same set.
-    select: (entries: Analysis[]) => entries.filter((entry) => ownTarget(entry, target)),
+    select: (entries: Analysis[]) => entries.filter((entry) => analyzedTarget(entry, target)),
     refetchInterval: (query) =>
-      (query.state.data as Analysis[] | undefined)?.find((entry) => ownTarget(entry, target))?.status === "queued"
+      (query.state.data as Analysis[] | undefined)?.find((entry) => analyzedTarget(entry, target))?.status === "queued"
         ? 5000
         : false,
   });
@@ -238,7 +233,15 @@ export function AnalyzeBenchmark({ benchmarkId }: { benchmarkId: string }) {
       label="Analyze latest run"
       resolve={async () => {
         const page = await fetchRunGroups({ kind: "custom", id: benchmarkId }, { limit: RECENT_GROUPS });
-        const group = page.items.find((item) => !item.children.some((child) => isActiveRunStatus(child.status)));
+        const finished = page.items.filter((item) => !item.children.some((child) => isActiveRunStatus(child.status)));
+        // The launch's rule too: a failure still awaiting an automatic retry is not final.
+        let group: (typeof finished)[number] | undefined;
+        for (const candidate of finished) {
+          if ((await fetchRunGroupRetryState(candidate.groupId)).pendingCount === 0) {
+            group = candidate;
+            break;
+          }
+        }
         return group
           ? { target: { kind: "run_group", groupId: group.groupId }, note: null }
           : { target: null, note: "No finished run of this benchmark yet." };

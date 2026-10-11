@@ -13,7 +13,7 @@ import {
   fetchAnalyses,
   fetchAnalysis,
   fetchAnalysisFile,
-  readsSameJobs,
+  analyzedTarget,
   type AnalysisDetail,
   type AnalysisTarget,
 } from "@/data/analyses-client";
@@ -206,7 +206,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   // A jobs list holds every analysis naming any of these jobs; only the same set is this target's.
   const earlier = (others.data ?? []).filter(
     (entry) =>
-      entry.analysisId !== analysisId && (target?.kind !== "jobs" || readsSameJobs(entry, target.jobIds)),
+      entry.analysisId !== analysisId && target !== null && analyzedTarget(entry, target),
   );
   const head = detail ? heading(detail) : null;
   // Reachable whatever this analysis's status, so a queued or failed one still links its others.
