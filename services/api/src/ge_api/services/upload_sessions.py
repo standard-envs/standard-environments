@@ -35,6 +35,7 @@ from ge_api.services.bundle_stream import (
     UploadRefused,
 )
 from ge_api.services.bundles import (
+    BundleError,
     IngestResult,
     index_prepared_bundle,
     prepare_stored_bundle,
@@ -58,13 +59,20 @@ from ge_core.layer_manifest import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import allow_limits_refusal, task_toml_refusal
-from ge_core.storage_stream import STREAM_CHUNK_BYTES, CorruptObject, HashingReader
+from ge_core.storage_stream import (
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    HashingReader,
+    TooLarge,
+)
 
 #: How long a client has to send its files and finalize.
 SESSION_TTL = timedelta(hours=24)
-#: Open sessions one user may hold, across every API process; a further open
-#: replaces the oldest.
+#: Open sessions one user may hold, across every API process.
 MAX_OPEN_SESSIONS = 2
+#: With no targets read and no file sent for this long, an open session at the cap
+#: gives way to a new one: a push that is still going is never replaced.
+IDLE_AFTER = timedelta(minutes=10)
 #: Upload targets one page signs.
 TARGET_PAGE = 100
 #: The caller's newest versions of the pushed task whose files are skipped.
@@ -73,6 +81,10 @@ SKIP_VERSIONS = 5
 
 class UploadSessionNotFound(LookupError):
     """No open session of the caller's has this id."""
+
+
+class UploadSessionLimit(RuntimeError):
+    """The caller holds `MAX_OPEN_SESSIONS` open sessions, none of them idle."""
 
 
 class UploadNotSent(UploadRefused):
@@ -109,22 +121,29 @@ async def open_session(
             UploadSession.expires_at <= now,
         )
     )
-    open_ids = list(
-        await session.scalars(
-            sa.select(UploadSession.session_id)
+    held = list(
+        await session.execute(
+            sa.select(UploadSession.session_id, UploadSession.last_active_at)
             .where(
                 UploadSession.owner_id == principal.user_id,
                 UploadSession.finalized_at.is_(None),
             )
-            .order_by(UploadSession.created_at, UploadSession.session_id)
+            .order_by(UploadSession.last_active_at, UploadSession.session_id)
         )
     )
-    # At the cap the oldest open session gives way: a refused or interrupted push
-    # never finalizes, and would otherwise lock its owner out until it expired.
-    if stale := open_ids[: max(0, len(open_ids) - MAX_OPEN_SESSIONS + 1)]:
+    # At the cap only sessions idle past `IDLE_AFTER` give way, longest idle first: an
+    # interrupted push must not lock its owner out, nor a new one cut off a live one.
+    over = len(held) - MAX_OPEN_SESSIONS + 1
+    idle = [session_id for session_id, active in held if now - active >= IDLE_AFTER]
+    if over > len(idle):
+        raise UploadSessionLimit(
+            f"at most {MAX_OPEN_SESSIONS} uploads open at once, and each of yours was "
+            "active in the last 10 minutes; finish or cancel one first"
+        )
+    if over > 0:
         await session.execute(
             sa.delete(UploadSession).where(
-                UploadSession.session_id.in_(stale),
+                UploadSession.session_id.in_(idle[:over]),
                 UploadSession.finalized_at.is_(None),
             )
         )
@@ -134,6 +153,7 @@ async def open_session(
         allow=list(body.allow),
         expires_at=now + SESSION_TTL,
         created_at=now,
+        last_active_at=now,
     )
     session.add(row)
     await session.flush()
@@ -261,6 +281,7 @@ async def upload_targets(
 ) -> UploadTargetPage:
     """Signed targets for the needed files from ordinal *start*, a page at a time."""
     row = await _owned_session(session, principal, session_id)
+    row.last_active_at = datetime.now(UTC)
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)
@@ -311,6 +332,7 @@ async def needed_file(
     row = await _owned_session(session, principal, session_id)
     if row.finalized_at is not None:
         raise UploadSessionNotFound(f"upload {session_id} is finalized")
+    row.last_active_at = datetime.now(UTC)
     file = await session.get(UploadSessionFile, (row.session_id, ordinal))
     if file is None or not file.needed:
         raise UploadSessionNotFound(f"upload {session_id} needs no file {ordinal}")
@@ -333,6 +355,45 @@ async def finalize(
     row = await _owned_session(session, principal, session_id)
     if row.finalized_at is not None:
         return await _indexed(session, row)
+    try:
+        return await _finalize(session, storage, principal, row, key_prefix)
+    except (UploadRefused, BundleError, LegacyTarballBundle, TooLarge):
+        # These bytes are refused for good, so the session ends and frees its slot.
+        await session.rollback()
+        await session.execute(
+            sa.delete(UploadSession).where(
+                UploadSession.session_id == session_id,
+                UploadSession.finalized_at.is_(None),
+            )
+        )
+        await session.commit()
+        raise
+
+
+async def close_session(
+    session: AsyncSession, principal: Principal, session_id: UUID
+) -> None:
+    """End the caller's open session, as a client does when its push fails; its staged
+    files are left to the staging sweep."""
+    closed = await session.execute(
+        sa.delete(UploadSession).where(
+            UploadSession.session_id == session_id,
+            UploadSession.owner_id == principal.user_id,
+            UploadSession.finalized_at.is_(None),
+        )
+    )
+    if not int(getattr(closed, "rowcount", 0) or 0):
+        raise UploadSessionNotFound(f"no open upload {session_id}")
+
+
+async def _finalize(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    row: UploadSession,
+    key_prefix: str,
+) -> IngestResult:
+    """Verify, publish, check and index an open session's files, then mark it done."""
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)

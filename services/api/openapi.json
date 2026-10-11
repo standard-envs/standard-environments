@@ -34099,6 +34099,43 @@
         ]
       }
     },
+    "/uploads/{session_id}": {
+      "delete": {
+        "description": "End the caller's open session, which `ge push` does when a push fails; a\nfinalized or unknown one reads as not found.",
+        "operationId": "cancelUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel an open upload, freeing its slot",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
     "/uploads/{session_id}/files/{ordinal}": {
       "put": {
         "description": "Stream the body to the file's staging object; a store that signs uploads\nrefuses this, so on GCS no file's bytes reach the API.",

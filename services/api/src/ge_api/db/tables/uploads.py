@@ -37,6 +37,10 @@ class UploadSession(Base):
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL")
     )
     finalized_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: When the client last read targets or sent a file; an idle one may be replaced.
+    last_active_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
     created_at: Mapped[datetime] = created_at()
 
 

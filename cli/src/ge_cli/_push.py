@@ -14,6 +14,7 @@ import os
 import tarfile
 import tomllib
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -391,20 +392,27 @@ def upload(
     if opened.status_code != 201:
         raise PushRefused(f"{task_dir.name}: upload refused: {_detail(opened)}")
     session = f"{login.url}/uploads/{opened.json()['session_id']}"
-    start: int | None = 0
-    while start is not None:
-        page = client.get(
-            f"{session}/targets", params={"start": start}, headers=login.headers
-        )
-        if page.status_code != 200:
-            raise PushRefused(f"{task_dir.name}: upload refused: {_detail(page)}")
-        for target in page.json()["items"]:
-            _send(login, client, task_dir / target["path"], target)
-        start = page.json().get("next_start")
-    done = client.post(f"{session}/finalize", headers=login.headers)
-    if done.status_code not in (200, 201):
-        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
-    return done.json()
+    try:
+        start: int | None = 0
+        while start is not None:
+            page = client.get(
+                f"{session}/targets", params={"start": start}, headers=login.headers
+            )
+            if page.status_code != 200:
+                raise PushRefused(f"{task_dir.name}: upload refused: {_detail(page)}")
+            for target in page.json()["items"]:
+                _send(login, client, task_dir / target["path"], target)
+            start = page.json().get("next_start")
+        done = client.post(f"{session}/finalize", headers=login.headers)
+        if done.status_code not in (200, 201):
+            raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
+        return done.json()
+    except BaseException:
+        # A failed or interrupted push frees its slot at once; a finalized session
+        # answers not found and is left alone, as is a platform that cannot be reached.
+        with suppress(httpx.HTTPError):
+            client.delete(session, headers=login.headers)
+        raise
 
 
 def _send(

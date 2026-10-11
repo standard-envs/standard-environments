@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T18:07:50.127237+00:00"
+timestamp: "2026-10-11T20:14:31.830828+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T20:14:31Z"
+    details: "Upload sessions cap (2026-10-11): the session paragraph says an open at the cap replaces only a session idle for ten minutes and is otherwise refused (429), what counts as activity, that DELETE /uploads/{id} and a refused finalize end a session, and that ge push cancels on failure."
+    method: "Read the sentences against services/upload_sessions.open_session (IDLE_AFTER, UploadSessionLimit), upload_targets, needed_file, finalize and close_session, routers/uploads.cancel_upload and cli _push.upload; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T18:07:50Z"
     details: "Upload sessions review (2026-10-11): the open-session cap sentence now says a further open replaces the oldest and that one caller's opens are serialized on the user row; the finalize sentence says a repeat answers with the same task and size."
@@ -965,9 +970,16 @@ their own executor, so concurrent uploads never hold the threads their storage c
 crosses the web tier. `POST /uploads` takes the task's file list (path, sha256, size,
 executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
 path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
-open per user: a further open replaces the oldest, so a refused or interrupted push never
-locks its owner out, and one caller's opens are serialized on their user row (a no-key
-lock) so the cap holds across API processes; the caller's expired sessions are deleted on their next open).
+open per user. At the cap a further open replaces a session with no activity for ten
+minutes, longest idle first, so an interrupted push never locks its owner out; activity is
+the client reading targets or sending a file through the API (`last_active_at`), so a
+session whose single file is still streaming to a signed URL past ten minutes counts as idle.
+With none idle the open is refused (429), so a push still going is never cut off. One
+caller's opens are serialized on their user row (a no-key lock) so the cap holds across API
+processes; the caller's expired sessions are deleted on their next open).
+`DELETE /uploads/{id}` ends the caller's open session, which `ge push` calls when a push
+fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
+session with the refusal; staged files of an ended session are left to the staging sweep.
 A file is skipped only when it is in one of the caller's own five newest versions of that
 `org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
 pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`,

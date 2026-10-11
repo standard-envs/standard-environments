@@ -54,6 +54,7 @@ class Seen(list):
         super().__init__()
         self.opens: list[dict] = []
         self.sent: list[httpx.Request] = []
+        self.cancelled: list[httpx.Request] = []
 
 
 def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None:
@@ -87,6 +88,9 @@ def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None
         return httpx.Response(200, json={"items": items, "next_start": None})
     if request.method == "PUT" and "/uploads/s1/files/" in path:
         seen.sent.append(request)
+        return httpx.Response(204)
+    if request.method == "DELETE" and path.endswith("/uploads/s1"):
+        seen.cancelled.append(request)
         return httpx.Response(204)
     return None
 
@@ -307,6 +311,35 @@ def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
     assert result.exit_code == 1
     assert len(seen) == 1
     assert "auth.json: credential file name" in result.output
+
+
+def test_a_push_the_platform_refuses_cancels_its_upload_and_a_good_one_does_not(
+    tmp_path, monkeypatch, login
+):
+    """A refused finalize ends with the session cancelled, so it holds no upload slot;
+    an accepted push cancels nothing."""
+    make_task(tmp_path / "t")
+    seen = mock_platform(
+        monkeypatch, lambda request: httpx.Response(422, json={"detail": "no"})
+    )
+    refused = runner.invoke(app, ["push", str(tmp_path / "t")])
+    task = {"task_id": "id-a", "org": "acme", "name": "a", "version": 1}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
+    kept = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task, "created": True}),
+    )
+    accepted = runner.invoke(app, ["push", str(tmp_path / "t")])
+
+    assert refused.exit_code == 1 and "upload refused: no" in refused.output
+    assert [request.method for request in seen.cancelled] == ["DELETE"]
+    assert seen.cancelled[0].headers["authorization"] == f"Bearer {KEY}"
+    assert accepted.exit_code == 0, accepted.output
+    assert kept.cancelled == []
 
 
 def test_push_trust_needs_a_clean_local_gate(tmp_path, monkeypatch, login):

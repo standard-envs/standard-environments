@@ -20,7 +20,9 @@ from ge_api.schemas import (
 )
 from ge_api.services.bundle_stream import staged_upload
 from ge_api.services.upload_sessions import (
+    UploadSessionLimit,
     UploadSessionNotFound,
+    close_session,
     finalize,
     needed_file,
     open_session,
@@ -33,11 +35,17 @@ router = APIRouter(prefix="/uploads", tags=["bundles"])
 
 @contextmanager
 def _session_errors() -> Iterator[None]:
-    """A missing session, or one a newer open replaced, as 404."""
+    """A missing or replaced session as 404, and the open-session cap as 429."""
     try:
         yield
     except UploadSessionNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except UploadSessionLimit as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            str(exc),
+            headers={"Retry-After": "60"},
+        ) from exc
 
 
 @router.post(
@@ -128,3 +136,18 @@ async def finalize_upload(
     if not result.created:
         response.status_code = status.HTTP_200_OK
     return await ingest_response(session, result)
+
+
+@router.delete(
+    "/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Cancel an open upload, freeing its slot",
+)
+async def cancel_upload(
+    session_id: UUID, principal: Contributor, session: DbSession
+) -> Response:
+    """End the caller's open session, which `ge push` does when a push fails; a
+    finalized or unknown one reads as not found."""
+    with _session_errors():
+        await close_session(session, principal, session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

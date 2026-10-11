@@ -6,7 +6,9 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import Task, UploadSession
@@ -232,11 +234,19 @@ async def test_a_second_finalize_answers_with_the_same_task(
 async def test_sessions_are_capped_owned_and_listed_files_checked(
     client, session, users, tmp_path: Path
 ) -> None:
-    """Two open sessions per user, a third replacing the oldest so a push that never
-    finalized cannot lock its owner out; another user's session reads as not found; an
-    unsafe path or a list without task.toml is refused before anything is sent."""
+    """Two open sessions per user. A third is refused while both were active in the
+    last ten minutes, and replaces one idle longer, so a push still going is never cut
+    off and one that never finalized cannot lock its owner out. Another user's session
+    reads as not found; an unsafe path or a list without task.toml is refused."""
     root = write_bundle(tmp_path / "bundle")
     first, second = await _open(client, root), await _open(client, root)
+    busy = await _open(client, root)
+    await session.execute(
+        sa.update(UploadSession)
+        .where(UploadSession.session_id == UUID(first.json()["session_id"]))
+        .values(last_active_at=sa.func.now() - sa.text("interval '11 minutes'"))
+    )
+    await session.commit()
     third = await _open(client, root)
     replaced, kept = [
         await client.get(
@@ -272,6 +282,8 @@ async def test_sessions_are_capped_owned_and_listed_files_checked(
     )
 
     assert (first.status_code, second.status_code) == (201, 201)
+    assert busy.status_code == 429, busy.text
+    assert "active in the last 10 minutes" in busy.json()["detail"]
     assert third.status_code == 201, third.text
     assert (replaced.status_code, kept.status_code) == (404, 200)
     assert stranger.status_code == 404
@@ -338,7 +350,11 @@ async def test_one_callers_concurrent_opens_stay_under_the_cap(
 
     from ge_api.db.tables import User
     from ge_api.schemas import UploadSessionCreate
-    from ge_api.services.upload_sessions import MAX_OPEN_SESSIONS, open_session
+    from ge_api.services.upload_sessions import (
+        MAX_OPEN_SESSIONS,
+        UploadSessionLimit,
+        open_session,
+    )
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.ports.identity import Principal, Role
 
@@ -372,8 +388,9 @@ async def test_one_callers_concurrent_opens_stay_under_the_cap(
         done, _ = await asyncio.wait({waiting}, timeout=0.5)
         assert not done
         await holder.commit()
-        await asyncio.wait_for(waiting, timeout=10)
-        await opener.commit()
+        # Both open sessions are fresh, so the one that waited is refused at the cap.
+        with pytest.raises(UploadSessionLimit):
+            await asyncio.wait_for(waiting, timeout=10)
 
     async with factory() as check:
         held = await check.scalar(
@@ -382,3 +399,97 @@ async def test_one_callers_concurrent_opens_stay_under_the_cap(
             .where(UploadSession.owner_id == caller.user_id)
         )
     assert held == MAX_OPEN_SESSIONS
+
+
+async def test_reading_targets_or_sending_a_file_keeps_a_session_from_being_replaced(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Activity is the client reading its targets or sending a file through the API:
+    each moves the session's last-active time, which the cap's idle rule reads."""
+    root = write_bundle(tmp_path / "bundle")
+    session_id = UUID((await _open(client, root)).json()["session_id"])
+
+    async def age() -> None:
+        """Set the session's last activity eleven minutes back."""
+        await session.execute(
+            sa.update(UploadSession)
+            .where(UploadSession.session_id == session_id)
+            .values(last_active_at=sa.func.now() - sa.text("interval '11 minutes'"))
+        )
+        await session.commit()
+
+    async def idle() -> bool:
+        """Whether the session has been inactive past the idle limit."""
+        session.expire_all()
+        return bool(
+            await session.scalar(
+                sa.select(
+                    UploadSession.last_active_at
+                    < sa.func.now() - sa.text("interval '10 minutes'")
+                ).where(UploadSession.session_id == session_id)
+            )
+        )
+
+    await age()
+    aged = await idle()
+    page = await client.get(f"/uploads/{session_id}/targets", headers=as_user(OWNER))
+    after_targets = await idle()
+    await age()
+    target = page.json()["items"][0]
+    sent = await client.put(
+        target["url"],
+        content=(root / target["path"]).read_bytes(),
+        headers=as_user(OWNER),
+    )
+    after_put = await idle()
+
+    assert sent.status_code == 204, sent.text
+    assert (aged, after_targets, after_put) == (True, False, False)
+
+
+async def test_a_refused_finalize_closes_the_session(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Bytes the platform refuses are refused for good, so the session ends with the
+    refusal and its slot is free at once, not when it would have expired."""
+    root = write_bundle(tmp_path / "bundle")
+    (root / "environment" / "fixture.py").write_text(f'KEY = "{TOKEN}"\n')
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+
+    refused = await client.post(
+        f"/uploads/{session_id}/finalize", headers=as_user(OWNER)
+    )
+    again = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert refused.status_code == 422, refused.text
+    assert again.status_code == 404, again.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(UploadSession)) == 0
+    )
+
+
+async def test_an_open_upload_is_cancelled_by_its_owner_alone(
+    client, session, users, tmp_path: Path
+) -> None:
+    """`DELETE /uploads/{id}` ends the caller's open session and frees its slot; a
+    stranger's, a repeated or a finalized one reads as not found."""
+    root = write_bundle(tmp_path / "bundle")
+    first, second = await _open(client, root), await _open(client, root)
+    first_id = first.json()["session_id"]
+
+    stranger = await client.delete(f"/uploads/{first_id}", headers=as_user(OTHER))
+    cancelled = await client.delete(f"/uploads/{first_id}", headers=as_user(OWNER))
+    repeated = await client.delete(f"/uploads/{first_id}", headers=as_user(OWNER))
+    reopened = await _open(client, root)
+    second_id = second.json()["session_id"]
+    await _send(client, root, second_id)
+    done = await client.post(f"/uploads/{second_id}/finalize", headers=as_user(OWNER))
+    finalized = await client.delete(f"/uploads/{second_id}", headers=as_user(OWNER))
+
+    assert (stranger.status_code, cancelled.status_code) == (404, 204)
+    assert repeated.status_code == 404
+    assert reopened.status_code == 201, reopened.text
+    assert done.status_code == 201, done.text
+    assert finalized.status_code == 404
