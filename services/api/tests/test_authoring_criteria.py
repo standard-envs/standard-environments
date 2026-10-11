@@ -1101,3 +1101,48 @@ def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:
 
     assert [c.id for c in projection.criteria] == ["g01", "g02"]
     assert "g02" not in source[start:end]
+
+
+def test_two_steps_may_reuse_a_criterion_name() -> None:
+    """RewardKit grades each step's rubric separately, so a name repeated across steps
+    is two criteria, each under its own step dimension."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("steps/review/tests/recall/judge.toml", rubric),
+            ("steps/validator/tests/recall/judge.toml", rubric),
+        ]
+    )
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [
+        ("g01", "review/recall"),
+        ("g01", "validator/recall"),
+    ]
+
+
+def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
+    """An edit names a criterion by id alone, so one shared by two steps is refused
+    rather than applied to whichever step comes first."""
+    from ge_api.services.authoring_criteria import (
+        _one_criterion,
+        project_criteria_sources,
+    )
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("steps/review/tests/recall/judge.toml", rubric),
+            ("steps/validator/tests/recall/judge.toml", rubric),
+        ]
+    )
+
+    with pytest.raises(AuthoringValidationError, match="more than one step"):
+        _one_criterion(projection.criteria, "g01")

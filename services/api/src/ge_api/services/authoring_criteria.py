@@ -515,8 +515,12 @@ def project_criteria_sources(
                 criteria.extend(
                     record.projection for record in _programmatic_records(source, path)
                 )
-        criterion_ids = [criterion.id for criterion in criteria]
-        if len(criterion_ids) != len(set(criterion_ids)):
+        # RewardKit grades each step's tests/ separately, so ids are unique per step.
+        criterion_keys = [
+            ((tests_root(criterion.path) or ("", None))[0], criterion.id)
+            for criterion in criteria
+        ]
+        if len(criterion_keys) != len(set(criterion_keys)):
             raise ValueError("criterion id appears more than once")
         aggregation = _overall_aggregation(dict(sources))
     except (
@@ -567,6 +571,19 @@ _CRITERION_HEADER = re.compile(
     r"^[ \t]*\[\[[ \t]*criterion[ \t]*\]\][ \t]*(?:#[^\r\n]*)?\r?$", re.MULTILINE
 )
 _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
+
+
+def _one_criterion(
+    criteria: tuple[CriterionProjection, ...], criterion_id: str
+) -> CriterionProjection | None:
+    """The criterion an edit names, or None; an id two steps share is refused, since
+    an edit by id alone could change the other step's criterion."""
+    matches = [item for item in criteria if item.id == criterion_id]
+    if len(matches) > 1:
+        raise AuthoringValidationError(
+            "criterion id is used by more than one step; edit that step's file"
+        )
+    return matches[0] if matches else None
 
 
 def _judge_block(text: str, criterion_id: str) -> tuple[int, int]:
@@ -671,9 +688,7 @@ async def update_draft_criterion(
     ):
         raise AuthoringValidationError("criterion weight is invalid")
     projection = await read_draft_criteria(session, storage, principal, draft_id)
-    criterion = next(
-        (item for item in projection.criteria if item.id == criterion_id), None
-    )
+    criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
     source = await read_draft_file(
@@ -745,9 +760,7 @@ async def remove_draft_criterion(
     expected_revision: UUID,
 ) -> DraftCriteriaProjection:
     projection = await read_draft_criteria(session, storage, principal, draft_id)
-    criterion = next(
-        (item for item in projection.criteria if item.id == criterion_id), None
-    )
+    criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
     if criterion.kind == "programmatic":
