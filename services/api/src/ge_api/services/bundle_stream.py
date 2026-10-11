@@ -6,16 +6,16 @@ from __future__ import annotations
 import asyncio
 import io
 import queue
-import re
 import tarfile
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, Any, TypeVar
+from typing import IO, Any, Protocol, TypeVar
 
 from ge_api.services.authoring import MAX_TREE_ENTRIES
+from ge_core.bounded_tar import BoundedTarInfo
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES, MAX_BUNDLE_ENTRIES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -26,11 +26,8 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.secret_scan import LeakScan, platform_key
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
-#: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
-MAX_TAR_HEADER_BYTES = 1024 * 1024
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
 MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
@@ -46,6 +43,17 @@ class UploadRefused(ValueError):
     """The upload is not a storable task bundle; the message names why."""
 
 
+class MemberScan(Protocol):
+    """A check one member's bytes pass through as they stream; `close` says whether
+    it flags the member."""
+
+    def feed(self, chunk: bytes) -> None:
+        """See the next bytes of the member."""
+
+    def close(self) -> bool:
+        """Whether the member, now read whole, is flagged."""
+
+
 @dataclass
 class StreamedBundle:
     """What a streamed upload stored: its manifest and the bytes it unpacked."""
@@ -53,8 +61,8 @@ class StreamedBundle:
     manifest: StoredObject
     entries: tuple[LayerEntry, ...]
     unpacked_bytes: int
-    #: Rooted paths whose bytes looked like a credential as they streamed past.
-    leaks: frozenset[str] = frozenset()
+    #: Rooted paths the caller's member scan flagged as their bytes streamed past.
+    flagged: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -67,8 +75,8 @@ class _Collected:
     unpacked: int = 0
     #: Every path the written tree will list, its folders included, as members arrive.
     listed: set[str] = field(default_factory=set)
-    #: Member paths whose bytes looked like a credential, when the upload is scanned.
-    leaks: set[str] = field(default_factory=set)
+    #: Member paths the caller's member scan flagged, when it passes one.
+    flagged: set[str] = field(default_factory=set)
 
 
 class _QueueReader(io.RawIOBase):
@@ -106,7 +114,7 @@ class _StoreFailed(Exception):
 class _ArchiveReader(io.RawIOBase):
     """A member's bytes; a failure to read them is the archive's, so a refusal."""
 
-    def __init__(self, member: IO[bytes], scan: LeakScan | None = None) -> None:
+    def __init__(self, member: IO[bytes], scan: MemberScan | None = None) -> None:
         """Read through *member*, an extracted tar member, feeding *scan* if any."""
         super().__init__()
         self._member = member
@@ -128,54 +136,11 @@ class _ArchiveReader(io.RawIOBase):
         return len(data)
 
 
-_EXTENDED_HEADERS = (
-    tarfile.GNUTYPE_LONGNAME,
-    tarfile.GNUTYPE_LONGLINK,
-    tarfile.XHDTYPE,
-    tarfile.XGLTYPE,
-    tarfile.SOLARIS_XHDTYPE,
-)
+class _BoundedTarInfo(BoundedTarInfo):
+    """The upload's tar headers, refused as the upload."""
 
-
-#: Headers one member may carry (a PAX record and a GNU long name or link, in practice).
-MAX_TAR_HEADER_CHAIN = 8
-
-
-@dataclass
-class _HeaderBudget:
-    """Extended-header bytes read so far: global ones for the whole stream, local
-    ones since the last member, since tarfile holds both in memory."""
-
-    global_bytes: int = 0
-    local_bytes: int = 0
-    local_count: int = 0
-
-
-class _BoundedTarInfo(tarfile.TarInfo):
-    """A tar header that refuses extended headers past the caps before reading them."""
-
-    def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
-        """Charge an extended header to its budget, then parse as tarfile does."""
-        budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
-        cost = tarfile.BLOCKSIZE + self.size
-        if self.type == tarfile.XGLTYPE:
-            budget.global_bytes += cost
-            over = budget.global_bytes > MAX_TAR_HEADER_BYTES
-        elif self.type in _EXTENDED_HEADERS:
-            budget.local_bytes += cost
-            budget.local_count += 1
-            over = (
-                budget.local_bytes > MAX_TAR_HEADER_BYTES
-                or budget.local_count > MAX_TAR_HEADER_CHAIN
-            )
-        else:
-            budget.local_bytes = budget.local_count = 0
-            over = False
-        if over:
-            raise UploadRefused(
-                f"bundle's tar headers pass {MAX_TAR_HEADER_BYTES} bytes; refused"
-            )
-        return super()._proc_member(tarfile_)  # type: ignore[misc]
+    refusal = UploadRefused
+    subject = "bundle"
 
 
 def _count_folders(collected: _Collected, path: str) -> None:
@@ -218,10 +183,10 @@ def _consume(
     loop: asyncio.AbstractEventLoop,
     max_unpacked: int,
     max_entries: int,
-    platform: re.Pattern[str] | None,
+    member_scan: Callable[[str], MemberScan] | None,
 ) -> _Collected:
     """Read the archive stream and store every regular member (worker thread),
-    noting each one whose bytes look like a credential when *platform* is set."""
+    noting each one *member_scan*, if any, flags."""
 
     def wait(coroutine: Awaitable[_T]) -> _T:
         """Run a storage call on the loop; a failure there is the store's."""
@@ -262,14 +227,14 @@ def _consume(
                     )
                 extracted = archive.extractfile(member)
                 assert extracted is not None
-                scan = None if platform is None else LeakScan(path, platform)
+                scan = None if member_scan is None else member_scan(path)
                 source = io.BufferedReader(_ArchiveReader(extracted, scan))
                 if member.size <= SMALL_OBJECT_BYTES:
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
                 else:
                     stored = wait(storage.put_stream(source, size=member.size))
                 if scan is not None and scan.close():
-                    collected.leaks.add(path)
+                    collected.flagged.add(path)
                 mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
                 collected.entries[path] = LayerEntry(
                     path, stored.digest, member.size, mode=mode
@@ -329,11 +294,10 @@ async def store_streamed_bundle(
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
     entry_file: str | None = "task.toml",
-    key_prefix: str | None = None,
+    member_scan: Callable[[str], MemberScan] | None = None,
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
-    (None keeps the archive's own root); a *key_prefix* scans each file's bytes."""
-    platform = None if key_prefix is None else platform_key(key_prefix)
+    (None keeps the archive's own root); *member_scan* sees each file's bytes."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
@@ -346,7 +310,7 @@ async def store_streamed_bundle(
             loop,
             max_unpacked,
             max_entries,
-            platform,
+            member_scan,
         )
     )
 
@@ -385,7 +349,9 @@ async def store_streamed_bundle(
         )
     except LayerManifestError as exc:
         raise UploadRefused(str(exc)) from exc
-    leaks = frozenset(
-        path.removeprefix(prefix) for path in collected.leaks if path.startswith(prefix)
+    flagged = frozenset(
+        path.removeprefix(prefix)
+        for path in collected.flagged
+        if path.startswith(prefix)
     )
-    return StreamedBundle(manifest, entries, collected.unpacked, leaks)
+    return StreamedBundle(manifest, entries, collected.unpacked, flagged)

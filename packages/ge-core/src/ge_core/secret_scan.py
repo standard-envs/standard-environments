@@ -6,6 +6,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import re
+import struct
 import tarfile
 import tomllib
 import zipfile
@@ -13,6 +14,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Any
 
+from ge_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
 from ge_core.scrubber import SHAPES, is_sensitive_key
 
 #: File names that only ever hold credentials.
@@ -64,6 +66,10 @@ DEFAULT_KEY_PREFIX = "ge-sk-"
 #: Archive formats opened and scanned member by member, to `_MAX_DEPTH` levels.
 ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
 _MAX_DEPTH = 3
+#: A central-directory record's fixed part, read for its three variable lengths.
+_CENTRAL_RECORD = struct.Struct("<28xHHH12x")
+#: An archive inside a scanned archive is copied into memory up to this size.
+_MAX_NESTED_COPY_BYTES = 64 * 1024 * 1024
 #: Per shipped archive, everything inside it together; past either, it is refused.
 _MAX_INSPECT_BYTES = 512 * 1024 * 1024
 _MAX_INSPECT_MEMBERS = 100_000
@@ -96,6 +102,9 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
 
 _SCAN_BYTES = 4 * 1024 * 1024
 #: Carried between chunks so a token split across a boundary is still seen whole.
+#: A longer run needs no more: every shape matches on its first 64 bytes, except a
+#: JWT, which needs its segments, and those stay far under 64 KiB (servers cap
+#: headers near 8 KiB). The check is for keys left in by mistake, not hidden ones.
 _OVERLAP = 64 * 1024
 
 
@@ -195,11 +204,19 @@ def scan_file(
         out.append(f"{where}: credential file name")
         return
     archive = where.lower().endswith(ARCHIVE_SUFFIXES)
-    if archive and isinstance(handle, _MEMBER_HANDLES) and size <= _MAX_INSPECT_BYTES:
+    charge = budget
+    if archive and isinstance(handle, _MEMBER_HANDLES):
         # A member's seeks re-decompress the archive around it, so copy it once, in
-        # memory as a non-seekable archive is: the control plane writes no temp files.
-        handle = io.BytesIO(b"".join(_chunks(handle, None)))
-    if _stream_leaks(where, handle, platform, budget):
+        # memory (the control plane writes no temp files), charged as it is copied.
+        if size > (_MAX_INSPECT_BYTES if depth == 0 else _MAX_NESTED_COPY_BYTES):
+            out.append(f"{where}: archive too large to inspect")
+            return
+        copy = io.BytesIO()
+        for chunk in _chunks(handle, budget):
+            copy.write(chunk)
+        handle, charge = copy, None
+        handle.seek(0)
+    if _stream_leaks(where, handle, platform, charge):
         out.append(f"{where}: looks like a credential")
     if archive:
         handle.seek(0)
@@ -225,8 +242,6 @@ def scan_archive_file(
     if budget is None:
         budget = InspectionBudget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
     try:
-        if not own:
-            budget.spend(size=size)
         inner = (
             handle if handle.seekable() else io.BytesIO(b"".join(_chunks(handle, None)))
         )
@@ -252,14 +267,14 @@ def _scan_archive(
         return
     try:
         if rel.lower().endswith(".zip"):
-            # ZipFile builds every entry of the central directory at once, so its own
-            # count is checked first (`_EndRecData` is private but stable since 2.x).
-            end = zipfile._EndRecData(handle)  # type: ignore[attr-defined]
-            total = zipfile._ECD_ENTRIES_TOTAL  # type: ignore[attr-defined]
-            if end is not None and end[total] > budget.members_left:
+            # ZipFile builds every entry of the central directory at once, so the
+            # records it holds are counted first, whatever its end record claims.
+            if _zip_records(handle, budget.members_left) > budget.members_left:
                 raise OverBudget("archive has too many members to inspect")
             with zipfile.ZipFile(handle) as archive:
-                for info in archive.infolist():
+                # In file order, so each member's read moves forward through the file.
+                infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
+                for info in infos:
                     if not info.is_dir():
                         budget.spend(members=1)
                         with archive.open(info) as inner:
@@ -274,7 +289,7 @@ def _scan_archive(
                                 budget,
                             )
         else:
-            with tarfile.open(fileobj=handle) as archive:
+            with tarfile.open(fileobj=handle, tarinfo=BoundedTarInfo) as archive:
                 for member in archive:
                     budget.spend(members=1)
                     entry = archive.extractfile(member) if member.isfile() else None
@@ -291,8 +306,35 @@ def _scan_archive(
         zlib.error,
         RuntimeError,  # an encrypted zip entry
         NotImplementedError,  # a zip compression method Python cannot read
+        ValueError,  # a zip name that is not UTF-8, or an offset before the file
+        TarHeadersTooLarge,
     ) as exc:
         out.append(f"{rel}: unreadable archive ({exc})")
+
+
+def _zip_records(handle: Any, limit: int) -> int:
+    """How many records the zip's central directory holds, walked as ZipFile walks it,
+    stopping past *limit*; 0 when there is no end record."""
+    z: Any = zipfile  # its end-record helpers are private but stable since 2.x
+    end = z._EndRecData(handle)
+    if end is None:
+        return 0
+    size = end[z._ECD_SIZE]
+    start = end[z._ECD_LOCATION] - size
+    if end[z._ECD_SIGNATURE] == z.stringEndArchive64:
+        start -= z.sizeEndCentDir64 + z.sizeEndCentDir64Locator
+    handle.seek(start)
+    records = 0
+    while size >= _CENTRAL_RECORD.size and records <= limit:
+        fixed = handle.read(_CENTRAL_RECORD.size)
+        if len(fixed) < _CENTRAL_RECORD.size or fixed[:4] != z.stringCentralDir:
+            break
+        name, extra, comment = _CENTRAL_RECORD.unpack(fixed)
+        handle.seek(name + extra + comment, io.SEEK_CUR)
+        size -= _CENTRAL_RECORD.size + name + extra + comment
+        records += 1
+    handle.seek(0)
+    return records
 
 
 def allowed(reason: str, patterns: list[str]) -> bool:

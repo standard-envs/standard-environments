@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T02:19:08.992259+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T02:19:08Z"
+    details: "Upload check review fixes (2026-10-11): the upload paragraph adds single charging, the counted zip records and file order, the 64 MiB nested copy, the tar header cap, and the unread oversized task.toml."
+    method: "Read the changed sentences against secret_scan.scan_file, scan_archive_file, _scan_archive and _zip_records, bounded_tar.BoundedTarInfo, and upload_secrets._reasons at this branch's head. Not re-read otherwise."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T00:10:55Z"
     details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
@@ -811,9 +816,13 @@ Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret
 from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`):
 a credential file name, bytes that look like a credential (scanned as they stream, and inside
 `.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole, all of an upload's
-archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, and a zip's
-entry count read from its end record before its directory is built), a platform key under
-this deployment's prefix, and a literal value under a sensitive `task.toml` key. Any finding
+archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, each byte
+inspected charged once, a zip's central-directory records counted before its directory is
+built and its members read in file order, an archive inside an archive copied into memory up
+to 64 MiB and past that a finding, and tar extended headers capped at 1 MiB as the upload's
+own are), a platform key under
+this deployment's prefix, and a literal value under a sensitive `task.toml` key (one past
+the 2 MiB parse cap is not read; the parse refuses it by name). Any finding
 that no repeatable `allow` query glob (`ge push --allow`) names refuses the upload with a 422
 listing the findings, so nothing is indexed. The byte check uses the scrubber's shapes except
 its PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's

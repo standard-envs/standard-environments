@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
@@ -13,6 +13,7 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     InspectionBudget,
+    LeakScan,
     OverBudget,
     allowed,
     platform_key,
@@ -20,7 +21,7 @@ from ge_core.secret_scan import (
     secret_name,
     toml_secrets,
 )
-from ge_core.storage_stream import STREAM_CHUNK_BYTES
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, STREAM_CHUNK_BYTES
 
 
 class SecretsRefused(UploadRefused):
@@ -68,6 +69,12 @@ class _StoredObject(io.RawIOBase):
         return len(data)
 
 
+def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
+    """The byte check `store_streamed_bundle` runs on each file as it streams in."""
+    platform = platform_key(key_prefix)
+    return lambda path: LeakScan(path, platform)
+
+
 def _reasons(
     storage: ObjectStorage, streamed: StreamedBundle, key_prefix: str
 ) -> list[str]:
@@ -83,7 +90,7 @@ def _reasons(
         if secret_name(path):
             out.append(f"{path}: credential file name")
             continue
-        if path in streamed.leaks:
+        if path in streamed.flagged:
             out.append(f"{path}: looks like a credential")
         if path.lower().endswith(ARCHIVE_SUFFIXES):
             raw = _StoredObject(storage, entry.digest, size)
@@ -92,7 +99,8 @@ def _reasons(
                     scan_archive_file(handle, path, size, 0, platform, out, budget)
                 except OverBudget as exc:
                     out.append(f"{path}: {exc}")
-        if path == "task.toml" and size:
+        # A task.toml past the parse cap is refused by name when it is parsed.
+        if path == "task.toml" and 0 < size <= SMALL_OBJECT_BYTES:
             out += toml_secrets(storage.read_range(entry.digest, 0, size - 1))
     return out
 

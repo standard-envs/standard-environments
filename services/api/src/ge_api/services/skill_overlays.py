@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import SkillOverlay
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
-from ge_api.services.upload_secrets import check_upload_secrets
+from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
     MAX_SKILL_OVERLAY_BYTES,
     SKILL_FILE,
@@ -91,7 +91,7 @@ async def store_skill_overlay(
         max_unpacked=MAX_OVERLAY_UNPACKED_BYTES,
         max_entries=MAX_OVERLAY_ENTRIES,
         entry_file=None,
-        key_prefix=key_prefix,
+        member_scan=member_scan(key_prefix),
     )
     await check_upload_secrets(storage, streamed, key_prefix=key_prefix, allow=allow)
     row = SkillOverlay(

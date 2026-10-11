@@ -227,3 +227,27 @@ async def test_a_wrapped_bundle_names_findings_by_their_path_in_the_task(
     assert "environment/fixture.py: looks like a credential" in detail
     assert "mytask/" not in detail and ".notes" not in detail
     assert (await post("environment/fixture.py")).status_code == 201
+
+
+def test_a_task_toml_past_the_parse_cap_is_not_read_for_secrets() -> None:
+    """The parse step refuses such a task.toml by name; the credential check reads
+    none of it first, so a near-2 GiB one costs the API no memory."""
+    from ge_api.services.bundle_stream import StreamedBundle
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.ports.storage import StoredObject
+
+    class _NoReads:
+        """Storage that fails the test on any read."""
+
+        def read_range(self, *_args: object) -> bytes:
+            """Refuse the read."""
+            raise AssertionError("task.toml was read")
+
+    size = SMALL_OBJECT_BYTES + 1
+    streamed = StreamedBundle(
+        StoredObject(digest="sha256:" + "0" * 64, size_bytes=1),
+        (LayerEntry("task.toml", "sha256:" + "1" * 64, size),),
+        size,
+    )
+
+    assert upload_secrets._reasons(_NoReads(), streamed, "ge-sk-") == []  # type: ignore[arg-type]

@@ -35,7 +35,7 @@ from ge_api.services.bundles import (
     prepare_stored_bundle,
 )
 from ge_api.services.task_reads import task_read
-from ge_api.services.upload_secrets import check_upload_secrets
+from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
 from ge_core.storage_stream import TooLarge
@@ -119,7 +119,7 @@ async def ingest(
         streamed = await store_streamed_bundle(
             storage,
             _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES),
-            key_prefix=key_prefix,
+            member_scan=member_scan(key_prefix),
         )
         await check_upload_secrets(
             storage, streamed, key_prefix=key_prefix, allow=allow or ()

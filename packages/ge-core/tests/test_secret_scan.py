@@ -167,3 +167,122 @@ def test_an_archive_inside_an_archive_is_read_once() -> None:
 
     assert out == []
     assert handle.total < 4 * len(outer.getvalue())
+
+
+def _tar(files: dict[str, bytes], mode: str = "w", **kwargs: object) -> bytes:
+    """A tar (gzipped under `w:gz`) holding *files* by path."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode=mode, **kwargs) as archive:  # type: ignore[call-overload]
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def test_a_large_archive_inside_an_archive_is_refused_before_it_is_copied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A nested archive is copied into memory, so past the copy cap it is a finding
+    and nothing of it is read."""
+    monkeypatch.setattr(secret_scan, "_MAX_NESTED_COPY_BYTES", 1000)
+    outer = _tar({"inner.tar": _tar({"a.txt": b"x" * 2000})}, "w:gz")
+    budget = InspectionBudget()
+    out: list[str] = []
+
+    scan_archive_file(
+        io.BytesIO(outer), "repo.tar.gz", len(outer), 0, PLATFORM, out, budget
+    )
+
+    assert out == ["repo.tar.gz!inner.tar: archive too large to inspect"]
+    assert budget.bytes_left == secret_scan._MAX_INSPECT_BYTES
+
+
+def test_an_archives_bytes_are_charged_once() -> None:
+    """The budget counts the bytes inspected: each member once, a nested archive's
+    own bytes once, the outer archive's packed bytes not at all, as on the CLI."""
+    inner = _tar({"b.txt": b"y" * 300})
+    outer = _tar({"a.txt": b"x" * 100, "inner.tar": inner})
+    budget = InspectionBudget()
+
+    scan_archive_file(
+        io.BytesIO(outer), "repo.tar", len(outer), 0, PLATFORM, [], budget
+    )
+
+    assert secret_scan._MAX_INSPECT_BYTES - budget.bytes_left == 100 + len(inner) + 300
+
+
+def test_a_zip_whose_end_record_understates_its_entries_is_refused_unbuilt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The count comes from the central directory's own records, so an end record
+    claiming one entry does not let twenty be built."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index in range(20):
+            archive.writestr(f"f{index}.txt", b"x")
+    data = bytearray(buffer.getvalue())
+    end = data.rindex(b"PK\x05\x06")
+    data[end + 8 : end + 12] = (1).to_bytes(2, "little") * 2
+
+    def never(*_args: object, **_kwargs: object) -> None:
+        """Fail the test if the archive is listed."""
+        raise AssertionError("the central directory was built")
+
+    monkeypatch.setattr(secret_scan.zipfile, "ZipFile", never)
+    budget = InspectionBudget(bytes_left=10**9, members_left=10)
+    with pytest.raises(OverBudget, match="too many members"):
+        scan_archive_file(
+            io.BytesIO(bytes(data)), "data.zip", len(data), 0, PLATFORM, [], budget
+        )
+
+
+def test_zip_members_are_read_in_file_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A central directory listed backwards still reads its members front to back, so
+    a ranged reader never jumps back per entry."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            archive.writestr(name, b"x")
+        archive.filelist.reverse()
+    seen: list[str] = []
+    monkeypatch.setattr(
+        secret_scan, "scan_file", lambda _handle, where, *_args: seen.append(where)
+    )
+
+    scan_archive_file(
+        io.BytesIO(buffer.getvalue()), "d.zip", len(buffer.getvalue()), 0, PLATFORM, []
+    )
+
+    assert seen == ["d.zip!a.txt", "d.zip!b.txt", "d.zip!c.txt"]
+
+
+def test_a_zip_name_that_is_not_utf8_is_an_unreadable_archive() -> None:
+    """A zip flagging a name as UTF-8 that is not is refused as unreadable, not a
+    500."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("ab.txt", b"x")
+    data = bytearray(buffer.getvalue())
+    central = data.rindex(b"PK\x01\x02")
+    data[central + 9] |= 0x08  # the general-purpose flags' UTF-8 bit (0x800)
+    name = data.index(b"ab.txt", central)
+    data[name : name + 2] = b"\xff\xfe"
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(bytes(data)), "d.zip", len(data), 0, PLATFORM, out)
+
+    assert len(out) == 1 and out[0].startswith("d.zip: unreadable archive")
+
+
+def test_an_oversized_tar_header_inside_an_archive_is_not_read() -> None:
+    """tarfile holds a PAX header whole before it yields a member, so one past the
+    cap is refused as unreadable before it is read."""
+    pax = {"comment": "x" * (2 * 1024 * 1024)}
+    data = _tar({"a.txt": b"x"}, "w:gz", format=tarfile.PAX_FORMAT, pax_headers=pax)
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "repo.tar.gz", len(data), 0, PLATFORM, out)
+
+    assert len(out) == 1
+    assert out[0].startswith("repo.tar.gz: unreadable archive (archive's tar headers")
