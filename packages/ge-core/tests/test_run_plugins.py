@@ -193,3 +193,21 @@ async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -
     assert (folder / "files" / "t1" / "agent" / "trajectory.json").read_text() == (
         "trajectory"
     )
+
+
+def test_the_run_task_collects_the_report_folder_without_downloaded_files() -> None:
+    """The scaffold task with the plugin's instruction, its agent time, and its report
+    folder collected as an artifact, leaving the plugin's raw/ downloads behind."""
+    import tomllib
+
+    from ge_core.run_plugins import run_task
+
+    found = plugin("run-analysis", REPO_PLUGINS)
+    scaffold = run_task(found, "analysis-1", "Do the analysis.\n")
+    files = {file.path: file.data for file in scaffold.files}
+    toml = tomllib.loads(files["task.toml"].decode())
+
+    assert files["instruction.md"].decode().endswith("Do the analysis.\n")
+    assert toml["agent"]["timeout_sec"] == found.manifest.agent_timeout_sec
+    assert {"source": "/app/analysis", "exclude": ["raw"]} in toml["artifacts"]
+    assert {"source": "/app/output.txt"} in toml["artifacts"]

@@ -687,7 +687,7 @@ async def create_or_resume_new_draft(
         return _snapshot(existing, await _current_revision(session, existing))
 
     try:
-        stored, harbor_digest = await _store_scaffold(storage, scaffold)
+        stored, harbor_digest = await store_task_scaffold(storage, scaffold)
     except OSError as exc:
         raise AuthoringStorageUnavailable(
             "layered authoring storage could not persist the new task scaffold"
@@ -745,7 +745,7 @@ async def _visible_fork_parent(
     return parent
 
 
-async def _store_scaffold(
+async def store_task_scaffold(
     storage: ObjectStorage, scaffold: TaskScaffold
 ) -> tuple[StoredObject, str]:
     """Store a new task's scaffold file by file from memory; return its manifest

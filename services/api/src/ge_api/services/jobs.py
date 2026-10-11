@@ -1316,7 +1316,7 @@ async def retry_agent_job(
             )
         except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
             raise JobSubmissionRefused(str(exc)) from exc
-        await _validate_models_for_selected_credential(
+        await validate_models_for_selected_credential(
             session,
             models=models,
             selected=selected_credentials,
@@ -2234,7 +2234,7 @@ def _model_route_row(route: ModelRoute) -> JobModelRoute:
     )
 
 
-async def _validate_models_for_selected_credential(
+async def validate_models_for_selected_credential(
     session: AsyncSession,
     *,
     models: Sequence[str] | None,
@@ -3179,7 +3179,7 @@ async def submit_task_job(
             await credential_preflight(list(bindings.values()))
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
-        served_by_provider = await _validate_models_for_selected_credential(
+        served_by_provider = await validate_models_for_selected_credential(
             session,
             models=models,
             selected=selected,

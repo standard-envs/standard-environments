@@ -8,10 +8,12 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.analysis_targets import AnalysisTarget
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.base import Base, created_at, digest_check
 
 _TARGET_KINDS = ", ".join(repr(kind.value) for kind in AnalysisTarget)
+_STATUSES = ", ".join(repr(status.value) for status in AnalysisStatus)
+_LAUNCHES = ", ".join(repr(launch.value) for launch in PluginLaunch)
 
 
 class Analysis(Base):
@@ -51,6 +53,17 @@ class Analysis(Base):
             name="membership_digest_shape",
         ),
         digest_check("manifest_digest"),
+        sa.CheckConstraint(f"status IN ({_STATUSES})", name="status_known"),
+        # A launched analysis has its tree once its run files the report.
+        sa.CheckConstraint(
+            "(status = 'ready') = (manifest_digest IS NOT NULL)", name="ready_has_tree"
+        ),
+        sa.CheckConstraint(
+            "(manifest_digest IS NULL) = (file_count IS NULL) "
+            "AND (file_count IS NULL) = (unpacked_bytes IS NULL)",
+            name="tree_columns_together",
+        ),
+        sa.Index("ix_analyses_job", "job_id"),
         sa.Index("ix_analyses_round_created", "round_id", "created_at"),
         sa.Index("ix_analyses_group_created", "group_id", "created_at"),
     )
@@ -67,9 +80,18 @@ class Analysis(Base):
     group_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("run_groups.group_id", ondelete="CASCADE")
     )
-    manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    file_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    file_count: Mapped[int | None] = mapped_column(sa.Integer)
+    unpacked_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    status: Mapped[AnalysisStatus] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'ready'")
+    )
+    #: The plugin run that writes this analysis; NULL for an upload.
+    job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
+    )
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    error: Mapped[str | None] = mapped_column(sa.Text)
     producer: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str | None] = mapped_column(sa.Text)
     submitted_by: Mapped[str | None] = mapped_column(
@@ -96,3 +118,28 @@ class AnalysisJob(Base):
         sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
         primary_key=True,
     )
+
+
+class PluginSettings(Base):
+    """An admin's settings for one in-app plugin, keyed by its manifest name: who may
+    launch it, and the agent, model and credential its runs use."""
+
+    __tablename__ = "plugin_settings"
+    __table_args__ = (
+        sa.CheckConstraint(f"launch IN ({_LAUNCHES})", name="launch_known"),
+    )
+
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    launch: Mapped[PluginLaunch] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'everyone'")
+    )
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    #: An admin's own saved credential; its runs are submitted as that admin.
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    updated_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = created_at()

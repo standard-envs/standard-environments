@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Literal, cast
 
+import tomlkit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ge_core.bundle import skill_reference
+from ge_core.harbor.scaffold import ScaffoldFile, TaskScaffold, build_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -27,6 +29,10 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage
 
 MANIFEST_NAME = "plugin.toml"
+#: The job-config key naming a plugin run's plugin; Harbor ignores unknown keys.
+PLUGIN_RUN_CONFIG_KEY = "plugin_run"
+#: The org of every plugin run's generated task.
+RUN_TASK_ORG = "ge-plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
 TargetKind = Literal["round", "run_group", "jobs"]
@@ -61,6 +67,7 @@ class ReportSpec(_Strict):
     """Where the plugin writes in the container, and which files the app records."""
 
     folder: str = Field(pattern=r"^/[^\s]*$")
+    exclude: tuple[str, ...] = ()
     entry: str
     files: tuple[str, ...]
     dirs: tuple[str, ...] = ()
@@ -129,9 +136,10 @@ class Plugin:
         """The report spec."""
         return self.manifest.report
 
-    def instruction(self, kind: TargetKind, ids: list[str], *, model: str) -> str:
+    def instruction(self, kind: str, ids: list[str], *, model: str) -> str:
         """The agent's instruction for a *kind* target over *ids*."""
-        form = self.manifest.instruction.target[kind]
+        forms = cast("Mapping[str, str]", self.manifest.instruction.target)
+        form = forms[kind]
         target = " ".join(form.format(id=item) for item in ids)
         return self.template.format(
             skill=self.skill.name,
@@ -274,3 +282,27 @@ async def publish_skill(
         content_type=CONTENT_TYPE,
     )
     return skill_reference(manifest.digest, name)
+
+
+def run_task(found: Plugin, name: str, instruction: str) -> TaskScaffold:
+    """The task a plugin run executes: the standard scaffold, told *instruction*, with
+    the plugin's agent time and its report folder collected as an artifact."""
+    scaffold = build_task_scaffold(
+        org=RUN_TASK_ORG, name=name, description=found.manifest.title
+    )
+    report: dict[str, object] = {"source": found.report.folder}
+    if found.report.exclude:
+        report["exclude"] = list(found.report.exclude)
+    files: list[ScaffoldFile] = []
+    for file in scaffold.files:
+        data = file.data
+        if file.path == "instruction.md":
+            data += instruction.encode()
+        elif file.path == "task.toml":
+            doc = tomlkit.parse(data.decode())
+            agent = cast("dict[str, object]", doc["agent"])
+            agent["timeout_sec"] = float(found.manifest.agent_timeout_sec)
+            cast("list[object]", doc["artifacts"]).append(report)
+            data = tomlkit.dumps(doc).encode()
+        files.append(ScaffoldFile(file.path, data, file.mode))
+    return replace(scaffold, files=tuple(files))

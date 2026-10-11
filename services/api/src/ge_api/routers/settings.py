@@ -31,7 +31,8 @@ from weakref import WeakValueDictionary
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.db.tables import User, UserCredential
+from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
+from ge_api.db.tables import PluginSettings, User, UserCredential
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
@@ -54,6 +55,8 @@ from ge_api.schemas import (
     CredentialModelsRead,
     CredentialModelsRefreshRead,
     CredentialOptionRead,
+    PluginSettingsRead,
+    PluginSettingsWrite,
     SpendLimitRead,
     UserCredentialCreate,
     UserCredentialRead,
@@ -86,6 +89,12 @@ from ge_api.services.credentials import (
     validate_credential_material,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
+from ge_api.services.plugin_runs import (
+    PluginRunRefused,
+    load,
+    plugin_settings,
+    save_settings,
+)
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
@@ -106,6 +115,7 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.ports.secrets import SecretStore
+from ge_core.run_plugins import Plugin
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -866,3 +876,69 @@ async def write_own_profile(
 ) -> ProfileRead:
     """The caller's own row only; the email and the display name are not accepted."""
     return _own_profile(await save_profile(session, principal.user_id, body))
+
+
+def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRead:
+    """One shipped plugin with its settings; an unsaved one shows the defaults."""
+    return PluginSettingsRead(
+        plugin=found.name,
+        title=found.manifest.title,
+        version=found.version,
+        description=found.manifest.description,
+        targets=[AnalysisTarget(kind) for kind in found.targets],
+        launch=PluginLaunch(row.launch) if row else PluginLaunch.EVERYONE,
+        agent=row.agent if row else None,
+        model=row.model if row else None,
+        credential_id=row.credential_id if row else None,
+        updated_at=row.updated_at if row else None,
+    )
+
+
+@router.get(
+    "/plugins",
+    response_model=list[PluginSettingsRead],
+    summary="Every in-app plugin with its admin settings",
+)
+async def list_plugin_settings(
+    principal: Admin, session: DbSession, services: CoreServices
+) -> list[PluginSettingsRead]:
+    """Admins only: who may launch each plugin, and its agent, model and credential."""
+    found = await plugin_settings(session, services.settings)
+    return [_plugin_read(item, row) for item, row in found]
+
+
+@router.put(
+    "/plugins/{name}",
+    response_model=PluginSettingsRead,
+    summary="Set who may launch a plugin and how its runs are made",
+)
+async def put_plugin_settings(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    name: str,
+    body: PluginSettingsWrite,
+) -> PluginSettingsRead:
+    """Admins only; the credential must be the admin's own, as runs are submitted as
+    its owner."""
+    try:
+        row = await save_settings(
+            session,
+            services.settings,
+            principal,
+            name,
+            launch=body.launch,
+            agent=body.agent,
+            model=body.model,
+            credential_id=body.credential_id,
+        )
+    except PluginRunRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except (CredentialNotFound, CredentialForbidden) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="choose one of your own saved credentials",
+        ) from exc
+    return _plugin_read(load(services.settings, name), row)

@@ -45,7 +45,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ge_api.analysis_targets import AnalysisTarget
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -3671,12 +3671,64 @@ class AnalysisRead(BaseModel):
     )
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
-    file_count: int = Field(ge=1)
-    unpacked_bytes: int = Field(ge=0)
+    file_count: int | None = Field(default=None, ge=1)
+    unpacked_bytes: int | None = Field(default=None, ge=0)
     producer: str
     model: str | None = None
+    status: AnalysisStatus = AnalysisStatus.READY
+    agent: str | None = None
+    error: str | None = None
+    run_job_id: UUID | None = Field(
+        default=None, description="The plugin run writing it; null for an upload."
+    )
     author: str = Field(description="`contributor_label` of the publisher, never an id")
     created_at: datetime
+
+
+class PluginRunLaunch(BaseModel):
+    """Run an in-app plugin over exactly one target."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin: str = Field(default="run-analysis", min_length=1, max_length=63)
+    round_id: UUID | None = None
+    group_id: UUID | None = None
+    job_ids: list[UUID] = Field(default_factory=list)
+
+
+class PluginLaunchOptionsRead(BaseModel):
+    """Whether the caller may launch a plugin, and on which target kinds."""
+
+    plugin: str
+    version: str
+    targets: list[AnalysisTarget]
+    refusal: str | None = Field(
+        default=None, description="off, admins_only or not_set_up; null to launch."
+    )
+
+
+class PluginSettingsWrite(BaseModel):
+    """An admin's settings for one plugin: who may launch it, and how it runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    launch: PluginLaunch = PluginLaunch.EVERYONE
+    agent: str | None = Field(default=None, min_length=1, max_length=200)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    credential_id: UUID | None = None
+
+
+class PluginSettingsRead(PluginSettingsWrite):
+    """One shipped plugin with its admin settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    plugin: str
+    title: str
+    version: str
+    description: str
+    targets: list[AnalysisTarget]
+    updated_at: datetime | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

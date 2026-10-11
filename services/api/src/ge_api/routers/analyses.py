@@ -10,10 +10,20 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
-from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    Storage,
+    UploadSlot,
+)
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
+    PluginLaunchOptionsRead,
+    PluginRunLaunch,
     TaskFileRead,
     TaskTreeEntryRead,
 )
@@ -34,6 +44,12 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.plugin_runs import (
+    PluginRunRefused,
+    cancel_plugin_run,
+    launch_options,
+    launch_plugin_run,
+)
 from ge_api.services.task_tree import (
     TaskFileNotFound,
     TaskFileTooLarge,
@@ -128,6 +144,10 @@ def analysis_read(
         unpacked_bytes=row.unpacked_bytes,
         producer=row.producer,
         model=row.model,
+        status=row.status,
+        agent=row.agent,
+        error=row.error,
+        run_job_id=row.job_id,
         # A null publisher is a deleted account.
         author=contributor_label(name, attributed=True),
         created_at=row.created_at,
@@ -270,6 +290,82 @@ async def list_target_analyses(
     return await readable_analyses(session, spec, principal, limit)
 
 
+#: The status a launch refusal answers with, by its code.
+_REFUSAL_STATUS = {
+    "unknown_plugin": status.HTTP_404_NOT_FOUND,
+    "target_missing": status.HTTP_404_NOT_FOUND,
+    "forbidden": status.HTTP_403_FORBIDDEN,
+    "off": status.HTTP_403_FORBIDDEN,
+    "admins_only": status.HTTP_403_FORBIDDEN,
+}
+
+
+def _refused(exc: PluginRunRefused) -> HTTPException:
+    """The HTTP answer to a launch refusal: its code for the control, and why."""
+    return HTTPException(
+        status_code=_REFUSAL_STATUS.get(exc.code, status.HTTP_409_CONFLICT),
+        detail={"code": exc.code, "message": str(exc)},
+    )
+
+
+@router.get(
+    "/launch-options",
+    response_model=PluginLaunchOptionsRead,
+    summary="Whether the caller may run a plugin, and on which targets",
+)
+async def read_launch_options(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    plugin: Annotated[str, Query(min_length=1, max_length=63)] = "run-analysis",
+) -> PluginLaunchOptionsRead:
+    """The plugin's targets and, when the caller may not launch it, why."""
+    try:
+        options = await launch_options(session, services.settings, principal, plugin)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return PluginLaunchOptionsRead(
+        plugin=options.plugin,
+        version=options.version,
+        targets=[AnalysisTarget(kind) for kind in options.targets],
+        refusal=options.refusal,
+    )
+
+
+@router.post(
+    "/launch",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Run an in-app plugin over a round, a run group or chosen jobs",
+)
+async def launch_analysis(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    body: PluginRunLaunch,
+) -> AnalysisRead:
+    """Queue the analysis and its run on the admin's agent, model and credential;
+    the same target still running returns that launch."""
+    spec = _spec(body.round_id, body.group_id, body.job_ids)
+    try:
+        row = await launch_plugin_run(
+            session,
+            services.storage,
+            services.settings,
+            spec,
+            principal,
+            body.plugin,
+            catalogs=catalogs,
+            model_catalogs=tuple(settings.credential_model_catalogs),
+        )
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    facts = await analysis_facts(session, [row], principal)
+    return analysis_read(row, await _author(session, row), facts)
+
+
 async def _analysis(
     session: DbSession, analysis_id: UUID, principal: Principal
 ) -> tuple[Analysis, AnalysisFacts]:
@@ -326,6 +422,24 @@ async def read_analysis(
         entry_file=ENTRY_FILE,
         files=[TaskTreeEntryRead.model_validate(entry) for entry in entries],
     )
+
+
+@router.post(
+    "/{analysis_id}/cancel",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel the plugin run writing an analysis",
+)
+async def cancel_analysis(
+    principal: CurrentUser, session: DbSession, analysis_id: UUID
+) -> AnalysisRead:
+    """Stop the run and its machine; the analysis is filed as cancelled."""
+    row, facts = await _analysis(session, analysis_id, principal)
+    try:
+        await cancel_plugin_run(session, row, principal)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return analysis_read(row, await _author(session, row), facts)
 
 
 @router.get(

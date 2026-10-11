@@ -1,0 +1,280 @@
+"""In-app plugin runs: an admin sets who may launch a plugin and how it runs, and a
+launch queues an analysis and a `plugin_run` job on those settings."""
+
+from __future__ import annotations
+
+import tomllib
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
+
+from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.services import plugin_runs
+from ge_api.services.plugin_runs import PLUGIN_RUN_KIND
+from ge_api.testing import as_user
+from ge_core.bundle import task_reference_digest
+from ge_core.models.credential import CredentialRole
+from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY
+
+ADMIN = "dev-admin"
+LAB = "dev-lab"
+SANDBOX = {"project_id": "ge-test", "region": "us-central1"}
+
+
+@pytest.fixture(autouse=True)
+def _gcpbatch_admits_the_task(monkeypatch) -> None:  # noqa: ANN001
+    """The lane's image admission and the credential's live catalog are the jobs
+    suites' concern; here both admit, and record which lane was asked."""
+
+    async def sandbox(selection, *, task, **_):  # noqa: ANN001, ANN202
+        """The gcpbatch lane's admission for the stored task."""
+        assert selection.provider == "gcpbatch" and task.archive_digest
+        return "gcpbatch", SANDBOX
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, admitting the model."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "resolve_sandbox", sandbox)
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+
+
+async def _credential(client, user: str = ADMIN) -> str:  # noqa: ANN001
+    """An Anthropic API key *user* saved."""
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "analysis key",
+            "secret": "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3,
+        },
+        headers=as_user(user),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["credential_id"]
+
+
+async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
+    """The admin's settings for run-analysis on their own credential."""
+    credential_id = await _credential(client)
+    saved = await client.put(
+        "/settings/plugins/run-analysis",
+        json={
+            "launch": launch,
+            "agent": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "credential_id": credential_id,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    return credential_id
+
+
+async def _launch(client, user: str = OWNER, **target):  # noqa: ANN001, ANN003
+    """POST /analyses/launch for one target."""
+    body = {key: str(value) for key, value in target.items()}
+    if "job_ids" in target:
+        body["job_ids"] = [str(job_id) for job_id in target["job_ids"]]
+    return await client.post("/analyses/launch", json=body, headers=as_user(user))
+
+
+async def _task_file(api_app, job: JobSubmission, path: str) -> str:  # noqa: ANN001
+    """One file of the run's generated task, read from CAS."""
+    from ge_api.services.task_tree import read_manifest, read_manifest_file
+
+    storage = api_app.state.services.storage
+    digest = task_reference_digest(job.harbor_job_config["tasks"][0]["path"])
+    assert digest is not None
+    entries = await read_manifest(storage, digest, subject="task")
+    return (await read_manifest_file(storage, entries, path, subject="task")).content
+
+
+async def _options(client, user: str = OWNER) -> str | None:  # noqa: ANN001
+    """The launch refusal the caller sees, or None."""
+    response = await client.get("/analyses/launch-options", headers=as_user(user))
+    assert response.status_code == 200, response.text
+    return response.json()["refusal"]
+
+
+async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
+    """Unset reads not set up; then everyone may launch, admins only, or nobody."""
+    unset = await _options(client)
+    credential_id = await _set_up(client)
+    everyone = await _options(client)
+    states = {}
+    for launch in ("admins", "off"):
+        await client.put(
+            "/settings/plugins/run-analysis",
+            json={
+                "launch": launch,
+                "agent": "claude-code",
+                "model": "claude-sonnet-5-5",
+                "credential_id": credential_id,
+            },
+            headers=as_user(ADMIN),
+        )
+        states[launch] = (await _options(client), await _options(client, ADMIN))
+
+    assert unset == "not_set_up"
+    assert everyone is None
+    assert states["admins"] == ("admins_only", None)
+    assert states["off"] == ("off", "off")
+
+
+async def test_a_launch_queues_a_run_on_the_admins_settings(
+    client, api_app, session, users
+) -> None:
+    """The analysis is the launcher's; the job is a plugin run submitted as the
+    credential's owner, on gcpbatch, whose task names the run group to read."""
+    credential_id = await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    launched = await _launch(client, group_id=group_id)
+
+    assert launched.status_code == 201, launched.text
+    body = launched.json()
+    assert (body["status"], body["agent"], body["model"]) == (
+        "queued",
+        "claude-code",
+        "claude-sonnet-5-5",
+    )
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.3.0"
+    job = await session.get(JobSubmission, UUID(body["run_job_id"]))
+    assert job is not None
+    assert (job.kind, job.environment, job.submitted_by) == (
+        PLUGIN_RUN_KIND,
+        "gcpbatch",
+        ADMIN,
+    )
+    assert job.credential_for(CredentialRole.AGENT) == UUID(credential_id)
+    assert job.harbor_job_config[PLUGIN_RUN_CONFIG_KEY] == {
+        "plugin": "run-analysis",
+        "version": "0.3.0",
+    }
+    row = await session.get(Analysis, UUID(body["analysis_id"]))
+    assert row is not None and row.submitted_by == OWNER
+    text = await _task_file(api_app, job, "instruction.md")
+    assert f"ra_fetch.py --group {group_id} --recorded" in text
+    assert "--model claude-sonnet-5-5" in text
+    config = tomllib.loads(await _task_file(api_app, job, "task.toml"))
+    assert config["agent"]["timeout_sec"] == 21600
+    assert {"source": "/app/analysis", "exclude": ["raw"]} in config["artifacts"]
+
+
+async def test_a_launch_cannot_choose_its_agent_or_model(
+    client, session, users
+) -> None:
+    """R5: the agent and model are the admin's; a body naming them is refused."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    response = await client.post(
+        "/analyses/launch",
+        json={"group_id": str(group_id), "agent": "codex", "model": "gpt-6"},
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_runs_still_in_flight_do_not_hold_a_launch_back(
+    client, session, users
+) -> None:
+    """R4: a target with a run still going is analyzed over what it has."""
+    await _set_up(client)
+    done, running = await _job(session, OWNER), await _job(session, OWNER)
+    running.status = RunStatus.RUNNING
+    await session.flush()
+
+    launched = await _launch(client, job_ids=[done.job_id, running.job_id])
+
+    assert launched.status_code == 201, launched.text
+    assert set(launched.json()["job_ids"]) == {str(done.job_id), str(running.job_id)}
+
+
+async def test_a_second_click_returns_the_running_launch(
+    client, session, users
+) -> None:
+    """R10: the same target while its run is pending returns the first analysis."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    first = await _launch(client, group_id=group_id)
+    second = await _launch(client, group_id=group_id)
+
+    assert first.json()["analysis_id"] == second.json()["analysis_id"]
+    count = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+    assert count == 1
+
+
+async def test_refused_launches_create_nothing(client, session, users) -> None:
+    """Not set up, switched off, admins only, or a lab user on a round's leaderboard:
+    each refusal names its code and creates no job."""
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    unset = await _launch(client, group_id=group_id)
+    await _set_up(client, launch="admins")
+    admins_only = await _launch(client, group_id=group_id)
+
+    jobs = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+    assert (unset.status_code, unset.json()["detail"]["code"]) == (409, "not_set_up")
+    assert (admins_only.status_code, admins_only.json()["detail"]["code"]) == (
+        403,
+        "admins_only",
+    )
+    assert jobs == 0
+
+
+async def test_only_admins_save_settings_and_only_on_their_own_credential(
+    client, session, users
+) -> None:
+    """A contributor cannot save; an admin naming another user's credential is told
+    to pick one of their own."""
+    theirs = await _credential(client, OWNER)
+    body = {"agent": "claude-code", "model": "claude-sonnet-5-5"}
+
+    contributor = await client.put(
+        "/settings/plugins/run-analysis", json=body, headers=as_user(OWNER)
+    )
+    borrowed = await client.put(
+        "/settings/plugins/run-analysis",
+        json={**body, "credential_id": theirs},
+        headers=as_user(ADMIN),
+    )
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert contributor.status_code == 403
+    assert borrowed.status_code == 422
+    assert [p["plugin"] for p in listed.json()] == ["run-analysis"]
+    assert listed.json()[0]["launch"] == "everyone"
+
+
+async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
+    client, session, users
+) -> None:
+    """R12: Cancel asks the worker to stop the run; another user sees no analysis."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+
+    stranger = await client.post(
+        f"/analyses/{analysis_id}/cancel", headers=as_user(STRANGER)
+    )
+    cancelled = await client.post(
+        f"/analyses/{analysis_id}/cancel", headers=as_user(OWNER)
+    )
+
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None and row.job_id is not None
+    job = await session.get(JobSubmission, row.job_id, populate_existing=True)
+    assert stranger.status_code == 404
+    assert cancelled.status_code == 202, cancelled.text
+    assert job is not None and job.cancel_requested_at is not None

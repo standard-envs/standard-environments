@@ -26,6 +26,7 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
 from ge_api.services.task_tree import (
     TaskFile,
+    TaskFileNotFound,
     TaskFileUnsupported,
     TaskTreeEntry,
     project_entries,
@@ -198,14 +199,7 @@ async def store_analysis(
         submitted_by=principal.user_id,
     )
     if isinstance(target, CompletedRound):
-        revision = target.revision if revision is None else revision
-        if not 1 <= revision <= target.revision:
-            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
-        row.round_id = target.round_id
-        row.round_revision = revision
-        row.membership_digest = (
-            target.membership_digest if revision == target.revision else None
-        )
+        place_round(row, target, revision)
     session.add(row)
     await session.flush()
     session.add_all(
@@ -214,6 +208,19 @@ async def store_analysis(
     )
     await session.flush()
     return row
+
+
+def place_round(row: Analysis, target: CompletedRound, revision: int | None) -> None:
+    """Point *row* at *target*'s *revision*, its current one when None; the membership
+    digest is kept only for the current revision, which the round still holds."""
+    revision = target.revision if revision is None else revision
+    if not 1 <= revision <= target.revision:
+        raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+    row.round_id = target.round_id
+    row.round_revision = revision
+    row.membership_digest = (
+        target.membership_digest if revision == target.revision else None
+    )
 
 
 @dataclass(frozen=True)
@@ -337,7 +344,9 @@ async def list_analyses(
 async def read_analysis_tree(
     storage: ObjectStorage, analysis: Analysis
 ) -> tuple[TaskTreeEntry, ...]:
-    """The analysis's files, sorted by path."""
+    """The analysis's files, sorted by path; none until a launched one is filed."""
+    if analysis.manifest_digest is None:
+        return ()
     return project_entries(
         await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     )
@@ -347,5 +356,7 @@ async def read_analysis_file(
     storage: ObjectStorage, analysis: Analysis, path: str
 ) -> TaskFile:
     """One bounded UTF-8 file of the analysis."""
+    if analysis.manifest_digest is None:
+        raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no report yet")
     entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     return await read_manifest_file(storage, entries, path, subject="analysis")
