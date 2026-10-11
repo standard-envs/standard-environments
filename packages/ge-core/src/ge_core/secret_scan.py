@@ -1,5 +1,5 @@
 """Credential checks on files about to be stored: names, contents, archive members and
-task.toml literals. The CLI runs them before an upload and the API on what it stored."""
+task.toml literals. The API runs all but archive members, which only `ge push` opens."""
 
 from __future__ import annotations
 
@@ -456,7 +456,8 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
 
 
 class _XzReader(io.RawIOBase):
-    """One xz stream's decoded bytes, with liblzma held to `_XZ_MEMLIMIT`."""
+    """One xz stream's decoded bytes, with liblzma held to `_XZ_MEMLIMIT`; it runs only
+    in `ge push`, on the author's own files, so its time is the author's alone."""
 
     def __init__(self, raw: Any) -> None:
         """Decode *raw* from its start."""
