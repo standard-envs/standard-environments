@@ -54,6 +54,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
@@ -898,15 +899,15 @@ class OrgsRead(BaseModel):
 class OrgCreate(BaseModel):
     """Claim an unused org name, as a first push under it would."""
 
-    name: str = Field(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    name: str
     display_name: str | None = Field(default=None, max_length=200)
 
     @field_validator("name")
     @classmethod
-    def _no_double_dot(cls, value: str) -> str:
-        """Refuses `..`, which task identities reject (`harbor.scaffold`)."""
-        if ".." in value:
-            raise ValueError("an org name may not contain '..'")
+    def _claimable(cls, value: str) -> str:
+        """The one org name rule every claim path applies (`org_name_problem`)."""
+        if (problem := org_name_problem(value)) is not None:
+            raise ValueError(problem)
         return value
 
 

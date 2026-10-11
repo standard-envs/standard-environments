@@ -10171,8 +10171,6 @@
             "title": "Display Name"
           },
           "name": {
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
             "title": "Name",
             "type": "string"
           }

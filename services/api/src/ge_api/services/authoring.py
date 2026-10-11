@@ -665,6 +665,8 @@ async def create_or_resume_new_draft(
     )
     if task_exists:
         raise AuthoringConflict("task identity is unavailable for new-task authoring")
+    # Review note (PR 811): the org lock is held through the scaffold write below. Draft
+    # creation is rare and the lock covers one org, so other orgs never wait on it.
     refusal = await org_refusal(session, principal.user_id, scaffold.org, scaffold.name)
     if refusal is not None:
         raise AuthoringConflict(refusal)

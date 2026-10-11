@@ -66,10 +66,19 @@ def upgrade() -> None:
         sa.CheckConstraint("role IN ('owner', 'member')", name="role_known"),
     )
     op.create_index("ix_org_members_user", "org_members", ["user_id"])
+    op.create_index(
+        "ix_github_installation_grants_installation",
+        "github_installation_grants",
+        ["installation_id"],
+    )
 
 
 def downgrade() -> None:
     """Drop `org_members` and `orgs`."""
+    op.drop_index(
+        "ix_github_installation_grants_installation",
+        table_name="github_installation_grants",
+    )
     op.drop_index("ix_org_members_user", table_name="org_members")
     op.drop_table("org_members")
     op.drop_table("orgs")

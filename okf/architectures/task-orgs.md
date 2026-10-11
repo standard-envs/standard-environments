@@ -56,7 +56,7 @@ For a new name:
 
 - A fork that names no org lands in its parent's org when the caller may publish there (unclaimed, member or admin), and otherwise in the caller's own org, their user id (`fork_org`). Nobody chooses an org to fork, and no fork squats a name in a claimed org.
 - A fork kept in an unclaimed parent org is never refused and claims nothing, since forks already refuse an occupied name. A fork into any other org follows the new-name rules below. `fork_task` passes the org reason through as `ForkRefused`.
-- In an org with no `orgs` row, the writer claims it and becomes its owner. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
+- In an org with no `orgs` row, the writer claims it and becomes its owner. Every claim path, `POST /orgs` and an automatic claim alike, applies one name rule (`org_name_problem`): a task identifier without `..`, so every claimed org can hold new-task and fork drafts. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
 - In a claimed org, an admin or a member may publish.
 
 Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
@@ -66,18 +66,18 @@ Edit drafts of an existing task keep their own rule (`may_edit`): an edit share 
 A user is a member of an org through either of these:
 
 - an `org_members` row (`owner` or `member`)
-- an installation grant (`github_installation_grants`, written by `connect_github`) on the org's linked App installation (`github_installation_id`), verified within `GITHUB_MEMBERSHIP_LIFETIME` (30 days)
+- an installation grant (`github_installation_grants`, written by `connect_github`) on the org's linked App installation (`github_installation_id`), verified within `GITHUB_MEMBERSHIP_LIFETIME` (30 days); `ix_github_installation_grants_installation` serves this lookup
 
 GitHub's `/user/installations` lists every installation the user can reach: the Organization's members, and also outside collaborators on any one of its repositories. So a GitHub link admits both. Connecting GitHub under Settings › Repositories records the grant, and a reconnect refreshes it. The link keys on the installation id, not the login. Logins can be renamed and reused, and a new org under an old login gets a different installation. Someone who leaves the GitHub org stops counting once their grant is 30 days old.
 
 ## Settings › Organizations
 
-`/orgs` backs the section. All routes need the contributor role. Changes also need a browser session: an API key is refused (403), because membership outlives the key (TM-01). Only an owner changes an org (otherwise 409); an org the caller is not in is a 404:
+`/orgs` backs the section. All routes need the contributor role. Changes also need a browser session: an API key is refused (403, "this change takes a signed-in browser session, not an API key"), because membership outlives the key (TM-01). Only an owner changes an org (otherwise 409); an org the caller is not in is a 404:
 
 - `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name. Each member's email reaches only that member (ADR-0010); everyone else sees names and roles. The responses are `private, no-store`. The section shows only to roles that can write, since every route needs the contributor role.
-- `POST /orgs` claims an unused name, in the task identifier shape without `..`, so every claimed org can hold tasks. A taken name is a 409.
+- `POST /orgs` claims an unused name under the same name rule. A taken name is a 409.
 - `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. An email two accounts share is refused by name rather than picking one. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
-- `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
+- `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave. There is no owner promotion and no admin override yet, so an org whose only owner is gone is fixed by hand. A removed member's open draft still reserves its name, as any abandoned draft does.
 - `PUT /orgs/{org}/github` links a GitHub Organization from the owner's own recent grants, storing its login for display and its installation id, or unlinks with null.
 
 The section lists each connected GitHub Organization not yet linked, with a "Create org from <login>" button that claims the lower-cased login and links it in one step. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.

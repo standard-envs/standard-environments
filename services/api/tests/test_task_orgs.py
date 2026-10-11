@@ -578,3 +578,42 @@ async def test_a_removed_member_cannot_mint_their_open_draft(
             state=ReviewState.ACCEPTED,
             refused_from=ReviewState.IN_REVIEW,
         )
+
+
+async def test_an_admin_claims_an_org_several_authors_share(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Legacy shared orgs stay unclaimed for contributors; an admin adopts them."""
+    for name in ("a", "b"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            write_bundle(tmp_path / name, name=f"shared/{name}"),
+        )
+    # Two authors in one org, as data from before the guard looks.
+    await session.execute(
+        sa.update(Task)
+        .where(Task.org == "shared", Task.name == "b")
+        .values(contributor_id=STRANGER.user_id)
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "shared"))
+
+    view = await create_org(session, ADMIN.user_id, "shared", None)
+
+    assert view.role == "owner"
+
+
+async def test_a_bundle_cannot_claim_an_org_authoring_rejects(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Every claim path follows the org name rule, so no claimed org is unusable."""
+    with pytest.raises(TaskIdentityInAuthoring, match="org name"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            write_bundle(tmp_path / "t", name="bad!org/widget"),
+        )
+
+    assert await session.get(Org, "bad!org") is None

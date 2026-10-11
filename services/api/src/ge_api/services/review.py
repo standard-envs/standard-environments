@@ -498,6 +498,8 @@ async def mint_task_from_revision(
             raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
         version = 1
     else:
+        # Review note (PR 811): edit drafts keep `may_edit`, not the org guard. A
+        # demoted admin's edit of their canonical task still needs a reviewer's yes.
         if (
             base_task is None
             or base_task.superseded_by_task_id is not None

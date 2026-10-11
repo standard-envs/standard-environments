@@ -3,6 +3,7 @@ A leaf module: callers raise their own identity error from `org_refusal`'s reaso
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -29,6 +30,7 @@ __all__ = [
     "add_member",
     "create_org",
     "fork_org",
+    "org_name_problem",
     "github_organizations",
     "is_member",
     "link_github",
@@ -123,11 +125,27 @@ async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
     return bool(linked)
 
 
+_ORG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def org_name_problem(org: str) -> str | None:
+    """Why *org* cannot be claimed, or None: it must be a task identifier without `..`,
+    so every claimed org can hold new-task and fork drafts."""
+    if _ORG_NAME.fullmatch(org) and ".." not in org:
+        return None
+    return (
+        f"org name {org!r} must be letters, digits, dot, dash and underscore, "
+        "starting with a letter or digit, without '..'"
+    )
+
+
 async def _claim(
     session: AsyncSession, user_id: str, org: str, admin: bool
 ) -> str | None:
     """Create *org* owned by the user unless another author's non-fork task uses it,
     since an owner may version every task in the org and forks never supersede."""
+    if (problem := org_name_problem(org)) is not None:
+        return problem
     if org != user_id and await session.get(User, org) is not None:
         # Drafts and forks default to `org = user_id`, so a user's id is theirs alone.
         return f"org {org!r} is another user's id: publish under an org of yours"
@@ -376,6 +394,9 @@ async def remove_member(
     session: AsyncSession, user_id: str, org: str, member_id: str
 ) -> OrgView:
     """Remove a named member; an owner's act, which never leaves the org ownerless."""
+    # Review note (PR 811): there is no owner promotion or admin override yet; the
+    # principal chose to leave that out. A removed member's open draft still reserves
+    # its name, as any abandoned draft always has.
     row = await _owned(session, user_id, org)
     owners = set(
         (

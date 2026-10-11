@@ -294,4 +294,6 @@ async def test_an_api_key_cannot_change_an_org(
     response = await getattr(client, method)(path, headers=headers, **kwargs)
 
     assert response.status_code == 403, response.text
-    assert "browser session" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "this change takes a signed-in browser session, not an API key"
+    )
