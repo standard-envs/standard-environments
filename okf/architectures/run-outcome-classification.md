@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T02:30:00Z"
+timestamp: "2026-10-11T16:46:01.265834+00:00"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -30,6 +30,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T16:46:01Z"
+    details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
+    method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."

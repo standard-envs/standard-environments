@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-11T01:40:00Z"
+timestamp: "2026-10-11T16:46:01.265834+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T16:46:01Z"
+    details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
+    method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T02:00:00Z"
     details: "Shared task table (2026-10-10): the web task wire paragraph says it also reads run_readiness into CorpusTask.runReadiness."

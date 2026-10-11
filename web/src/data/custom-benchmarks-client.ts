@@ -301,6 +301,64 @@ export async function setCustomBenchmarkOrder(
   });
 }
 
+/** One exact owned task version, as a benchmark holds it. */
+export interface TaskVersionRef {
+  readonly taskId: string;
+  readonly digest: string;
+}
+
+/** Appends the caller's own exact versions in order; members already held stay put. */
+export async function appendOwnedTasks(
+  benchmarkId: string,
+  tasks: readonly TaskVersionRef[],
+  signal?: AbortSignal,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await benchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/tasks/append`, {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          tasks: tasks.map((task) => ({ task_id: task.taskId, digest: task.digest })),
+        }),
+      }),
+    ),
+  );
+}
+
+/** Every member's exact version, read page by page. */
+async function memberVersions(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<readonly TaskVersionRef[]> {
+  const versions: TaskVersionRef[] = [];
+  for (;;) {
+    const page = await fetchCustomBenchmarkMembers(
+      benchmarkId,
+      { limit: 500, offset: versions.length },
+      signal,
+    );
+    versions.push(...page.items.map((item) => ({ taskId: item.task.id, digest: item.task.digest })));
+    if (page.items.length === 0 || versions.length >= page.total) return versions;
+  }
+}
+
+/** The first live benchmark holding exactly *selection*, in any order, or null; only
+ * benchmarks of the same size have their members read. */
+export async function findExactBenchmark(
+  benchmarks: readonly CustomBenchmark[],
+  selection: readonly TaskVersionRef[],
+  signal?: AbortSignal,
+): Promise<CustomBenchmark | null> {
+  const wanted = new Set(selection.map((task) => `${task.taskId}@${task.digest}`));
+  for (const benchmark of benchmarks) {
+    if (benchmark.archivedAt !== null || benchmark.taskCount !== wanted.size) continue;
+    const held = await memberVersions(benchmark.benchmarkId, signal);
+    if (held.every((task) => wanted.has(`${task.taskId}@${task.digest}`))) return benchmark;
+  }
+  return null;
+}
+
 /* ── forks ─────────────────────────────────────────────────────────────── */
 
 const forkResultWireSchema = z.object({

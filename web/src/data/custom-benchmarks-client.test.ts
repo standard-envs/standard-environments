@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  appendOwnedTasks,
   CustomBenchmarkRequestError,
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchTaxonomyRegistry,
+  findExactBenchmark,
   forkInChunks,
   prefillTaxonomy,
   setCustomBenchmarkOrder,
@@ -352,3 +354,86 @@ it("reads every page of my benchmarks", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(String(fetchMock.mock.calls[1]?.[0])).toContain("offset=1");
 });
+
+it("finds the live benchmark holding exactly the selection, reading only same-sized ones", async () => {
+  const sized = { taskCount: 2, archivedAt: null };
+  const benchmark = (id: string, overrides: object) => ({
+    ...benchmarkFromList(id),
+    ...overrides,
+  });
+  const fetchMock = vi.fn(async (url: string) => {
+    const id = new URL(url, "http://x").pathname.split("/")[4];
+    const tasks = id === "other" ? [taskWire(1), taskWire(3)] : [taskWire(2), taskWire(1)];
+    return json(200, {
+      items: tasks.map((task, ordinal) => ({ ordinal, run_count: 0, task })),
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const selection = [1, 2].map((index) => ({ taskId: taskId(index), digest: DIGEST }));
+
+  const found = await findExactBenchmark(
+    [
+      benchmark("small", { taskCount: 1 }),
+      benchmark("archived", { ...sized, archivedAt: "2026-10-01T00:00:00Z" }),
+      benchmark("other", sized),
+      benchmark("exact", sized),
+    ],
+    selection,
+  );
+
+  expect(found?.benchmarkId).toBe("exact");
+  // Only the two live benchmarks of the selection's size had their members read.
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url, "http://x").pathname)).toEqual([
+    "/api/ge/custom-benchmarks/other/tasks",
+    "/api/ge/custom-benchmarks/exact/tasks",
+  ]);
+  expect(await findExactBenchmark([benchmark("other", sized)], selection)).toBeNull();
+});
+
+it("appends exact owned versions in order", async () => {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () => json(200, benchmarkWire(2)),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await appendOwnedTasks(BENCHMARK_ID, [
+    { taskId: taskId(2), digest: DIGEST },
+    { taskId: taskId(1), digest: DIGEST },
+  ]);
+
+  expect(fetchMock.mock.calls[0]![0]).toBe(
+    apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks/append`),
+  );
+  expect(sentBodies(fetchMock)).toEqual([
+    {
+      tasks: [
+        { task_id: taskId(2), digest: DIGEST },
+        { task_id: taskId(1), digest: DIGEST },
+      ],
+    },
+  ]);
+});
+
+/** A benchmark as the client reads it, under *id*. */
+function benchmarkFromList(id: string) {
+  return {
+    benchmarkId: id,
+    ownerId: "dev-contributor",
+    name: id,
+    description: "",
+    visibility: "private" as const,
+    domainKeys: [],
+    capabilityKeys: [],
+    environmentKeys: [],
+    taxonomyVersion: "v1",
+    tags: [],
+    taskCount: 2,
+    archivedAt: null,
+    createdAt: "2026-09-30T12:00:00Z",
+    updatedAt: "2026-09-30T12:00:00Z",
+  };
+}
+

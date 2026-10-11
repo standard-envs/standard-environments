@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T04:02:25Z"
     details: "Push follow moved (2026-10-11): the Private saves paragraph names follow_pushed_version, run by the push route after indexing, and says another org member's push moves nobody else's benchmark."
@@ -260,7 +265,10 @@ group's own 404, so a private benchmark's reports stay private.
   list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
   so a fork its author shared stays listed. The header's count is the caller's own
   tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
-  forks. A create
+  forks. Selected versions from My tasks and Forks run as a custom benchmark: one
+  holding exactly them is reused (only live benchmarks of the same size have their
+  members read), or a new one, "Selection <date> (n tasks)", is created and filled
+  through `POST /custom-benchmarks/{id}/tasks/append` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
   The create form's Repository choice lists the caller's connected repositories with

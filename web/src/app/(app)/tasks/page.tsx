@@ -11,8 +11,16 @@ import {
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
 import { repoImportKeys, useRepoSources } from "@/components/repo-imports";
-import { StateChip } from "@/components/state-chip";
 import { Skill2EnvSection } from "@/components/skill2env-section";
+import {
+  capabilityColumn,
+  domainColumn,
+  isSelectable,
+  TaskRowActions,
+  TaskSetTable,
+  type TaskSetColumn,
+  type TaskSetSelection,
+} from "@/components/task-set-table";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
 import { createNewDraft } from "@/data/authoring-client";
@@ -21,12 +29,27 @@ import {
   type CustomBenchmarkFields,
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
-import { useDraftList, useTaskList } from "@/data/hooks";
+import type { CorpusTask } from "@/data/dataset-client";
+import { useDraftList, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
+
+import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
+import { SelectionRun } from "./selection-run";
+
+type Row = { readonly task: CorpusTask };
+
+/** When a version was made, as the tables show it. */
+function updatedColumn(): TaskSetColumn<Row> {
+  return {
+    heading: "Updated",
+    cell: (row) => formatRelative(row.task.createdAt),
+    cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
+  };
+}
 
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
@@ -58,19 +81,55 @@ function IdentityTasksPage({
   const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
-  const { data, error, isPending } = useTaskList(identity.userId, offset, 50, {
-    contributorId: identity.userId,
+  const { data, error, isPending } = useOwnTaskRows(identity.userId, offset, 50, {
     provenance: "contributed",
   });
   /* Drafts are private authoring state, never Task rows -- the task listing
      cannot surface them, so they arrive from their own endpoint. */
   const drafts = useDraftList(identity.userId);
   /* Forks keep their parent's benchmark provenance, so they list apart. */
-  const forks = useTaskList(identity.userId, forkOffset, 50, {
-    contributorId: identity.userId,
+  const forks = useOwnTaskRows(identity.userId, forkOffset, 50, {
     provenance: "benchmark_reference",
     forked: true,
   });
+  // One selection across My tasks and Forks and their pages, in the order it was made.
+  const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
+
+  /** Checkbox state for one table's page; the cap counts both tables together. */
+  function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
+    const selectable = rows.filter(isSelectable);
+    const unpicked = selectable.filter((task) => !picked.has(task.id));
+    const pickedHere = selectable.length - unpicked.length;
+    const fits = unpicked.length <= MAX_SUBSET_TASKS - picked.size;
+    return {
+      isSelected: (taskId) => picked.has(taskId),
+      isDisabled: (taskId) => !picked.has(taskId) && picked.size >= MAX_SUBSET_TASKS,
+      onToggle: (taskId) => {
+        const task = rows.find((row) => row.id === taskId);
+        setPicked((current) => {
+          const next = new Map(current);
+          if (next.has(taskId)) next.delete(taskId);
+          else if (task && next.size < MAX_SUBSET_TASKS) next.set(taskId, task);
+          return next;
+        });
+      },
+      header: {
+        label,
+        checked: selectable.length > 0 && unpicked.length === 0,
+        indeterminate: pickedHere > 0 && unpicked.length > 0,
+        disabled: selectable.length === 0 || (pickedHere === 0 && !fits),
+        title: fits ? undefined : `A run holds at most ${MAX_SUBSET_TASKS} tasks.`,
+        onToggle: () =>
+          setPicked((current) => {
+            const next = new Map(current);
+            // A page that cannot all fit, or is all picked, is cleared instead.
+            if (unpicked.length === 0 || !fits) for (const task of selectable) next.delete(task.id);
+            else for (const task of unpicked) next.set(task.id, task);
+            return next;
+          }),
+      },
+    };
+  }
   const [isCreating, setIsCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createOrg, setCreateOrg] = useState(identity.userId);
@@ -413,6 +472,15 @@ function IdentityTasksPage({
         </section>
       ) : null}
 
+      {picked.size > 0 ? (
+        <SelectionRun
+          key={[...picked.keys()].join()}
+          devUserId={identity.userId}
+          tasks={[...picked.values()]}
+          onClear={() => setPicked(new Map())}
+        />
+      ) : null}
+
       {forks.isError ? (
         <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
           Could not load your forks.{" "}
@@ -429,23 +497,16 @@ function IdentityTasksPage({
               {forks.data.total}
             </span>
           </div>
-          <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
-            {forks.data.items.map((task) => (
-              <li key={task.id}>
-                <Link
-                  href={`/tasks/${task.id}`}
-                  className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
-                >
-                  <span className="font-mono text-[12px] text-faint">{task.org}/</span>
-                  <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
-                  <span className="ml-2 font-mono text-[10.5px] text-faint">
-                    v{task.version} · {formatRelative(task.updatedAt)}
-                  </span>
-                  <div className="mt-0.5 truncate text-[12px] text-muted">{task.title}</div>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <TaskSetTable
+            rows={forks.data.items.map((task) => ({ task }))}
+            taskHref={(task) => `/tasks/${task.id}`}
+            selection={selectionFor(forks.data.items, "Select this page of forks")}
+            columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
+            actions={({ task }) => (
+              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+            )}
+            ariaLabel="Forks"
+          />
           {forks.data.total > forks.data.items.length ? (
             <nav
               aria-label="Fork pages"
@@ -485,87 +546,23 @@ function IdentityTasksPage({
         </p>
       ) : (
         <div className="surface-card overflow-hidden">
-          <table className="w-full border-collapse text-[12.5px]">
-            <thead>
-              <tr className="border-b border-border-soft text-left">
-                {[
-                  "Task",
-                  "Domain",
-                  "Category",
-                  "State",
-                  "Criteria",
-                  "Last score",
-                  "Updated",
-                  ...(capabilities.canWrite ? ["Author"] : []),
-                ].map((h) => (
-                  <th
-                    key={h}
-                    className="section-label px-3.5 py-2 font-semibold"
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data?.items.map((task) => (
-                <tr
-                  key={task.id}
-                  className="border-b border-border-soft hover:bg-elev"
-                >
-                  <td className="px-3.5 py-2.5">
-                    <Link href={`/tasks/${task.id}`} className="block">
-                      <span className="font-mono text-[12px] text-faint">
-                        {task.org}/
-                      </span>
-                      <span className="font-mono text-[12.5px] font-medium">
-                        {task.name}
-                      </span>
-                      <span className="ml-2 font-mono text-[10.5px] text-faint">
-                        v{task.version}
-                      </span>
-                      <div className="mt-0.5 text-[12px] text-muted">
-                        {task.title}
-                      </div>
-                    </Link>
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.domain ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.category ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <StateChip state={task.state} provenance={task.provenance} />
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.criteriaCount ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-                    {task.lastScore === null ? (
-                      <span className="text-faint">—</span>
-                    ) : (
-                      <span
-                        className={task.lastScore >= 0.8 ? "text-ok" : "text-warn"}
-                      >
-                        {task.lastScore.toFixed(2)}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
-                    {formatRelative(task.updatedAt)}
-                  </td>
-                  {capabilities.canWrite ? (
-                    <td className="px-3.5 py-2.5">
-                      <span className="font-mono text-[11.5px] text-muted">
-                        {task.org}
-                      </span>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <TaskSetTable
+            rows={(data?.items ?? []).map((task) => ({ task }))}
+            taskHref={(task) => `/tasks/${task.id}`}
+            selection={selectionFor(data?.items ?? [], "Select this page of tasks")}
+            columns={[
+              domainColumn(),
+              capabilityColumn(),
+              updatedColumn(),
+              ...(capabilities.canWrite
+                ? [{ heading: "Author", cell: (row: Row) => row.task.org }]
+                : []),
+            ]}
+            actions={({ task }) => (
+              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+            )}
+            ariaLabel="My tasks"
+          />
           {data ? (
             <nav
               aria-label="Task pages"

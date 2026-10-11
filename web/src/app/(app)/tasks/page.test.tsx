@@ -4,10 +4,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
-import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
+import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as skill2envApi from "@/data/skill2env-client";
@@ -17,6 +17,20 @@ import * as identityStore from "@/lib/identity-store";
 import TasksPage from "./page";
 
 const routerPush = vi.hoisted(() => vi.fn());
+const launcherCap = vi.hoisted(() => ({ max: 500 }));
+
+// The launcher has its own tests; here it shows which benchmark and how many tasks it got.
+vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../runs/benchmark-run-launcher")>()),
+  get MAX_SUBSET_TASKS() {
+    return launcherCap.max;
+  },
+  BenchmarkRunLauncher: (props: { source: { id: string }; selectedTaskCount?: number }) => (
+    <div data-testid="run-launcher">
+      {props.source.id}:{props.selectedTaskCount}
+    </div>
+  ),
+}));
 
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
 /** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
@@ -49,25 +63,38 @@ function renderPage() {
   return { client, ...render(<TasksPage />, { wrapper: Wrapper }) };
 }
 
-function taskPage(offset: number, title: string): Page<TaskSummary> {
+/** One of the caller's task versions as the task listing returns it. */
+function ownTask(overrides: Partial<CorpusTask> = {}): CorpusTask {
+  return {
+    id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    org: "acme",
+    name: "page-zero",
+    title: "Page zero",
+    domain: "finance",
+    category: null,
+    difficulty: null,
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${"a".repeat(64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-08-21T12:00:00Z",
+    provenance: "contributed",
+    ...overrides,
+  };
+}
+
+function taskPage(offset: number, title: string): CorpusTaskPage {
   return {
     items: [
-      {
+      ownTask({
         id:
           offset === 0
             ? "138920ac-ccea-4887-b7f7-d8e53cd0d2f3"
             : "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-        org: "acme",
         name: offset === 0 ? "page-zero" : "page-one",
         title,
-        domain: "finance",
-        state: "accepted",
-        version: "1",
-        updatedAt: "2026-08-21T12:00:00Z",
-        criteriaCount: null,
-        lastScore: null,
-        provenance: "contributed",
-      },
+      }),
     ],
     total: 2,
     limit: 1,
@@ -75,17 +102,17 @@ function taskPage(offset: number, title: string): Page<TaskSummary> {
   };
 }
 
-const EMPTY_PAGE: Page<TaskSummary> = { items: [], total: 0, limit: 50, offset: 0 };
+const EMPTY_PAGE: CorpusTaskPage = { items: [], total: 0, limit: 50, offset: 0 };
 
 /** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
 function mockTaskLists(
-  mine: (offset: number) => Page<TaskSummary>,
-  forks: Page<TaskSummary> | (() => Promise<Page<TaskSummary>>) = EMPTY_PAGE,
+  mine: (offset: number) => CorpusTaskPage,
+  forks: CorpusTaskPage | (() => Promise<CorpusTaskPage>) = EMPTY_PAGE,
 ) {
   return vi
-    .spyOn(api, "fetchTaskList")
-    .mockImplementation(async (offset = 0, _limit, _signal, filters) => {
-      if (!filters?.forked) return mine(offset);
+    .spyOn(datasetApi, "fetchOwnTaskPage")
+    .mockImplementation(async (query) => {
+      if (!query.forked) return mine(query.offset);
       return typeof forks === "function" ? forks() : forks;
     });
 }
@@ -108,6 +135,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  launcherCap.max = 500;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   routerPush.mockReset();
@@ -126,7 +154,7 @@ describe("TasksPage", () => {
 
     const row = (await screen.findByText("Skill2Env python-dotenv review")).closest("tr")!;
     expect(within(row).getByText("draft")).toBeInTheDocument();
-    expect(within(row).getByRole("link")).toHaveAttribute(
+    expect(within(row).getByRole("link", { name: /page-zero/ })).toHaveAttribute(
       "href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     );
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
@@ -600,35 +628,39 @@ describe("TasksPage", () => {
     await screen.findByText("Mine");
 
     expect(load).toHaveBeenCalledWith(
-      0,
-      50,
+      {
+        contributorId: "dev-contributor",
+        provenance: "contributed",
+        forked: undefined,
+        limit: 50,
+        offset: 0,
+      },
       expect.anything(),
-      { contributorId: "dev-contributor", provenance: "contributed" },
     );
     // Forks keep benchmark provenance, so they are asked for separately.
-    expect(load).toHaveBeenCalledWith(0, 50, expect.anything(), {
-      contributorId: "dev-contributor",
-      provenance: "benchmark_reference",
-      forked: true,
-    });
+    expect(load).toHaveBeenCalledWith(
+      {
+        contributorId: "dev-contributor",
+        provenance: "benchmark_reference",
+        forked: true,
+        limit: 50,
+        offset: 0,
+      },
+      expect.anything(),
+    );
   });
 
   it("shows the org as author and offers no Fork on any row", async () => {
     mockTaskLists(() => ({
       items: [
-        {
-          id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        ownTask({
+          id: "5d0c1e2f-0000-4000-8000-00000000a9e1",
           org: "apex-agents",
           name: "research-scenario1",
           title: "Research scenario 1",
-          domain: "finance",
           state: "draft",
-          version: "1",
-          updatedAt: "2026-08-21T12:00:00Z",
-          criteriaCount: null,
-          lastScore: null,
           provenance: "benchmark_reference",
-        },
+        }),
         taskPage(0, "Page zero").items[0]!,
       ],
       total: 2,
@@ -708,7 +740,7 @@ describe("TasksPage", () => {
   });
 
   it("renders empty and failed source pages without fixture fallback", async () => {
-    const load = vi.spyOn(api, "fetchTaskList").mockResolvedValue(EMPTY_PAGE);
+    const load = vi.spyOn(datasetApi, "fetchOwnTaskPage").mockResolvedValue(EMPTY_PAGE);
 
     const empty = renderPage();
     expect(
@@ -724,5 +756,146 @@ describe("TasksPage", () => {
     expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
     expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
+  });
+
+  describe("selection runs", () => {
+    const MINE = ownTask({
+      title: "Mine",
+      primaryDomainKey: "finance",
+      primaryCapabilityKey: "coding_software_maintenance",
+    });
+    const FORK = ownTask({
+      id: "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+      name: "apex-0001-fork",
+      title: "Forked one",
+      digest: `sha256:${"b".repeat(64)}`,
+      provenance: "benchmark_reference",
+      primaryDomainKey: "finance",
+      primaryCapabilityKey: "coding_software_maintenance",
+    });
+    const BLOCKED = ownTask({
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      name: "page-one",
+      title: "Blocked one",
+      runReadiness: {
+        runnable: false,
+        admission: "blocked",
+        reason: "image not approved",
+        canTrust: false,
+      },
+    });
+    const page = (items: CorpusTask[]): CorpusTaskPage => ({
+      items,
+      total: items.length,
+      limit: 50,
+      offset: 0,
+    });
+
+    /** Renders the page and ticks My tasks' and Forks' runnable rows. */
+    async function selectBoth() {
+      mockTaskLists(() => page([MINE, BLOCKED]), page([FORK]));
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+      return user;
+    }
+
+    it("selects across My tasks and Forks, and never an unrunnable row", async () => {
+      await selectBoth();
+
+      const bar = screen.getByRole("region", { name: "Run selection" });
+      expect(bar).toHaveTextContent("2 task versions");
+      const blocked = screen.getByRole("checkbox", { name: "Select Blocked one" });
+      expect(blocked).toBeDisabled();
+      expect(blocked).toHaveAttribute("title", "image not approved");
+    });
+
+    it("stops at the run cap across both tables", async () => {
+      launcherCap.max = 1;
+      mockTaskLists(() => page([MINE]), page([FORK]));
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+
+      expect(await screen.findByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
+    });
+
+    it("runs the benchmark that holds exactly the selection, creating none", async () => {
+      const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
+      vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([held]);
+      const find = vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
+      const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+
+      expect(await screen.findByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
+      expect(screen.getByRole("link", { name: "Held" })).toHaveAttribute(
+        "href",
+        "/benchmarks/custom/held-benchmark",
+      );
+      expect(find).toHaveBeenCalledWith(
+        [held],
+        [
+          { taskId: MINE.id, digest: MINE.digest },
+          { taskId: FORK.id, digest: FORK.digest },
+        ],
+        expect.anything(),
+      );
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("creates a benchmark for the selection, adds its exact versions in order, then runs it", async () => {
+      const created = customBenchmark({ benchmarkId: "new-benchmark", taskCount: 0 });
+      const create = vi
+        .spyOn(customBenchmarksApi, "createCustomBenchmark")
+        .mockResolvedValue(created);
+      const append = vi
+        .spyOn(customBenchmarksApi, "appendOwnedTasks")
+        .mockResolvedValue({ ...created, taskCount: 2 });
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      const name = await screen.findByLabelText(/name/i);
+      expect(name).toHaveValue(
+        `Selection ${new Date().toLocaleDateString("en-CA")} (2 tasks)`,
+      );
+      await user.click(screen.getByRole("button", { name: "Create and configure run" }));
+
+      expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: `Selection ${new Date().toLocaleDateString("en-CA")} (2 tasks)`,
+          domainKeys: ["finance"],
+          capabilityKeys: ["coding_software_maintenance"],
+        }),
+        expect.anything(),
+      );
+      expect(append).toHaveBeenCalledWith(
+        "new-benchmark",
+        [
+          { taskId: MINE.id, digest: MINE.digest },
+          { taskId: FORK.id, digest: FORK.digest },
+        ],
+        expect.anything(),
+      );
+    });
+
+    it("shows a create refusal under the form and adds nothing", async () => {
+      vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockRejectedValue(
+        new Error("name already used"),
+      );
+      const append = vi.spyOn(customBenchmarksApi, "appendOwnedTasks");
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("name already used");
+      expect(append).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("run-launcher")).not.toBeInTheDocument();
+    });
   });
 });
