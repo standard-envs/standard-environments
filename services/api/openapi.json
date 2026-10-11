@@ -4191,6 +4191,7 @@
         "type": "object"
       },
       "CustomBenchmarkRoundsPage": {
+        "description": "A page of a custom benchmark's rounds, with its failures no round claims.",
         "properties": {
           "benchmark_id": {
             "format": "uuid",
@@ -12186,6 +12187,17 @@
             "default": false,
             "title": "Changed Upstream",
             "type": "boolean"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
           },
           "edited": {
             "default": false,
