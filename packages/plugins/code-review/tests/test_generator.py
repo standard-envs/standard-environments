@@ -25,6 +25,7 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
 
 
 def _load(name: str, path: Path):
+    """Import a script by path, as Harbor and the generator run it."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -40,6 +41,7 @@ AGGREGATE = GEN.SKILLS / "review-orchestrator" / "scripts" / "aggregate.py"
 
 
 def _git(repo: Path, *args: str) -> str:
+    """Run git with no user config and a fixed identity; returns stdout."""
     done = subprocess.run(["git", "-C", str(repo), *args], env=GIT_ENV, check=True,
                           capture_output=True, text=True)  # fmt: skip
     return done.stdout.strip()
@@ -82,6 +84,7 @@ def case_dir(tmp_path, source) -> Path:
 
 
 def _generate(tmp_path: Path, case_dir: Path, source: Path, out: Path, archives: Path | None):
+    """Write the case's team task; returns it and its rubric rows."""
     case, golden, intent = GEN.load_case(case_dir)
     rows = GEN.rubric_rows(case, BUNDLE, golden)
     work = tmp_path / "work"
@@ -98,11 +101,38 @@ def made(tmp_path, case_dir, source):
 
 
 def test_a_new_case_is_exported_from_history_without_excluded_paths(made):
+    """A new case is base then head from history, less exclude.txt, plus the rules file."""
     _, repo, _ = made
     files = _git(repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
     assert "cache.py" in files and "app.py" in files and "PROJECT_RULES.md" in files
     assert not any(f.startswith("okf/") for f in files)
     assert _git(repo, "log", "--format=%s").splitlines() == ["head", "base"]
+
+
+def test_a_new_case_never_carries_this_plugins_answer_keys_or_evals(tmp_path, case_dir):
+    """A case exported after this package landed must not hand the reviewers other cases'
+    golden comments, judge files or baked evals."""
+    repo, base, _ = (tmp_path / "source", *_commits(case_dir))
+    leaks = ["packages/plugins/code-review/generator/cases/ge-x9/golden.json",
+             "packages/plugins/code-review/evals/team-tasks/ge-x9/task.toml"]  # fmt: skip
+    for rel in leaks:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("golden\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "later")
+    head = _git(repo, "rev-parse", "HEAD")
+    (case_dir / "case.toml").write_text(f'pr = 1\nset = "dev"\nbase = "{base}"\nhead = "{head}"\n')
+    _generate(tmp_path, case_dir, repo, tmp_path / "out", None)
+    files = _git(
+        tmp_path / "work" / "ge-x001" / GEN.REPO_DIR, "ls-tree", "-r", "--name-only", "HEAD"
+    )
+    assert not [rel for rel in leaks if rel in files.splitlines()]
+
+
+def _commits(case_dir: Path) -> tuple[str, str]:
+    """The case's base and head commit ids."""
+    row = tomllib.loads((case_dir / "case.toml").read_text())
+    return row["base"], row["head"]
 
 
 def test_a_published_case_rebuilds_from_its_archive_byte_for_byte(tmp_path, made, case_dir):
@@ -115,6 +145,7 @@ def test_a_published_case_rebuilds_from_its_archive_byte_for_byte(tmp_path, made
 
 
 def test_the_team_runs_as_seven_reviewer_steps_then_the_graded_validator(made):
+    """Seven reviewer steps, then the validator graded in a separate verifier."""
     task, _, _ = made
     conf = tomllib.loads((task / "task.toml").read_text())
     assert [s["name"] for s in conf["steps"]] == [*GEN.REVIEWERS, "validator"]
@@ -126,6 +157,7 @@ def test_the_team_runs_as_seven_reviewer_steps_then_the_graded_validator(made):
 
 
 def test_no_golden_text_reaches_any_agent_step(made):
+    """The golden comments appear only in the separate grader's files."""
     task, _, _ = made
     graded = task / "steps" / "validator" / "tests"
     agent_side = [p for p in task.rglob("*") if p.is_file() and p.suffix not in (".gz", ".whl")
@@ -136,6 +168,7 @@ def test_no_golden_text_reaches_any_agent_step(made):
 
 
 def test_the_oracle_survives_the_real_aggregator_and_the_grader_sees_every_issue(made, tmp_path):
+    """The Oracle's findings reach the grader through first-pass and finalize."""
     task, repo, rows = made
     out, artifacts = tmp_path / "review", tmp_path / "artifacts"
     out.mkdir()
@@ -155,6 +188,7 @@ def test_the_oracle_survives_the_real_aggregator_and_the_grader_sees_every_issue
 
 
 def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_path):
+    """No findings scores 0.0 without calling the judge."""
     task, _, _ = made
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
@@ -167,6 +201,7 @@ def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_pat
 
 
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
+    """An intent naming the PR or the bug fails generation."""
     (case_dir / "intent.md").write_text("Fix the bug from PR #12.\n")
     args = type("A", (), {"bundle": GENERATOR / "bundle.toml", "cases": case_dir.parent,
                           "only": [], "out": tmp_path / "o", "work": tmp_path / "w",
@@ -176,6 +211,7 @@ def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, sou
 
 
 def test_a_sealed_test_case_is_refused(case_dir):
+    """A test-set case not listed as unsealed is refused."""
     case, _, _ = GEN.load_case(case_dir)
     with pytest.raises(GEN.GenerationError, match="sealed"):
         GEN.check_sealing({**case, "set": "test"}, BUNDLE)
@@ -189,6 +225,7 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
     committed = PACKAGE / "evals" / "team-tasks"
 
     def tree(root: Path) -> dict[str, bytes]:
+        """Every file under root by relative path."""
         return {p.relative_to(root).as_posix(): p.read_bytes()
                 for p in sorted(root.rglob("*")) if p.is_file()}  # fmt: skip
 

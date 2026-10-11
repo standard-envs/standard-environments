@@ -41,6 +41,7 @@ def run_rewardkit(rubric: Path, workspace: Path, output: Path) -> None:
 
 
 def _write(out: Path, reward: dict, details: dict) -> None:
+    """Write the reward and its details where Harbor reads them."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "reward-details.json").write_text(json.dumps(details, indent=2) + "\n")
     (out / "reward.json").write_text(json.dumps(reward) + "\n")
@@ -98,6 +99,7 @@ def finish(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse the arguments and grade; the exit code is finish()'s."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for name in ("--artifacts", "--tests", "--out", "--work"):
         p.add_argument(name, type=Path, required=True)

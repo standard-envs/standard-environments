@@ -79,3 +79,8 @@ web/src/data/real/*.json
 **/*.bin
 **/*.so
 **/*.dylib
+
+# The code-review plugin's own answer keys and generated evals: a later case must not hand the
+# reviewers other cases' golden comments or thousands of baked prompt copies.
+packages/plugins/code-review/evals/**
+packages/plugins/code-review/generator/cases/**

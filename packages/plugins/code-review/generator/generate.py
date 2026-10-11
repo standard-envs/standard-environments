@@ -62,6 +62,7 @@ class GenerationError(Exception):
 
 
 def _weight(table: dict, value, what: str) -> float:
+    """The bundle's rubric weight for a severity; an unlisted one is an error."""
     if str(value) not in table:
         raise GenerationError(f"no rubric weight for {what} {value!r}; add it to the bundle")
     return float(table[str(value)])
@@ -106,6 +107,7 @@ def _s(value: str) -> str:
 
 
 def _list(items) -> str:
+    """A TOML array of quoted strings."""
     return "[" + ", ".join(_s(i) for i in items) + "]"
 
 
@@ -124,6 +126,7 @@ def _judge_env(g: dict) -> str:
 
 
 def agent_dockerfile(b: dict) -> str:
+    """The agent image: the case repository with git, ripgrep and the Codex CLI."""
     i, a = b["images"], b["agent"]
     return f"""# harbor-canary GUID {b["canary"]}
 # The agent's container: the change as a git repository (base and head commits) and its diff.
@@ -153,6 +156,7 @@ WORKDIR {a["workdir"]}
 
 
 def grader_dockerfile(b: dict) -> str:
+    """The separate grader image: Reward Kit with its judge backends, and the tests."""
     i = b["images"]
     return f"""# harbor-canary GUID {b["canary"]}
 # The grader: Reward Kit with every judge backend it drives (agy, claude-code, codex, LiteLLM),
@@ -184,6 +188,7 @@ RUN chmod +x /tests/test.sh
 
 
 def test_sh(b: dict) -> str:
+    """The validator step's verifier: reads the collected findings and runs the judge."""
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
 # Grade the findings the collect hook copied. With no reward file Harbor raises, which is what a
@@ -226,6 +231,7 @@ exec python3 /tests/finish.py --artifacts /logs/artifacts --tests /tests \\
 
 
 def judge_toml(b: dict, rows: list[dict]) -> str:
+    """The rubric judge's criteria: one weighted criterion per golden issue."""
     g = b["grader"]
     lines = [
         f"# harbor-canary GUID {b['canary']}",
@@ -244,11 +250,8 @@ def judge_toml(b: dict, rows: list[dict]) -> str:
 
 
 def _git(repo: Path, *argv: str) -> str:
-    """Run git in a materialized repository with no user or system config.
-
-    The snapshot's files are untrusted: with HOME at the repository, a `.gitconfig` in the tree
-    would be read as global config and could name a program for `git diff` to run.
-    """
+    """Run git in a built case repository with no user or system config: its files are
+    untrusted, and a `.gitconfig` in the tree could name a program for `git diff` to run."""
     done = subprocess.run(["git", "-C", str(repo), *argv], env=git_env(), capture_output=True)
     if done.returncode != 0:
         raise GenerationError(f"git {argv[0]} failed in {repo}: {done.stderr.decode()[:200]}")
@@ -256,11 +259,11 @@ def _git(repo: Path, *argv: str) -> str:
 
 
 def _tarball(target: Path, repo: Path, diff: bytes) -> None:
-    """The repository under repo/ and its diff, byte-identical on every build: owned by root,
-    no host names or times, no gzip time, and no git index (its stat cache holds build times;
-    the agent's image rebuilds it)."""
+    """The repository under repo/ and its diff, byte-identical on every build: root-owned, no
+    times or host names, no gzip time, no git index (the agent's image rebuilds it)."""
 
     def clean(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        """One archive entry made host-independent; the git index is dropped."""
         if info.name == f"{REPO_DIR}/.git/index":
             return None
         info.uid = info.gid = 0
@@ -279,9 +282,8 @@ def _tarball(target: Path, repo: Path, diff: bytes) -> None:
 
 
 def build_repo(case: dict, repo: Path, archives: Path | None, source: Path = REPO_ROOT) -> None:
-    """The case's two-commit repository at repo. A published case's committed archive is its
-    frozen input and wins, so a regeneration rewrites everything around the code but never the
-    code; a new case is exported from the repository's own history (snapshot.py)."""
+    """The case's two-commit repository at repo: from its committed archive (the frozen input)
+    when published, else exported from this repository's history (snapshot.py)."""
     shutil.rmtree(repo.parent, ignore_errors=True)
     archive = archives / case["slug"] / "environment" / "repo.tar.gz" if archives else None
     if archive is None or not archive.is_file():
@@ -325,6 +327,7 @@ def orchestrator_messages(skill: str) -> tuple[str, str]:
 
 
 def _skills_line(b: dict) -> str:
+    """The instruction line naming where the skills are installed."""
     return f"The skills are installed in: {b['team']['skills_dir']}"
 
 
@@ -355,6 +358,7 @@ def validator_instruction(template: str, b: dict, *, base: str) -> str:
 
 
 def _skill_dir_script(b: dict) -> str:
+    """The aggregator's path inside the agent image."""
     return f"{b['team']['skills_dir']}/review-orchestrator/scripts/aggregate.py"
 
 
@@ -418,14 +422,8 @@ def _change_lines(repo: Path, base: str, head: str):
 
 
 def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
-    """Every golden issue as one reviewer's finding, each on a head line of its own.
-
-    The aggregator merges findings whose lines overlap (its merge window is 0), so two golden
-    issues at one place would reach the judge as one. The judge matches a finding by what it
-    says, never by its place, so each finding takes one line: the issue's first non-blank line
-    when that is free, else the next free line of the change (also for an issue whose file the
-    snapshot leaves out).
-    """
+    """Every golden issue as one reviewer's finding on a head line of its own (the issue's own
+    line when free, else the next free changed line), since overlapping findings merge."""
     used: set[tuple[str, int]] = set()
     spare = _change_lines(repo, base, head)
     items = []
@@ -450,6 +448,7 @@ def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
 
 
 def reviewer_solve_sh(b: dict, reviewer: str) -> str:
+    """The Oracle for a reviewer step: copies its prepared findings file into place."""
     out = Path(b["agent"]["findings"]).parent
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
@@ -461,6 +460,7 @@ cp /solution/findings.{reviewer}.json {out}/findings.{reviewer}.json
 
 
 def validator_solve_sh(b: dict) -> str:
+    """The Oracle for the validator step: upholds every finding first-pass produced."""
     out = Path(b["agent"]["findings"]).parent
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
@@ -602,6 +602,7 @@ against the change's known issues.
 
 
 def team_readme(b: dict, case: dict, rows: list[dict]) -> str:
+    """The task's README: what each step does and how to run it."""
     t = b["team"]
     return f"""# {t["dataset"]}/{case["slug"]}
 

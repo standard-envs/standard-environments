@@ -73,16 +73,15 @@ def load_exclude(path: Path = EXCLUDE) -> list[re.Pattern[str]]:
 
 
 def _have(source: Path, commit: str) -> bool:
+    """True when the clone holds the commit."""
     done = subprocess.run(["git", "-C", str(source), "cat-file", "-e", f"{commit}^{{commit}}"],
                           env=git_env(), capture_output=True)  # fmt: skip
     return done.returncode == 0
 
 
 def build_case_repo(case: dict, dest: Path, source: Path) -> None:
-    """Commit the case's base tree, then its head tree, into a new repository at dest.
-
-    The head of a squash-merged pull request is only on GitHub's `pull/<n>/head` ref, so it is
-    fetched from origin when the clone does not hold it."""
+    """Commit the case's base tree, then its head tree, into a new repository at dest; a head only
+    on GitHub's `pull/<n>/head` ref (a squash-merged PR) is fetched from origin first."""
     for which in ("base", "head"):
         if not COMMIT_ID.match(case[which]):
             raise ValueError(f"{case['slug']}: {which} must be a full commit id")
