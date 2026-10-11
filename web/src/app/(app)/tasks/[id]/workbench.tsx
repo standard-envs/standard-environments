@@ -428,7 +428,7 @@ export function Workbench({
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
-            {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskName={task.name} /> : null}
+            {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} taskName={task.name} /> : null}
             <ModuleHost
               layout={workbenchLayout}
               slot="author"

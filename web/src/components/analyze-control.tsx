@@ -49,9 +49,16 @@ export function AnalyzeButton({
   onLaunched?: (analysis: Analysis) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [launched, setLaunched] = useState<Analysis | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <>
+      {/* A caller with no list of its own (the leaderboard) still links what it launched. */}
+      {launched && !onLaunched ? (
+        <Link href={`/benchmarks/analyses/${launched.analysisId}`} className="font-mono text-[11px] text-accent underline">
+          Analyzing…
+        </Link>
+      ) : null}
       <Button ref={triggerRef} variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
         {label}
       </Button>
@@ -62,7 +69,7 @@ export function AnalyzeButton({
             setOpen(false);
             triggerRef.current?.focus();
           }}
-          onLaunched={(launched) => onLaunched?.(launched)}
+          onLaunched={(analysis) => (onLaunched ? onLaunched(analysis) : setLaunched(analysis))}
         />
       ) : null}
     </>
@@ -181,6 +188,8 @@ export function AnalyzeTasks({ taskIds }: { taskIds: readonly string[] }) {
   const { identity } = useIdentity();
   return (
     <ResolvingAnalyze
+      // A new selection starts over: no note or launch link from the last one.
+      key={[...taskIds].sort().join(",")}
       label={`Analyze ${taskIds.length} selected`}
       resolve={async () => {
         const { jobIds, missing } = await latestFinishedJobs(taskIds, identity.userId);

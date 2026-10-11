@@ -9,7 +9,7 @@ import * as client from "@/data/client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 
-import { AnalyzeBenchmark, AnalyzeControl, AnalyzeTasks } from "./analyze-control";
+import { AnalyzeBenchmark, AnalyzeButton, AnalyzeControl, AnalyzeTasks } from "./analyze-control";
 
 const GROUP_ID = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
 
@@ -204,4 +204,35 @@ it("keeps a link to a launch made from a looked-up target after its dialog close
     "href",
     "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
   );
+});
+
+it("keeps a bare button's launch linked after its dialog closes", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeButton target={{ kind: "round", roundId: "round-1" }} />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze" }));
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+  await user.click(await screen.findByRole("button", { name: "Close" }));
+
+  expect(screen.getByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
+  );
+});
+
+it("drops the last selection's note when the selection changes", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 });
+  const view = renderWith(<AnalyzeTasks taskIds={["task-a", "task-b"]} />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze 2 selected" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("None of these tasks");
+  view.rerender(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnalyzeTasks taskIds={["task-c"]} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.queryByRole("status")).toBeNull();
 });

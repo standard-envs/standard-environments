@@ -15,14 +15,16 @@ export function taskSlug(name: string): string {
   return name.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "unnamed";
 }
 
-/** The task's own report in an analysis tree, or null; a clashing slug carries an id suffix. */
-export function taskReportPath(files: readonly ManifestEntry[], name: string): string | null {
-  const pattern = new RegExp(`/tasks/${taskSlug(name).replace(/[.]/g, "\\.")}(-[0-9a-f]{8})?\\.md$`);
-  return files.find((file) => !file.directory && pattern.test(file.path))?.path ?? null;
+/** The task's own report in an analysis tree, or null; on a slug clash the plugin
+ *  suffixes the later task's file with its id's first 8 characters (ra_fetch.file_tasks). */
+export function taskReportPath(files: readonly ManifestEntry[], name: string, taskId: string): string | null {
+  const slug = taskSlug(name);
+  const find = (leaf: string) => files.find((file) => !file.directory && file.path.endsWith(`/tasks/${leaf}`));
+  return (find(`${slug}-${taskId.slice(0, 8)}.md`) ?? find(`${slug}.md`))?.path ?? null;
 }
 
 /** The newest ready analysis of *jobId*: this task's suggestions, or its summary. */
-export function TaskSuggestions({ jobId, taskName }: { jobId: string; taskName: string }) {
+export function TaskSuggestions({ jobId, taskId, taskName }: { jobId: string; taskId: string; taskName: string }) {
   const { identity } = useIdentity();
   const list = useQuery({
     queryKey: analysesKey(identity.userId, { kind: "jobs", jobIds: [jobId] }),
@@ -34,7 +36,7 @@ export function TaskSuggestions({ jobId, taskName }: { jobId: string; taskName: 
     queryFn: ({ signal }) => fetchAnalysis(newest!.analysisId, signal),
     enabled: newest !== undefined,
   });
-  const path = detail.data ? taskReportPath(detail.data.files, taskName) ?? detail.data.entryFile : null;
+  const path = detail.data ? taskReportPath(detail.data.files, taskName, taskId) ?? detail.data.entryFile : null;
   const file = useQuery({
     queryKey: ["analyses", identity.userId, newest?.analysisId, "file", path],
     queryFn: ({ signal }) => fetchAnalysisFile(newest!.analysisId, path!, signal),
