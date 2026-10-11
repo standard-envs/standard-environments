@@ -32,9 +32,8 @@ async def _finished_run(
     status: RunStatus = RunStatus.SUCCEEDED,
     error: str | None = None,
 ):
-    """A plugin run whose trial left *report* in `artifacts/app/analysis/` (Harbor's
-    place for a `/app/analysis` artifact), shipped as `gcp_batch` ships its grader
-    phase, with the queued analysis it writes."""
+    """A run whose trial left *report* where Harbor puts an `/app/analysis` artifact,
+    shipped as `gcp_batch` ships a grader phase, with its queued analysis."""
     from test_trial_artifacts_api import RUNNER, _run, _task
 
     task = await _task(

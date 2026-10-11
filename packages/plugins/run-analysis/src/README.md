@@ -92,8 +92,12 @@ plus one for the master summary, 12 Sonnet agents in all. Every task analysis pa
 ## Tests
 
 ```
-python3 -m pytest -q plugins/run-analysis/tests
+uv run pytest -q packages/plugins/run-analysis/src/tests
 ```
 
 The tests replay real platform responses recorded on 2026-10-07 (`tests/fixtures/world.json`)
-from a local HTTP server.
+from a local HTTP server. The file holds four pinchbench tasks across three run groups, trimmed:
+listings keep a few small files and trial bodies drop `harbor_payload`. A key is the request
+path plus its sorted query string; a value is a JSON body, `{"__text__": ...}` for a file,
+`{"__status__": 404}` for an error, or `{"__drop__": true}` for a download whose connection
+closes early.

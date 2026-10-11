@@ -1,9 +1,5 @@
-"""In-app plugins: folders under `packages/plugins/` the app reads and ships.
-
-Each folder's `plugin.toml` declares the plugin's targets, the skill folder its agent
-installs, where its inputs are staged and which output files make its report. A second
-plugin is a new folder; nothing here names one.
-"""
+"""In-app plugins: folders under `packages/plugins/` whose `plugin.toml` declares
+targets, skill folder, inputs and report; a second plugin is just a new folder."""
 
 from __future__ import annotations
 

@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """Compute every number in the reports, write the capability-group and master briefs, and the CSV.
-
-  ra_report.py groups --out DIR   statistics and one brief per capability group
-  ra_report.py master --out DIR   overall statistics and the master brief
-  ra_report.py finish --out DIR   results.csv and the final completeness check
-
-A report is reused only while it carries the fingerprint of the inputs it would be built from now.
-Exit 0 when the step is complete, 1 when the final check finds something missing.
-"""
+Steps: groups, master, finish; a report is reused only while its inputs' fingerprint matches."""
 
 from __future__ import annotations
 
@@ -58,6 +51,7 @@ class Run:
     """An output folder read once: the index, each task's rounds, and the judgments of valid analyses."""
 
     def __init__(self, out: Path) -> None:
+        """Read *out*'s index and every valid analysis once."""
         self.out = out.resolve()
         self.index = ra_common.load_index(out)
         self.by_task = ra_common.rounds(self.index)

@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 """Validate each task analysis against the error-type registry and the index, and write ledger.tsv.
-
-An analysis ends with one fenced json block holding its typed fields. It is valid when that
-block names exactly the executions the index holds for the task, gives every execution that
-did not pass an error type from config/error-types.toml, and states no script fact.
-
-Exit 0 when every task that ran has a valid analysis, 1 with one numbered line per problem.
-"""
+Exit 0 when every task that ran has a valid analysis, 1 with one numbered line per problem."""
 
 from __future__ import annotations
 
@@ -41,6 +35,7 @@ def parse_block(text: str) -> dict[str, Any]:
 
 
 def _strings(value: Any) -> bool:
+    """Whether *value* is a list of strings."""
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
@@ -142,10 +137,8 @@ def check_analysis(
 
 
 def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str]]]:
-    """Each task that ran mapped to its state (pending, valid or invalid) and its problems.
-
-    Agents write draft files first; every reader passes through here, so drafts are moved in place now.
-    """
+    """Each task that ran mapped to its state (pending, valid or invalid) and its problems;
+    drafts are promoted first, since every reader passes through here."""
     ra_common.promote_drafts(out, index)
     registry = ra_common.load_config("error-types.toml")
     prior = ra_common.prior_suggestions(out)

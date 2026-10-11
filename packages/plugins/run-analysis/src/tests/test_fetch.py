@@ -45,6 +45,7 @@ def execution(index, job_prefix):
 
 
 def test_two_run_groups_index_every_execution_that_ran_and_download_each_trial(api, out, capsys):
+    """Two run groups index every execution that ran and download each trial."""
     code, summary, index = fetch(out, capsys, EARLY, RERUN)
     assert code == 0
     assert len(index["executions"]) == summary["executions"] == 7
@@ -57,6 +58,7 @@ def test_two_run_groups_index_every_execution_that_ran_and_download_each_trial(a
 
 
 def test_second_run_downloads_nothing(api, out, capsys):
+    """Second run downloads nothing."""
     fetch(out, capsys, EARLY, RERUN)
     before = len(api.downloads())
     code, summary, _ = fetch(out, capsys, EARLY, RERUN)
@@ -65,6 +67,7 @@ def test_second_run_downloads_nothing(api, out, capsys):
 
 
 def test_a_later_run_adds_its_run_group_to_the_same_folder(api, out, capsys):
+    """A later run adds its run group to the same folder."""
     fetch(out, capsys, EARLY)
     _, _, index = fetch(out, capsys, RERUN)
     assert [g["group_id"] for g in index["run_groups"]] == [EARLY, RERUN]
@@ -72,21 +75,25 @@ def test_a_later_run_adds_its_run_group_to_the_same_folder(api, out, capsys):
 
 
 def test_short_id_resolves_through_the_benchmark(api, out, capsys):
+    """Short id resolves through the benchmark."""
     code, _, index = fetch(out, capsys, "bca33fc1", extra=["--benchmark", DATASET])
     assert code == 0 and index["run_groups"][0]["group_id"] == EARLY
 
 
 def test_short_id_matching_two_run_groups_names_both(api, out, capsys):
+    """Short id matching two run groups names both."""
     code, error, _ = fetch(out, capsys, "d", extra=["--benchmark", DATASET])
     assert code == 2 and "d9157dab" in error and "d4d89745" in error
 
 
 def test_short_id_matching_nothing_names_the_benchmark(api, out, capsys):
+    """Short id matching nothing names the benchmark."""
     code, error, _ = fetch(out, capsys, "ffffffff", extra=["--benchmark", DATASET])
     assert code == 2 and DATASET in error
 
 
 def test_run_groups_of_two_benchmarks_are_refused_before_any_download(api, out, capsys):
+    """Run groups of two benchmarks are refused before any download."""
     api.world[f"/run-groups/{RERUN}"]["dataset_id"] = "00000000-0000-0000-0000-000000000000"
     code, error, _ = fetch(out, capsys, EARLY, RERUN)
     assert code == 2 and "one benchmark" in error
@@ -94,6 +101,7 @@ def test_run_groups_of_two_benchmarks_are_refused_before_any_download(api, out, 
 
 
 def test_failed_job_without_a_trial_is_a_failed_execution_carrying_the_job_reason(api, out, capsys):
+    """Failed job without a trial is a failed execution carrying the job reason."""
     _, _, index = fetch(out, capsys, EARLY)
     no_trial = execution(index, "31b273d6")
     assert no_trial["task_id"] == TASK_FAILED_THEN_PASSED
@@ -108,6 +116,7 @@ def test_failed_job_without_a_trial_is_a_failed_execution_carrying_the_job_reaso
 
 
 def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
+    """Cancelled job without a trial is ignored."""
     _, _, index = fetch(out, capsys, EARLY, RERUN, LATE)
     assert len(index["executions"]) == 8
     assert not [e for e in index["executions"] if e["job_id"].startswith("eb9b5c4f")]
@@ -156,6 +165,7 @@ def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
     ],
 )
 def test_outcome_follows_the_trial_fields(api, out, capsys, change, outcome):
+    """Outcome follows the trial fields."""
     api.world[f"/trials/{TRIAL_RERUN_PASS}"].update(change)
     _, _, index = fetch(out, capsys, RERUN)
     rerun = execution(index, "9485df73")
@@ -165,6 +175,7 @@ def test_outcome_follows_the_trial_fields(api, out, capsys, change, outcome):
 
 
 def test_any_reward_above_zero_passes_unless_the_caller_raises_the_bar(api, out, capsys):
+    """Any reward above zero passes unless the caller raises the bar."""
     _, _, index = fetch(out, capsys, RERUN)
     assert (execution(index, "9485df73")["reward"], execution(index, "9485df73")["passed"]) == (0.78, True)
     assert index["pass_bar"] is None
@@ -175,6 +186,7 @@ def test_any_reward_above_zero_passes_unless_the_caller_raises_the_bar(api, out,
 
 
 def test_archive_rows_are_never_requested_and_are_listed_with_their_size(api, out, capsys):
+    """Archive rows are never requested and are listed with their size."""
     row = dict(WORLD[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"][0])
     api.world[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"] += [
         {**row, "path": "outputs.tar.gz", "size_bytes": 5_000_000_000, "previewable": False, "downloadable": False},
@@ -194,6 +206,7 @@ def test_archive_rows_are_never_requested_and_are_listed_with_their_size(api, ou
 
 
 def test_truncated_listing_is_completed_one_directory_at_a_time(api, out, capsys):
+    """Truncated listing is completed one directory at a time."""
     route = f"/trials/{TRIAL_PASSED_ONCE}/files"
     result, reward = listed(route, "result.json"), listed(route, "verifier/reward.json")
     trial_dir = reward["path"].split("/")[0]
@@ -220,6 +233,7 @@ def test_truncated_listing_is_completed_one_directory_at_a_time(api, out, capsys
 
 
 def test_a_directory_the_platform_cannot_list_in_full_is_named(api, out, capsys):
+    """A directory the platform cannot list in full is named."""
     route = f"/trials/{TRIAL_PASSED_ONCE}/files"
     result = listed(route, "result.json")
     api.world[route] = {"files": [result], "truncated": True, "directories": []}
@@ -231,6 +245,7 @@ def test_a_directory_the_platform_cannot_list_in_full_is_named(api, out, capsys)
 
 
 def test_a_path_that_leaves_the_trial_folder_is_refused(api, out, capsys):
+    """A path that leaves the trial folder is refused."""
     route = f"/trials/{TRIAL_PASSED_ONCE}/files"
     row = dict(WORLD[route]["files"][0])
     api.world[route]["files"].append({**row, "path": "../../escaped.txt"})
@@ -242,12 +257,14 @@ def test_a_path_that_leaves_the_trial_folder_is_refused(api, out, capsys):
 
 
 def test_unreadable_run_group_says_not_found_or_not_readable(api, out, capsys):
+    """Unreadable run group says not found or not readable."""
     api.world[f"/run-groups/{EARLY}"] = {"__status__": 404}
     code, error, _ = fetch(out, capsys, EARLY)
     assert code == 2 and "not found or is not readable with this key" in error and EARLY in error
 
 
 def test_dropped_download_leaves_that_execution_incomplete_and_the_next_run_finishes_it(api, out, capsys):
+    """Dropped download leaves that execution incomplete and the next run finishes it."""
     dropped = request_key(f"/trials/{TRIAL_PASSED_ONCE}/files/download", {"path": "result.json"})
     api.world[dropped] = {"__drop__": True}
     code, summary, index = fetch(out, capsys, EARLY)
@@ -262,6 +279,7 @@ def test_dropped_download_leaves_that_execution_incomplete_and_the_next_run_fini
 
 
 def test_only_get_requests_are_sent_and_each_carries_the_key(api, out, capsys):
+    """Only get requests are sent and each carries the key."""
     fetch(out, capsys, EARLY)
     assert {method for method, _, _ in api.requests} == {"GET"}
     assert {auth for _, _, auth in api.requests} == {"Bearer ge-sk-test-user"}
@@ -273,6 +291,7 @@ def test_only_get_requests_are_sent_and_each_carries_the_key(api, out, capsys):
 
 
 def test_tasks_are_filed_under_their_primary_capability_or_unclassified(api, out, capsys):
+    """Tasks are filed under their primary capability or unclassified."""
     api.world[f"/tasks/{TASK_FAILED_THEN_PASSED}"]["capabilities"] = []
     _, _, index = fetch(out, capsys, EARLY)
     assert index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"] == "unclassified"
@@ -282,6 +301,7 @@ def test_tasks_are_filed_under_their_primary_capability_or_unclassified(api, out
 
 
 def test_single_job_is_indexed_without_run_groups(api, out, capsys):
+    """Single job is indexed without run groups."""
     job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
     code = ra_fetch.main(["--job", job_id, "--out", str(out), "--json"])
     index = json.loads((out / "run.json").read_text())
@@ -292,6 +312,7 @@ def test_single_job_is_indexed_without_run_groups(api, out, capsys):
 
 
 def test_platform_strings_cannot_steer_where_files_are_written(api, out, capsys):
+    """Platform strings cannot steer where files are written."""
     api.world[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"][0]["key"] = "../../outside"
     api.world[f"/tasks/{TASK_PASSED_ONCE}"]["name"] = "../../../escape"
     _, _, index = fetch(out, capsys, EARLY)
@@ -302,6 +323,7 @@ def test_platform_strings_cannot_steer_where_files_are_written(api, out, capsys)
 
 
 def test_an_id_that_is_not_a_uuid_is_refused(api, out, capsys):
+    """An id that is not a uuid is refused."""
     job_route = next(key for key in WORLD if key.startswith("/jobs/36b2c522"))
     api.world[job_route]["trial_ids"] = ["../../../../etc"]
     code, error, _ = fetch(out, capsys, EARLY)
@@ -310,6 +332,7 @@ def test_an_id_that_is_not_a_uuid_is_refused(api, out, capsys):
 
 
 def test_a_listed_file_the_platform_refuses_to_serve_is_left_out_with_its_size(api, out, capsys):
+    """A listed file the platform refuses to serve is left out with its size."""
     route = f"/trials/{TRIAL_PASSED_ONCE}/files"
     row = dict(listed(route, "result.json"))
     api.world[route]["files"].append({**row, "path": "trial/workspace/company_expenses.xlsx", "size_bytes": 4321})
@@ -326,6 +349,7 @@ def test_a_listed_file_the_platform_refuses_to_serve_is_left_out_with_its_size(a
 def test_a_key_file_with_more_than_one_line_is_refused_without_printing_the_key(
     api, out, capsys, tmp_path, monkeypatch
 ):
+    """A key file with more than one line is refused without printing the key."""
     key_file = tmp_path / "two-lines.key"
     key_file.write_text("ge-sk-secret-value\nsecond line\n", encoding="utf-8")
     monkeypatch.setenv("RUN_ANALYSIS_API_KEY_FILE", str(key_file))
@@ -334,6 +358,7 @@ def test_a_key_file_with_more_than_one_line_is_refused_without_printing_the_key(
 
 
 def test_a_lineage_spread_over_two_pages_indexes_every_attempt(api, out, capsys):
+    """A lineage spread over two pages indexes every attempt."""
     _, _, one_page = fetch(out / "one", capsys, EARLY)
     whole = api.world[f"/run-groups/{EARLY}/lineage?limit=200"]
     api.world[f"/run-groups/{EARLY}/lineage?limit=200"] = {
@@ -353,6 +378,7 @@ def test_a_lineage_spread_over_two_pages_indexes_every_attempt(api, out, capsys)
 
 @pytest.mark.parametrize("kind", ["dataset_id", "custom_benchmark_id"])
 def test_short_id_resolves_from_a_later_page_and_from_a_custom_benchmark(api, out, capsys, kind):
+    """Short id resolves from a later page and from a custom benchmark."""
     route = f"/run-groups?dataset_id={DATASET}&limit=100&offset=0"
     groups = api.world[route]["items"]
     later = next(g for g in groups if g["group_id"] == EARLY)
@@ -372,6 +398,7 @@ def test_short_id_resolves_from_a_later_page_and_from_a_custom_benchmark(api, ou
 
 
 def test_a_job_argument_that_is_not_a_uuid_is_refused_before_any_request(api, out, capsys):
+    """A job argument that is not a uuid is refused before any request."""
     code = ra_fetch.main(["--job", "../run-groups/x", "--out", str(out), "--json"])
     assert code == 2 and "not an id" in capsys.readouterr().err
     assert [key for _, key, _ in api.requests if key.startswith("/jobs")] == []

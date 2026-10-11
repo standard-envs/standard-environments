@@ -31,6 +31,7 @@ EXPECTED = {
 
 
 def test_recorded_responses_keep_the_keys_the_plugin_reads():
+    """Recorded responses keep the keys the plugin reads."""
     for route, keys in EXPECTED.items():
         assert keys <= set(WORLD[route]), route
     lineage_row = WORLD[f"/run-groups/{EARLY}/lineage?limit=200"]["items"][0]
@@ -53,6 +54,7 @@ def test_recorded_responses_keep_the_keys_the_plugin_reads():
 
 
 def test_recorded_responses_hold_no_key_and_no_home_path():
+    """Recorded responses hold no key and no home path."""
     text = json.dumps(WORLD)
     assert not re.search(r"ge-sk-[A-Za-z0-9_-]{8,}", text)
     assert "/Users/" not in text

@@ -1,7 +1,5 @@
 """Shared pieces of the run-analysis scripts: exit codes, the index and the registries.
-
-Stdlib only, so every script runs under a bare `python3`.
-"""
+Stdlib only, so every script runs under a bare `python3`."""
 
 from __future__ import annotations
 
@@ -50,6 +48,7 @@ def cli(main: Callable[[list[str] | None], int]) -> Callable[[list[str] | None],
 
     @functools.wraps(main)
     def wrapper(argv: list[str] | None = None) -> int:
+        """Run main, turning a Fatal into one stderr line and exit 2."""
         try:
             return main(argv)
         except Fatal as exc:

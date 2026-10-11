@@ -1,9 +1,5 @@
-"""A plugin run's inputs: the platform's own read responses for its target, recorded
-by calling the routes that serve them, and each served run file staged in the CAS.
-
-The plugin replays them (`ra_fetch.py --recorded`), so it reads what a caller of these
-routes would read, as the launcher, with nothing sent over the network from the lane.
-"""
+"""A plugin run's inputs: the read routes' responses for its target, recorded as the
+launcher, and each served run file staged in the CAS, for `ra_fetch.py --recorded`."""
 
 from __future__ import annotations
 

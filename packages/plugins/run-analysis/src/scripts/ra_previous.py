@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch the previous analysis's suggestions, so this run's agents judge whether they worked.
-
-Reads `recommendations.json` of a published analysis (`--analysis ID`, one GET) or a local
-file (`--file PATH`) into `<out>/previous/`. The task briefs then list each task's earlier
-suggestions, and every analysis gives each one a verdict.
-"""
+"""Fetch an earlier analysis's suggestions (`--analysis ID` or `--file PATH`) into `<out>/previous/`,
+so the task briefs list them and each analysis judges whether they worked."""
 
 from __future__ import annotations
 

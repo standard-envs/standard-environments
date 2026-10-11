@@ -1,11 +1,5 @@
-"""A local HTTP server that answers from recorded platform responses.
-
-`fixtures/world.json` holds real general-environments API responses for four pinchbench
-tasks across three run groups, trimmed: listings keep a few small files and trial bodies
-drop `harbor_payload`. A key is the request path plus its sorted query string. A value is
-a JSON body, or `{"__text__": ...}` for a file, `{"__status__": 404}` for an error, and
-`{"__drop__": true}` for a download whose connection closes early.
-"""
+"""A local HTTP server that answers from recorded platform responses
+(`fixtures/world.json`, whose format the plugin README's Tests section gives)."""
 
 from __future__ import annotations
 
@@ -51,10 +45,13 @@ def request_key(path: str, query: dict[str, str] | list[tuple[str, str]]) -> str
 
 
 class _Handler(BaseHTTPRequestHandler):
+    """Answers each request from the server's recorded world."""
+
     def log_message(self, *args) -> None:
         """Keep test output quiet."""
 
     def _answer(self) -> None:
+        """Reply with the recorded value for this request, or 404."""
         split = urllib.parse.urlsplit(self.path)
         key = request_key(split.path, urllib.parse.parse_qsl(split.query, keep_blank_values=True))
         self.server.requests.append((self.command, key, self.headers.get("Authorization")))
@@ -89,6 +86,7 @@ class StubApi:
     """The running stub: its mutable `world` and every request it received."""
 
     def __init__(self, server: ThreadingHTTPServer) -> None:
+        """Expose *server*'s world and recorded requests."""
         self.world: dict = server.world
         self.requests: list[tuple[str, str, str | None]] = server.requests
         self.bodies: list[bytes] = server.bodies

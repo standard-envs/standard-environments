@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """Order executions into rounds, write a facts digest per task, and brief the task agents.
-
-Writes facts/<task>.json with a transcript outline per execution, one briefs/tasks-<capability>.md
-per capability group with tasks whose analysis is missing or out of date, and briefs/plan.json.
-Prints how many agents the run will start: one per capability group, one for the master summary.
-"""
+Writes facts/, one briefs/tasks-<capability>.md per group and briefs/plan.json; prints the agent count."""
 
 from __future__ import annotations
 

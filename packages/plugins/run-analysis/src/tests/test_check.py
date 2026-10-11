@@ -38,6 +38,7 @@ def problems_for(out, capsys, index, task_id, change):
 
 
 def test_valid_analyses_pass_and_the_ledger_says_so(analyzed, out, capsys):
+    """Valid analyses pass and the ledger says so."""
     code, printed, ledger = check(out, capsys)
     assert code == 0 and printed["problems"] == []
     assert len([e for e in analyzed["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED]) == 2
@@ -48,6 +49,7 @@ def test_valid_analyses_pass_and_the_ledger_says_so(analyzed, out, capsys):
 
 
 def test_task_without_a_file_is_pending(analyzed, out, capsys):
+    """Task without a file is pending."""
     (out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)).unlink()
     code, printed, ledger = check(out, capsys)
     assert code == 1 and ledger[TASK_PASSED_ONCE]["state"] == "pending"
@@ -55,7 +57,10 @@ def test_task_without_a_file_is_pending(analyzed, out, capsys):
 
 
 def test_error_type_outside_the_registry_lists_the_allowed_keys(analyzed, out, capsys):
+    """Error type outside the registry lists the allowed keys."""
+
     def change(block):
+        """Give the first failed execution an error type outside the registry."""
         block["executions"][0]["error_type"] = "void"
 
     message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, change)
@@ -65,7 +70,10 @@ def test_error_type_outside_the_registry_lists_the_allowed_keys(analyzed, out, c
 
 
 def test_passed_execution_with_an_error_type_and_failed_one_without_both_fail(analyzed, out, capsys):
+    """Passed execution with an error type and failed one without both fail."""
+
     def swap(block):
+        """Give the passed execution an error type and the failed one none."""
         failed, passed = block["executions"]
         failed["error_type"], passed["error_type"] = None, "agent_wrong_output"
 
@@ -75,7 +83,10 @@ def test_passed_execution_with_an_error_type_and_failed_one_without_both_fail(an
 
 
 def test_unknown_needs_a_written_reason(analyzed, out, capsys):
+    """Unknown needs a written reason."""
+
     def unknown(block):
+        """Mark an execution unknown without a written reason."""
         block["executions"][0]["error_type"] = "unknown"
 
     assert "error_reason" in problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, unknown)
@@ -86,7 +97,10 @@ def test_unknown_needs_a_written_reason(analyzed, out, capsys):
 
 
 def test_missing_and_unheld_executions_fail(analyzed, out, capsys):
+    """Missing and unheld executions fail."""
+
     def drop_one_add_one(block):
+        """Drop one held execution and name one the index does not hold."""
         block["executions"][1]["execution_id"] = "00000000-0000-0000-0000-000000000000"
 
     message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, drop_one_add_one)
@@ -94,6 +108,7 @@ def test_missing_and_unheld_executions_fail(analyzed, out, capsys):
 
 
 def test_analysis_goes_invalid_when_the_index_gains_an_execution(analyzed, out, capsys):
+    """Analysis goes invalid when the index gains an execution."""
     assert check(out, capsys)[0] == 0
     fetch(out, LATE)
     code, printed, ledger = check(out, capsys)
@@ -111,6 +126,7 @@ def test_analysis_goes_invalid_when_the_index_gains_an_execution(analyzed, out, 
     ],
 )
 def test_unreadable_block_says_what_to_fix(analyzed, out, capsys, text, expected):
+    """Unreadable block says what to fix."""
     path = out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)
     path.write_text("# Analysis\n\n" + text)
     code, printed, _ = check(out, capsys)
@@ -118,7 +134,10 @@ def test_unreadable_block_says_what_to_fix(analyzed, out, capsys, text, expected
 
 
 def test_block_stating_a_script_fact_is_rejected(analyzed, out, capsys):
+    """Block stating a script fact is rejected."""
+
     def add_facts(block):
+        """Add a field the scripts compute, which an analysis may not state."""
         block["executions"][0]["reward"] = 1.0
         block["outcome"] = "scored"
 
@@ -127,7 +146,10 @@ def test_block_stating_a_script_fact_is_rejected(analyzed, out, capsys):
 
 
 def test_wrong_field_types_are_named(analyzed, out, capsys):
+    """Wrong field types are named."""
+
     def break_types(block):
+        """Give typed fields values of the wrong type."""
         block["executions"][0]["strengths"] = "fast"
         block["improvement"] = None
 
@@ -136,6 +158,7 @@ def test_wrong_field_types_are_named(analyzed, out, capsys):
 
 
 def test_a_new_registry_row_is_valid_without_a_code_change(analyzed, out, capsys, monkeypatch):
+    """A new registry row is valid without a code change."""
     registry = {
         **ra_common.load_config("error-types.toml"),
         "model_refusal": {"label": "Model refusal", "definition": "x", "signals": []},
@@ -148,13 +171,17 @@ def test_a_new_registry_row_is_valid_without_a_code_change(analyzed, out, capsys
 
 
 def test_text_output_numbers_each_problem(analyzed, out, capsys):
+    """Text output numbers each problem."""
     (out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)).write_text("nothing\n")
     assert ra_check.main(["--out", str(out)]) == 1
     assert capsys.readouterr().out.startswith(f"1. {ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)}: ")
 
 
 def test_a_list_where_a_string_belongs_is_named_instead_of_crashing(analyzed, out, capsys):
+    """A list where a string belongs is named instead of crashing."""
+
     def listify(block):
+        """Put a list where a string field belongs."""
         failed = next(entry for entry in block["executions"] if entry["error_type"])
         failed["error_type"] = ["agent_timeout", "infra_error"]
         block["executions"].append({**block["executions"][0], "execution_id": ["not", "a", "string"]})
@@ -164,6 +191,7 @@ def test_a_list_where_a_string_belongs_is_named_instead_of_crashing(analyzed, ou
 
 
 def test_an_execution_listed_twice_is_named(analyzed, out, capsys):
+    """An execution listed twice is named."""
     message = problems_for(
         out, capsys, analyzed, TASK_FAILED_THEN_PASSED, lambda b: b["executions"].append(dict(b["executions"][0]))
     )

@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""Turn run-group ids or one job id into run.json and a local folder of trial files.
-
-Reads the platform with GET requests only. A compressed archive file is never downloaded;
-each file left out is listed in run.json with its path and size.
-
-  RUN_ANALYSIS_API_URL       base URL of the platform API
-  RUN_ANALYSIS_API_KEY_FILE  path of a file holding the API key
-
-Exit 0 when every execution's files are on disk, 1 when a download failed, 2 on a usage error.
-"""
+"""Turn run groups, a round or jobs into run.json and a local folder of trial files, by GET only.
+Archives are listed in run.json, never downloaded; exit 0 done, 1 a download failed, 2 usage."""
 
 from __future__ import annotations
 
@@ -62,6 +54,7 @@ class Api:
     """The one place a request is made; it sends GET and nothing else."""
 
     def __init__(self, base: str, key: str) -> None:
+        """Talk to the platform at *base* with *key*."""
         self._base = base.rstrip("/")
         self._key = key
 
@@ -112,6 +105,7 @@ class RecordedApi:
     path, and each served file under files/<trial_id>/<path>; nothing goes on the network."""
 
     def __init__(self, root: Path) -> None:
+        """Replay the inputs recorded under *root*."""
         self._root = root
         try:
             self._responses = json.loads((root / "responses.json").read_text(encoding="utf-8"))

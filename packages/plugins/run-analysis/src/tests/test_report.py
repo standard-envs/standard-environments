@@ -62,6 +62,7 @@ def write_all_reports(out, capsys):
 
 
 def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, capsys):
+    """Csv has one line per execution and the agreed columns."""
     _, printed = report("finish", out, capsys)
     lines = rows(out)
     assert len(lines) == printed["csv_lines"] == len(analyzed["executions"]) == 7
@@ -112,6 +113,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
 
 
 def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, out, capsys):
+    """Phrases with commas quotes and line breaks survive the csv."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
     block["executions"][0]["strengths"] = ['quoted "exact" figures, with units', "kept notes\nacross steps"]
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
@@ -121,6 +123,7 @@ def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, ou
 
 
 def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analyzed, out, capsys):
+    """Invalid analysis keeps its fact columns and fails the final check."""
     (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
     write_all_reports(out, capsys)
     code, printed = report("finish", out, capsys)
@@ -136,6 +139,7 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
 
 
 def test_capability_group_brief_numbers_equal_the_csv(analyzed, out, capsys):
+    """Capability group brief numbers equal the csv."""
     _, groups = report("groups", out, capsys)
     report("finish", out, capsys)
     lines = rows(out)
@@ -160,6 +164,7 @@ def test_capability_group_brief_numbers_equal_the_csv(analyzed, out, capsys):
 
 
 def test_task_that_never_ran_is_counted_as_such_and_has_no_csv_line(api, out, capsys):
+    """Task that never ran is counted as such and has no csv line."""
     index = fetch(out, LATE)
     for task_id, executions in ra_common.rounds(index).items():
         if executions:
@@ -175,6 +180,7 @@ def test_task_that_never_ran_is_counted_as_such_and_has_no_csv_line(api, out, ca
 
 
 def test_rewriting_one_task_analysis_redoes_its_group_reports_and_the_master_only(api, out, capsys):
+    """Rewriting one task analysis redoes its group reports and the master only."""
     index = fetch(out, EARLY, RERUN)
     assert (
         index["tasks"][TASK_PASSED_ONCE]["capability_key"] != index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"]
@@ -200,6 +206,7 @@ def test_rewriting_one_task_analysis_redoes_its_group_reports_and_the_master_onl
 
 
 def test_new_execution_makes_the_task_its_group_and_the_master_out_of_date(analyzed, out, capsys):
+    """New execution makes the task its group and the master out of date."""
     write_all_reports(out, capsys)
     assert report("finish", out, capsys)[0] == 0
     fetch(out, LATE)
@@ -211,6 +218,7 @@ def test_new_execution_makes_the_task_its_group_and_the_master_out_of_date(analy
 
 
 def test_final_check_fails_when_a_group_has_an_analysis_but_no_summary(analyzed, out, capsys):
+    """Final check fails when a group has an analysis but no summary."""
     write_all_reports(out, capsys)
     capability = analyzed["tasks"][TASK_PASSED_ONCE]["capability_key"]
     (out / "sections" / capability / "summary.md").unlink()
@@ -222,6 +230,7 @@ def test_final_check_fails_when_a_group_has_an_analysis_but_no_summary(analyzed,
 
 
 def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys):
+    """Single job writes the csv and no group or master brief."""
     job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
     assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
     index = ra_common.load_index(out)
@@ -233,6 +242,7 @@ def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys
 
 
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
+    """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1
     first = (out / "results.csv").read_bytes()
     write_all_reports(out, capsys)
@@ -242,6 +252,7 @@ def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_leve
 
 
 def test_text_cells_that_a_spreadsheet_would_run_as_a_formula_are_neutralised(analyzed, out, capsys):
+    """Text cells that a spreadsheet would run as a formula are neutralised."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
     block["executions"][0]["strengths"] = ['=HYPERLINK("http://x","click")']
     block["improvement"] = "+cmd|' /C calc'!A0"
@@ -255,6 +266,7 @@ def test_text_cells_that_a_spreadsheet_would_run_as_a_formula_are_neutralised(an
 
 
 def test_group_step_can_brief_one_capability_group_alone(analyzed, out, capsys):
+    """Group step can brief one capability group alone."""
     capability = analyzed["tasks"][TASK_PASSED_ONCE]["capability_key"]
     capsys.readouterr()
     assert ra_report.main(["groups", "--out", str(out), "--capability", capability, "--json"]) == 0
@@ -263,6 +275,7 @@ def test_group_step_can_brief_one_capability_group_alone(analyzed, out, capsys):
 
 
 def test_a_task_run_on_two_models_is_counted_once_and_passes_when_either_model_passed(analyzed, out):
+    """A task run on two models is counted once and passes when either model passed."""
     index = ra_common.load_index(out)
     first = next(e for e in index["executions"] if e["task_id"] == TASK_PASSED_ONCE)
     other = {
@@ -283,6 +296,7 @@ def test_a_task_run_on_two_models_is_counted_once_and_passes_when_either_model_p
 
 
 def test_report_briefs_name_draft_files_and_the_next_step_moves_them_to_their_final_names(analyzed, out, capsys):
+    """Report briefs name draft files and the next step moves them to their final names."""
     group_briefs, master_brief = write_all_reports(out, capsys)
     for brief in group_briefs:
         capability = re.search(r"group-(.+)\.md$", brief).group(1)
@@ -298,6 +312,7 @@ def test_report_briefs_name_draft_files_and_the_next_step_moves_them_to_their_fi
 
 
 def test_finish_counts_csv_rows_even_when_a_cell_holds_a_line_break(analyzed, out, capsys):
+    """Finish counts csv rows even when a cell holds a line break."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
     block["executions"][0]["strengths"] = ["first line\nsecond line"]
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)

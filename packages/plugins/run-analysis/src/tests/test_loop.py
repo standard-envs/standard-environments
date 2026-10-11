@@ -52,6 +52,7 @@ def _problems(out) -> dict:
 
 
 def test_a_suggestion_outside_the_known_kinds_is_named(api, out):
+    """A suggestion outside the known kinds is named."""
     index = fetch(out, EARLY)
     block = block_for(index, TASK_PASSED_ONCE)
     block["suggestions"] = [{"where": "vibes", "change": "x", "expect": ""}]
@@ -78,6 +79,7 @@ def test_an_earlier_suggestion_must_get_a_verdict(api, out, tmp_path, capsys):
 
 
 def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, capsys):
+    """The brief lists each tasks earlier suggestions."""
     index = fetch(out, EARLY)
     earlier = _previous(out, index, tmp_path, capsys)
 
@@ -141,6 +143,7 @@ def test_several_jobs_get_group_and_master_reports(api, out, capsys):
 
 
 def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
+    """Previous reads a published analysis with one get."""
     analysis = "4d0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"
     found = {"schema": 1, "suggestions": [{"id": "o/t:1", "task": "o/t"}], "verdicts": []}
     route = f"/analyses/{analysis}/files/content"

@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 """Publish a finished analysis to the platform: the report only, never `raw/`.
-
-The plugin's one write. It packs `SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json` and
-`sections/` into `<out>/report.tar.gz` and streams that file against what `run.json` read:
-a round (`POST /rounds/{round_id}/analyses`, naming its revision), one run group or the
-jobs it was given (`POST /analyses?group_id=` or `?job_id=...`).
-"""
+Packs the report into `<out>/report.tar.gz` and posts it against the round, run group or jobs it read."""
 
 from __future__ import annotations
 
