@@ -216,6 +216,10 @@ it("blocks selecting a member the API reports as unrunnable, with its reason", a
   await userEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
   expect(box).not.toBeChecked();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
+    selection: { mode: "subset", taskIds: [member(2).task.id] },
+    count: "1/2",
+  });
 });
 
 it("clears the header selection on a second click when a member is not runnable", async () => {

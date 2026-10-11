@@ -53,6 +53,7 @@ function selectionOver(
   };
 }
 
+/** Renders the table over the tasks with optional selection and actions, returning the render result. */
 function renderTable(
   tasks: readonly CorpusTask[],
   selection?: TaskSetSelection,
