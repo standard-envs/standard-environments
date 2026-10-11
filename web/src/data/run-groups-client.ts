@@ -990,6 +990,21 @@ export async function cancelRunGroup(
   return fromWire(groupWireSchema.parse(payload));
 }
 
+/** A new group from this group's stored launch over its source's current tasks; the
+ * same key replays the same rerun instead of starting another. */
+export async function rerunRunGroup(groupId: string, idempotencyKey: string): Promise<RunGroup> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/rerun`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ idempotency_key: idempotencyKey }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  return fromWire(groupWireSchema.parse(payload));
+}
+
 /** 445: read finished results again for runs whose result processing failed; no VM runs. */
 export async function recoverRunGroupResults(groupId: string): Promise<readonly string[]> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/recover-results`, {

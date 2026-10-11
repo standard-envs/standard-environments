@@ -301,6 +301,134 @@ export async function setCustomBenchmarkOrder(
   });
 }
 
+/* ── rounds ────────────────────────────────────────────────────────────── */
+
+const judgeWireSchema = z.object({
+  backend: z.string(),
+  model: z.string().nullish(),
+  effort: z.string().nullish(),
+});
+
+const roundsWireSchema = z.object({
+  benchmark_id: z.string(),
+  rounds: z.array(
+    z.object({
+      group_id: z.string(),
+      created_at: z.string(),
+      tasks: z.array(
+        z.object({
+          key: z.string(),
+          task_id: z.string(),
+          version: z.number().int(),
+          digest: z.string(),
+        }),
+      ),
+      columns: z.array(
+        z.object({
+          config_digest: z.string(),
+          harness: z.string(),
+          harness_version: z.string().nullish(),
+          model_name: z.string().nullish(),
+          reasoning_effort: z.string().nullish(),
+          judge: judgeWireSchema.nullish(),
+          mean_reward: z.number().nullish(),
+          scored_task_count: z.number().int(),
+          best: z.boolean(),
+        }),
+      ),
+      cells: z.array(
+        z.object({
+          task_key: z.string(),
+          config_digest: z.string(),
+          mean_reward: z.number(),
+          trial_count: z.number().int(),
+          best: z.boolean(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export interface RoundJudge {
+  readonly backend: string;
+  readonly model: string | null;
+  readonly effort: string | null;
+}
+
+/** One evaluation config a round ran under, with its mean over the tasks it scored. */
+export interface RoundColumn {
+  readonly configDigest: string;
+  readonly harness: string;
+  readonly harnessVersion: string | null;
+  readonly modelName: string | null;
+  readonly reasoningEffort: string | null;
+  readonly judge: RoundJudge | null;
+  readonly meanReward: number | null;
+  readonly scoredTaskCount: number;
+  readonly best: boolean;
+}
+
+/** One run group over the benchmark: the versions it ran and each config's scores. */
+export interface BenchmarkRound {
+  readonly groupId: string;
+  readonly createdAt: string;
+  readonly tasks: readonly { key: string; taskId: string; version: number; digest: string }[];
+  readonly columns: readonly RoundColumn[];
+  readonly cells: readonly {
+    taskKey: string;
+    configDigest: string;
+    meanReward: number;
+    trialCount: number;
+    best: boolean;
+  }[];
+}
+
+/** The benchmark's newest rounds, newest first. */
+export async function fetchBenchmarkRounds(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<readonly BenchmarkRound[]> {
+  const wire = roundsWireSchema.parse(
+    await benchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/rounds`, {
+      signal,
+    }),
+  );
+  return wire.rounds.map((round) => ({
+    groupId: round.group_id,
+    createdAt: round.created_at,
+    tasks: round.tasks.map((task) => ({
+      key: task.key,
+      taskId: task.task_id,
+      version: task.version,
+      digest: task.digest,
+    })),
+    columns: round.columns.map((column) => ({
+      configDigest: column.config_digest,
+      harness: column.harness,
+      harnessVersion: column.harness_version ?? null,
+      modelName: column.model_name ?? null,
+      reasoningEffort: column.reasoning_effort ?? null,
+      judge: column.judge
+        ? {
+            backend: column.judge.backend,
+            model: column.judge.model ?? null,
+            effort: column.judge.effort ?? null,
+          }
+        : null,
+      meanReward: column.mean_reward ?? null,
+      scoredTaskCount: column.scored_task_count,
+      best: column.best,
+    })),
+    cells: round.cells.map((cell) => ({
+      taskKey: cell.task_key,
+      configDigest: cell.config_digest,
+      meanReward: cell.mean_reward,
+      trialCount: cell.trial_count,
+      best: cell.best,
+    })),
+  }));
+}
+
 /* ── forks ─────────────────────────────────────────────────────────────── */
 
 const forkResultWireSchema = z.object({

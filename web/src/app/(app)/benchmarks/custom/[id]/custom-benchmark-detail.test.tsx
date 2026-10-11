@@ -677,6 +677,20 @@ it("keeps an unsaved order when the tab's URL update comes back as props", async
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
 });
 
+it("opens the Rounds view and names it in the URL", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([]);
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("tab", { name: "Rounds" }));
+
+  expect(await screen.findByText(/No runs over this benchmark yet/)).toBeInTheDocument();
+  expect(routerReplace).toHaveBeenLastCalledWith(expect.stringContaining("view=rounds"), {
+    scroll: false,
+  });
+});
+
 it("tells an empty benchmark how to fill it and offers no launch", async () => {
   serve([]);
 

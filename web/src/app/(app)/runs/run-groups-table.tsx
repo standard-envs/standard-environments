@@ -16,6 +16,7 @@ import {
   cancelRunGroup,
   groupBelongsTo,
   recoverRunGroupResults,
+  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
@@ -240,6 +241,18 @@ function GroupRow({
           queryKey: ["run-groups", devUserId, sourceKey(source)],
         }),
       ]);
+    },
+  });
+  // One key per click until it lands, so a double click starts one new group.
+  const rerunKey = useRef<string | null>(null);
+  const rerun = useMutation({
+    mutationFn: () =>
+      rerunRunGroup(group.groupId, (rerunKey.current ??= `rerun:${group.groupId}:${crypto.randomUUID()}`)),
+    onSuccess: async () => {
+      rerunKey.current = null;
+      await queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, sourceKey(source)],
+      });
     },
   });
   const retryableCount = retryState.data?.retryableCount ?? 0;
@@ -530,6 +543,26 @@ function GroupRow({
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
+              </span>
+            ) : null}
+            {hasNonterminalChild ? null : (
+              <button
+                type="button"
+                disabled={rerun.isPending}
+                onClick={() => rerun.mutate()}
+                title="Runs this launch again, every target, on the source's current tasks."
+                className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+              >
+                {rerun.isPending ? "Starting…" : "Run again"}
+              </button>
+            )}
+            {rerun.error ? (
+              <span role="alert" className="text-err">
+                {rerun.error.message}
+              </span>
+            ) : rerun.isSuccess ? (
+              <span role="status" className="text-ok">
+                Started a new run; it is listed above.
               </span>
             ) : null}
             {retryState.data && retryState.data.pendingCount > 0 ? (

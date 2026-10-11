@@ -1,0 +1,137 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import type { BenchmarkRound, RoundColumn } from "@/data/custom-benchmarks-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+
+import { BenchmarkRounds } from "./benchmark-rounds";
+
+const JUDGE = { backend: "claude-code", model: "sonnet", effort: "high" };
+
+/** A column for *harness* and *model* under one judge. */
+function column(harness: string, model: string, overrides: Partial<RoundColumn> = {}): RoundColumn {
+  return {
+    configDigest: `sha256:${harness}`,
+    harness,
+    harnessVersion: "1.0.0",
+    modelName: model,
+    reasoningEffort: "high",
+    judge: JUDGE,
+    meanReward: null,
+    scoredTaskCount: 0,
+    best: false,
+    ...overrides,
+  };
+}
+
+/** A two-config round over two tasks: codex is best on task a and overall. */
+const LATEST: BenchmarkRound = {
+  groupId: "g2",
+  createdAt: "2026-10-11T10:00:00Z",
+  tasks: [
+    { key: "acme/a", taskId: "a2", version: 2, digest: "sha256:a2" },
+    { key: "acme/b", taskId: "b1", version: 1, digest: "sha256:b1" },
+  ],
+  columns: [
+    column("codex", "gpt-5.4", { meanReward: 0.75, scoredTaskCount: 2, best: true }),
+    column("claude-code", "sonnet", { meanReward: 0.25, scoredTaskCount: 2 }),
+  ],
+  cells: [
+    { taskKey: "acme/a", configDigest: "sha256:codex", meanReward: 1, trialCount: 1, best: true },
+    { taskKey: "acme/a", configDigest: "sha256:claude-code", meanReward: 0, trialCount: 1, best: false },
+    { taskKey: "acme/b", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
+    { taskKey: "acme/b", configDigest: "sha256:claude-code", meanReward: 0.5, trialCount: 1, best: true },
+  ],
+};
+
+/** The round before: task a at version 1, codex lower. */
+const EARLIER: BenchmarkRound = {
+  ...LATEST,
+  groupId: "g1",
+  createdAt: "2026-10-10T10:00:00Z",
+  tasks: [
+    { key: "acme/a", taskId: "a1", version: 1, digest: "sha256:a1" },
+    { key: "acme/b", taskId: "b1", version: 1, digest: "sha256:b1" },
+  ],
+  columns: [column("codex", "gpt-5.4", { meanReward: 0.5, scoredTaskCount: 2, best: true })],
+  cells: [
+    { taskKey: "acme/a", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
+    { taskKey: "acme/b", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
+  ],
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** Renders the rounds of benchmark `bench` for the contributor. */
+function renderRounds() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <BenchmarkRounds benchmarkId="bench" devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+}
+
+it("lines each config up per task, marks the best, and shows changes since the round before", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([LATEST, EARLIER]);
+
+  renderRounds();
+
+  const table = await screen.findByRole("table", { name: "Round scores" });
+  const headings = within(table).getAllByRole("columnheader").map((cell) => cell.textContent);
+  expect(headings).toEqual(["Task", "codex · gpt-5.4 · high", "claude-code · sonnet · high"]);
+  const rowA = within(table).getByText("acme/a").closest("tr")!;
+  expect(rowA).toHaveTextContent("changed from v1");
+  expect(within(rowA).getByLabelText("best for this task")).toHaveTextContent("1.00+0.50");
+  const means = within(table).getByText("Mean reward").closest("tr")!;
+  expect(within(means).getByLabelText("best overall")).toHaveTextContent("0.75+0.25");
+  expect(screen.getByText(/best overall/i).closest("p")).toHaveTextContent(
+    "codex · gpt-5.4 · high (0.75)",
+  );
+  expect(screen.getByText(/judged by/)).toHaveTextContent("judged by claude-code · sonnet · high");
+});
+
+it("compares with nothing when asked, and lists rounds oldest-numbered", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([LATEST, EARLIER]);
+  const user = userEvent.setup();
+  renderRounds();
+
+  await user.selectOptions(await screen.findByLabelText("Compare with"), "none");
+
+  const table = screen.getByRole("table", { name: "Round scores" });
+  expect(table).not.toHaveTextContent("changed from");
+  expect(table).not.toHaveTextContent("+0.");
+  const options = within(screen.getByLabelText("Round")).getAllByRole("option");
+  expect(options.map((option) => option.textContent?.split(" · ")[0])).toEqual([
+    "Round 2",
+    "Round 1",
+  ]);
+});
+
+it("runs the shown round again under one key", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([LATEST, EARLIER]);
+  const rerun = vi
+    .spyOn(runGroupsApi, "rerunRunGroup")
+    .mockResolvedValue({} as Awaited<ReturnType<typeof runGroupsApi.rerunRunGroup>>);
+  const user = userEvent.setup();
+  renderRounds();
+
+  await user.click(await screen.findByRole("button", { name: "Run again" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Started a new round");
+  expect(rerun).toHaveBeenCalledWith("g2", expect.stringMatching(/^rerun:g2:/));
+});
+
+it("says when the benchmark has no rounds yet", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([]);
+
+  renderRounds();
+
+  expect(await screen.findByText(/No runs over this benchmark yet/)).toBeInTheDocument();
+});

@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
+import { BenchmarkRounds } from "./benchmark-rounds";
 import { useMountedRef } from "@/lib/use-mounted";
 
 
@@ -289,6 +290,7 @@ function CustomBenchmarkDetailView({
               [
                 ["tasks", `Tasks · ${data.taskCount}`],
                 ["runs", "Runs"],
+                ["rounds", "Rounds"],
               ] as const
             ).map(([id, text]) => (
               <button
@@ -311,6 +313,9 @@ function CustomBenchmarkDetailView({
 
           {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
+          ) : null}
+          {view === "rounds" ? (
+            <BenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>

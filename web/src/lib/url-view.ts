@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-/** A benchmark page's tab: its tasks, or the runs over them. */
-export type BenchmarkView = "tasks" | "runs";
+/** A benchmark page's tab: its tasks, the runs over them, or (custom only) its rounds. */
+export type BenchmarkView = "tasks" | "runs" | "rounds";
 
 /** The page's tab, mirrored in `?view=`; a view arriving from the URL switches it in place.
  * Never key a page by its view: its own URL update returns as props and would remount it. */
@@ -17,15 +17,13 @@ export function useUrlView(initialView: BenchmarkView) {
     setView(initialView);
   }
 
-  /** Switches tabs and mirrors the choice in the URL; leaving Runs drops `view` and `group`. */
+  /** Switches tabs and mirrors the choice in the URL; leaving Runs drops `group`. */
   function selectView(nextView: BenchmarkView) {
     setView(nextView);
     const url = new URL(document.URL);
-    if (nextView === "runs") url.searchParams.set("view", "runs");
-    else {
-      url.searchParams.delete("view");
-      url.searchParams.delete("group");
-    }
+    if (nextView === "tasks") url.searchParams.delete("view");
+    else url.searchParams.set("view", nextView);
+    if (nextView !== "runs") url.searchParams.delete("group");
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
   }
 
