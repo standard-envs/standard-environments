@@ -105,7 +105,7 @@ def test_a_prompts_path_cannot_leave_the_repository(table: str, reason: str) -> 
         parse_manifest(VALID + b"\n[prompts]\n" + table.encode())
 
 
-@pytest.mark.parametrize("key", ["skills", "files"])
+@pytest.mark.parametrize("key", ["skills", "files", "mirrors"])
 def test_a_prompts_list_is_capped_so_matching_stays_bounded(key: str) -> None:
     """Each `[prompts]` list holds at most `MAX_PROMPT_PATHS` entries, the picks cap, so
     a listing's match work over the tree stays bounded."""
@@ -114,3 +114,14 @@ def test_a_prompts_list_is_capped_so_matching_stays_bounded(key: str) -> None:
     paths = ", ".join(f'"p/{n}"' for n in range(MAX_PROMPT_PATHS + 1))
     with pytest.raises(ManifestInvalid, match=f"prompts.{key}"):
         parse_manifest(VALID + f"\n[prompts]\n{key} = [{paths}]\n".encode())
+
+
+def test_prompts_mirrors_name_folders_baked_with_the_skills() -> None:
+    """`mirrors` lists folder globs each baked with every skill; absent, it is empty."""
+    declared = parse_manifest(
+        VALID
+        + b'\n[prompts]\nskills = ["src/plugin/skills"]\n'
+        + b'mirrors = ["evals/team-tasks/*/environment/skills/"]\n'
+    )
+    assert declared.prompts.mirrors == ["evals/team-tasks/*/environment/skills"]
+    assert parse_manifest(VALID).prompts.mirrors == []

@@ -214,10 +214,12 @@ async def open_repo(
             PromptWorkspace.picked_skills.is_not(None),
         )
     )
+    prompts = report.manifest.prompts if report.manifest else Prompts()
     if picks is not None:
         chosen = _picked_prompts(picks.picked_skills or [], picks.picked_files or [])
+        # Mirrors say where the repository bakes its skills, not which prompts to edit.
+        chosen = chosen.model_copy(update={"mirrors": prompts.mirrors})
         return RepoPrompts(token, tree, chosen, picked=True)
-    prompts = report.manifest.prompts if report.manifest else Prompts()
     return RepoPrompts(token, tree, prompts)
 
 
@@ -1117,6 +1119,32 @@ def _forget_committed_overlay(workspace: PromptWorkspace) -> None:
     workspace.committed_commit = None
 
 
+def _mirror_targets(
+    repo: RepoPrompts, at_head: dict[str, TreeEntry], paths: list[str]
+) -> dict[str, str]:
+    """Each mirrored copy of an edited skill file, mapped to its edit: the same path
+    under every `[prompts].mirrors` folder on main that already holds that skill."""
+    if not repo.prompts.mirrors:
+        return {}
+    folders = list(skill_files(repo.tree, repo.prompts.skills))
+    holders = sorted(
+        path
+        for path, entry in at_head.items()
+        if entry.kind == "tree"
+        and any(_glob_matches(pattern, path) for pattern in repo.prompts.mirrors)
+    )
+    targets: dict[str, str] = {}
+    for path in paths:
+        folder = next((f for f in folders if path.startswith(f + "/")), None)
+        if folder is None:
+            continue
+        name, rest = folder.rpartition("/")[2], path[len(folder) + 1 :]
+        for holder in holders:
+            if f"{holder}/{name}" in at_head:
+                targets[f"{holder}/{name}/{rest}"] = path
+    return targets
+
+
 def _blob_id(data: bytes) -> str:
     """Git's object id for a blob of *data*, as GitHub's trees list it."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
@@ -1227,10 +1255,16 @@ async def push_pull_request(
                 )
                 sha = await github.create_blob(user.token, full_name, chunks)
                 files[path] = (sha, modes.get(path, "100644"))
+            mirrored = _mirror_targets(
+                repo, at_head, [p for p in pending if p in edits]
+            )
+            for target, source in mirrored.items():
+                files[target] = (files[source][0], modes.get(target, files[source][1]))
+            written = pending + sorted(mirrored)
             # An update builds on the branch tip, keeping commits others pushed there;
             # a path the last push wrote that is no longer edited takes main's copy.
             if current is not None:
-                for path in sorted(set(workspace.pr_paths or []) - set(pending)):
+                for path in sorted(set(workspace.pr_paths or []) - set(written)):
                     entry = at_head.get(path)
                     files[path] = (entry.sha, entry.mode) if entry else (None, "100644")
             tree = await github.create_tree(
@@ -1278,11 +1312,11 @@ async def push_pull_request(
             "the pull request's branch moved on GitHub; push again to build on it"
         ) from exc
     workspace.pr_number, workspace.pr_url = pull.number, pull.url
-    workspace.pr_branch, workspace.pr_paths = pull_branch, pending
+    workspace.pr_branch, workspace.pr_paths = pull_branch, written
     return PromptPullRequestRead(
         number=pull.number,
         url=pull.url,
         branch=pull_branch,
         commit=commit,
-        files=pending,
+        files=written,
     )

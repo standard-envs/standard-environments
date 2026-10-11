@@ -111,6 +111,9 @@ class Prompts(BaseModel):
 
     skills: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
     files: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
+    #: Folder globs each baked with a copy of every skill folder, by the skill's name; a
+    #: skill edit's pull request writes the same file there too.
+    mirrors: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
 
 
 class RepoManifest(BaseModel):

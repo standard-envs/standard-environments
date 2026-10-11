@@ -12,7 +12,16 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 from test_custom_benchmarks_api import BODY as BENCHMARK
-from test_prompt_workspaces_api import ORCHESTRATOR, _linked, _listing, _put
+from test_prompt_workspaces_api import (
+    ORCHESTRATOR,
+    PLUGIN_FILES,
+    PROMPTS_MANIFEST,
+    _linked,
+    _listing,
+    _picks,
+    _put,
+    committed,
+)
 from test_repo_imports_api import COMMIT, REPO, FakeRepo
 from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import OWNER, STRANGER, recorded
@@ -484,6 +493,36 @@ async def test_a_mode_changed_on_main_is_kept_not_reverted(
     [tree] = writes.sent("POST", "/git/trees")
     modes = {e["path"]: e["mode"] for e in json.loads(tree.content)["tree"]}
     assert modes[ORCHESTRATOR] == "100755"
+
+
+@pytest.mark.parametrize("picked", [False, True])
+async def test_a_skill_edit_is_also_written_to_every_mirror_holding_that_skill(
+    client, session, users, api_app, repo, writes, picked
+) -> None:
+    """`[prompts].mirrors` names folders baked with each skill; the pull writes the
+    edit there too, only where that skill is baked, and picks keep the mirrors."""
+    mirrored = PROMPTS_MANIFEST + b'mirrors = ["evals/tasks/*/environment/skills"]\n'
+    benchmark_id, _ = await _linked(client, repo, manifest=mirrored)
+    alpha = "evals/tasks/alpha/environment/skills/review-orchestrator/SKILL.md"
+    beta = "evals/tasks/beta/environment/skills/review-security/SKILL.md"
+    copies = {alpha: PLUGIN_FILES[ORCHESTRATOR], beta: b"# Security\n"}
+    repo.install(committed(repo, PLUGIN_FILES | copies, mirrored))
+    writes.install(api_app)
+    if picked:
+        body = {"skills": ["src/plugin/skills/review-orchestrator"], "files": []}
+        assert (await _picks(client, benchmark_id, body)).status_code == 200
+    assert (
+        await _put(client, benchmark_id, ORCHESTRATOR, b"# Tighter\n")
+    ).status_code == 200
+
+    pushed = await _push(client, benchmark_id)
+
+    assert pushed.status_code == 200, pushed.text
+    assert pushed.json()["files"] == [ORCHESTRATOR, alpha]
+    [tree] = writes.sent("POST", "/git/trees")
+    shas = {e["path"]: e["sha"] for e in json.loads(tree.content)["tree"]}
+    assert set(shas) == {ORCHESTRATOR, alpha}
+    assert shas[alpha] == shas[ORCHESTRATOR]
 
 
 async def test_a_re_push_keeps_others_commits_and_reverts_a_discarded_edit(

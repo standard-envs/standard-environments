@@ -146,6 +146,12 @@ edited skill or template file (streamed from the CAS) and per edited instruction
 `<task folder>/instruction.md`), one tree on the commit the branch started from, and one
 commit; each file takes its mode from `main` (or the imported tree for a file `main`
 lacks), so an executable stays one and a chmod made on `main` is not undone.
+`ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
+of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
+edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every
+matching folder on `main` that already holds that skill, so the pull keeps the evals in
+step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
+the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
 pull request, deleting the branch again if GitHub refuses the pull. While that pull is
 open, a later push commits onto the branch tip, so commits others pushed there stay, and
