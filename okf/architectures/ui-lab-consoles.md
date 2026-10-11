@@ -140,8 +140,11 @@ checkbox column is gone. A row whose task read carries `run_readiness` with
 `runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox
 with the reason as its title, on both pages; the header select-all skips such rows, and a row already selected can still be
 unticked. A task read without the field (the API before `run_readiness`) shows
-nothing extra. The dataset page withholds "Select entire benchmark" while a loaded row is
-blocked; rows off the page are not visible, so the launch stays the authority there.
+nothing extra. The dataset page remembers every blocked task on the pages it has visited: it
+withholds "Select entire benchmark" from then on, ends an all-mode selection when
+a blocked task turns up, and keeps a blocked pick that is still ticked out of the
+launch and out of the subset-cap count. Rows never visited are not visible, so the
+launch stays the authority for them.
 On the custom page the header toggles over the runnable members only, is disabled
 with none, and past the subset cap it only clears. My tasks
 and Forks do not use the table yet.

@@ -314,13 +314,18 @@ function BenchmarkDetailForDataset({
           : EMPTY_TASK_IDS;
       const next = new Set(currentTaskIds);
       if (next.has(taskId)) next.delete(taskId);
-      else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
+      else if (launchableCount(next) < MAX_SUBSET_TASKS) next.add(taskId);
       return {
         userId: identity.userId,
         selectedTaskIds: next,
         wholeBenchmarkSelected: false,
       };
     });
+  }
+
+  /** How many of these picks can launch: a pick known to be blocked keeps its tick but no slot. */
+  function launchableCount(ids: ReadonlySet<string>) {
+    return [...ids].filter((id) => !blockedSeen.has(id)).length;
   }
 
   /** Adds all unselected page IDs, or none; removes the page's selected
@@ -339,7 +344,7 @@ function BenchmarkDetailForDataset({
       const next = new Set(currentTaskIds);
       const unselected = ids.filter((id) => !next.has(id));
       const selected = ids.filter((id) => next.has(id));
-      if (unselected.length === 0 || unselected.length > MAX_SUBSET_TASKS - next.size) {
+      if (unselected.length === 0 || unselected.length > MAX_SUBSET_TASKS - launchableCount(next)) {
         if (selected.length === 0) return current;
         for (const id of selected) next.delete(id);
       } else {

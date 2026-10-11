@@ -1077,7 +1077,12 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
     await user.click(corpusPageButton("Next page"));
 
-    expect(await screen.findByRole("checkbox", { name: "Select Task 501" })).toBeEnabled();
+    const freed = await screen.findByRole("checkbox", { name: "Select Task 501" });
+    expect(freed).toBeEnabled();
+    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
+    await user.click(freed);
+    expect(freed).toBeChecked();
+    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
   }, 60000);
 
   it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
