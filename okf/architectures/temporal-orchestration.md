@@ -23,6 +23,11 @@ verified:
     details: "Attestation only (in-app plugins, 2026-10-11): no text changes; plugin_run jobs use the existing prepare/admit/launch/poll/terminalize phases."
     method: "Searched for plugin and job kinds; its plugin passages are Skill2Env's, and a plugin run adds no workflow, activity or queue. Not re-read otherwise."
     status: pass
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T22:10:00Z"
+    details: "Attestation only (server credential check, 2026-10-10): run-submission.md, which this note depends on, gained sentences on the API's credential check for bundle and skill-overlay uploads; nothing this note describes changed."
+    method: "Server credential check (2026-10-10): searched the body for upload, /bundles, skill-overlays, credential check and --allow; it names none of them. Not re-read otherwise."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:22Z"
     details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."

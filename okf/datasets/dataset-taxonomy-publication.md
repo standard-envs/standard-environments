@@ -40,6 +40,11 @@ verified:
     details: "In-app plugins (2026-10-11): new section on the benchmark card's round Analyze."
     method: "Read it against CompleteSnapshotLeaderboard in benchmarks-index.tsx (canWrite gate, AnalyzeButton hidden by the launch switch) and benchmarks-index.test.tsx; the rest of the body was not re-read."
     status: pass
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T21:49:50Z"
+    details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
+    method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T02:00:00Z"
     details: "Shared task table (2026-10-10): the web task wire paragraph says it also reads run_readiness into CorpusTask.runReadiness."

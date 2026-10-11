@@ -35,6 +35,11 @@ verified:
     details: "In-app plugins (2026-10-11): new 'Analyses on a run' section on the workbench's Analyze run and suggestions, and the runs list launching over unfinished groups."
     method: "Read it against workbench.tsx, task-suggestions.tsx (indexedReportPath on tasks[<id>].report, else the summary) and run-groups-table.tsx with their tests; the rest of the body was not re-read."
     status: pass
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T23:30:41Z"
+    details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
+    method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
