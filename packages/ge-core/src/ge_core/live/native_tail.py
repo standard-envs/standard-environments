@@ -900,8 +900,9 @@ def _require_descriptor_traversal() -> None:
         raise TailLimitError("descriptor-relative native log traversal unavailable")
 
 
-def _validate_native_stat(file_stat: os.stat_result) -> None:
-    """Refuse anything but a single-link regular file writable only by its owner."""
+def validate_live_file(file_stat: os.stat_result) -> None:
+    """Refuse anything but a single-link regular file writable only by its owner; the
+    one rule for every file a live preview reads from a running trial."""
     # Review note: the owner is not checked. Harbor runs the agent as a task's
     # `[agent] user`, so its logs are not the tailer's own until the end-of-run chown;
     # O_NOFOLLOW dirfd traversal, the type, link and mode checks carry the safety.
@@ -935,7 +936,7 @@ def _prepare_native_file(descriptor: int) -> os.stat_result:
         with contextlib.suppress(PermissionError):
             os.fchmod(descriptor, mode & ~0o020)
         file_stat = os.fstat(descriptor)
-    _validate_native_stat(file_stat)
+    validate_live_file(file_stat)
     return file_stat
 
 
@@ -954,7 +955,7 @@ def _verify_native_file(
         or _read_checkpoint(descriptor, offset) != checkpoint
     ):
         raise TailLimitError("native log identity changed while being read")
-    _validate_native_stat(verified)
+    validate_live_file(verified)
     return verified
 
 
