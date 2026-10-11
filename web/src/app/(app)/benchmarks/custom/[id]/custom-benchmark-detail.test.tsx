@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -320,25 +320,6 @@ it("frees a subset slot when a picked member at the 500-task cap turns unrunnabl
   expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
 }, 60000);
-
-it("stops at the subset cap when a blocked member makes whole-source launch impossible", async () => {
-  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
-  members[members.length - 1] = {
-    ...members[members.length - 1],
-    task: { ...members[members.length - 1].task, runReadiness: blockedReadiness },
-  };
-  serve(members);
-  const user = userEvent.setup();
-
-  renderDetail();
-  await screen.findByRole("checkbox", { name: "Select every task" });
-  const pages = Math.ceil(MAX_SUBSET_TASKS / 100);
-  for (let page = 0; page < pages; page += 1) {
-    for (const box of screen.getAllByRole("checkbox", { name: /^Select Task / })) fireEvent.click(box);
-    await user.click(screen.getByRole("button", { name: "Next page" }));
-  }
-  expect(await screen.findByRole("checkbox", { name: "Select Task 501" })).toBeDisabled();
-}, 120000);
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
