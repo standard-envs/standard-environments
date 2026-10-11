@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-10-07T16:35:48Z"
+timestamp: "2026-10-11T00:02:07Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
