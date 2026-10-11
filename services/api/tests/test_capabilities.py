@@ -235,3 +235,37 @@ async def test_ready_keeps_its_generic_shape(client) -> None:
     body = (await client.get("/health/ready")).json()
 
     assert set(body) == {"status", "version", "database", "object_storage"}
+
+
+async def test_startup_binds_runner_trust_before_capability_probe(
+    quiet_lifespan, monkeypatch
+) -> None:
+    """Startup probes see the same publication verifier as API requests."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    build = main_module.build_services
+    runners = []
+
+    def build_with_runners(*args, **kwargs):
+        """Include a lane and a task-kind runner needing publication trust."""
+        services = build(*args, **kwargs)
+        for registry, name in [
+            (services.runners, "gcpbatch"),
+            (services.kind_runners, "skill2env"),
+        ]:
+            runner = SimpleNamespace(publication_verifier=None, aclose=AsyncMock())
+            registry[name] = runner
+            runners.append(runner)
+        return services
+
+    def report(services, *_args):
+        """Inspect trust before any request dependency has executed."""
+        assert len(runners) == 2
+        assert all(callable(runner.publication_verifier) for runner in runners)
+        return []
+
+    monkeypatch.setattr(main_module, "build_services", build_with_runners)
+    monkeypatch.setattr(main_module, "schedule_live_report", report)
+    async with lifespan(create_app(ApiSettings())):
+        pass

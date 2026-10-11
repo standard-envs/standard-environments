@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "pr": 709,
+  "pr_title": "Field help on the Studio load form and the sampling fields",
+  "commit": "2bfa4011d7faa03e5139b7fb9c06e42c5d86cba0",
+  "comments": [
+    {
+      "id": "pr-709-g01",
+      "comment": "Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
+      "title": "Help cards remain open after dismissal",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/ui/field-help.tsx",
+      "line_start": 48,
+      "line_end": 48,
+      "bot": "devin-ai-integration",
+      "owner_reply": "Valid, both cases. Fixed in 65990068a.\n\nWhy it happened: the card's visibility came from CSS (`group-hover` and `group-focus-within`), and CSS cannot be told \"the user dismissed this\", so a second click or Escape could not win against it.\n\nFix (your suggestion): hover, focus and pin are now state in `FieldHelp`. A second click or Escape clears all three; only a new hover or a new focus sets one again. Escape is heard on the document while the card is open, so it also works when the card is only hovered. Escape no longer blurs the button, so keyboard focus stays where it was.\n\nTests that failed before and pass after, in `web/src/components/ui/field-help.test.tsx`, each asserting whether the card is displayed:\n- `hides the card on a second click while the button keeps focus and the pointer stays`\n- `hides a hovered card on Escape, and a new hover shows it again`\n- `hides a focused card on Escape without moving focus, and stays hidden after a hover passes`\n\nAlso checked in Chrome on servers started from the worktree: second click with pointer and focus still on the button hides the card (`display: none`); Escape while hovering hides it; a pinned card closes on a click elsewhere."
+    },
+    {
+      "id": "pr-709-g02",
+      "comment": "Help card vanishes on hover\n\nWhen someone moves the pointer from the `?` to its help card, the gap created by `mt-1` ends the wrapper's hover state. The card disappears before they can move onto it. Keep the gap inside the hover area.",
+      "title": "Help card vanishes on hover",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/ui/field-help.tsx",
+      "line_start": 48,
+      "line_end": 48,
+      "bot": "greptile-apps",
+      "owner_reply": "Valid. Fixed in 0b8af1ddd.\n\nThe card hung 4px below the button on a margin, and that strip belonged to neither element, so the pointer left the hover area on its way down. The outer positioned element now carries `pt-1` and the visible card sits inside it, so the strip is part of the hover area (your suggestion).\n\nTest that failed before and passes after: `leaves no gap between the button and the card for the pointer to fall through` in `web/src/components/ui/field-help.test.tsx`. Geometry is not visible to jsdom, so I also checked it in Chrome on servers started from the worktree: with the pointer at y=478, inside the strip between the button (bottom 476) and the card (top 480), the element under the pointer was the card wrapper and the card stayed shown; it stayed shown on the card itself and closed when the pointer left."
+    },
+    {
+      "id": "pr-709-g03",
+      "comment": "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.",
+      "title": "Escape leaves hovered help open",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/ui/field-help.tsx",
+      "line_start": 38,
+      "line_end": 38,
+      "bot": "greptile-apps",
+      "owner_reply": "Valid against the commit you reviewed, and already fixed in 65990068a, which landed while this review ran.\n\nEscape is now heard on the document while the card is open for any reason, and it clears hover, focus and pin together, so a card that is only hovered closes too. Test: `hides a hovered card on Escape, and a new hover shows it again` in `web/src/components/ui/field-help.test.tsx` (failed before that commit). Checked in Chrome as well: Escape with the pointer resting on the button set the card to `display: none`."
+    },
+    {
+      "id": "pr-709-g04",
+      "comment": "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.",
+      "title": "Blur the help button when toggling it closed",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/ui/field-help.tsx",
+      "line_start": 33,
+      "line_end": 34,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid against the commit you reviewed, and already fixed in 65990068a.\n\nI took the second option you offer: the rendered visibility now follows state. Hover, focus and pin are tracked in the component, a second click clears all three, and `aria-expanded` reports the same value the card is drawn from. The CSS `group-focus-within` and `group-hover` rules are gone. The button keeps focus, so a keyboard user is not moved.\n\nTest: `hides the card on a second click while the button keeps focus and the pointer stays` in `web/src/components/ui/field-help.test.tsx` (failed before that commit). Checked in Chrome with real clicks: second click, pointer and focus still on the button, card `display: none`."
+    },
+    {
+      "id": "pr-709-g05",
+      "comment": "Align help by grid column instead of field position\n\nWhen the API supplies a fourth sampling registry row\u2014as the existing `Min-p` extensibility test already simulates\u2014that field starts in the first column of the next grid row, but this condition treats it as a right-edge field merely because it is last. Its 15rem card is therefore positioned mostly to the left of the form and can go off-screen in the launcher or server card; choose the alignment from `index % 3` rather than whether the field is last.",
+      "title": "Align help by grid column instead of field position",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "web/src/components/model-sampling-form.tsx",
+      "line_start": 162,
+      "line_end": 162,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid. Fixed in 0b8af1ddd with your suggestion.\n\nThe rule assumed the last field is always in the last column, which holds only while the registry has exactly three rows. Alignment is now `index % COLUMNS === COLUMNS - 1`, so a fourth row in column one opens rightward and stays on screen.\n\nTest that failed before and passes after: the existing four-field case, `renders one field per registry row, so a new row needs no web change` in `web/src/components/model-sampling-form.test.tsx`, now asserts the sides are left, left, right, left."
+    }
+  ],
+  "not_accepted": []
+}

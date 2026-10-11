@@ -383,9 +383,21 @@ class GcpBatchRunner:
             "gcp_launch_runner_image", default=None
         )
         self._prepared_runner_image: str | None = None
-        # Stack layer 6 configures this verifier in JobService's constructor.
-        # Layer 4 supplies the adapter capability without activating worker policy.
-        self.publication_verifier: PublicationVerifier | None = None
+        # API startup and worker construction bind publication trust.
+        self._publication_verifier: PublicationVerifier | None = None
+
+    @property
+    def publication_verifier(self) -> PublicationVerifier | None:
+        """Return the configured authority for signed runner publications."""
+        return self._publication_verifier
+
+    @publication_verifier.setter
+    def publication_verifier(self, verifier: PublicationVerifier | None) -> None:
+        """Changing trust invalidates cached and in-flight readiness verdicts."""
+        if verifier is not self._publication_verifier:
+            self._publication_verifier = verifier
+            self._contract_reason_generation += 1
+            self._contract_reason_cache = None
 
     @property
     def runner_image_reference(self) -> str:

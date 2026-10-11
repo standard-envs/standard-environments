@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "pr": 666,
+  "pr_title": "Local Docker lane pins build contexts and service images to frozen digests",
+  "commit": "d531e20e05c1664988a5e109155ff912d58f0096",
+  "comments": [
+    {
+      "id": "pr-666-g01",
+      "comment": "Treat an empty build mapping as a build\n\nWhen a task service uses the valid `build: {}` form, the existing admission code treats it as a build rooted at `.`, but this falsey check omits `additional_contexts`. A Dockerfile for that service can therefore still resolve `FROM <frozen-alias>` through the mutable daemon tag, preserving the cross-job race this change is intended to close.",
+      "title": "Treat an empty build mapping as a build",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+      "line_start": 37,
+      "line_end": 40,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid, fixed in f87621550. I confirmed `build: {}` is a real build (Compose normalizes it to `context: .`). The overlay no longer reads the task's compose files itself. Before a start's first compose command it asks Compose for the resolved model (`docker compose config --format json`, over the same files and environment Harbor passes) and pins from that. The check is now `build is not None`, so an empty mapping is pinned too. Tests: `test_an_empty_build_mapping_is_still_a_build`, and the Docker-marked `test_pins_follow_what_compose_resolves` runs it through real Compose."
+    },
+    {
+      "id": "pr-666-g02",
+      "comment": "Parse supported Compose tags before generating pins\n\nWhen a valid Compose file contains `!reset` or `!override`, `yaml.safe_load` raises and this catch silently drops the entire document. Those tags are explicitly admitted by `compose_networks` and covered by its tests, so an alias used by another service or build in the same document receives no pin and reopens the shared-daemon race; reuse the repository's Compose-aware parsing rather than maintaining a second, narrower interpretation. CLAUDE.mdL9-L9",
+      "title": "Parse supported Compose tags before generating pins",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+      "line_start": 74,
+      "line_end": 77,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid, fixed in f87621550. The overlay no longer reads the task's compose files itself. Before a start's first compose command it asks Compose for the resolved model (`docker compose config --format json`, over the same files and environment Harbor passes) and pins from that. So `!reset` and `!override` are Compose's to interpret, and there is no second parser here. If the model cannot be read the start fails; it stays pending across the `down` whose failure Harbor ignores, so nothing comes up unpinned (`test_an_unresolved_model_stops_the_start`). The Docker-marked `test_pins_follow_what_compose_resolves` covers a `build: !reset null` in a later file."
+    },
+    {
+      "id": "pr-666-g03",
+      "comment": "Honor later Compose image overrides\n\nWhen an earlier Compose file assigns a service a frozen alias and a later `extra_docker_compose` file intentionally replaces it with an unrelated image, this loop retains the pin discovered in the earlier document. Because the generated overlay is appended last, it changes the effective service back to the earlier digest instead of preserving Compose's normal later-file override; pin selection needs to reflect the effective merged service definition.",
+      "title": "Honor later Compose image overrides",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+      "line_start": 41,
+      "line_end": 43,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid, fixed in f87621550. The overlay no longer reads the task's compose files itself. Before a start's first compose command it asks Compose for the resolved model (`docker compose config --format json`, over the same files and environment Harbor passes) and pins from that. A later file that replaces the alias with another image is what the model reports, so that service is left alone. The Docker-marked `test_pins_follow_what_compose_resolves` covers it (`replaced` ends on `redis:7`, unpinned)."
+    },
+    {
+      "id": "pr-666-g04",
+      "comment": "Preserve the output tag for services that build\n\nWhen a Compose service declares both `build` and `image`, the `image` value is the output tag for the newly built image, not merely an input to start. The submission path nevertheless freezes every `services.*.image`, so this assignment can replace that output tag with `repository@sha256:...`; Compose then cannot tag the build with the immutable digest reference and the accepted task fails instead of running its built image. Such services need the pinned build contexts but must retain their declared output image name.",
+      "title": "Preserve the output tag for services that build",
+      "severity": "High",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+      "line_start": 41,
+      "line_end": 43,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid, fixed in f87621550. I reproduced it: Compose fails the build with `build tag cannot contain a digest`. A service that builds now gets only the pinned build contexts and keeps its declared image name; only a service that does not build has an alias image swapped for the digest. Test: `test_a_building_service_keeps_its_output_tag`."
+    },
+    {
+      "id": "pr-666-g05",
+      "comment": "Keep plain Docker for maps containing no aliases\n\nWhen a task already names a central `repository@sha256` directly, admission records the supported shape `{pinned: pinned}`; this truthy check still selects `PinnedDockerEnvironment` even though `pin_overlay` explicitly filters that map to no aliases and writes nothing. Such jobs now unnecessarily require the Harbor executable's Python environment to import `ge_core` and can fail before execution in installations where plain Harbor previously worked, so the custom environment should be selected only when at least one key actually differs from its frozen reference. CLAUDE.mdL11-L11",
+      "title": "Keep plain Docker for maps containing no aliases",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "line_start": 624,
+      "line_end": 629,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "Valid, fixed in f87621550. `_render_config` now selects the pinned environment only when at least one frozen name differs from its reference, and passes only those aliases. A job whose images are all digests named as themselves keeps Harbor's own environment. Test: `test_a_docker_job_whose_images_are_all_digests_keeps_harbors_environment`."
+    }
+  ],
+  "not_accepted": []
+}

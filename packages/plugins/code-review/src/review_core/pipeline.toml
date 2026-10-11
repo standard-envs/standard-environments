@@ -1,0 +1,11 @@
+# Files whose change makes the evals stale: the tool, its skills, and the eval generator with its
+# templates and case folders. Paths are relative to packages/plugins/code-review; "dir/**" takes
+# the whole tree. The generated evals/ are its output, so they are not hashed.
+include = [
+  "src/review_core/**",
+  "src/plugin/**",
+  "generator/**",
+]
+exclude_names = ["__pycache__", ".DS_Store", ".pytest_cache", ".ruff_cache"]
+exclude_suffixes = [".pyc", ".pyo"]
+exclude_paths = []
