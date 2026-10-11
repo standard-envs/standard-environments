@@ -831,3 +831,56 @@ async def test_a_run_group_waiting_on_automatic_retries_is_not_launched(
 
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"]["code"] == "target_unfinished"
+
+
+async def test_the_cli_registers_the_plugin_and_refuses_a_missing_folder(
+    session, users, monkeypatch, capsys
+) -> None:
+    """CI review (PR 817): `analysis-plugin set` is how a deployment turns launches
+    on; it writes the row, and a folder the overlay lacks exits 2 and writes none."""
+    from contextlib import asynccontextmanager
+
+    from ge_api import cli as api_cli
+    from ge_api.db.tables import AnalysisPlugin
+
+    overlay = SkillOverlay(
+        owner_id="dev-admin",
+        manifest_digest=OVERLAY_DIGEST,
+        folders=["analyze-runs"],
+        file_count=12,
+        unpacked_bytes=40_000,
+    )
+    session.add(overlay)
+    await session.commit()
+
+    @asynccontextmanager
+    async def scope():  # noqa: ANN202
+        """The test's own session, committed as the CLI's scope commits."""
+        yield session
+        await session.commit()
+
+    monkeypatch.setattr(api_cli, "session_scope", scope)
+    base = ["analysis-plugin", "set", "--overlay-id", str(overlay.overlay_id)]
+
+    refused = await api_cli._run_analysis_plugin_set(
+        api_cli.build_parser().parse_args(
+            [*base, "--folder", "missing", "--version", "0.3.0", "--agent", "codex"]
+        )
+    )
+    assert refused == 2
+    assert await session.get(AnalysisPlugin, "run-analysis") is None
+
+    done = await api_cli._run_analysis_plugin_set(
+        api_cli.build_parser().parse_args(
+            [*base, "--version", "0.3.0", "--agent", "claude-code", "--agent", "codex"]
+        )
+    )
+    assert done == 0
+    row = await session.get(AnalysisPlugin, "run-analysis", populate_existing=True)
+    assert row is not None
+    assert (row.folder, row.version, row.agents) == (
+        "analyze-runs",
+        "0.3.0",
+        ["claude-code", "codex"],
+    )
+    assert "run-analysis: analyze-runs@0.3.0" in capsys.readouterr().out
