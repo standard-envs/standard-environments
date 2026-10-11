@@ -8,7 +8,14 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import CompletedRound
-from ge_api.deps import Contributor, CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    Contributor,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    Storage,
+    UploadSlot,
+)
 
 # Shown invalid (CI review, PR 814): these routes are aliases of /analyses and must
 # behave exactly as it does, so they call its handler instead of a second copy.
@@ -70,6 +77,7 @@ async def publish_round_analysis(
     request: Request,
     round_id: UUID,
     _slot: UploadSlot,
+    services: CoreServices,
     producer: Annotated[str, Query(min_length=1, max_length=200)],
     model: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
@@ -84,6 +92,7 @@ async def publish_round_analysis(
         producer=producer,
         model=model,
         revision=revision,
+        key_prefix=services.settings.identity.api_key_prefix,
     )
 
 

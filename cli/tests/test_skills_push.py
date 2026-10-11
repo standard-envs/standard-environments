@@ -48,7 +48,16 @@ def test_skills_push_uploads_only_the_skill_folders(
     seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
 
     result = runner.invoke(
-        app, ["skills", "push", str(make_skills(tmp_path / "skills")), "--label", "v2"]
+        app,
+        [
+            "skills",
+            "push",
+            str(make_skills(tmp_path / "skills")),
+            "--label",
+            "v2",
+            "--allow",
+            "review-*/fixtures/*",
+        ],
     )
 
     assert result.exit_code == 0, result.output
@@ -56,6 +65,7 @@ def test_skills_push_uploads_only_the_skill_folders(
     (upload,) = seen
     assert upload.url.path.endswith("/skill-overlays")
     assert upload.url.params["label"] == "v2"
+    assert upload.url.params.get_list("allow") == ["review-*/fixtures/*"]
     assert upload.headers["content-type"] == "application/gzip"
     assert upload.headers["authorization"] == f"Bearer {KEY}"
     with tarfile.open(fileobj=io.BytesIO(upload.content)) as archive:
@@ -185,3 +195,29 @@ def test_a_server_refusal_exits_2_with_the_servers_reason(
 
     assert result.exit_code == 2
     assert "upload refused: no SKILL.md in: review-tests" in result.output
+
+
+def test_an_allowed_credential_in_a_skill_uploads_with_a_notice(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """A glob naming the flagged file lets the overlay upload, and says what it let
+    through; the server gets the same glob."""
+    skills = make_skills(tmp_path / "skills")
+    (skills / "review-security" / "references" / "notes.md").write_text(
+        "token github_pat_" + "A1b2C3d4E5" * 4 + "\n"
+    )
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+
+    result = runner.invoke(
+        app,
+        ["skills", "push", str(skills), "--allow", "review-security/references/*"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "allowed: review-security/references/notes.md: looks like a credential" in (
+        result.output
+    )
+    (upload,) = seen
+    assert upload.url.params.get_list("allow") == ["review-security/references/*"]

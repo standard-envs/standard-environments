@@ -12,8 +12,12 @@ from ge_api.db.tables import DraftRevision, Task, TaskDraft
 from ge_api.services.authoring import (
     AuthoringConflict,
     AuthoringNotFound,
+    AuthoringValidationError,
+    _manifest_entries,
     _require_editable_revision,
+    manifest_entries_at,
 )
+from ge_api.services.bundle_stream import UploadRefused
 
 # Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
 # calls that writer rather than a copy; services here share underscored helpers
@@ -22,6 +26,8 @@ from ge_api.services.bundles import _write_gate, lock_task_identity
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
 from ge_api.services.task_images import inherit_image_bindings
+from ge_api.services.upload_secrets import check_written_files
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -84,6 +90,21 @@ async def save_private_version(
     base_task_id = draft.base_task_id
     if base_task_id is None:
         raise AuthoringConflict("a new task is published through review")
+    # Scanned before the locks, since a revision and a task version never change; the
+    # locked rechecks below refuse unless these are still the ones this save mints.
+    unlocked_base = await session.get(Task, base_task_id)
+    scanned = await session.get(DraftRevision, expected_revision_id)
+    if (
+        unlocked_base is not None
+        and scanned is not None
+        and scanned.draft_id == draft_id
+    ):
+        try:
+            await check_written_files(
+                storage, await _changed_files(storage, unlocked_base, scanned)
+            )
+        except UploadRefused as exc:
+            raise AuthoringValidationError(str(exc)) from exc
     # Lock order (approval follows it): identity, task, draft, benchmarks by id. The
     # task lock is NO KEY UPDATE, so a launch's job-row key check never waits on it.
     await lock_task_identity(session, draft.org, draft.name)
@@ -150,3 +171,24 @@ async def save_private_version(
     draft.base_task_id = task.task_id
     await session.flush()
     return task
+
+
+async def _changed_files(
+    storage: ObjectStorage, base: Task, revision: DraftRevision
+) -> list[LayerEntry]:
+    """The revision's files whose bytes *base* does not hold at that path: what the
+    author introduced, since an inherited file passed its own upload's check."""
+    entries = await _manifest_entries(storage, revision)
+    inherited = (
+        {}
+        if base.archive_digest is None
+        else {
+            entry.path: entry.digest
+            for entry in await manifest_entries_at(storage, base.archive_digest)
+        }
+    )
+    return [
+        entry
+        for entry in entries
+        if not entry.directory and inherited.get(entry.path) != entry.digest
+    ]

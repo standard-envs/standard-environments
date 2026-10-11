@@ -246,23 +246,36 @@ def scrub_keyed_value(key: str, value: str) -> str:
     return value
 
 
-_UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _unescaped(key: str) -> str:
+    """*key* with every `\\uXXXX` decoded, including escapes that decoding forms (a
+    key can sit in repeatedly encoded JSON), in one linear pass."""
+    if "\\u" not in key:
+        return key
+    out: list[str] = []
+    for char in key:
+        out.append(char)
+        # Escapes never overlap, so decoding at the tail reaches the one result.
+        while (
+            len(out) >= 6
+            and out[-6] == "\\"
+            and out[-5] == "u"
+            and all(digit in _HEX for digit in out[-4:])
+        ):
+            code = chr(int("".join(out[-4:]), 16))
+            del out[-6:]
+            out.append(code)
+    return "".join(out)
 
 
 def _normalized_key(key: str) -> str:
     """Apply the shared, runtime-independent ASCII key contract."""
-    decoded = key
-    # A key can itself be embedded in repeatedly encoded JSON. Every pass must
-    # consume an escape, so this deterministic bound terminates without a
-    # recursion/expansion hazard.
-    for _ in range(len(key) + 1):
-        updated = _UNICODE_ESCAPE.sub(
-            lambda match: chr(int(match.group(1), 16)), decoded
-        )
-        if updated == decoded:
-            break
-        decoded = updated
-    acronym_split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", decoded)
+    decoded = _unescaped(key)
+    # Lookarounds, not `([A-Z]+)([A-Z][a-z])`, which retries an uppercase run at
+    # every offset; the split points are the same.
+    acronym_split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", decoded)
     camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", acronym_split)
     ascii_lowered = re.sub(
         r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), camel_split

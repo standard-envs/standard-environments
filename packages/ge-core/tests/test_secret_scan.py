@@ -1,0 +1,312 @@
+"""The shared credential checks on a file's bytes: a scan fed in pieces answers as a
+whole-file scan, in linear time, and package configs are read for auth."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from secret_scan_support import PLATFORM, TOKEN, grows_linearly
+
+from ge_core import secret_scan
+from ge_core.secret_scan import (
+    LeakScan,
+)
+
+
+@pytest.mark.parametrize("chunk", [7, 4096, 4 * 1024 * 1024 + 3])
+def test_a_token_split_across_fed_chunks_is_found(chunk: int) -> None:
+    """The overlap keeps a token whole however the stream happens to be cut."""
+    data = b"x\n" * (2 * 1024 * 1024 - 5) + TOKEN.encode() + b"\ny" * 50
+    scan = LeakScan("notes.txt", PLATFORM)
+    for start in range(0, len(data), chunk):
+        scan.feed(data[start : start + chunk])
+    assert scan.close() is True
+
+
+def test_clean_bytes_are_not_a_finding() -> None:
+    """A file with no credential shape is clean."""
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(b"hello\n" * 1000)
+    assert scan.close() is False
+
+
+@pytest.mark.parametrize(
+    "unit", [b"-----BEGIN PRIVATE KEY-----\n", b"eyJ-"], ids=["pem", "jwt"]
+)
+def test_repeated_shape_openings_scan_in_linear_time(unit: bytes) -> None:
+    """A tiny upload of repeated openings cannot hold the scanner for seconds: four
+    times the openings take about four times as long, not sixteen."""
+
+    def scan(size: int) -> None:
+        """Scan *size* bytes of repeated openings."""
+        leak = LeakScan("notes.txt", PLATFORM)
+        leak.feed(unit * (size // len(unit)))
+        leak.close()
+
+    assert grows_linearly(scan, 512 * 1024)
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        b"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
+        b'"token": "eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"',
+        b"Authorization: Bearer-ish eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK",
+    ],
+    ids=["pem", "jwt", "jwt-after-space"],
+)
+def test_linear_shapes_still_find_keys_and_jwts(secret: bytes) -> None:
+    """The linear forms find what the registry shapes found in real files."""
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(b"x\n" + secret + b"\n")
+    assert scan.close() is True
+
+
+@pytest.mark.parametrize(
+    ("path", "secret"),
+    [
+        (".env", True),
+        ("app/.env.local", True),
+        ("app/prod.env", True),
+        (".env.example", False),
+        ("app/.env.local.sample", False),
+        ("x.env.template", False),
+        (".env.dist", False),
+        (".env." + "a." * 40 + "nope", True),
+    ],
+)
+def test_dotenv_templates_ship_and_other_dotenv_files_do_not(
+    path: str, secret: bool
+) -> None:
+    """Templates carry placeholders; every other dotenv name is a credential file."""
+    assert secret_scan.secret_name(path) is secret
+
+
+def test_a_long_dotted_dotenv_name_is_answered_in_linear_time() -> None:
+    """A name of repeated dots once backtracked exponentially; four times the dots
+    now take about four times as long."""
+    assert grows_linearly(
+        lambda dots: secret_scan.secret_name(".env." + "a." * dots + "nope"), 50_000
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"prefix-eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+        (b"a.eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+        (b"xeyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", False),
+        (b"eyJ-" * 100 + b"eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+    ],
+    ids=["after-hyphen", "after-dot", "inside-a-word", "after-a-run"],
+)
+def test_a_jwt_is_found_at_every_word_boundary(text: bytes, found: bool) -> None:
+    """As the registry's `\\beyJ` shape: after a hyphen or a dot, behind a run of
+    hyphenated `eyJ`s, and never in the middle of a word."""
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(b"x " + text + b"\n")
+    assert scan.close() is found
+
+
+def test_a_token_across_the_scan_window_boundary_is_found() -> None:
+    """Windows are scanned every 4 MiB; the overlap carries a token cut by that
+    boundary into the next window."""
+    window = secret_scan._SCAN_BYTES
+    data = b"x" * (window - 11) + b" " + TOKEN.encode() + b"\n"
+    scan = LeakScan("notes.txt", PLATFORM)
+    for start in range(0, len(data), 1024 * 1024):
+        scan.feed(data[start : start + 1024 * 1024])
+    assert scan.close() is True
+
+
+@pytest.mark.parametrize(
+    ("name", "line", "found"),
+    [
+        (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}", False),
+        (".npmrc", "//registry.npmjs.org/:_authToken = ${NPM_TOKEN:-}", False),
+        (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN:-npm-secret}", True),
+        (".npmrc", "//registry.npmjs.org/:_authToken=npm-secret", True),
+        (".pypirc", "password = ${PYPI_PASSWORD}", False),
+        (".pypirc", "password = hunter2", True),
+    ],
+    ids=[
+        "npm-env",
+        "npm-empty-default",
+        "npm-default",
+        "npm-literal",
+        "pypi-env",
+        "pypi-literal",
+    ],
+)
+def test_a_package_config_may_name_its_token_by_environment_variable(
+    name: str, line: str, found: bool
+) -> None:
+    """npm documents `${NPM_TOKEN}` for a committed `.npmrc`; such a line holds no
+    secret, while any literal, or a nonempty default, is one."""
+    data = f"registry=https://registry.npmjs.org/\n{line}\n".encode()
+    out: list[str] = []
+
+    secret_scan.scan_file(
+        io.BytesIO(data), f"environment/{name}", len(data), 0, PLATFORM, out
+    )
+
+    assert bool(out) is found
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [(".pypirc", "password ="), (".npmrc", "//registry.npmjs.org/:_authToken=")],
+    ids=["pypi", "npm"],
+)
+def test_an_empty_package_auth_value_is_not_a_finding(name: str, line: str) -> None:
+    """An auth line left empty holds no secret."""
+    data = f"{line}\n".encode()
+    out: list[str] = []
+
+    secret_scan.scan_file(
+        io.BytesIO(data), f"environment/{name}", len(data), 0, PLATFORM, out
+    )
+
+    assert out == []
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b'//registry.npmjs.org/:_authToken="${NPM_TOKEN}"\n', False),
+        (b"//registry.npmjs.org/:_authToken='${NPM_TOKEN}'\n", False),
+        (b'//registry.npmjs.org/:_authToken="npm-literal-value"\n', True),
+        (b'//registry.npmjs.org/:_authToken="${NPM_TOKEN}\n', True),
+    ],
+)
+def test_a_quoted_npm_placeholder_is_read_as_npm_reads_it(
+    line: bytes, found: bool
+) -> None:
+    """npm drops one pair of matching quotes, so a quoted placeholder names a secret
+    and a quoted literal still holds one."""
+    scan = LeakScan("environment/.npmrc", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b"OPENAI_API_KEY=\n", False),
+        (b"OPENAI_API_KEY=${OPENAI_API_KEY}\n", False),
+        (b'export DB_PASSWORD="changeme"\n', False),
+        (b"API_TOKEN=xxxxxxxx\n", False),
+        (b"API_TOKEN=<your token>\n", False),
+        (b"API_TOKEN=your-api-token\n", False),
+        (b"PORT=8080\n", False),
+        (b"OPENAI_API_KEY=vendor-secret-with-no-known-prefix\n", True),
+        (b"export DB_PASSWORD='hunter2-prod'\n", True),
+    ],
+)
+def test_a_dotenv_template_ships_only_placeholders(line: bytes, found: bool) -> None:
+    """A template's name exempts the file, not its values: a sensitive name set to
+    anything but empty, `${NAME}` or an obvious dummy is a credential."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(b"# Copy to .env\n" + line)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"[pypi]\nusername = __token__\npassword =\n    opaque-value\n", True),
+        (b"[pypi]\npassword =\n\n    # note\n    opaque-value\n", True),
+        (b"[pypi]\npassword =\nrepository = https://upload.pypi.org\n", False),
+        (b"[pypi]\npassword = ${TWINE_PASSWORD}\n  \n", False),
+        (b"[pypi]\nusername = __token__\n    password-ish\npassword =\n", False),
+    ],
+)
+def test_a_pypirc_auth_value_includes_its_continuation_lines(
+    text: bytes, found: bool
+) -> None:
+    """ConfigParser joins deeper-indented lines into the option above them, so a
+    token on a line under an empty `password =` is that password."""
+    scan = LeakScan("home/.pypirc", PLATFORM)
+    scan.feed(text)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b"'OPENAI_API_KEY'=vendor-secret-with-no-known-prefix\n", True),
+        (b'"DB_PASSWORD" = hunter2-prod\n', True),
+        (b"'OPENAI_API_KEY'=\n", False),
+        (b"export 'API_TOKEN'=${API_TOKEN}\n", False),
+    ],
+)
+def test_a_quoted_dotenv_key_is_checked_by_its_name(line: bytes, found: bool) -> None:
+    """python-dotenv reads `'NAME'=value` as NAME, so a quoted sensitive key in a
+    template is held to the same placeholder rule."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"OPENAI_API_KEY=changeme # replace this value\n", False),
+        (b"OPENAI_API_KEY=${OPENAI_API_KEY} # supplied at runtime\n", False),
+        (b'OPENAI_API_KEY="${OPENAI_API_KEY}" # quoted, then a comment\n', False),
+        (b"OPENAI_API_KEY=\r\nPORT=8080\r\n", False),
+        (b"OPENAI_API_KEY=opaque-value\r\n", True),
+        (b"OPENAI_API_KEY=opaque#not-a-comment\n", True),
+        (b'OPENAI_API_KEY="opaque # inside quotes"\n', True),
+        (b'OPENAI_API_KEY="opens and never closes\nsecret"\n', True),
+        (b"OPENAI_API_KEY=opaque" + b" " * 200_000 + b"x\n", True),
+    ],
+    ids=[
+        "comment-after-dummy",
+        "comment-after-placeholder",
+        "comment-after-quoted-placeholder",
+        "crlf-empty",
+        "crlf-literal",
+        "hash-without-space",
+        "hash-in-quotes",
+        "multi-line-quote",
+        "long-blank-run",
+    ],
+)
+def test_a_dotenv_template_is_read_as_python_dotenv_reads_it(
+    text: bytes, found: bool
+) -> None:
+    """CRLF, quotes and unquoted ` #` comments are read as python-dotenv reads them,
+    so only the value itself is held to the placeholder rule."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(text)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (
+            b"//registry.npmjs.org/:_authToken=${NPM_TOKEN} # supplied at runtime\n",
+            False,
+        ),
+        (
+            b"//registry.npmjs.org/:_authToken=${NPM_TOKEN} ; supplied at runtime\n",
+            False,
+        ),
+        (b"//registry.npmjs.org/:_authToken=npm-literal\\#value\n", True),
+    ],
+)
+def test_an_npmrc_value_stops_at_its_inline_comment(line: bytes, found: bool) -> None:
+    """npm's ini parser ends an unquoted value at an unescaped `#` or `;`."""
+    scan = LeakScan("environment/.npmrc", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found
+
+
+def test_an_application_default_credentials_file_is_a_credential_file() -> None:
+    """Google's ADC file holds a client secret and refresh token no shape matches."""
+    assert secret_scan.secret_name(
+        "home/.config/gcloud/application_default_credentials.json"
+    )

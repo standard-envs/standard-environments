@@ -748,6 +748,36 @@ async def test_task_toml_cannot_change_the_drafts_identity(
     assert await _revision_count(session, draft.draft_id) == 1
 
 
+async def test_a_deep_task_toml_is_refused_before_authoring_parses_it(
+    session, users, bundle_storage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upload bound on task.toml nesting runs before the identity parse, so a
+    small file of thousands of dotted keys never reaches tomllib."""
+    task = await _seed_task(session, bundle_storage, tmp_path / "bundle")
+    draft = await create_or_resume_draft(session, bundle_storage, OWNER, task.task_id)
+    original = await read_draft_file(
+        session, bundle_storage, OWNER, draft.draft_id, "task.toml"
+    )
+    parses: list[str] = []
+    monkeypatch.setattr(
+        "ge_api.services.authoring.tomllib.loads", lambda text: parses.append(text)
+    )
+
+    with pytest.raises(AuthoringValidationError, match="nests past 64 levels"):
+        await write_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "task.toml",
+            original.content + "a" + ".a" * 4000 + ' = "x"\n',
+            expected_revision=draft.current_revision_id,
+        )
+
+    assert parses == []
+    assert await _revision_count(session, draft.draft_id) == 1
+
+
 async def test_rewardkit_editor_accepts_only_its_unambiguous_application_subset(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
