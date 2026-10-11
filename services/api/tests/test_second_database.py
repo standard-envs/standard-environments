@@ -90,3 +90,34 @@ def test_a_sibling_this_checkout_migrated_keeps_its_rows(
         with engine.connect() as connection:
             kept = connection.scalars(sa.text("SELECT id FROM evidence")).all()
     assert kept == [7]
+
+
+def test_a_sibling_left_before_its_first_migration_is_migrated(
+    migrated_database: str,
+) -> None:
+    """A run that stopped after creating a sibling leaves it with no alembic table:
+    the next call migrates it instead of failing on the missing stamp."""
+    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
+    name = f"{sync.database}_bare_head"
+    admin = sa.create_engine(
+        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    drop = sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    try:
+        with admin.connect() as connection:
+            connection.execute(drop)
+            connection.execute(sa.text(f'CREATE DATABASE "{name}"'))
+
+        with (
+            _sibling(migrated_database, "bare_head") as engine,
+            engine.connect() as connection,
+        ):
+            stamped = connection.scalars(
+                sa.text("SELECT version_num FROM alembic_version")
+            ).all()
+    finally:
+        # Also when the call under test fails, before `_sibling` can clean up.
+        with admin.connect() as connection:
+            connection.execute(drop)
+        admin.dispose()
+    assert stamped == [ALEMBIC_HEAD]

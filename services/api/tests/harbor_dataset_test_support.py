@@ -2300,8 +2300,8 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     *reasons* each suite needs a second database differ and stay in the two
     fixtures; the mechanics are here.
 
-    Created rather than reused, and never dropped: dropping would be the
-    suite erasing the evidence it just committed. The name derives from the
+    Kept between runs, since dropping one erases the evidence a suite just
+    committed; only one stamped outside this checkout is rebuilt. It is named from the
     run's own database name, so a fresh run gets a fresh sibling and a
     repeated run against the same name appends -- harmless, because every
     identity written into either carries a UUID no other run will claim.
