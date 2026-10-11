@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T18:15:00.136281+00:00"
+timestamp: "2026-10-11T19:14:48.655143+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T19:14:48Z"
+    details: "Selection runs review round 4 (2026-10-11): the match paragraph says a task id repeats nowhere and a digest must be a sha256, both refused before any read."
+    method: "Read the sentence against routers/custom_benchmarks.OwnedTaskReference and services/custom_benchmarks.require_runnable; test_match_refuses_a_task_named_twice_or_a_malformed_digest covers it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T18:15:00Z"
     details: "Selection runs review round 2 (2026-10-11): the match paragraph rewritten for the runnable check, the 100-candidate bound and the per-candidate probes."
@@ -369,8 +374,8 @@ group's own 404, so a private benchmark's reports stay private.
 
 ## Owned generated tasks
 
-`POST /custom-benchmarks/match` takes exact task versions (`task_id` and `digest`, each
-once) and names the caller's most recently changed live benchmark whose members are exactly
+`POST /custom-benchmarks/match` takes exact task versions (`task_id` and a sha256
+`digest`, each task id once; a repeat or a malformed digest is a 422 before any read) and names the caller's most recently changed live benchmark whose members are exactly
 those versions, in any order, or null. It first refuses (422) a version the caller cannot
 see, or one that cannot run now, naming it with its readiness reason (`require_runnable`), so
 a pick the browser no longer lists is checked before a run is configured over it. The match

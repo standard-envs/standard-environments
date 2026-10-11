@@ -22,7 +22,7 @@ import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 
-import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 
 type Step =
   | { readonly kind: "idle" }
@@ -78,6 +78,8 @@ export function SelectionRun({
   useEffect(() => () => controller.current?.abort(), []);
   const versions: TaskVersionRef[] = tasks.map((task) => ({ taskId: task.id, digest: task.digest }));
   const count = tasks.length;
+  // Never cut to fit: a run over fewer tasks than are ticked would be the wrong run.
+  const over = count - MAX_SUBSET_TASKS;
 
   /** A fresh signal for the next request, aborting any earlier one. */
   function nextSignal(): AbortSignal {
@@ -167,7 +169,7 @@ export function SelectionRun({
         <Button
           size="sm"
           variant="primary"
-          disabled={count === 0 || locked || step.kind !== "idle"}
+          disabled={count === 0 || over > 0 || locked || step.kind !== "idle"}
           onClick={() => void configure()}
         >
           {step.kind === "finding" ? "Checking your benchmarks…" : `Configure run (${count})`}
@@ -176,6 +178,11 @@ export function SelectionRun({
           Clear selection
         </Button>
       </div>
+      {over > 0 ? (
+        <p role="alert" className="font-mono text-[11.5px] text-danger">
+          A run holds at most {MAX_SUBSET_TASKS} tasks; untick {over} to configure it.
+        </p>
+      ) : null}
       {step.kind === "create" ? (
         <div className="grid max-w-xl gap-2">
           <p className="font-mono text-[11px] text-muted">
@@ -231,15 +238,18 @@ export function SelectionRun({
             </Link>
             {step.reused ? ", which holds exactly these versions." : " for these versions."}
           </p>
-          <BenchmarkRunLauncher
-            source={customBenchmarkSource(step.benchmark.benchmarkId)}
-            devUserId={devUserId}
-            // By id, never "all": a benchmark changed since the match is refused, not run.
-            taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
-            selectedTaskCount={count}
-            totalTaskCount={count}
-            onLaunchingChange={setLaunching}
-          />
+          {/* Another create's navigation would drop a launch started under it. */}
+          <fieldset disabled={locked} className="contents">
+            <BenchmarkRunLauncher
+              source={customBenchmarkSource(step.benchmark.benchmarkId)}
+              devUserId={devUserId}
+              // By id, never "all": a benchmark changed since the match is refused, not run.
+              taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
+              selectedTaskCount={count}
+              totalTaskCount={count}
+              onLaunchingChange={setLaunching}
+            />
+          </fieldset>
         </div>
       ) : null}
     </section>

@@ -293,7 +293,7 @@ class OwnedTaskReference(BaseModel):
     """An exact portfolio version selected for benchmark membership."""
 
     task_id: UUID
-    digest: str
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class AppendOwnedTasks(BaseModel):

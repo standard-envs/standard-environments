@@ -10769,6 +10769,7 @@
         "description": "An exact portfolio version selected for benchmark membership.",
         "properties": {
           "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
             "type": "string"
           },

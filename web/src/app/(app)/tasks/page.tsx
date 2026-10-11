@@ -101,11 +101,11 @@ function IdentityTasksPage({
   const live = new Map(
     [...(data?.items ?? []), ...(forks.data?.items ?? [])].map((task) => [task.id, task]),
   );
-  // Cut at the cap: a blocked pick that runs again may come back beside its replacement.
+  // May pass the cap when a blocked pick runs again beside its replacement; the run
+  // section then refuses to configure until one is unticked.
   const runnablePicks = [...picked]
     .map(([id, task]) => live.get(id) ?? task)
-    .filter(isSelectable)
-    .slice(0, MAX_SUBSET_TASKS);
+    .filter(isSelectable);
   // Frozen while a create, append or launch is in flight: a refetch that changed the
   // list would remount the run section and drop the request.
   const [heldPicks, setHeldPicks] = useState<readonly CorpusTask[]>();

@@ -934,6 +934,32 @@ describe("TasksPage", () => {
       expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeEnabled();
     });
 
+    it("holds the launcher while another create on the page is in flight", async () => {
+      const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
+      vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+        new Promise(() => undefined),
+      );
+      const user = await selectBoth();
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      expect(await screen.findByRole("button", { name: "Start the launch" })).toBeEnabled();
+
+      await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+      const form = screen.getByRole("region", { name: "New custom benchmark" });
+      await user.type(within(form).getByRole("textbox", { name: "name" }), "Other");
+      await user.selectOptions(
+        await within(form).findByRole("combobox", { name: "Add domain" }),
+        "software_computing",
+      );
+      await user.selectOptions(
+        within(form).getByRole("combobox", { name: "Add capability" }),
+        "coding_software_maintenance",
+      );
+      await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+      expect(screen.getByRole("button", { name: "Start the launch" })).toBeDisabled();
+    });
+
     it("holds the selection while the launcher submits", async () => {
       const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
       vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
@@ -1035,9 +1061,17 @@ describe("TasksPage", () => {
         expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeEnabled(),
       );
       await user.click(screen.getByRole("checkbox", { name: "Select Forked one" }));
-      expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent(
-        "1 task version",
+      const bar = () => screen.getByRole("region", { name: "Run selection" });
+      expect(bar()).toHaveTextContent("1 task version");
+
+      // The blocked pick runs again: nothing is cut to fit, the run waits for an untick.
+      mine = page([MINE]);
+      await act(() => client.invalidateQueries());
+      await waitFor(() => expect(bar()).toHaveTextContent("2 task versions"));
+      expect(within(bar()).getByRole("alert")).toHaveTextContent(
+        "A run holds at most 1 tasks; untick 1 to configure it.",
       );
+      expect(screen.getByRole("button", { name: "Configure run (2)" })).toBeDisabled();
     });
 
     it("clears a pick that turned unrunnable from the page header", async () => {

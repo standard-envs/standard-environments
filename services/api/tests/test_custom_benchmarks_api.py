@@ -550,3 +550,28 @@ async def test_match_compares_only_the_newest_benchmarks_holding_the_first_versi
 
     assert within is not None and within["benchmark_id"] == older_id
     assert past is None
+
+
+async def test_match_refuses_a_task_named_twice_or_a_malformed_digest(
+    client, session, users
+) -> None:
+    """A task id repeated under another digest, or a digest that is no sha256, is
+    refused before anything is read with it."""
+    _, forks = await _benchmark_with_forks(session, client, 1)
+    _runnable(forks)
+    await session.commit()
+    reference = {"task_id": str(forks[0].task_id), "digest": forks[0].digest}
+
+    twice = await client.post(
+        "/custom-benchmarks/match",
+        json={"tasks": [reference, {**reference, "digest": "sha256:" + "0" * 64}]},
+        headers=as_user(OWNER),
+    )
+    malformed = await client.post(
+        "/custom-benchmarks/match",
+        json={"tasks": [{**reference, "digest": "x" * 4096}]},
+        headers=as_user(OWNER),
+    )
+
+    assert twice.status_code == 422 and "only once" in twice.json()["detail"]
+    assert malformed.status_code == 422, malformed.text

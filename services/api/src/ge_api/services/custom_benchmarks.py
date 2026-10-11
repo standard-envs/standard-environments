@@ -212,9 +212,11 @@ async def list_owned(
 async def require_runnable(
     session: AsyncSession, principal: Principal, references: Sequence[tuple[UUID, str]]
 ) -> None:
-    """Refuse *references* when one names a version the caller cannot see or that
-    cannot run now, with each such version's reason."""
+    """Refuse *references* naming a task twice, a version the caller cannot see, or
+    one that cannot run now, with each such version's reason."""
     wanted = dict(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
     tasks = [
         task
         for task in await session.scalars(
