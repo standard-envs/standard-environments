@@ -170,17 +170,23 @@ async def org_refusal(
     unclaimed org claims it, and a fork kept in its parent's org is never refused."""
     admin = await _is_admin(session, user_id)
     await _lock_org(session, org)
-    newest = await session.scalar(
-        sa.select(Task.provenance)
-        .where(Task.org == org, Task.name == name)
-        .order_by(Task.version.desc())
-        .limit(1)
-    )
+    newest = (
+        await session.execute(
+            sa.select(Task.provenance, Task.forked_from_digest)
+            .where(Task.org == org, Task.name == name)
+            .order_by(Task.version.desc())
+            .limit(1)
+        )
+    ).first()
     if newest is not None:
         if admin:
             return None
-        # Provenance is fixed at publication, unlike the publisher's role.
-        if newest is TaskProvenance.BENCHMARK_REFERENCE:
+        # Provenance is fixed at publication, unlike the publisher's role; forks copy
+        # their parent's provenance, so a fork is never canonical.
+        if (
+            newest.provenance is TaskProvenance.BENCHMARK_REFERENCE
+            and newest.forked_from_digest is None
+        ):
             return (
                 f"{org}/{name}'s current version is canonical; "
                 "only an admin publishes its next version"

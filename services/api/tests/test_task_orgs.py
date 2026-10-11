@@ -521,3 +521,23 @@ async def test_not_even_an_admin_claims_another_users_id(
     """A user's id is their default org; not even an admin may claim it."""
     with pytest.raises(OrgRefused, match="another user"):
         await create_org(session, ADMIN.user_id, AUTHOR.user_id, None)
+
+
+async def test_a_fork_of_a_canonical_task_stays_its_authors_to_version(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Forks copy their parent's provenance, but a fork is never canonical."""
+    parent = await _canonical(
+        session, bundle_storage, write_bundle(tmp_path / "p", name="catalog/widget")
+    )
+    fork = await fork_task(session, bundle_storage, STRANGER, parent.task, name="mine")
+
+    second = await ingest_bundle(
+        session,
+        bundle_storage,
+        STRANGER,
+        _revise(write_bundle(tmp_path / "f", name=fork.task.qualified_name), "Mine."),
+    )
+
+    assert fork.task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert second.created and second.task.version == 2
