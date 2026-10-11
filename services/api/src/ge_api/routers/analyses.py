@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,6 +14,7 @@ from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
+    AnalysisTargetKind,
     TaskFileRead,
     TaskTreeEntryRead,
 )
@@ -108,7 +109,7 @@ def analysis_read(
     current = facts.current_revisions.get(row.round_id) if row.round_id else None
     return AnalysisRead(
         analysis_id=row.analysis_id,
-        target_kind=row.target_kind,
+        target_kind=cast(AnalysisTargetKind, row.target_kind),
         round_id=row.round_id,
         round_revision=row.round_revision,
         current_revision=current,

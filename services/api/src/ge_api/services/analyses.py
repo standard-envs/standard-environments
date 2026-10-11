@@ -260,7 +260,8 @@ async def analysis_facts(
         if row.target_kind == AnalysisTarget.ROUND:
             return True
         if row.target_kind == AnalysisTarget.RUN_GROUP:
-            return can_read_run_group(groups.get(row.group_id), principal)
+            group = groups.get(row.group_id) if row.group_id else None
+            return can_read_run_group(group, principal)
         named = job_ids.get(row.analysis_id, [])
         if principal.is_admin:
             return True
