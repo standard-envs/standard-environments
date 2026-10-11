@@ -477,9 +477,11 @@ do not become retryable. This adds no credential substitution or budget authorit
   worker-local tree is digested with a stat-first byte bound
   (`REGRADE_EVIDENCE_MAX_BYTES`) and a streamed hash, never a whole-file read.
   `bounded_tree_digest` (API admission, worker retention and its pre-launch rehash)
-  passes `internal_symlinks`, so a link resolving inside the trial, such as npm's
-  `node_modules/.bin`, is fingerprinted by its link text, while a link leaving the
-  trial still refuses as invalid outputs; a link-free tree keeps its digest
+  passes `internal_symlinks`, so a link to a file inside the trial, such as npm's
+  `node_modules/.bin`, is fingerprinted by its link text and charged its target's
+  bytes. Links are walked inside the trial, never by the host path, so an absolute
+  link, one climbing above the trial, a loop or a link to a directory still refuses
+  as invalid outputs; a link-free tree keeps its digest
   (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
   Harbor's cas regrade reprocesses every trial in the retained tree, so a
   remote source is accepted only when it is single-slot (one agent, one

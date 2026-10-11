@@ -129,3 +129,44 @@ def test_internal_symlinks_keep_a_link_free_trees_digest(tmp_path: Path) -> None
     assert strict_tree_digest(tmp_path, internal_symlinks=True) == (
         strict_tree_digest(tmp_path)
     )
+
+
+def test_internal_symlinks_refuse_a_climb_out_and_back_by_the_trees_name(
+    tmp_path: Path,
+) -> None:
+    """Resolving on the host accepted `../<root name>/f`, which escapes wherever the
+    tree is mounted under another name."""
+    root = tmp_path / "trial"
+    root.mkdir()
+    (root / "f").write_text("x")
+    (root / "x").symlink_to("../trial/f")
+
+    with pytest.raises(LayerManifestError, match="leaves the tree"):
+        strict_tree_digest(root, internal_symlinks=True)
+
+
+def test_internal_symlinks_refuse_a_loop_and_a_directory_link(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to("a")
+    with pytest.raises(LayerManifestError, match="loops"):
+        strict_tree_digest(tmp_path, internal_symlinks=True)
+
+    (tmp_path / "a").unlink()
+    (tmp_path / "b").unlink()
+    (tmp_path / "agent-again").symlink_to("agent")
+    with pytest.raises(LayerManifestError, match="names a directory"):
+        strict_tree_digest(tmp_path, internal_symlinks=True)
+
+
+def test_internal_symlinks_charge_their_target_to_the_byte_bound(
+    tmp_path: Path,
+) -> None:
+    """A reader following links reads the target once per link; each is charged."""
+    _tree(tmp_path)
+    total = sum(p.stat().st_size for p in tmp_path.rglob("*") if p.is_file())
+    for index in range(3):
+        (tmp_path / f"copy{index}").symlink_to("agent/trajectory.json")
+
+    with pytest.raises(LayerManifestError, match="exceeds"):
+        strict_tree_digest(tmp_path, max_bytes=total * 2, internal_symlinks=True)
