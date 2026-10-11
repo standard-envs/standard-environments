@@ -325,6 +325,17 @@ async def test_a_page_of_job_analyses_skips_unreadable_rows_before_its_limit(
 
     assert page.status_code == 200
     assert [row["job_ids"] for row in page.json()] == [[str(mine)]]
+    # The admin who may read both jobs lists and opens the mixed-owner analysis.
+    admin_id = admin.json()["analysis_id"]
+    listed = await client.get(
+        f"/analyses?job_id={mine}&limit=1", headers=as_user("dev-admin")
+    )
+    assert [row["analysis_id"] for row in listed.json()] == [admin_id]
+    opened = await client.get(f"/analyses/{admin_id}", headers=as_user("dev-admin"))
+    assert opened.status_code == 200, opened.text
+    assert (
+        await client.get(f"/analyses/{admin_id}", headers=as_user(OWNER))
+    ).status_code == 404
 
 
 def test_the_round_routes_keep_their_operation_ids(api_app) -> None:
