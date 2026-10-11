@@ -112,6 +112,11 @@ verified:
     details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
     method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
     status: pass
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:56:58Z"
+    details: "Result key (2026-10-11): the launch-hold section says the launcher can show its result under resultKey while submitting the live selection."
+    method: "Read the added sentences against benchmark-run-launcher.tsx (resultKey, controlledSelectionKey, stale), lib/held-launch.ts and both detail pages; the launcher result-key test fails on the previous code and passes. The rest of the note was not re-read."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:20Z"
     details: "ge-analyze (2026-10-10): the skill-overlay paragraph's upload-slot list now says analysis uploads of a round, run group or jobs share the slots (POST /analyses joins POST /rounds/{id}/analyses); the analyses rename and ALEMBIC_HEAD move change nothing else here."
@@ -348,7 +353,11 @@ committed after admission is seen before the job row exists.
 A page that owns the launcher's task selection (the catalog and custom benchmark
 pages) is told through `onLaunchingChange` while a launch is in flight, and
 holds its selection controls until it lands: the launch captured the selection,
-and its outcome is dropped as stale once that selection changes. Both pages keep
+and its outcome is dropped as stale once that selection changes. A page may pass
+`resultKey` to name that selection apart from what is submitted: both pages keep the
+launched selection's key until the reader's picks move after the launch settles, so a
+task turning unrunnable keeps the result, while every launch submits the live runnable
+selection. Both pages keep
 their Tasks view, launcher included, mounted and hidden under Runs, so a tab
 switch neither drops a pending launch's lock nor offers a second launch. A
 launcher that does unmount mid-launch reports `false`, so its page never keeps

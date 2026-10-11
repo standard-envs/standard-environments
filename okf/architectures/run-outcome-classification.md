@@ -1218,7 +1218,10 @@ unchanged; a run over a custom benchmark is an ordinary run group.
 Benchmark detail rows gain Fork and "Fork selected". `CorpusTask` carries each
 task's primary domain and capability keys for the fork dialog's prefill, and the
 task-list query key gains a `forked` lineage slot (`forked`, `unforked` or empty)
-for the My tasks Forks list.
+for the My tasks Forks list. The dataset and custom benchmark pages now render
+their task rows through one `TaskSetTable` (`okf/architectures/ui-lab-consoles.md`),
+and `CorpusTask` carries the API's `run_readiness` as `runReadiness` when a task read
+has it, which blocks selecting a row that cannot run.
 
 The task workbench has an Edit control for the owner's private task. Private
 collections are listed under My tasks; the Benchmarks index shows the public catalog.
