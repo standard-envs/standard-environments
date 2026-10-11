@@ -2742,3 +2742,48 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
     assert created.status_code == 202, created.text
     assert replay.status_code == 202, replay.text
     assert replay.json()["group_id"] == created.json()["group_id"]
+
+
+async def test_run_group_list_batches_target_reads(session, users, client) -> None:
+    """A group's target metadata and launch settings share one database round trip."""
+    from ge_api.services.run_groups import list_run_groups
+    from ge_core.ports.identity import Principal, Role
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="batched-targets"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    statements = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Count read round trips, excluding fixture savepoints."""
+        if statement.lstrip().startswith(("SELECT", "WITH")):
+            statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        rows, total = await list_run_groups(
+            session,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            dataset_id=dataset_id,
+            limit=20,
+            offset=0,
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+    assert total == len(rows) == 1
+    assert rows[0].group_id == UUID(created.json()["group_id"])
+    target_reads = [
+        sql
+        for sql in statements
+        if "run_group_targets." in sql or "job_submissions.harbor_job_config" in sql
+    ]
+    assert len(target_reads) == 1, target_reads
+    assert "run_group_targets.harness" in target_reads[0]
+    assert "job_submissions.harbor_job_config" in target_reads[0]
+    assert len(statements) <= 9, statements
+    assert not any("jobs.harbor_payload," in sql for sql in statements)
