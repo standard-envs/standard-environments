@@ -348,3 +348,23 @@ it("skips a benchmark's finished group whose failures still await a retry (CI re
 
   expect(launch.mock.calls[0][0]).toEqual({ kind: "run_group", groupId: OLDER });
 });
+
+it("turns a running analysis into its report once it publishes (CI review, PR 819)", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const list = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+      analysis({ status: "queued", agent: "claude-code" }),
+    ]);
+    renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+    expect(await screen.findByRole("link", { name: "Analyzing…" })).toBeInTheDocument();
+    list.mockResolvedValue([analysis()]);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(await screen.findByRole("link", { name: "View analysis" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Analyzing…" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Analyze" })).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

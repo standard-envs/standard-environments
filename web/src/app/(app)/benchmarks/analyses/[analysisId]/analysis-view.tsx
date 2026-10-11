@@ -147,6 +147,9 @@ function ResultsTable({ text }: { text: string }) {
 }
 
 /** The target an analysis read, as the list routes name it. */
+// Review (CI, PR 819), shown invalid: the table's checks `round_target` and
+// `run_group_target` make each kind carry its id, so these assertions cannot fail on a
+// row the API returns; a union type would restate that constraint, not enforce it.
 function targetOf(detail: AnalysisDetail): AnalysisTarget {
   if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
   if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
