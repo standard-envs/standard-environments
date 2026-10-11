@@ -613,6 +613,30 @@ async def test_a_folder_holding_a_credential_is_refused(
     assert "environment/.env: credential file name" in beta["reason"]
 
 
+async def test_a_folder_holding_a_key_under_a_custom_prefix_is_refused(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """An import checks for keys under the prefix it is given, as a deployment with
+    its own prefix configures, not only the default one."""
+    import sys
+    from functools import partial
+
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "import_task",
+        partial(import_task, key_prefix="acme-sk-"),
+    )
+    key = "acme-sk-0123456789ab.abcdefghijklmnopqrstuvwxyz\n"
+    (repo.folders["evals/tasks/beta"] / "environment" / "key.txt").write_text(key)
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta = done["tasks"][1]
+    assert beta["state"] == "failed"
+    assert "environment/key.txt: looks like a credential" in beta["reason"]
+
+
 async def test_access_lost_mid_import_fails_the_folders(
     client, session, users, repo, api_app
 ) -> None:

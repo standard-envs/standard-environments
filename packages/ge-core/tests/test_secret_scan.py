@@ -1010,3 +1010,41 @@ def test_a_package_config_may_name_its_token_by_environment_variable(
     )
 
     assert bool(out) is found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'api_key = ["vendor-secret"]',
+        'api_key = { value = "vendor-secret" }',
+        "account_id = 123456789012",
+    ],
+    ids=["list", "table", "number"],
+)
+def test_a_non_string_value_under_a_sensitive_key_is_a_finding(line: str) -> None:
+    """A list or table under a credential name could hold one in any element, so
+    any value there but a string is refused."""
+    out = secret_scan.Findings()
+
+    secret_scan.toml_secrets(f"[verifier.env]\n{line}\n".encode(), out)
+
+    assert out == [
+        f"task.toml: verifier.env.{line.split()[0]} holds a non-string value"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [(".pypirc", "password ="), (".npmrc", "//registry.npmjs.org/:_authToken=")],
+    ids=["pypi", "npm"],
+)
+def test_an_empty_package_auth_value_is_not_a_finding(name: str, line: str) -> None:
+    """An auth line left empty holds no secret."""
+    data = f"{line}\n".encode()
+    out: list[str] = []
+
+    secret_scan.scan_file(
+        io.BytesIO(data), f"environment/{name}", len(data), 0, PLATFORM, out
+    )
+
+    assert out == []

@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T07:11:58.522441+00:00"
+timestamp: "2026-10-11T11:14:47.796381+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T11:14:47Z"
+    details: "Round 17: a non-string value under a sensitive task.toml key is a finding; an empty package-config auth value is not."
+    method: "Read the sentence against secret_scan.toml_secrets and _config_auth at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
     details: "Round 16: compile mutations checked; inherited files' assurance qualified; scan time charged per window, excluding I/O; placeholder defaults and package-config placeholders."
@@ -892,8 +897,9 @@ The check finds a credential file name, bytes that look like a credential (each 
 as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
 window so time waiting on the network or storage never counts, past which the upload is
 refused; a repeated path is judged by its last copy, the one stored), a platform key under
-this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but `${NAME}`, and
-a literal value under a sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
+this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
+`${NAME}`, and a literal string, or any list, table or other non-string value, under a
+sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
 secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more

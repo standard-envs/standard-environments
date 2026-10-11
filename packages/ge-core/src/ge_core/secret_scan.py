@@ -157,12 +157,12 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
 
 
 def _config_auth(data: bytes) -> bool:
-    """Whether a package config sets auth to anything but an environment placeholder,
-    the form npm documents for a committed `.npmrc`."""
-    return any(
-        not _PLACEHOLDER.fullmatch(match[1].strip().decode("latin-1"))
-        for match in _CONFIG_AUTH.finditer(data)
+    """Whether a package config sets auth to anything but nothing or an environment
+    placeholder, the form npm documents for a committed `.npmrc`."""
+    values = (
+        match[1].strip().decode("latin-1") for match in _CONFIG_AUTH.finditer(data)
     )
+    return any(value and not _PLACEHOLDER.fullmatch(value) for value in values)
 
 
 _SCAN_BYTES = 4 * 1024 * 1024
@@ -746,11 +746,13 @@ def toml_secrets(data: bytes, out: list[str]) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
                 where = f"{path}.{key}" if path else str(key)
-                if isinstance(value, str) and is_sensitive_key(str(key)):
-                    if value and not _PLACEHOLDER.fullmatch(value):
-                        add_finding(out, "task.toml", f"{where} holds a literal secret")
-                else:
+                if not is_sensitive_key(str(key)):
                     walk(value, where)
+                elif not isinstance(value, str):
+                    # A list or table here could hide a credential in any element.
+                    add_finding(out, "task.toml", f"{where} holds a non-string value")
+                elif value and not _PLACEHOLDER.fullmatch(value):
+                    add_finding(out, "task.toml", f"{where} holds a literal secret")
         elif isinstance(node, list):
             for item in node:
                 walk(item, path)
