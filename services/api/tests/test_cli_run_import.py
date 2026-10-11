@@ -1825,13 +1825,14 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
 
 
 @pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
-@pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize("timeout", [False, True, "rewardless"])
 @pytest.mark.parametrize("historical_status", [RunStatus.FAILED, RunStatus.CANCELLED])
 @pytest.mark.parametrize("role", [CLI_TASK_RUN, CLI_TRIAL_ANALYSIS])
 async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
     session, users, tmp_path, policy, timeout, historical_status, role
 ):
-    """Typed-call replay retains real-agent and analyzer cancellation counters."""
+    """Typed-call replay retains real-agent and analyzer cancellation counters; a
+    timeout the verifier left without a reward replays as a finished 0."""
     from ge_api.services.cli_run_artifacts import _artifact_digest
     from ge_core.layer_manifest import digest_bytes
 
@@ -1854,6 +1855,17 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
                 "n_output_tokens": 0,
             },
             "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+            **(
+                {
+                    "verifier_result": None,
+                    "verifier": {
+                        "started_at": "2026-08-25T22:03:17Z",
+                        "finished_at": "2026-08-25T22:03:26Z",
+                    },
+                }
+                if timeout == "rewardless"
+                else {}
+            ),
         }
         projected_artifact = replace(
             projected_artifact,
@@ -1916,6 +1928,18 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
     inventory = replace(
         inventory, trials=tuple(frozen), publication_dataset_id=publication
     )
+    if timeout == "rewardless" and policy != "full":
+        # The public numeric derivative discloses only the grader's own numbers.
+        with pytest.raises(CliRunImportConflict, match="grading is invalid"):
+            await apply_cli_run_import(
+                session,
+                inventory,
+                ADMIN,
+                evidence_policy=policy,
+                storage=LocalFileStorage(tmp_path / "objects"),
+                snapshot_root=tmp_path / "cache",
+            )
+        return
     await apply_cli_run_import(
         session,
         inventory,
@@ -2003,7 +2027,8 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
             analysis_trial.harbor_payload["_ge_evidence_authority"]
             == "legacy_unverified"
         )
-        assert reward is not None and reward.status == "scored" and reward.value == 1.0
+        assert reward is not None and reward.status == "scored"
+        assert reward.value == (0.0 if timeout == "rewardless" else 1.0)
 
 
 @pytest.mark.parametrize("mutation", ["remove", "change", "symlink"])
@@ -2361,7 +2386,19 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
         "verifier_result": {"rewards": {"reward": score}},
     }
     assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
+    # No reward at all: the agent ran out of time, so the import is a finished 0.
     payload["verifier_result"] = None
+    payload["verifier"] = {
+        "started_at": "2026-10-08T13:29:57Z",
+        "finished_at": "2026-10-08T13:30:06Z",
+    }
+    assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": "2026-10-07T12:59:00Z"}
     assert cli_run_import._status(payload) == RunStatus.FAILED
 
 
