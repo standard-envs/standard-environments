@@ -587,3 +587,53 @@ async def test_a_draft_run_in_a_public_members_slot_stays_private(
 
     assert visible_jobs == {tasks[1].task_id}
     assert readable_trials == {tasks[1].task_id}
+
+
+async def test_a_draft_builds_in_the_slot_of_a_task_not_itself_admitted(
+    client, session, users, bundle_storage, api_app
+) -> None:
+    """A slot's draft is admitted like a lone draft run, even when its base task
+    (public, never accepted) could not build on its own."""
+    from dataclasses import replace
+
+    settings = api_app.state.services.settings
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=settings.model_copy(
+            update={
+                "gcpbatch": settings.gcpbatch.model_copy(
+                    update={
+                        "egress_sidecar_image": "registry.example/egress@sha256:"
+                        + "e" * 64
+                    }
+                )
+            }
+        ),
+    )
+    on_demand = {
+        **FILES,
+        "task.toml": FILES["task.toml"]
+        + b'[metadata.ge]\nimage_policy = "on_demand"\n'
+        + b'[metadata.ge.build_network]\nmode = "none"\n'
+        + b'[metadata.ge.source_images]\n"python:3.12-slim" = "docker.io/library/'
+        + b"python@sha256:"
+        + b"b" * 64
+        + b'"\n',
+    }
+    benchmark_id, tasks = await _benchmark(session, bundle_storage, count=1)
+    manifest, _ = await derive_bundle(bundle_storage, [], on_demand)
+    tasks[0].archive_digest = manifest.digest
+    tasks[0].state = ReviewState.DRAFT
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    await session.commit()
+    revision = await _draft(
+        session, bundle_storage, tasks[0], {"instruction.md": b"Edited.\n"}
+    )
+    response = await client.post(
+        "/run-groups",
+        json=_request(
+            benchmark_id, "draft-unadmitted", {str(tasks[0].task_id): _pick(revision)}
+        ),
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 202, response.text

@@ -32730,7 +32730,7 @@
     },
     "/tasks/{task_id}/trust": {
       "post": {
-        "description": "Admit on-demand image builds for this exact version, for anyone who can see it.\n\nAuthor-only, and only for a private, shared or collaborative version whose server\nand local gates passed (`services.owner_trust`); a refusal is a 409 naming why.",
+        "description": "Record a trust receipt holding this exact version's local nop and oracle scores.\n\nAuthor-only, for a private, shared or collaborative version whose server and local\ngates passed; running it never needs the receipt. A refusal is a 409 naming why.",
         "operationId": "createTrust",
         "parameters": [
           {
@@ -32776,7 +32776,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trust a private version so it may build its images on demand",
+        "summary": "Record the author's local gate scores for a private version",
         "tags": [
           "tasks"
         ]

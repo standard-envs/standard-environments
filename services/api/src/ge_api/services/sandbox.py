@@ -316,10 +316,12 @@ async def _require_generated_validation(
     from ge_api.services.owner_trust import author_scoped_tasks
     from ge_api.services.skill2env import runnable_generated_tasks
 
+    # A draft is admitted as its submitter's own bytes (`_trusted_runtime`), not by
+    # a receipt for its slot's committed digest.
     versions = [
         (task.task_id, getattr(task, "digest", None))
         for task in tasks
-        if task.task_id is not None
+        if task.task_id is not None and getattr(task, "draft_revision_id", None) is None
     ]
     receipts = await runnable_generated_tasks(session, storage, versions)
     if not all(receipts.values()):

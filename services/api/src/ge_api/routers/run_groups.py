@@ -267,7 +267,8 @@ async def _resolve_sandboxes(
     resolved_sandboxes = await resolve_run_group_sandboxes(
         run.sandbox,
         settings=services.settings,
-        tasks=[selected.task for selected in prepared.tasks],
+        # A slot's draft resolves as itself, so it is admitted like a lone draft run.
+        tasks=[selected.ran for selected in prepared.tasks],
         session=session,
         image_publisher=image_publisher if principal.is_admin else None,
         image_liveness=image_liveness,
