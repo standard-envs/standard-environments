@@ -36,6 +36,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    estimate_task_job_usd,
     request_job_cancellation,
     sandbox_columns,
     validate_models_for_selected_credential,
@@ -187,6 +188,8 @@ async def launch_plugin_run(
     name: str,
     *,
     meter: CostMeter,
+    tokens_per_trial: int,
+    usd_per_million_tokens: float,
     catalogs: ModelCatalogService | None,
     model_catalogs: tuple[CredentialModelCatalog, ...] = (),
 ) -> Analysis:
@@ -246,9 +249,17 @@ async def launch_plugin_run(
     active = await _active_launch(session, spec, principal, found.name)
     if active is not None:
         return active
+    # The estimate an ordinary one-trial job of this agent and model gets.
+    estimate = estimate_task_job_usd(
+        agents=[row.agent],
+        models=[row.model],
+        n_attempts=1,
+        tokens_per_trial=tokens_per_trial,
+        usd_per_million_tokens=usd_per_million_tokens,
+    )
     try:
         # The credential's owner pays, so their ceiling decides, as for any run.
-        await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=0.0)
+        await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=estimate)
     except SpendRefused as exc:
         # The figures are the payer's balance, so the launcher sees the refusal only.
         raise PluginRunRefused(
@@ -287,7 +298,7 @@ async def launch_plugin_run(
             "tasks": [{"path": task_reference(stored.digest)}],
             PLUGIN_RUN_CONFIG_KEY: {"plugin": found.name, "version": found.version},
         },
-        estimated_usd=None,
+        estimated_usd=estimate,
         max_attempts=1,
     )
     session.add(job)

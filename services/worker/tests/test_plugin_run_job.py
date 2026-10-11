@@ -74,6 +74,8 @@ async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: AN
         CONTRIBUTOR,
         "run-analysis",
         meter=service._services.meter,
+        tokens_per_trial=100_000,
+        usd_per_million_tokens=15.0,
         catalogs=None,
     )
     await session.commit()

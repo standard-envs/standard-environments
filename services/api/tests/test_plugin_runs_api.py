@@ -464,3 +464,42 @@ async def test_a_credential_the_agent_cannot_use_is_refused(
         sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
     )
     assert jobs == 0
+
+
+async def test_a_launch_charges_the_ordinary_job_estimate_to_the_ceiling(
+    client, api_app, session, users
+) -> None:
+    """The ceiling sees the estimate an ordinary one-trial job of this agent and model
+    gets (job_estimated_tokens_per_trial at the blended rate), and the job keeps it."""
+    from dataclasses import replace
+
+    asked: list[float] = []
+    services = api_app.state.services
+    real = services.meter
+
+    class _Recording:
+        """The real meter, recording each pre-flight estimate."""
+
+        def __getattr__(self, name):  # noqa: ANN001, ANN204
+            """Everything else the meter does is the real one's."""
+            return getattr(real, name)
+
+        async def check_ceiling(self, *, user_id, estimated_usd):  # noqa: ANN001, ANN201
+            """Record the estimate, then ask the real meter."""
+            asked.append(estimated_usd)
+            return await real.check_ceiling(
+                user_id=user_id, estimated_usd=estimated_usd
+            )
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    api_app.state.services = replace(services, meter=_Recording())
+    launched = await _launch(client, group_id=group_id)
+    api_app.state.services = services
+
+    assert launched.status_code == 201, launched.text
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None and row.job_id is not None
+    job = await session.get(JobSubmission, row.job_id)
+    assert asked == [1.5]  # 100,000 tokens at $15 per million
+    assert job is not None and job.estimated_usd == 1.5
