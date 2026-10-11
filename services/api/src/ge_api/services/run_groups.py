@@ -45,7 +45,6 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     JudgeSelectorsRead,
-    RunGroupAllSelection,
     RunGroupAttemptsRead,
     RunGroupAutomaticRetryPolicy,
     RunGroupAutomaticRetryPolicyRead,
@@ -53,7 +52,6 @@ from ge_api.schemas import (
     RunGroupCohortMemberRead,
     RunGroupCohortRead,
     RunGroupComparisonFingerprintRead,
-    RunGroupComparisonSubmitRequest,
     RunGroupHarborAggregateRead,
     RunGroupLaunchRequest,
     RunGroupProgressRead,
@@ -1015,21 +1013,6 @@ async def read_run_group(
     return (await _run_group_reads(session, (group,)))[0]
 
 
-@dataclass(frozen=True)
-class ComparisonRerun:
-    """A rerun of a comparison sibling: every sibling again, and which one was asked."""
-
-    request: RunGroupComparisonSubmitRequest
-    position: int
-
-
-@dataclass(frozen=True)
-class RerunReplay:
-    """The group an earlier request under the same key already started."""
-
-    group_id: UUID
-
-
 class RunGroupForbidden(RuntimeError):
     """The caller may read the group but may not do what it asked with it."""
 
@@ -1037,146 +1020,6 @@ class RunGroupForbidden(RuntimeError):
 def launch_record(mode: str, run: RunGroupLaunchRequest) -> dict[str, Any]:
     """What a group stores of its launch for Run again: the selection mode and run."""
     return {"selection_mode": mode, "run": run.model_dump(mode="json")}
-
-
-async def rerun_request(
-    session: AsyncSession, group_id: UUID, principal: Principal, idempotency_key: str
-) -> RunGroupSubmitRequest | ComparisonRerun | RerunReplay:
-    """*group_id*'s launch again over its source's tasks now (a custom benchmark's
-    current version of each); a comparison sibling brings every sibling along."""
-    group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
-        raise RunGroupNotFound(f"no run group {group_id}")
-    siblings = [group]
-    if group.comparison_id is not None:
-        siblings = list(
-            await session.scalars(
-                sa.select(RunGroup)
-                .where(RunGroup.comparison_id == group.comparison_id)
-                # Sibling i was stored under `<key>:<i>`, so this is launch order.
-                .order_by(RunGroup.idempotency_key)
-            )
-        )
-    position = siblings.index(group)
-    # A retried request replays before anything mutable, such as members, is read.
-    keyed = (
-        idempotency_key
-        if group.comparison_id is None
-        else f"{idempotency_key}:{position}"
-    )
-    replayed = await session.scalar(
-        sa.select(RunGroup.group_id).where(
-            RunGroup.submitted_by == principal.user_id,
-            RunGroup.idempotency_key == keyed,
-        )
-    )
-    if replayed is not None:
-        return RerunReplay(replayed)
-    stored = [sibling.launch_request for sibling in siblings]
-    if any(launch is None for launch in stored):
-        raise RunGroupRefused(
-            "this run was launched before runs kept their launch; launch it from its "
-            "benchmark instead"
-        )
-    try:
-        runs = [
-            RunGroupLaunchRequest.model_validate(launch["run"])  # type: ignore[index]
-            for launch in stored
-        ]
-    except (ValidationError, KeyError, TypeError) as exc:
-        raise RunGroupRefused(
-            "this run's stored launch no longer fits the launch form; launch it from "
-            "its benchmark instead"
-        ) from exc
-    if group.submitted_by != principal.user_id and any(
-        run.credential_id or run.judge_credential_id for run in runs
-    ):
-        raise RunGroupForbidden(
-            "this run used its submitter's stored credentials, so only they can run "
-            "it again"
-        )
-    if await _still_running(session, [sibling.group_id for sibling in siblings]):
-        raise RunGroupRefused(
-            "this run is still going; run it again once every task has finished"
-        )
-    selection = await _rerun_selection(session, group, principal)
-    if group.comparison_id is None:
-        return RunGroupSubmitRequest(
-            dataset_id=group.dataset_id,
-            custom_benchmark_id=group.custom_benchmark_id,
-            selection=selection,
-            idempotency_key=idempotency_key,
-            run=runs[0],
-        )
-    return ComparisonRerun(
-        RunGroupComparisonSubmitRequest(
-            dataset_id=group.dataset_id,
-            custom_benchmark_id=group.custom_benchmark_id,
-            selection=selection,
-            idempotency_key=idempotency_key,
-            runs=runs,
-        ),
-        position=position,
-    )
-
-
-async def _still_running(session: AsyncSession, group_ids: list[UUID]) -> bool:
-    """Whether any current execution of *group_ids* has not reached a final status."""
-    return bool(
-        await session.scalar(
-            sa.select(sa.literal(True))
-            .select_from(RunGroupAttemptSlot)
-            .join(
-                RunGroupAttemptCurrentExecution,
-                RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
-            )
-            .join(
-                JobSubmission,
-                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-            )
-            .where(
-                RunGroupAttemptSlot.group_id.in_(group_ids),
-                JobSubmission.status.not_in(_TERMINAL),
-                sa.or_(
-                    JobSubmission.terminal_status.is_(None),
-                    JobSubmission.terminal_status.not_in(_TERMINAL),
-                ),
-            )
-            .limit(1)
-        )
-    )
-
-
-async def _rerun_selection(
-    session: AsyncSession, group: RunGroup, principal: Principal
-) -> RunGroupAllSelection | RunGroupSubsetSelection:
-    """All of the source when the launch selected all; otherwise the same tasks, which
-    in a custom benchmark are its current members of the same `org/name`."""
-    assert group.launch_request is not None
-    if group.launch_request.get("selection_mode") == "all":
-        return RunGroupAllSelection(mode="all")
-    ran = (
-        sa.select(RunGroupTask.task_id)
-        .where(RunGroupTask.group_id == group.group_id)
-        .order_by(RunGroupTask.ordinal)
-    )
-    if group.custom_benchmark_id is None:
-        return RunGroupSubsetSelection(
-            mode="subset", task_ids=list(await session.scalars(ran))
-        )
-    names = {
-        (org, name)
-        for org, name in await session.execute(
-            sa.select(Task.org, Task.name).where(Task.task_id.in_(ran))
-        )
-    }
-    members = await session.execute(
-        member_rows_query(group.custom_benchmark_id, principal)
-    )
-    current = [task.task_id for _, task in members if (task.org, task.name) in names]
-    if not current:
-        raise RunGroupRefused("none of the tasks this run ran is in its benchmark now")
-    return RunGroupSubsetSelection(mode="subset", task_ids=current)
 
 
 async def read_run_groups(

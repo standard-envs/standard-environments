@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -31,6 +31,7 @@ function column(harness: string, model: string, overrides: Partial<RoundColumn> 
 const LATEST: BenchmarkRound = {
   groupId: "g2",
   createdAt: "2026-10-11T10:00:00Z",
+  running: false,
   taskCount: 2,
   tasks: [
     { key: "acme/a", taskId: "a2", version: 2, digest: "sha256:a2" },
@@ -208,4 +209,27 @@ it("says when the benchmark has no rounds yet", async () => {
   renderRounds();
 
   expect(await screen.findByText(/No runs over this benchmark yet/)).toBeInTheDocument();
+});
+
+it("reads the rounds again while one is still running, and stops once it settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const unscored = { ...LATEST, running: true, columns: [], cells: [] };
+  const fetch = vi
+    .spyOn(customBenchmarksApi, "fetchBenchmarkRounds")
+    .mockResolvedValueOnce([unscored])
+    .mockResolvedValue([LATEST]);
+  try {
+    renderRounds();
+    expect(await screen.findByText(/still running/)).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+
+    await act(async () => vi.advanceTimersByTimeAsync(5_100));
+    await vi.waitFor(() => expect(screen.getAllByRole("columnheader")).toHaveLength(3));
+    expect(screen.queryByText(/still running/)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

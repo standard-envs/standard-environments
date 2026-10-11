@@ -27,6 +27,9 @@ function judgeLabel(judge: RoundJudge | null): string {
   return [judge.backend, judge.model, judge.effort].filter(Boolean).join(" · ");
 }
 
+/** How often the rounds are read again while one of them is still running. */
+const ROUNDS_POLL_MS = 5_000;
+
 /** A score to two places, or a dash when nothing scored. */
 function score(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : value.toFixed(2);
@@ -59,6 +62,9 @@ export function BenchmarkRounds({
   const rounds = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchBenchmarkRounds(benchmarkId, signal),
+    // A running round's scores still change, so it is read again until it settles.
+    refetchInterval: (query) =>
+      query.state.data?.some((round) => round.running) ? ROUNDS_POLL_MS : false,
   });
   const [picked, setPicked] = useState<string>();
   const [against, setAgainst] = useState<string>();
@@ -137,6 +143,9 @@ export function BenchmarkRounds({
           </select>
         </label>
         <span className="text-muted">judged by {judges.join("; ") || "—"}</span>
+        {current.running ? (
+          <span className="text-muted">still running; scores fill in as tasks finish</span>
+        ) : null}
         <Button
           size="sm"
           disabled={rerun.isPending}

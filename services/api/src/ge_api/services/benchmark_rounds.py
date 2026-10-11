@@ -3,8 +3,7 @@ evaluation config a column, each task (by `org/name`) a row, best marked."""
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from statistics import fmean
+from collections import defaultdict
 from typing import Any
 from uuid import UUID
 
@@ -30,6 +29,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.custom_benchmarks import load_owned
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_group_reruns import unsettled_groups
 from ge_api.services.trial_policy import authoritative_trial
 from ge_core.ports.identity import Principal
 
@@ -61,18 +61,7 @@ async def benchmark_rounds(
         )
     )
     group_ids = [group.group_id for group in groups]
-    ranked = (
-        sa.select(
-            RunGroupTask.group_id,
-            RunGroupTask.task_id,
-            sa.func.row_number()
-            .over(partition_by=RunGroupTask.group_id, order_by=RunGroupTask.ordinal)
-            .label("position"),
-            sa.func.count().over(partition_by=RunGroupTask.group_id).label("total"),
-        )
-        .where(RunGroupTask.group_id.in_(group_ids))
-        .subquery()
-    )
+    ranked = _ranked(group_ids)
     tasks: dict[UUID, list[BenchmarkRoundTaskRead]] = defaultdict(list)
     totals: dict[UUID, int] = {}
     for group_id, task_id, org, name, version, digest, total in await session.execute(
@@ -96,26 +85,66 @@ async def benchmark_rounds(
             )
         )
     cells = _cells(group_ids)
-    by_group: dict[UUID, list[Any]] = defaultdict(list)
-    for row in await session.execute(cells):
-        by_group[row.group_id].append(row)
+    # Only each round's own listed tasks' cells leave the database.
+    shown: dict[UUID, list[Any]] = defaultdict(list)
+    for row in await session.execute(
+        sa.select(cells)
+        .join(
+            ranked,
+            sa.and_(
+                ranked.c.group_id == cells.c.group_id,
+                ranked.c.task_id == cells.c.task_id,
+            ),
+        )
+        .where(ranked.c.position <= MAX_ROUND_TASKS)
+    ):
+        shown[row.group_id].append(row)
+    # A column's mean and scored-task count span every task, summed where they live.
+    summaries: dict[UUID, dict[str, tuple[float, int]]] = defaultdict(dict)
+    for group_id, digest, mean, scored in await session.execute(
+        sa.select(
+            cells.c.group_id,
+            cells.c.config_digest,
+            sa.func.avg(cells.c.mean_reward),
+            sa.func.count(cells.c.mean_reward),
+        ).group_by(cells.c.group_id, cells.c.config_digest)
+    ):
+        if scored:
+            summaries[group_id][digest] = (float(mean), scored)
     configs: dict[UUID, dict[str, dict[str, Any]]] = defaultdict(dict)
     for group_id, digest, config in await session.execute(_configs(group_ids)):
         configs[group_id][digest] = config or {}
-    shown = {task.task_id for rows in tasks.values() for task in rows}
+    running = await unsettled_groups(session, group_ids)
     return BenchmarkRoundsRead(
         benchmark_id=benchmark_id,
         rounds=[
             _round(
                 group,
+                group.group_id in running,
                 tasks[group.group_id],
                 totals.get(group.group_id, 0),
                 configs[group.group_id],
-                [row for row in by_group[group.group_id] if row.task_id in shown],
-                by_group[group.group_id],
+                shown[group.group_id],
+                summaries[group.group_id],
             )
             for group in groups
         ],
+    )
+
+
+def _ranked(group_ids: list[UUID]) -> sa.Subquery:
+    """Each group's tasks with their place in run order and the group's task total."""
+    return (
+        sa.select(
+            RunGroupTask.group_id,
+            RunGroupTask.task_id,
+            sa.func.row_number()
+            .over(partition_by=RunGroupTask.group_id, order_by=RunGroupTask.ordinal)
+            .label("position"),
+            sa.func.count().over(partition_by=RunGroupTask.group_id).label("total"),
+        )
+        .where(RunGroupTask.group_id.in_(group_ids))
+        .subquery()
     )
 
 
@@ -167,18 +196,22 @@ def _trials(group_ids: list[UUID]) -> sa.Subquery:
     )
 
 
-def _cells(group_ids: list[UUID]) -> sa.Select[Any]:
-    """Per group, task version and config: the mean scored reward, the scored trials,
-    and the trials that scored nothing."""
+def _cells(group_ids: list[UUID]) -> sa.Subquery:
+    """Per group, task version and config: the mean scored reward (null when nothing
+    scored), the scored trials, and the trials that scored nothing."""
     trials = _trials(group_ids)
-    return sa.select(
-        trials.c.group_id,
-        trials.c.task_id,
-        trials.c.config_digest,
-        sa.func.avg(trials.c.reward).label("mean_reward"),
-        sa.func.count(trials.c.reward).label("trial_count"),
-        (sa.func.count() - sa.func.count(trials.c.reward)).label("error_count"),
-    ).group_by(trials.c.group_id, trials.c.task_id, trials.c.config_digest)
+    return (
+        sa.select(
+            trials.c.group_id,
+            trials.c.task_id,
+            trials.c.config_digest,
+            sa.func.avg(trials.c.reward).label("mean_reward"),
+            sa.func.count(trials.c.reward).label("trial_count"),
+            (sa.func.count() - sa.func.count(trials.c.reward)).label("error_count"),
+        )
+        .group_by(trials.c.group_id, trials.c.task_id, trials.c.config_digest)
+        .subquery()
+    )
 
 
 def _configs(group_ids: list[UUID]) -> sa.Select[Any]:
@@ -205,22 +238,17 @@ def _configs(group_ids: list[UUID]) -> sa.Select[Any]:
 
 def _round(
     group: RunGroup,
+    running: bool,
     tasks: list[BenchmarkRoundTaskRead],
     task_total: int,
     configs: dict[str, dict[str, Any]],
     shown: list[Any],
-    every: list[Any],
+    summaries: dict[str, tuple[float, int]],
 ) -> BenchmarkRoundRead:
-    """One group's columns and cells; column means span *every* cell, the best of each
-    marked, while only the *shown* tasks' cells are returned."""
-    scored = [row for row in every if row.trial_count]
-    means = {
-        digest: fmean(
-            float(row.mean_reward) for row in scored if row.config_digest == digest
-        )
-        for digest in {row.config_digest for row in scored}
-    }
-    counts = Counter(row.config_digest for row in scored)
+    """One group's columns and its *shown* tasks' cells, the best of each marked;
+    *summaries* is each config's mean and scored-task count over every task."""
+    means = {digest: mean for digest, (mean, _) in summaries.items()}
+    counts = {digest: scored for digest, (_, scored) in summaries.items()}
     most = max(counts.values(), default=0)
     # A config that scored fewer tasks cannot be best: its mean skips the ones it lost.
     best_mean = max(
@@ -237,15 +265,16 @@ def _round(
     return BenchmarkRoundRead(
         group_id=group.group_id,
         created_at=group.created_at,
+        running=running,
         task_count=task_total,
         tasks=tasks,
         columns=[
             _column(digest, config).model_copy(
                 update={
                     "mean_reward": means.get(digest),
-                    "scored_task_count": counts[digest],
+                    "scored_task_count": counts.get(digest, 0),
                     "best": best_mean is not None
-                    and counts[digest] == most
+                    and counts.get(digest) == most
                     and means.get(digest) == best_mean,
                 }
             )

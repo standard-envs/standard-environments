@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
@@ -243,8 +244,18 @@ function GroupRow({
       ]);
     },
   });
+  // A custom benchmark's Rounds tab lists the new run too, so its read goes stale with it.
   const rerun = useRunAgain(() =>
-    queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId, sourceKey(source)] }),
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId, sourceKey(source)] }),
+      ...(source.kind === "custom"
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: [...customBenchmarkKeys.detail(devUserId, source.id), "rounds"],
+            }),
+          ]
+        : []),
+    ]),
   );
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;

@@ -2376,6 +2376,10 @@
             "title": "Group Id",
             "type": "string"
           },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
           "task_count": {
             "title": "Task Count",
             "type": "integer"
@@ -2391,6 +2395,7 @@
         "required": [
           "group_id",
           "created_at",
+          "running",
           "task_count",
           "tasks",
           "columns",

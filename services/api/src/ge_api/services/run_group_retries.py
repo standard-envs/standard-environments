@@ -137,6 +137,17 @@ def _retained_retryable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def awaiting_automatic_retry() -> sa.ColumnElement[bool]:
+    """A failed, uncancelled current execution with a registry reason the automatic
+    scheduler has not decided on: it may yet be replaced."""
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        _retained_retryable_clause(),
+        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+    )
+
+
 def _platform_failure_clause() -> sa.ColumnElement[bool]:
     """445: a failed run the registry does not retry, a model's own failure
     included (models are not deterministic); the operator may always rerun it."""
@@ -576,15 +587,8 @@ async def read_run_group_operator_retry_state(
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
     # A cancelled group retries nothing, including trials it let finish.
-    uncancelled = (
-        sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
-        if group.cancel_requested_at is None
-        else sa.false()
-    )
-    pending = sa.and_(
-        uncancelled,
-        _retained_retryable_clause(),
-        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+    pending = (
+        awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
     retryable = _operator_retry_candidates(group)
     row = (

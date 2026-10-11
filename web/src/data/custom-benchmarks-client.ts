@@ -315,6 +315,7 @@ const roundsWireSchema = z.object({
     z.object({
       group_id: z.string(),
       created_at: z.string(),
+      running: z.boolean(),
       task_count: z.number().int(),
       tasks: z.array(
         z.object({
@@ -385,6 +386,8 @@ export interface RoundCell {
 export interface BenchmarkRound {
   readonly groupId: string;
   readonly createdAt: string;
+  /** True while a task is still going or may yet be retried: its scores can change. */
+  readonly running: boolean;
   readonly taskCount: number;
   readonly tasks: readonly { key: string; taskId: string; version: number; digest: string }[];
   readonly columns: readonly RoundColumn[];
@@ -404,6 +407,7 @@ export async function fetchBenchmarkRounds(
   return wire.rounds.map((round) => ({
     groupId: round.group_id,
     createdAt: round.created_at,
+    running: round.running,
     taskCount: round.task_count,
     tasks: round.tasks.map((task) => ({
       key: task.key,

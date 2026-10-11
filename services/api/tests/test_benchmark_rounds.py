@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptExecution,
     Task,
     Trial,
     TrialReward,
@@ -585,6 +586,27 @@ async def test_only_the_submitter_reruns_a_run_with_stored_credentials(
     assert "only they can run it again" in refused.json()["detail"]
 
 
+async def test_only_the_submitter_reruns_a_run_given_a_credential_it_did_not_name(
+    client, session, users
+) -> None:
+    """A launch that names no credential may still be given one, recorded on the
+    group; that is the submitter's too, so an admin's Run again is refused."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-implicit")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None
+    stored.judge_credential_id = uuid4()
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-implicit-admin", user=ADMIN)
+    own = await _rerun(client, first, "rerun-implicit-own")
+
+    assert refused.status_code == 403, refused.text
+    assert "only they can run it again" in refused.json()["detail"]
+    assert own.status_code == 202, own.text
+
+
 async def test_rounds_show_only_the_groups_the_caller_may_read(
     client, session, users
 ) -> None:
@@ -656,3 +678,193 @@ async def test_a_rounds_task_rows_are_capped_while_its_means_cover_every_task(
     assert [cell["task_id"] for cell in round_["cells"]] == [str(forks[0].task_id)]
     [column] = round_["columns"]
     assert column["mean_reward"] == 0.5 and column["scored_task_count"] == 2
+
+
+async def test_a_capped_round_returns_only_its_own_tasks_cells(
+    client, session, users, monkeypatch
+) -> None:
+    """Each round's cells are its own listed tasks': a task another round lists, cut
+    from this one by the cap, brings no cell without a row."""
+    from ge_api.services import benchmark_rounds
+
+    monkeypatch.setattr(benchmark_rounds, "MAX_ROUND_TASKS", 1)
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    whole = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-own-whole")
+    later = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[1].task_id)]},
+        "rounds-own-later",
+    )
+    codex = _config("codex", "gpt-5.4")
+    for group in (whole, later):
+        jobs = await _jobs(group)
+        for fork in forks:
+            if fork.task_id in jobs:
+                await _score(session, jobs[fork.task_id], fork, codex, 1.0)
+    await session.commit()
+
+    rounds = {
+        round_["group_id"]: round_ for round_ in await _rounds(client, benchmark_id)
+    }
+
+    cut = rounds[whole["group_id"]]
+    assert [task["task_id"] for task in cut["tasks"]] == [str(forks[0].task_id)]
+    assert [cell["task_id"] for cell in cut["cells"]] == [str(forks[0].task_id)]
+    assert cut["columns"][0]["scored_task_count"] == 2
+    assert [cell["task_id"] for cell in rounds[later["group_id"]]["cells"]] == [
+        str(forks[1].task_id)
+    ]
+
+
+async def test_a_round_scores_only_its_current_executions(
+    client, session, users
+) -> None:
+    """A retried task's superseded job keeps its trials, but only the replacement's
+    reach the round's cell and column mean."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-retried")
+    [old_job] = (await _jobs(group)).values()
+    source = await session.get(JobSubmission, old_job)
+    assert source is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.failure_stage, source.failure_reason = "agent", "model_execution"
+    source.failure_retryable = False
+    await session.commit()
+    retried = await client.post(
+        f"/run-groups/{group['group_id']}/retry",
+        json={
+            "idempotency_key": "rounds-retried-1",
+            "reason_codes": ["platform_failure"],
+            "max_replacements": 4,
+        },
+        headers=as_user(OWNER),
+    )
+    assert retried.status_code == 202, retried.text
+    new_job = UUID(retried.json()["replacement_job_ids"][0])
+    codex = _config("codex", "gpt-5.4")
+    await _score(session, old_job, forks[0], codex, 0.0)
+    await _score(session, new_job, forks[0], codex, 1.0)
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+
+    [cell] = round_["cells"]
+    assert (cell["mean_reward"], cell["trial_count"]) == (1.0, 1)
+    assert round_["columns"][0]["mean_reward"] == 1.0
+
+
+async def test_a_round_says_while_its_scores_can_still_change(
+    client, session, users
+) -> None:
+    """A round reads as running until every task has finished, so a page knows to
+    read it again."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-running")
+    await session.commit()
+
+    [going] = await _rounds(client, benchmark_id)
+    await _finish(session, group)
+    [done] = await _rounds(client, benchmark_id)
+
+    assert (going["running"], done["running"]) == (True, False)
+
+
+async def test_a_rerun_key_names_one_rerun_of_one_run(client, session, users) -> None:
+    """A key replays only the rerun of the run it was sent for: on another run it
+    reruns that run, and it never answers with a first launch that used the key."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "shared-key",
+    )
+    second = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[1].task_id)]},
+        "rerun-key-second",
+    )
+    await _finish(session, first)
+    await _finish(session, second)
+
+    of_first = await _rerun(client, first, "shared-key")
+    of_second = await _rerun(client, second, "shared-key")
+    replayed = await _rerun(client, second, "shared-key")
+
+    assert of_first.status_code == 202 and of_second.status_code == 202
+    ids = {first["group_id"], of_first.json()["group_id"], of_second.json()["group_id"]}
+    assert len(ids) == 3
+    assert [child["task_id"] for child in of_second.json()["children"]] == [
+        str(forks[1].task_id)
+    ]
+    assert replayed.json()["group_id"] == of_second.json()["group_id"]
+
+
+async def test_a_blank_rerun_key_is_refused(client, session, users) -> None:
+    """A key of only whitespace is a validation error, as on every launch form."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-blank")
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, " ")
+
+    assert refused.status_code == 422, refused.text
+    assert "must not be blank" in refused.text
+
+
+async def test_run_again_waits_for_the_automatic_retry_decision(
+    client, session, users
+) -> None:
+    """A failed task the scheduler may still replace is not finished: Run again waits
+    for its decision, so the replacement and a rerun never both run."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-undecided")
+    [job_id] = (await _jobs(first)).values()
+    source = await session.get(JobSubmission, job_id)
+    assert source is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.failure_stage, source.failure_reason = "agent", "runner_transport"
+    source.failure_retryable = True
+    await session.commit()
+
+    undecided = await _rerun(client, first, "rerun-undecided-1")
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == UUID(first["group_id"]))
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    decided = await _rerun(client, first, "rerun-undecided-2")
+
+    assert undecided.status_code == 409, undecided.text
+    assert "may yet retry a failed task" in undecided.json()["detail"]
+    assert decided.status_code == 202, decided.text
+
+
+async def test_a_subset_rerun_keeps_one_member_per_task_it_ran(
+    client, session, users
+) -> None:
+    """A benchmark may hold two versions of one name: a subset that ran one of them
+    reruns that one, and never widens to the other."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    await _member(session, benchmark_id, forks[0], version=2)
+    await session.commit()
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-one-version",
+    )
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-one-version-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(forks[0].task_id)
+    ]

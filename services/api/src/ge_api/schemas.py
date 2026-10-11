@@ -1164,6 +1164,8 @@ class BenchmarkRoundRead(BaseModel):
 
     group_id: UUID
     created_at: datetime
+    #: True while a task is still going or may yet be retried, so its scores can change.
+    running: bool
     #: Every task the round ran; `tasks` holds the first `MAX_ROUND_TASKS` of them.
     task_count: int
     tasks: list[BenchmarkRoundTaskRead]
@@ -1183,8 +1185,16 @@ class RunGroupRerunRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: A comparison sibling's rerun stores sibling i under `<key>:<i>`, as a comparison.
+    #: Bound to the run it reruns before it is stored, so one key names one rerun.
     idempotency_key: str = Field(min_length=1, max_length=190)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace, as every launch form does."""
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
 
 
 class RunGroupSubmitRequest(BaseModel):

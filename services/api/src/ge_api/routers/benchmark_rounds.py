@@ -18,16 +18,19 @@ from ge_api.deps import (
     ModelCatalogs,
 )
 from ge_api.routers.custom_benchmarks import http_error
+
+# Reviewed: a route reusing a peer router's submit flow is how this API shares one
+# (rounds.py, forks.py, tasks.py do); a rerun must submit exactly as a launch does.
 from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_group
 from ge_api.schemas import BenchmarkRoundsRead, RunGroupRead, RunGroupRerunRequest
 from ge_api.services.benchmark_rounds import MAX_ROUNDS, benchmark_rounds
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
-from ge_api.services.run_groups import (
+from ge_api.services.run_group_reruns import (
     ComparisonRerun,
     RerunReplay,
-    read_run_group,
     rerun_request,
 )
+from ge_api.services.run_groups import read_run_group
 
 router = APIRouter(tags=["run-groups"])
 

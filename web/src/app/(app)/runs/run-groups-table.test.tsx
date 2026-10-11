@@ -3,7 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
-import { datasetSource } from "@/data/run-groups-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import {
+  customBenchmarkSource,
+  datasetSource,
+  type BenchmarkSource,
+} from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
 import { formatViewerTime } from "@/lib/utils";
@@ -102,12 +107,13 @@ function renderTable(
     defaultOptions: { queries: { retry: false } },
   }),
   initialGroupId?: string,
+  source: BenchmarkSource = datasetSource(DATASET_ID),
 ) {
   render(
     <QueryClientProvider client={queryClient}>
       <RunGroupsTable
         devUserId="dev-contributor"
-        source={datasetSource(DATASET_ID)}
+        source={source}
         initialGroupId={initialGroupId}
       />
     </QueryClientProvider>,
@@ -1897,6 +1903,38 @@ it("runs a finished group again under one key, and offers no Run again while it 
   expect(JSON.parse(String(init!.body))).toEqual({
     idempotency_key: expect.stringMatching(new RegExp(`^rerun:${GROUP_ID}:`)),
   });
+});
+
+it("marks a custom benchmark's rounds stale after a rerun from its Runs list", async () => {
+  const finished = groupWire();
+  const done = {
+    ...finished,
+    children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
+    progress: { ...finished.progress, queued_count: 0, running_count: 0 },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? new Response(JSON.stringify({ ...done, group_id: UNNAMED_ID }), {
+              status: 202,
+              headers: { "content-type": "application/json" },
+            })
+          : pageResponse(done),
+      ),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const roundsKey = [...customBenchmarkKeys.detail("dev-contributor", DATASET_ID), "rounds"];
+  client.setQueryData(roundsKey, []);
+  renderTable(client, undefined, customBenchmarkSource(DATASET_ID));
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Started a new run");
+  expect(client.getQueryState(roundsKey)?.isInvalidated).toBe(true);
 });
 
 it("offers no Run again while a group still has a task running", async () => {
