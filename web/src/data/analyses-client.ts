@@ -199,6 +199,7 @@ export async function fetchAnalysisLaunchOptions(
 
 /** A refused launch, with the message and code the API gave. */
 export class AnalysisLaunchError extends Error {
+  /** A refusal saying *message*, with the *code* a control maps to a repair. */
   constructor(message: string, readonly code: string | null) {
     super(message);
     this.name = "AnalysisLaunchError";
