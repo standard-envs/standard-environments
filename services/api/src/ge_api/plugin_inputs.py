@@ -1,0 +1,298 @@
+"""A plugin run's inputs: the platform's own read responses for its target, recorded
+by calling the routes that serve them, and each served run file staged in the CAS.
+
+The plugin replays them (`ra_fetch.py --recorded`), so it reads what a caller of these
+routes would read, as the launcher, with nothing sent over the network from the lane.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import Awaitable, Iterator
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import AnalysisTarget
+from ge_api.routers.jobs import get_job
+from ge_api.routers.rounds import read_completed_round
+from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
+from ge_api.routers.tasks import get_task
+from ge_api.routers.trials import get_trial
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
+from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    list_run_files,
+    open_run_file_download,
+    resolve_trial_artifacts,
+)
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services, build_object_storage
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import Plugin
+
+#: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
+RESPONSES_FILE = "responses.json"
+#: Lineage rows read per call while recording a run group's whole lineage.
+_LINEAGE_PAGE = 500
+
+
+@dataclass(frozen=True)
+class RunReads:
+    """The stores the run routes read from, built as the API's dependencies are."""
+
+    services: Services
+    api_settings: ApiSettings
+    artifact_storage: ObjectStorage
+    original_storage: ObjectStorage
+    lane_outputs: LaneOutputStorage
+    live_relays: LiveRelayStore
+
+
+def run_reads(services: Services, api_settings: ApiSettings) -> RunReads:
+    """The stores `ge_api.deps` hands the routes, for a caller outside a request."""
+    artifact_storage = build_object_storage(services.settings)
+    return RunReads(
+        services=services,
+        api_settings=api_settings,
+        artifact_storage=artifact_storage,
+        original_storage=build_private_evidence_storage(
+            services.settings, api_settings, artifact_storage
+        ),
+        lane_outputs=lane_output_storage_for(services.settings, services.storage),
+        live_relays=live_relay_store_for(services.settings),
+    )
+
+
+class _Recorder:
+    """One target's recorded responses, by the path `ra_fetch` requests."""
+
+    def __init__(
+        self, session: AsyncSession, reads: RunReads, principal: Principal
+    ) -> None:
+        """A recorder reading as *principal*."""
+        self.session = session
+        self.reads = reads
+        self.principal = principal
+        self.responses: dict[str, Any] = {}
+
+    async def read(self, route: str, call: Awaitable[Any]) -> Any | None:
+        """The route's body, recorded; None (and nothing recorded) when it is a 404."""
+        try:
+            body = jsonable_encoder(await call)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        self.responses[route] = body
+        return body
+
+    async def job(self, job_id: str) -> dict[str, Any] | None:
+        """One job and every trial and task it names."""
+        p, s = self.principal, self.session
+        job = await self.read(
+            f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))
+        )
+        if job is None:
+            return None
+        for trial_id in job["trial_ids"]:
+            await self.read(
+                f"/trials/{trial_id}",
+                get_trial(p, s, self.reads.services, UUID(str(trial_id))),
+            )
+        await self.task(job["task_id"])
+        return job
+
+    async def task(self, task_id: str | None) -> None:
+        """One task, once."""
+        route = f"/tasks/{task_id}"
+        if task_id is not None and route not in self.responses:
+            storage = self.reads.services.storage
+            await self.read(
+                route, get_task(self.principal, self.session, storage, UUID(task_id))
+            )
+
+    async def group(self, group_id: UUID) -> list[str]:
+        """A run group and its whole lineage, merged into one page; its job ids."""
+        p, s = self.principal, self.session
+        if (
+            await self.read(f"/run-groups/{group_id}", get_run_group(p, s, group_id))
+            is None
+        ):
+            return []
+        items: list[Any] = []
+        cursor: str | None = None
+        while True:
+            page = jsonable_encoder(
+                await list_run_group_lineage(
+                    p, s, self.reads.api_settings, group_id, _LINEAGE_PAGE, cursor
+                )
+            )
+            items += page["items"]
+            cursor = page.get("next_cursor")
+            if not cursor:
+                break
+        self.responses[f"/run-groups/{group_id}/lineage"] = {
+            **page,
+            "items": items,
+            "next_cursor": None,
+        }
+        return [str(row["job_id"]) for row in items]
+
+
+async def record_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+    found: Plugin,
+) -> list[LayerEntry]:
+    """Record *spec*'s responses as *principal* and stage each served run file;
+    returns the inputs folder's entries, every one already in the shared CAS."""
+    recorder = _Recorder(session, reads, principal)
+    if spec.kind is AnalysisTarget.ROUND:
+        assert spec.round_id is not None
+        found_round = await recorder.read(
+            f"/rounds/{spec.round_id}",
+            read_completed_round(principal, session, spec.round_id),
+        )
+        job_ids = [str(m["job_id"]) for m in (found_round or {}).get("members", [])]
+    elif spec.kind is AnalysisTarget.RUN_GROUP:
+        assert spec.group_id is not None
+        job_ids = await recorder.group(spec.group_id)
+    else:
+        job_ids = [str(job_id) for job_id in spec.job_ids]
+    trial_ids: list[str] = []
+    for job_id in dict.fromkeys(job_ids):
+        job = await recorder.job(job_id)
+        trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
+    entries: list[LayerEntry] = []
+    for trial_id in dict.fromkeys(trial_ids):
+        entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
+    body = json.dumps(recorder.responses, sort_keys=True).encode()
+    stored = await reads.services.storage.put_bytes(body)
+    entries.append(LayerEntry(RESPONSES_FILE, stored.digest, len(body)))
+    return entries
+
+
+async def _stage_trial(
+    recorder: _Recorder, trial_id: UUID, omit_suffixes: tuple[str, ...]
+) -> list[LayerEntry]:
+    """Record a trial's run-folder listing and stage each file the plugin would
+    download, scrubbed as the download route serves it, under files/<trial_id>/."""
+    reads = recorder.reads
+    resolved = await resolve_trial_artifacts(
+        recorder.session,
+        recorder.principal,
+        trial_id,
+        storage=reads.artifact_storage,
+        original_storage=reads.original_storage,
+        lane_output_storage=reads.lane_outputs,
+    )
+    if resolved is None:
+        return []
+    entries: list[LayerEntry] = []
+    try:
+        listing = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
+        recorder.responses[f"/trials/{trial_id}/files"] = listing
+        for row in listing["files"]:
+            path = row["path"]
+            if not row["downloadable"] or _omitted(path, omit_suffixes):
+                continue
+            entry = await _stage_file(reads.services.storage, resolved, path)
+            if entry is not None:
+                entries.append(
+                    LayerEntry(f"files/{trial_id}/{path}", entry.digest, entry.size)
+                )
+    finally:
+        await resolved.aclose()
+    return entries
+
+
+def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
+    """The run folder's every file in one listing, walked by directory when the
+    one-call listing is cut, as `ra_fetch.list_files` would walk it. Blocking."""
+    whole = list_run_files(resolved)
+    if not whole.truncated:
+        return {"files": whole.files, "truncated": False, "directories": []}
+    files: list[Any] = []
+    queue = [""]
+    while queue:
+        page = list_run_files(resolved, queue.pop() or None)
+        files += page.files
+        queue += page.directories
+    return {"files": files, "truncated": False, "directories": []}
+
+
+def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
+    """Whether the plugin leaves *path* on the platform (`ra_fetch.omit_reason`)."""
+    parts = PurePosixPath(path).parts
+    unsafe = not parts or path.startswith("/") or ".." in parts
+    return unsafe or parts[-1].lower().endswith(omit_suffixes)
+
+
+async def _stage_file(
+    storage: ObjectStorage, resolved: ResolvedTrialArtifacts, path: str
+) -> LayerEntry | None:
+    """One served file into the CAS: a pass to size it, then a streamed store."""
+    size = await asyncio.to_thread(_served_size, resolved, path)
+    if size is None:
+        return None
+    download = await asyncio.to_thread(open_run_file_download, resolved, path)
+    if download is None:
+        return None
+    stored = await storage.put_stream(
+        io.BufferedReader(_ChunkReader(download.chunks)), size=size
+    )
+    return LayerEntry(path, stored.digest, size)
+
+
+def _served_size(resolved: ResolvedTrialArtifacts, path: str) -> int | None:
+    """The scrubbed file's size, read once and discarded; None when it is not served."""
+    download = open_run_file_download(resolved, path)
+    if download is None:
+        return None
+    return sum(len(chunk) for chunk in _bytes(download.chunks))
+
+
+def _bytes(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
+    """The download's chunks as bytes, as the download route encodes them."""
+    for chunk in chunks:
+        yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+
+
+class _ChunkReader(io.RawIOBase):
+    """A forward reader over a download's chunks, for `put_stream`."""
+
+    def __init__(self, chunks: Iterator[str | bytes]) -> None:
+        """A reader that pulls from *chunks* as it is read."""
+        self._chunks = _bytes(chunks)
+        self._pending = b""
+
+    def readable(self) -> bool:
+        """It is read, never written."""
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        """Fill *buffer* from the next chunks; 0 once they are spent."""
+        while not self._pending:
+            chunk = next(self._chunks, None)
+            if chunk is None:
+                return 0
+            self._pending = chunk
+        count = min(len(buffer), len(self._pending))
+        buffer[:count] = self._pending[:count]
+        self._pending = self._pending[count:]
+        return count

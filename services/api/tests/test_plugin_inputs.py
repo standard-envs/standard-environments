@@ -1,0 +1,228 @@
+"""A plugin run's recorded inputs: the routes' own bodies for the target, and each
+served run file staged scrubbed, read from a gcpbatch trial's shipped tree."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from ge_api.analysis_targets import AnalysisTarget
+from ge_api.plugin_inputs import RESPONSES_FILE, RunReads, record_inputs
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.settings import get_api_settings
+from ge_api.testing import as_user
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.run_plugins import plugin
+
+REPO = Path(__file__).resolve().parents[3]
+RUN_ANALYSIS = plugin("run-analysis", REPO / "packages" / "plugins")
+
+
+async def _batch_trial(session, tmp_path: Path, *, submitted_by: str):
+    """A finished trial whose run folder exists only as the grader phase's shipped
+    tree in a lane bucket, as `gcp_batch` ships it (see writes_nothing's batch test)."""
+    from test_trial_artifacts_api import _run, _task, _write_output_archive
+
+    from ge_api.db.tables import JobProviderPhase, JobSubmission
+
+    task = await _task(session, name="widget", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task, submitted_by=submitted_by)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)
+    _write_output_archive(local_output / trial.trial_name)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    # The trial reader closes the session before storage reads, as the route does;
+    # committed here, the rows stay in the test's outer transaction past that close.
+    await session.commit()
+    shutil.rmtree(local_output.parent.parent)
+
+    async def lane_outputs(job, phase: str):
+        """The job's lane bucket."""
+        return lane_bucket
+
+    return trial, job, lane_outputs
+
+
+def _reads(api_app, lane_outputs) -> RunReads:
+    """The test app's stores, with the lane bucket the trial shipped to."""
+
+    async def no_relay(job, phase: str):
+        """No live stream: every job here has ingested trials."""
+        return None
+
+    services = api_app.state.services
+    return RunReads(
+        services=services,
+        api_settings=get_api_settings(),
+        artifact_storage=services.storage,
+        original_storage=services.storage,
+        lane_outputs=lane_outputs,
+        live_relays=no_relay,
+    )
+
+
+def _jobs(*job_ids) -> AnalysisTargetSpec:
+    """A jobs target."""
+    return AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(job_ids))
+
+
+async def _responses(storage, entries) -> dict:
+    """The recorded responses document among *entries*."""
+    (entry,) = [e for e in entries if e.path == RESPONSES_FILE]
+    return json.loads(await storage.get_bytes(entry.digest))
+
+
+async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
+    client, session, users, tmp_path: Path, api_app
+) -> None:
+    """Every recorded body equals the route's answer to the launcher, and each staged
+    file equals its scrubbed download; the archive is listed but never staged."""
+    from test_trial_artifacts_api import LEAKED, RUNNER
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    api_app.state.lane_output_storage = lane_outputs
+    storage = api_app.state.services.storage
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    try:
+        entries = await record_inputs(
+            session,
+            _reads(api_app, lane_outputs),
+            principal,
+            _jobs(job.job_id),
+            RUN_ANALYSIS,
+        )
+        recorded = await _responses(storage, entries)
+        headers = as_user(RUNNER)
+        for route, body in recorded.items():
+            served = await client.get(route, headers=headers)
+            assert served.status_code == 200, route
+            if route.endswith("/files"):
+                assert body["files"] == served.json()["files"]
+            elif route.startswith("/tasks/"):
+                # The bundle link is signed per read; everything else is the route's.
+                assert {**body, "download_url": None} == {
+                    **served.json(),
+                    "download_url": None,
+                }
+            else:
+                assert body == served.json(), route
+        staged = {e.path: e for e in entries if e.path != RESPONSES_FILE}
+        prefix = f"files/{trial.trial_id}/"
+        for path, entry in staged.items():
+            served = await client.get(
+                f"/trials/{trial.trial_id}/files/download",
+                params={"path": path.removeprefix(prefix)},
+                headers=headers,
+            )
+            assert await storage.get_bytes(entry.digest) == served.content, path
+            assert LEAKED.encode() not in served.content
+    finally:
+        del api_app.state.lane_output_storage
+
+    listed = {
+        row["path"] for row in recorded[f"/trials/{trial.trial_id}/files"]["files"]
+    }
+    assert set(recorded) == {
+        f"/jobs/{job.job_id}",
+        f"/trials/{trial.trial_id}",
+        f"/tasks/{job.task_id}",
+        f"/trials/{trial.trial_id}/files",
+    }
+    assert any(path.endswith(".tar.gz") for path in listed)
+    assert not any(path.endswith(".tar.gz") for path in staged)
+    assert {prefix + path for path in listed if not path.endswith(".tar.gz")} == set(
+        staged
+    )
+
+
+async def test_another_users_job_is_neither_recorded_nor_staged(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The recorder reads as the launcher: a job they may not read leaves no trace."""
+    from test_trial_artifacts_api import RUNNER, STRANGER
+
+    _, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    entries = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        stranger,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert [e.path for e in entries] == [RESPONSES_FILE]
+    assert await _responses(api_app.state.services.storage, entries) == {}
+
+
+async def test_the_plugin_replays_the_recording_into_its_run_index(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ra_fetch --recorded` on the staged inputs indexes the job and copies its files,
+    with no platform URL or key set."""
+    from test_trial_artifacts_api import RUNNER
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    storage = api_app.state.services.storage
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    entries = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+    inputs = tmp_path / "inputs"
+    for entry in entries:
+        target = inputs / entry.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(await storage.get_bytes(entry.digest))
+    monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
+    monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
+    sys.modules.pop("ra_fetch", None)
+    import ra_fetch
+
+    out = tmp_path / "out"
+    code = ra_fetch.main(
+        [
+            "--job",
+            str(job.job_id),
+            "--recorded",
+            str(inputs),
+            "--out",
+            str(out),
+            "--json",
+        ]
+    )
+
+    index = json.loads((out / "run.json").read_text())
+    (execution,) = index["executions"]
+    assert code == 0
+    assert execution["trial_id"] == str(trial.trial_id)
+    folder = out / execution["files"]["dir"]
+    assert (folder / trial.trial_name / "agent" / "trajectory.json").is_file()
+    assert [o["reason"] for o in execution["files"]["omitted"]] == ["archive"]
