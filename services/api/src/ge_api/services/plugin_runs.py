@@ -28,7 +28,12 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.authoring import store_task_scaffold
-from ge_api.services.credentials import credential_health, read_credential
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    credential_health,
+    read_credential,
+    select_credentials_for_job,
+)
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     request_job_cancellation,
@@ -216,6 +221,16 @@ async def launch_plugin_run(
             "the analysis credential is not usable; an admin must replace it",
             code="credential_unusable",
         )
+    try:
+        # The provider and kind the pinned agent needs, as an ordinary run's named key.
+        await select_credentials_for_job(
+            session,
+            user_id=credential.user_id,
+            agents=[row.agent],
+            agent_credential_id=credential.credential_id,
+        )
+    except CredentialUnusable as exc:
+        raise PluginRunRefused(str(exc), code="credential_unusable") from exc
     try:
         # The catalog check an ordinary job's model passes, before a machine starts.
         await validate_models_for_selected_credential(

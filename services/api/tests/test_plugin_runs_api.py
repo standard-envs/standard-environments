@@ -424,3 +424,43 @@ async def test_a_second_plugin_launches_beside_a_running_one(
     assert (first.status_code, second.status_code) == (201, 201), second.text
     assert first.json()["analysis_id"] != second.json()["analysis_id"]
     assert second.json()["producer"].startswith("second-analysis@")
+
+
+async def test_a_credential_the_agent_cannot_use_is_refused(
+    client, session, users
+) -> None:
+    """The explicit-credential check an ordinary run passes: claude-code needs an
+    Anthropic credential, so an OpenAI key queues nothing."""
+    saved_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "openai key",
+            "secret": "sk-proj-" + "Lb4Rt8v" * 7,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved_key.status_code == 201, saved_key.text
+    saved = await client.put(
+        "/settings/plugins/run-analysis",
+        json={
+            "agent": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "credential_id": saved_key.json()["credential_id"],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    refused = await _launch(client, group_id=group_id)
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    jobs = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+    assert jobs == 0
