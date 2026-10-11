@@ -101,9 +101,11 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
         <Link href={href} className="font-mono text-[11px] text-accent underline">
           Analyzing…
         </Link>
-        <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
-          {cancel.isSuccess ? "Cancelling…" : "Cancel"}
-        </Button>
+        {newest.canCancel ? (
+          <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
+            {cancel.isSuccess ? "Cancelling…" : "Cancel"}
+          </Button>
+        ) : null}
         <LaunchError error={cancel.error} />
       </>
     );

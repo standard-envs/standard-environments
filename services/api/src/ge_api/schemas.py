@@ -3749,6 +3749,8 @@ class AnalysisRead(BaseModel):
     status: AnalysisStatus = AnalysisStatus.READY
     agent: str | None = None
     error: str | None = None
+    #: Whether the caller may cancel this queued run: its launcher or an admin.
+    can_cancel: bool = False
     run_job_id: UUID | None = Field(
         default=None, description="The plugin run writing it; null for an upload."
     )

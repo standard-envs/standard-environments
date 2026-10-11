@@ -31,6 +31,7 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
     jobId: null,
     agent: null,
     error: null,
+    canCancel: true,
     fileCount: 4,
     producer: "run-analysis@0.3.0",
     model: null,
@@ -80,6 +81,14 @@ it("offers Cancel while an analysis runs, and stops its run", async () => {
 
   expect(cancel).toHaveBeenCalledWith("d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
   expect(screen.queryByRole("button", { name: "Analyze" })).toBeNull();
+});
+
+it("shows a running analysis without Cancel to a reader who did not launch it", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ status: "queued", canCancel: false })]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  expect(await screen.findByRole("link", { name: "Analyzing…" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 });
 
 it("hides Analyze when an admin switched it off or limited it to admins", async () => {

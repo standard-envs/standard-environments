@@ -751,3 +751,67 @@ async def test_a_saved_pick_launches_as_the_run_form_sends_it(
     assert agent["kwargs"]["reasoning_effort"] == "xhigh"
     assert run.harbor_job_config[PLUGIN_RUN_CONFIG_KEY]["plugin"] == "run-analysis"
     assert saved.json()["picked_model"] == "gpt-5.4-mini"
+
+
+async def test_the_legacy_round_route_lists_only_published_analyses(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """`GET /rounds/{id}/analyses` predates in-app runs and promises published reports
+    with a file count; a queued launch on the round stays off it."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == []
+
+
+async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
+    client, session, users
+) -> None:
+    """With launch set to off, `/analyses/launch` refuses as the launch options say."""
+    await _set_up(client, launch="off")
+    job = await _job(session, OWNER)
+
+    refused = await _launch(client, job_ids=[job.job_id])
+    queued = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "off")
+    assert queued == 0
+
+
+async def test_only_the_launcher_and_admins_are_offered_cancel_on_a_round_analysis(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Every signed-in user reads a round analysis, but only its launcher or an admin
+    may cancel it, so the read says which: `can_cancel`."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    path = f"/analyses/{launched.json()['analysis_id']}"
+
+    reads = {
+        user: (await client.get(path, headers=as_user(user))).json()["can_cancel"]
+        for user in (OWNER, STRANGER, ADMIN)
+    }
+
+    assert launched.json()["can_cancel"] is True
+    assert reads == {OWNER: True, STRANGER: False, ADMIN: True}

@@ -156,6 +156,7 @@ def analysis_read(
         producer=row.producer,
         model=row.model,
         status=row.status,
+        can_cancel=row.analysis_id in facts.cancellable,
         agent=row.agent,
         error=row.error,
         run_job_id=row.job_id,

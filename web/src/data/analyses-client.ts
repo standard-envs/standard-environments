@@ -37,6 +37,8 @@ export interface Analysis {
   readonly jobId: string | null;
   readonly agent: string | null;
   readonly error: string | null;
+  /** Whether the viewer may cancel this queued run: its launcher or an admin. */
+  readonly canCancel: boolean;
   readonly fileCount: number | null;
   readonly producer: string;
   readonly model: string | null;
@@ -80,6 +82,7 @@ const analysisWireSchema = z.object({
   run_job_id: z.string().uuid().nullable().optional(),
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
+  can_cancel: z.boolean().optional(),
   file_count: z.number().int().positive().nullable().optional(),
   producer: z.string().min(1),
   model: z.string().nullable(),
@@ -118,6 +121,7 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     jobId: wire.run_job_id ?? null,
     agent: wire.agent ?? null,
     error: wire.error ?? null,
+    canCancel: wire.can_cancel ?? false,
     fileCount: wire.file_count ?? null,
     producer: wire.producer,
     model: wire.model,

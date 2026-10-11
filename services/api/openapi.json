@@ -943,6 +943,11 @@
             "title": "Author",
             "type": "string"
           },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
           "config_digest": {
             "anyOf": [
               {
@@ -1185,6 +1190,11 @@
             "description": "`contributor_label` of the publisher, never an id",
             "title": "Author",
             "type": "string"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
           },
           "created_at": {
             "format": "date-time",
@@ -28741,7 +28751,7 @@
     },
     "/rounds/{round_id}/analyses": {
       "get": {
-        "description": "Every signed-in member reads every round analysis, as the leaderboard.",
+        "description": "Every signed-in member reads every round analysis, as the leaderboard; this route\npredates in-app runs, so it lists published reports only, each with its files.",
         "operationId": "listAnalyses",
         "parameters": [
           {

@@ -29,6 +29,7 @@ const DETAIL: analysesApi.AnalysisDetail = {
   jobId: null,
   agent: null,
   error: null,
+  canCancel: true,
   fileCount: 6,
   producer: "run-analysis@0.2.0",
   model: "claude-sonnet-5-5",
@@ -188,6 +189,13 @@ describe("AnalysisView", () => {
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
 
     expect(cancel).toHaveBeenCalledWith(DETAIL.analysisId);
+  });
+
+  it("offers no Cancel on a public round analysis to a reader who did not launch it", async () => {
+    renderView({ ...DETAIL, status: "queued", agent: "claude-code", files: [], canCancel: false });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("running on claude-code");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
   it("says a cancelled analysis has no report", async () => {

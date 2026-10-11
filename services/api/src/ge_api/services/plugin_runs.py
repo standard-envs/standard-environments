@@ -27,6 +27,7 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.analyses import (
     AnalysisTargetMissing,
     AnalysisTargetSpec,
+    may_cancel,
     place_round,
     resolve_target,
 )
@@ -470,7 +471,7 @@ async def cancel_plugin_run(
 ) -> Analysis:
     """Stop the run writing *analysis*, for its launcher or an admin; the worker
     cancels the lane's machine and files the analysis as cancelled."""
-    if not (principal.is_admin or analysis.submitted_by == principal.user_id):
+    if not may_cancel(analysis, principal):
         raise PluginRunRefused("only its launcher may cancel a run", code="forbidden")
     if analysis.job_id is None or analysis.status != AnalysisStatus.QUEUED:
         raise PluginRunRefused("this analysis is not running", code="not_running")

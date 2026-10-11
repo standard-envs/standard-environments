@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -240,6 +241,12 @@ class AnalysisFacts:
     job_ids: dict[UUID, list[UUID]]
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
+    cancellable: frozenset[UUID] = frozenset()
+
+
+def may_cancel(analysis: Analysis, principal: Principal) -> bool:
+    """Whether *principal* may stop *analysis*'s run: its launcher or an admin."""
+    return principal.is_admin or analysis.submitted_by == principal.user_id
 
 
 async def analysis_facts(
@@ -306,6 +313,11 @@ async def analysis_facts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        cancellable=frozenset(
+            row.analysis_id
+            for row in rows
+            if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
+        ),
     )
 
 

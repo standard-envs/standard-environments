@@ -277,9 +277,11 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
           <p role="status" className="font-mono text-[12px] text-muted">
             The analysis is running on {detail.agent}; this page fills in when its report is filed.
           </p>
-          <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
-            {cancel.isSuccess ? "Cancelling…" : "Cancel"}
-          </Button>
+          {detail.canCancel ? (
+            <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
+              {cancel.isSuccess ? "Cancelling…" : "Cancel"}
+            </Button>
+          ) : null}
           {cancel.error ? <span role="alert" className="font-mono text-[11px] text-err">{cancel.error.message}</span> : null}
         </div>
       ) : null}
