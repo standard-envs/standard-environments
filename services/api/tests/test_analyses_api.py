@@ -1,0 +1,524 @@
+"""Analyses of a run group or chosen jobs: published, listed and read only by whoever
+may read the runs they name."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisJob,
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+)
+from ge_api.testing import as_user, recorded_disk_writes
+from ge_core.ports.runner import RunStatus
+
+OWNER = "dev-contributor"
+STRANGER = "dev-reviewer"
+DIGEST = "sha256:" + "c" * 64
+GZIP = {"content-type": "application/gzip"}
+
+
+def _report(root: Path) -> bytes:
+    """A packed report as run-analysis writes one: a summary and one group section."""
+    from ge_api.services.bundles import archive_dir
+
+    (root / "sections" / "planning").mkdir(parents=True)
+    (root / "SUMMARY.md").write_text("# Run analysis: master summary\n")
+    (root / "results.csv").write_text("task,outcome\nge-x766,failed\n")
+    (root / "sections" / "planning" / "summary.md").write_text("# Planning\n")
+    return archive_dir(root)
+
+
+async def _custom_run_group(session, owner: str) -> RunGroup:
+    """A run group over *owner*'s private custom benchmark, as My tasks launches."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name=f"mine-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    group = RunGroup(
+        custom_benchmark_id=benchmark.benchmark_id,
+        dataset_manifest_digest=DIGEST,
+        submitted_by=owner,
+        idempotency_key=f"key-{uuid4()}",
+        request_digest=DIGEST,
+        task_set_digest=DIGEST,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=1,
+        environment="docker",
+    )
+    session.add(group)
+    await session.flush()
+    await session.commit()
+    return group
+
+
+async def _job(session, owner: str) -> JobSubmission:
+    """A finished run *owner* submitted, standing for one task's run."""
+    job = JobSubmission(
+        harbor_job_config={}, submitted_by=owner, status=RunStatus.SUCCEEDED
+    )
+    session.add(job)
+    await session.flush()
+    await session.commit()
+    return job
+
+
+async def test_a_run_group_analysis_is_its_owners_alone(
+    client, session, users, tmp_path: Path
+) -> None:
+    """The owner publishes, lists and reads it; anyone else gets the 404 the run
+    group gives them, and nothing is written to disk."""
+    group = await _custom_run_group(session, OWNER)
+    report = _report(tmp_path / "r")
+
+    with recorded_disk_writes(tmp_path / "blobs") as writes:
+        published = await client.post(
+            f"/analyses?group_id={group.group_id}&producer=run-analysis",
+            content=report,
+            headers={**as_user(OWNER), **GZIP},
+        )
+
+    assert published.status_code == 201, published.text
+    assert writes == []
+    body = published.json()
+    assert (body["target_kind"], body["group_id"]) == ("run_group", str(group.group_id))
+    assert body["round_id"] is None and body["stale"] is False
+    url = f"/analyses/{body['analysis_id']}"
+    detail = (await client.get(url, headers=as_user(OWNER))).json()
+    assert detail["custom_benchmark_id"] == str(group.custom_benchmark_id)
+    assert detail["dataset_id"] is None
+    listed = await client.get(
+        f"/analyses?group_id={group.group_id}", headers=as_user(OWNER)
+    )
+    assert [a["analysis_id"] for a in listed.json()] == [body["analysis_id"]]
+    for path in (
+        url,
+        f"{url}/files/content?path=SUMMARY.md",
+        f"/round-analyses/{body['analysis_id']}",
+    ):
+        assert (await client.get(path, headers=as_user(STRANGER))).status_code == 404
+    other_list = await client.get(
+        f"/analyses?group_id={group.group_id}", headers=as_user(STRANGER)
+    )
+    assert other_list.status_code == 404
+    refused = await client.post(
+        f"/analyses?group_id={group.group_id}&producer=run-analysis",
+        content=_report(tmp_path / "s"),
+        headers={**as_user(STRANGER), **GZIP},
+    )
+    assert refused.status_code == 404
+    assert len((await session.scalars(sa.select(Analysis))).all()) == 1
+
+
+async def test_a_jobs_analysis_names_its_jobs_and_is_found_from_any_of_them(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A My-tasks selection publishes one report over several jobs; each job lists
+    it, and a stranger reads none of it."""
+    first, second = await _job(session, OWNER), await _job(session, OWNER)
+    query = f"job_id={first.job_id}&job_id={second.job_id}&job_id={first.job_id}"
+
+    published = await client.post(
+        f"/analyses?{query}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert published.status_code == 201, published.text
+    body = published.json()
+    assert body["target_kind"] == "jobs"
+    assert sorted(body["job_ids"]) == sorted([str(first.job_id), str(second.job_id)])
+    by_one = await client.get(
+        f"/analyses?job_id={second.job_id}", headers=as_user(OWNER)
+    )
+    assert [a["analysis_id"] for a in by_one.json()] == [body["analysis_id"]]
+    stranger = await client.get(
+        f"/analyses/{body['analysis_id']}", headers=as_user(STRANGER)
+    )
+    assert stranger.status_code == 404
+
+
+async def test_a_jobs_analysis_naming_anyone_elses_job_records_nothing(
+    client, session, users, tmp_path: Path
+) -> None:
+    """One job the caller did not submit refuses the whole upload as a 404."""
+    mine, theirs = await _job(session, OWNER), await _job(session, STRANGER)
+
+    refused = await client.post(
+        f"/analyses?job_id={mine.job_id}&job_id={theirs.job_id}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert (await session.scalars(sa.select(AnalysisJob))).all() == []
+
+
+async def test_an_upload_names_exactly_one_target(
+    client, session, users, tmp_path: Path
+) -> None:
+    """No target, or a run group and a job together, is refused before the body."""
+    group = await _custom_run_group(session, OWNER)
+    job = await _job(session, OWNER)
+    headers = {**as_user(OWNER), **GZIP}
+
+    none = await client.post(
+        "/analyses?producer=run-analysis", content=b"x", headers=headers
+    )
+    both = await client.post(
+        f"/analyses?group_id={group.group_id}&job_id={job.job_id}&producer=p",
+        content=b"x",
+        headers=headers,
+    )
+
+    assert none.status_code == 422 and both.status_code == 422
+    assert "exactly one" in both.json()["detail"]
+
+
+async def test_the_database_refuses_a_target_that_does_not_match_its_kind(
+    session, users
+) -> None:
+    """A run-group row without its group, or with a round revision, never lands."""
+    group = await _custom_run_group(session, OWNER)
+    for values in (
+        {"target_kind": "run_group"},
+        {"target_kind": "jobs", "group_id": group.group_id},
+        {"target_kind": "run_group", "group_id": group.group_id, "round_revision": 1},
+    ):
+        savepoint = await session.begin_nested()
+        session.add(
+            Analysis(
+                manifest_digest=DIGEST,
+                file_count=1,
+                unpacked_bytes=1,
+                producer="p",
+                **values,
+            )
+        )
+        try:
+            await session.flush()
+        except sa.exc.IntegrityError:
+            await savepoint.rollback()
+            continue
+        await savepoint.rollback()
+        raise AssertionError(f"accepted {values}")
+
+
+async def test_analysis_reads_are_private_to_shared_caches(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (ge-analyze layer 1): one URL answers each user differently, so every
+    /analyses read is marked private like /round-analyses."""
+    group = await _custom_run_group(session, OWNER)
+    published = await client.post(
+        f"/analyses?group_id={group.group_id}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    url = f"/analyses/{published.json()['analysis_id']}"
+
+    for path in (
+        url,
+        f"{url}/files/content?path=SUMMARY.md",
+        f"/analyses?group_id={group.group_id}",
+    ):
+        response = await client.get(path, headers=as_user(OWNER))
+        assert "private" in response.headers.get("cache-control", ""), path
+
+
+def test_every_operation_has_its_own_id(api_app) -> None:
+    """Review (ge-analyze layer 1): the /round-analyses aliases share handlers with
+    /analyses, and a duplicate operationId breaks generated clients."""
+    ids = [
+        operation["operationId"]
+        for path in api_app.openapi()["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(ids) == len(set(ids))
+
+
+async def test_listing_analyses_takes_a_fixed_number_of_queries(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (ge-analyze layer 1): the list read each row's jobs, round and access one
+    query at a time; five analyses must cost what one does."""
+    from sqlalchemy import event
+
+    jobs = [(await _job(session, OWNER)).job_id for _ in range(5)]
+    for number, job_id in enumerate(jobs):
+        await client.post(
+            f"/analyses?job_id={job_id}&job_id={jobs[0]}&producer=p",
+            content=_report(tmp_path / f"r{number}"),
+            headers={**as_user(OWNER), **GZIP},
+        )
+    connection = (await session.connection()).sync_connection
+
+    async def statements_for(job_id) -> tuple[int, int]:  # noqa: ANN001
+        """(analyses listed, statements issued) for one job's list."""
+        seen: list[str] = []
+
+        def count(conn, cursor, statement, *args) -> None:  # noqa: ANN001
+            """Record each statement the list issues."""
+            seen.append(statement)
+
+        event.listen(connection, "before_cursor_execute", count)
+        try:
+            listed = await client.get(
+                f"/analyses?job_id={job_id}", headers=as_user(OWNER)
+            )
+        finally:
+            event.remove(connection, "before_cursor_execute", count)
+        return len(listed.json()), len(seen)
+
+    five, one = await statements_for(jobs[0]), await statements_for(jobs[1])
+
+    assert (five[0], one[0]) == (5, 1)
+    assert five[1] == one[1]
+
+
+async def test_a_page_of_job_analyses_skips_unreadable_rows_before_its_limit(
+    client, session, users, tmp_path: Path
+) -> None:
+    """gitar (PR 814): an admin's analysis over two users' jobs is filtered before the
+    limit, so the owner's page still holds `limit` analyses they can read."""
+    mine, theirs = (
+        (await _job(session, OWNER)).job_id,
+        (await _job(session, STRANGER)).job_id,
+    )
+    await client.post(
+        f"/analyses?job_id={mine}&producer=p",
+        content=_report(tmp_path / "own"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    admin = await client.post(
+        f"/analyses?job_id={mine}&job_id={theirs}&producer=p",
+        content=_report(tmp_path / "admin"),
+        headers={**as_user("dev-admin"), **GZIP},
+    )
+    assert admin.status_code == 201, admin.text
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(admin.json()["analysis_id"]))
+        .values(created_at=sa.func.now() + sa.text("interval '1 minute'"))
+    )
+    await session.commit()
+
+    page = await client.get(f"/analyses?job_id={mine}&limit=1", headers=as_user(OWNER))
+
+    assert page.status_code == 200
+    assert [row["job_ids"] for row in page.json()] == [[str(mine)]]
+    # The admin who may read both jobs lists and opens the mixed-owner analysis.
+    admin_id = admin.json()["analysis_id"]
+    listed = await client.get(
+        f"/analyses?job_id={mine}&limit=1", headers=as_user("dev-admin")
+    )
+    assert [row["analysis_id"] for row in listed.json()] == [admin_id]
+    opened = await client.get(f"/analyses/{admin_id}", headers=as_user("dev-admin"))
+    assert opened.status_code == 200, opened.text
+    assert (
+        await client.get(f"/analyses/{admin_id}", headers=as_user(OWNER))
+    ).status_code == 404
+
+
+def test_the_round_routes_keep_their_operation_ids(api_app) -> None:
+    """Codex (PR 814): clients generated from main call these methods by name."""
+    operations = {
+        (method.upper(), path): operation["operationId"]
+        for path, item in api_app.openapi()["paths"].items()
+        for method, operation in item.items()
+    }
+
+    assert {key: operations[key] for key in ROUND_OPERATIONS} == ROUND_OPERATIONS
+
+
+#: The round routes' operation ids as main published them before /analyses.
+ROUND_OPERATIONS = {
+    ("GET", "/rounds/{round_id}/analyses"): "listAnalyses",
+    ("POST", "/rounds/{round_id}/analyses"): "publishRoundAnalysis",
+    ("GET", "/round-analyses/{analysis_id}"): "readRoundAnalysis",
+    ("GET", "/round-analyses/{analysis_id}/files/content"): "readRoundAnalysisFile",
+}
+
+
+def test_the_target_kinds_are_stated_once() -> None:
+    """Review (PR 814): the table and the wire schema share one target-kind enum."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables import AnalysisTarget as TableTarget
+    from ge_api.schemas import AnalysisRead
+
+    assert TableTarget is AnalysisTarget
+    assert AnalysisRead.model_fields["target_kind"].annotation is AnalysisTarget
+
+
+def test_the_target_check_names_every_target_kind() -> None:
+    """Codex (PR 814): the database check is built from `AnalysisTarget`, so a new
+    kind cannot be accepted by the API and refused by the table."""
+    from ge_api.analysis_targets import AnalysisTarget
+
+    check = next(
+        constraint
+        for constraint in Analysis.__table__.constraints
+        if str(constraint.name).endswith("target_kind_known")
+    )
+    text = str(check.sqltext)  # type: ignore[attr-defined]
+
+    assert all(f"'{kind.value}'" in text for kind in AnalysisTarget)
+
+
+def test_a_jobs_target_holds_at_most_200_distinct_jobs() -> None:
+    """CI review (PR 814): 200 distinct jobs (repeats folded) are one target; 201 are
+    refused before any lookup."""
+    from ge_api.services.analyses import (
+        MAX_ANALYSIS_JOBS,
+        AnalysisRefused,
+        target_spec,
+    )
+
+    jobs = [uuid4() for _ in range(MAX_ANALYSIS_JOBS)]
+
+    spec = target_spec(round_id=None, group_id=None, job_ids=[*jobs, jobs[0]])
+    assert len(spec.job_ids) == MAX_ANALYSIS_JOBS == 200
+    with pytest.raises(AnalysisRefused, match="at most 200"):
+        target_spec(round_id=None, group_id=None, job_ids=[*jobs, uuid4()])
+
+
+async def test_the_jobs_cap_answers_422_on_the_wire(client, users) -> None:
+    """The route maps the refusal to 422 before reading any job or the body."""
+    query = "&".join(f"job_id={uuid4()}" for _ in range(201))
+
+    response = await client.get(f"/analyses?{query}", headers=as_user(OWNER))
+
+    assert response.status_code == 422
+
+
+async def test_a_jobs_target_must_be_finished_runs(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 814): a queued job or a non-run job of the caller's is no finished run,
+    so naming it is the target's own 404, as for a job that is not theirs."""
+    queued = JobSubmission(harbor_job_config={}, submitted_by=OWNER)
+    build = JobSubmission(
+        harbor_job_config={},
+        submitted_by=OWNER,
+        kind="image_build",
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add_all([queued, build])
+    await session.commit()
+
+    for job_id in (queued.job_id, build.job_id):
+        refused = await client.post(
+            f"/analyses?job_id={job_id}&producer=p",
+            content=_report(tmp_path / str(job_id)),
+            headers={**as_user(OWNER), **GZIP},
+        )
+        assert refused.status_code == 404, refused.text
+
+
+async def test_the_foreign_job_filter_reads_only_each_candidates_jobs(
+    client, session, users
+) -> None:
+    """Codex security (PR 814): the non-admin filter is a NOT EXISTS correlated to the
+    candidate analysis, not a scan of every other user's analysis_jobs rows."""
+    from sqlalchemy import event
+
+    job_id = (await _job(session, OWNER)).job_id
+    connection = (await session.connection()).sync_connection
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, *args) -> None:  # noqa: ANN001
+        """Keep each statement the list issues."""
+        seen.append(statement)
+
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        listed = await client.get(f"/analyses?job_id={job_id}", headers=as_user(OWNER))
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    assert listed.status_code == 200
+    page = next(s for s in seen if "FROM analyses" in s and "LIMIT" in s)
+    assert "NOT (EXISTS" in page
+    assert "analysis_jobs.analysis_id = analyses.analysis_id" in page
+
+
+async def test_a_jobs_analysis_stays_listed_while_its_job_is_retried(
+    client, session, users, tmp_path: Path
+) -> None:
+    """gitar (PR 814): a retry moves a failed run back to running; its recorded
+    analyses still list, since only an upload needs a finished run."""
+    job_id = (await _job(session, OWNER)).job_id
+    published = await client.post(
+        f"/analyses?job_id={job_id}&producer=p",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(status=RunStatus.RUNNING)
+    )
+    await session.commit()
+
+    listed = await client.get(f"/analyses?job_id={job_id}", headers=as_user(OWNER))
+
+    assert listed.status_code == 200, listed.text
+    assert [row["analysis_id"] for row in listed.json()] == [
+        published.json()["analysis_id"]
+    ]
+
+
+async def test_a_revision_names_only_a_round(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 814): only a round has revisions, so a run group or jobs upload that
+    names one is a 422 rather than a 201 that dropped it."""
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    refused = await client.post(
+        f"/analyses?group_id={group_id}&producer=p&revision=2",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert "revision" in refused.text
+
+
+async def test_a_non_run_job_is_never_an_analysis_target(
+    client, session, users
+) -> None:
+    """Codex (PR 814): only a harbor run is a jobs target, on reads as on uploads; the
+    finished-status rule alone is what reads relax."""
+    build = JobSubmission(
+        harbor_job_config={},
+        submitted_by=OWNER,
+        kind="image_build",
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add(build)
+    await session.commit()
+
+    listed = await client.get(
+        f"/analyses?job_id={build.job_id}", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 404, listed.text

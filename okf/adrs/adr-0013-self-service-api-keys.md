@@ -21,6 +21,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    method: "ge-analyze (2026-10-10): read the upload-slot sentence against routers/analyses.py and test_upload_slots.py."
+    details: "ge-analyze (2026-10-10): the upload-slot list says analyses, now published to a round, run group or jobs through POST /analyses as well as the round route; both hold a slot (test_upload_slots)."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: schemas.py gained OrgRead and its request bodies, and openapi.json the /orgs routes; this ADR describes API key schemas and routes, which are unchanged."
@@ -81,7 +86,7 @@ made too freely is the easiest way into an account. Three facts bound the design
    creates cannot pass either limit (409 for the live cap, 429 for the rate). The list shows
    live keys only, so the cap bounds it; every create and revoke stays in `api_key_events`.
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
-   every streaming upload route (bundles, skill overlays, round analyses, Skill2Env sources),
+   every streaming upload route (bundles, skill overlays, analyses, Skill2Env sources),
    whatever key or session the user presents. The web bridge keeps its own per-bearer and
    total counts in front of it. The count lives in the API process, as the readers it protects
    do; that is service-wide only while the API runs as one process.

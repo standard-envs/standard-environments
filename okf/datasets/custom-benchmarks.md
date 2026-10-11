@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    details: "ge-analyze (2026-10-10): the Runs section says a custom-benchmark run's analyses are owner-only; schemas.py renames the analysis reads."
+    method: "ge-analyze (2026-10-10): read the new Runs sentence against analysis_facts in services/analyses.py and test_a_run_group_analysis_is_its_owners_alone; the rest of the body was not re-read."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Task orgs: the fork paragraph now says a fork into the caller's own org claims it, read against fork_for_user passing org=user_id and index_prepared_bundle exempting only forks kept in their parent's org; no other passage changes."
@@ -191,6 +196,9 @@ dataset request hashes exactly as it did before this source existed. Only the
 owner launches, and not over an archived benchmark. Selecting the members
 share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
+A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
+only its owner or an admin publishes, lists or reads them, and anyone else gets the run
+group's own 404, so a private benchmark's reports stay private.
 
 ## Where it shows
 

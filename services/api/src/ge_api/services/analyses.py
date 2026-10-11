@@ -1,0 +1,351 @@
+"""Store and read published analyses of a round, a run group or chosen jobs; files
+live in CAS only."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisJob,
+    AnalysisTarget,
+    CompletedRound,
+    JobSubmission,
+    RunGroup,
+    User,
+)
+from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
+from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.run_groups import can_read_run_group
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import viewer_owns
+from ge_api.services.task_tree import (
+    TaskFile,
+    TaskFileUnsupported,
+    TaskTreeEntry,
+    project_entries,
+    read_manifest,
+    read_manifest_file,
+)
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+#: The file every analysis opens on, at the root of its tree.
+ENTRY_FILE = "SUMMARY.md"
+#: A report is prose and tables; the run files it read stay on the analyst's machine.
+MAX_ANALYSIS_UNPACKED_BYTES = 64 * 1024 * 1024
+MAX_ANALYSIS_ENTRIES = 5_000
+#: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
+MAX_ANALYSIS_JOBS = 200
+
+__all__ = [
+    "ENTRY_FILE",
+    "MAX_ANALYSIS_JOBS",
+    "AnalysisFacts",
+    "AnalysisRefused",
+    "AnalysisTargetMissing",
+    "AnalysisTargetSpec",
+    "analysis_facts",
+    "list_analyses",
+    "read_analysis_file",
+    "read_analysis_tree",
+    "resolve_target",
+    "store_analysis",
+    "target_spec",
+]
+
+
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+class AnalysisRefused(ValueError):
+    """The upload cannot be recorded against this target; the message says why."""
+
+
+class AnalysisTargetMissing(LookupError):
+    """The target does not exist, or the caller may not read it."""
+
+
+# Review (CI, PR 814), shown invalid: every spec comes from `target_spec`, which
+# refuses a contradictory or empty target, so no caller builds one by hand.
+@dataclass(frozen=True)
+class AnalysisTargetSpec:
+    """Exactly one of a round, a run group, or a set of jobs."""
+
+    kind: AnalysisTarget
+    round_id: UUID | None = None
+    group_id: UUID | None = None
+    job_ids: tuple[UUID, ...] = ()
+
+
+def target_spec(
+    *, round_id: UUID | None, group_id: UUID | None, job_ids: Sequence[UUID]
+) -> AnalysisTargetSpec:
+    """The one target the arguments name; refused when they name none or several."""
+    named = [
+        kind
+        for kind, given in (
+            (AnalysisTarget.ROUND, round_id is not None),
+            (AnalysisTarget.RUN_GROUP, group_id is not None),
+            (AnalysisTarget.JOBS, bool(job_ids)),
+        )
+        if given
+    ]
+    if len(named) != 1:
+        raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
+    unique = tuple(dict.fromkeys(job_ids))
+    if len(unique) > MAX_ANALYSIS_JOBS:
+        raise AnalysisRefused(f"an analysis names at most {MAX_ANALYSIS_JOBS} jobs")
+    return AnalysisTargetSpec(
+        kind=named[0], round_id=round_id, group_id=group_id, job_ids=unique
+    )
+
+
+async def resolve_target(
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    finished_only: bool = False,
+) -> CompletedRound | RunGroup | list[JobSubmission]:
+    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
+    upload passes *finished_only*, so its jobs must be finished runs."""
+    if spec.kind is AnalysisTarget.ROUND:
+        round_row = await session.get(CompletedRound, spec.round_id)
+        if round_row is None:
+            raise AnalysisTargetMissing(f"no round {spec.round_id}")
+        return round_row
+    if spec.kind is AnalysisTarget.RUN_GROUP:
+        group = await session.get(RunGroup, spec.group_id)
+        if not can_read_run_group(group, principal):
+            raise AnalysisTargetMissing(f"no run group {spec.group_id}")
+        return group
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id.in_(spec.job_ids),
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                # An upload reads finished runs; a read keeps finding what was recorded.
+                *((JobSubmission.status.in_(_TERMINAL),) if finished_only else ()),
+            )
+        )
+    )
+    found = {job.job_id: job for job in jobs if viewer_owns(job, principal)}
+    missing = next((j for j in spec.job_ids if j not in found), None)
+    if missing is not None:
+        raise AnalysisTargetMissing(f"no job {missing}")
+    return [found[job_id] for job_id in spec.job_ids]
+
+
+async def store_analysis(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    spec: AnalysisTargetSpec,
+    body: AsyncIterator[bytes],
+    *,
+    principal: Principal,
+    producer: str,
+    model: str | None,
+    revision: int | None,
+) -> Analysis:
+    """Stream a packed report into CAS, then record it against its target; a round
+    analysis's revision defaults to the round's current one."""
+    # The body may take minutes to arrive; hold no pooled connection while it does.
+    # Review (Codex, PR 783), shown edge-case: only an admin's run_purge deletes CAS
+    # objects, and it would need to purge a blob equal to one this upload writes while
+    # it streams. POST /bundles has that window too; neither has an in-flight marker.
+    await session.rollback()
+    streamed = await store_streamed_bundle(
+        storage,
+        body,
+        max_unpacked=MAX_ANALYSIS_UNPACKED_BYTES,
+        max_entries=MAX_ANALYSIS_ENTRIES,
+        entry_file=ENTRY_FILE,
+    )
+    too_large = next(
+        (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
+    )
+    if too_large is not None:
+        raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
+    if streamed.manifest.size_bytes > MAX_MANIFEST_BYTES:
+        raise UploadRefused(
+            "the report's manifest is past the 16 MiB a reader can open"
+        )
+    try:
+        await read_manifest_file(
+            storage, streamed.entries, ENTRY_FILE, subject="analysis"
+        )
+    except TaskFileUnsupported as exc:
+        raise UploadRefused(str(exc)) from exc
+    try:
+        target = await resolve_target(session, spec, principal, finished_only=True)
+    except AnalysisTargetMissing as exc:
+        raise AnalysisRefused(f"{exc} is gone") from exc
+    row = Analysis(
+        target_kind=spec.kind,
+        group_id=spec.group_id,
+        manifest_digest=streamed.manifest.digest,
+        file_count=sum(not entry.directory for entry in streamed.entries),
+        unpacked_bytes=streamed.unpacked_bytes,
+        producer=producer,
+        model=model,
+        submitted_by=principal.user_id,
+    )
+    if isinstance(target, CompletedRound):
+        revision = target.revision if revision is None else revision
+        if not 1 <= revision <= target.revision:
+            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+        row.round_id = target.round_id
+        row.round_revision = revision
+        row.membership_digest = (
+            target.membership_digest if revision == target.revision else None
+        )
+    session.add(row)
+    await session.flush()
+    session.add_all(
+        AnalysisJob(analysis_id=row.analysis_id, job_id=job_id)
+        for job_id in spec.job_ids
+    )
+    await session.flush()
+    return row
+
+
+@dataclass(frozen=True)
+class AnalysisFacts:
+    """What the reads of a page of analyses need, each fetched once for the page."""
+
+    job_ids: dict[UUID, list[UUID]]
+    current_revisions: dict[UUID, int]
+    readable: frozenset[UUID]
+
+
+async def analysis_facts(
+    session: AsyncSession, rows: Sequence[Analysis], principal: Principal
+) -> AnalysisFacts:
+    """Each row's jobs, its round's current revision and whether the caller may read
+    it; reads follow the target, and a round analysis is open to anyone signed in."""
+    ids = [row.analysis_id for row in rows]
+    job_ids: dict[UUID, list[UUID]] = {}
+    if ids:
+        pairs = await session.execute(
+            sa.select(AnalysisJob.analysis_id, AnalysisJob.job_id)
+            .where(AnalysisJob.analysis_id.in_(ids))
+            .order_by(AnalysisJob.job_id)
+        )
+        for analysis_id, job_id in pairs.all():
+            job_ids.setdefault(analysis_id, []).append(job_id)
+    round_ids = {row.round_id for row in rows if row.round_id is not None}
+    revisions: dict[UUID, int] = {}
+    if round_ids:
+        found = await session.execute(
+            sa.select(CompletedRound.round_id, CompletedRound.revision).where(
+                CompletedRound.round_id.in_(round_ids)
+            )
+        )
+        revisions = {round_id: revision for round_id, revision in found.all()}
+    group_ids = {row.group_id for row in rows if row.group_id is not None}
+    groups = (
+        {
+            group.group_id: group
+            for group in await session.scalars(
+                sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
+            )
+        }
+        if group_ids
+        else {}
+    )
+    every_job = {job_id for named in job_ids.values() for job_id in named}
+    owners: dict[UUID, str | None] = {}
+    if every_job:
+        found_owners = await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
+                JobSubmission.job_id.in_(every_job)
+            )
+        )
+        owners = {job_id: owner for job_id, owner in found_owners.all()}
+
+    def readable(row: Analysis) -> bool:
+        """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if row.target_kind == AnalysisTarget.ROUND:
+            return True
+        if row.target_kind == AnalysisTarget.RUN_GROUP:
+            group = groups.get(row.group_id) if row.group_id else None
+            return can_read_run_group(group, principal)
+        named = job_ids.get(row.analysis_id, [])
+        # Review (Devin, PR 814), shown harmless: a purge deletes a run's files, not the
+        # analysis its owner published; readers stay that owner and admins, the same
+        # people who could read the run, so purging widens nothing.
+        if principal.is_admin:
+            return True
+        return bool(named) and all(owners.get(j) == principal.user_id for j in named)
+
+    return AnalysisFacts(
+        job_ids=job_ids,
+        current_revisions=revisions,
+        readable=frozenset(row.analysis_id for row in rows if readable(row)),
+    )
+
+
+async def list_analyses(
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
+) -> list[tuple[Analysis, str | None]]:
+    """The target's newest *limit* analyses with publishers' names; for a job, only
+    `jobs` analyses naming the caller's jobs alone (any, for an admin)."""
+    query = sa.select(Analysis, User.display_name).outerjoin(
+        User, User.user_id == Analysis.submitted_by
+    )
+    if spec.kind is AnalysisTarget.ROUND:
+        query = query.where(Analysis.round_id == spec.round_id)
+    elif spec.kind is AnalysisTarget.RUN_GROUP:
+        query = query.where(Analysis.group_id == spec.group_id)
+    else:
+        query = query.where(
+            Analysis.analysis_id.in_(
+                sa.select(AnalysisJob.analysis_id).where(
+                    AnalysisJob.job_id.in_(spec.job_ids)
+                )
+            )
+        )
+        if not principal.is_admin:
+            # Filtered before the limit so an unreadable row cannot shorten a page;
+            # correlated, so it reads only each candidate's own jobs.
+            foreign = (
+                sa.select(sa.literal(1))
+                .select_from(AnalysisJob)
+                .join(JobSubmission, JobSubmission.job_id == AnalysisJob.job_id)
+                .where(
+                    AnalysisJob.analysis_id == Analysis.analysis_id,
+                    JobSubmission.submitted_by.is_distinct_from(principal.user_id),
+                )
+                .exists()
+            )
+            query = query.where(~foreign)
+    rows = await session.execute(
+        query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
+            limit
+        )
+    )
+    return [(row, name) for row, name in rows.all()]
+
+
+async def read_analysis_tree(
+    storage: ObjectStorage, analysis: Analysis
+) -> tuple[TaskTreeEntry, ...]:
+    """The analysis's files, sorted by path."""
+    return project_entries(
+        await read_manifest(storage, analysis.manifest_digest, subject="analysis")
+    )
+
+
+async def read_analysis_file(
+    storage: ObjectStorage, analysis: Analysis, path: str
+) -> TaskFile:
+    """One bounded UTF-8 file of the analysis."""
+    entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
+    return await read_manifest_file(storage, entries, path, subject="analysis")
