@@ -226,3 +226,13 @@ def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(PluginManifestError, match="epsilon"):
         load_plugins(tmp_path)
+
+
+def test_the_shipped_instruction_marks_success_only_after_finish_passes() -> None:
+    """The verifier passes on `/app/output.txt`, so the agent writes it only when
+    `ra_report.py finish` exits 0; a report that check rejects is never filed ready."""
+    text = plugin("run-analysis", REPO_PLUGINS).instruction(
+        "jobs", ["a1"], model="claude-sonnet-5-5"
+    )
+
+    assert "only if `ra_report.py finish` exited 0" in text
