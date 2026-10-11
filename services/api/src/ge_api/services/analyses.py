@@ -50,7 +50,6 @@ __all__ = [
     "AnalysisTargetMissing",
     "AnalysisTargetSpec",
     "analysis_facts",
-    "can_read_analysis",
     "list_analyses",
     "read_analysis_file",
     "read_analysis_tree",
@@ -272,14 +271,6 @@ async def analysis_facts(
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
     )
-
-
-async def can_read_analysis(
-    session: AsyncSession, row: Analysis, principal: Principal
-) -> bool:
-    """Whether the caller may read one analysis; reads follow its target."""
-    facts = await analysis_facts(session, [row], principal)
-    return row.analysis_id in facts.readable
 
 
 async def list_analyses(

@@ -21,7 +21,7 @@ verified:
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "ge-analyze (2026-10-10): the Runs section says a custom-benchmark run's analyses are owner-only; schemas.py renames the analysis reads."
-    method: "ge-analyze (2026-10-10): read the new Runs sentence against can_read_analysis in services/analyses.py and test_a_run_group_analysis_is_its_owners_alone; the rest of the body was not re-read."
+    method: "ge-analyze (2026-10-10): read the new Runs sentence against analysis_facts in services/analyses.py and test_a_run_group_analysis_is_its_owners_alone; the rest of the body was not re-read."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
