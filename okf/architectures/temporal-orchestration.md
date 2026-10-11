@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-11T01:30:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): run-submission.md, which this note depends on, now says an unchanged-judge regrade keeps only its judge's route and that bounded_tree_digest admits in-tree symlinks; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route and artifacts_digest; the regrade rehash sentences still hold. Not re-read otherwise."
+    status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
     details: "Repo imports (2026-10-10): the control queue's worker now also serves RepoImportWorkflow, started by POST /repo-sources/{id}/imports; the paragraph on the kinds of work names it. Earlier: Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."

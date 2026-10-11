@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import stat
 from collections.abc import Callable, Mapping, Sequence
@@ -67,12 +68,69 @@ def _stream_digest(path: Path) -> tuple[str, int]:
     return f"sha256:{hasher.hexdigest()}", size
 
 
+#: Prefix of the bytes an internal symlink's entry digests, beside its link text.
+_SYMLINK_DIGEST_PREFIX = b"ge-symlink\0"
+
+
+#: Links one link may pass through before it counts as a loop.
+_MAX_LINK_HOPS = 40
+
+
+def _link_parts(link: Path, relative: str) -> list[str]:
+    """A link's text as parts; any anchored text (`/`, POSIX `//`) leaves the tree."""
+    text = PurePosixPath(os.readlink(link))
+    if text.anchor:
+        raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
+    return list(text.parts)
+
+
+def _link_target(root: Path, path: Path) -> Path:
+    """Where link *path* lands, walked inside *root* only (never by the host's path to
+    it); an absolute, climbing, looping or directory-naming link raises."""
+    relative = path.relative_to(root).as_posix()
+    parts = list(path.parent.relative_to(root).parts)
+    pending = _link_parts(path, relative)
+    hops = 0
+    while pending:
+        part = pending.pop(0)
+        if part == ".." and not parts:
+            raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
+        if part == "..":
+            parts.pop()
+            continue
+        parts.append(part)
+        current = root.joinpath(*parts)
+        if current.is_symlink():
+            hops += 1
+            if hops > _MAX_LINK_HOPS:
+                raise LayerManifestError(f"tree symlink loops: {relative!r}")
+            parts.pop()
+            pending[:0] = _link_parts(current, relative)
+    target = root.joinpath(*parts)
+    if target.is_dir():
+        raise LayerManifestError(f"tree symlink names a directory: {relative!r}")
+    return target
+
+
+def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
+    """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
+    _link_target(root, path)
+    text = os.fsencode(os.readlink(path))
+    return LayerEntry(
+        path=relative,
+        digest=digest_bytes(_SYMLINK_DIGEST_PREFIX + text),
+        size=len(text),
+        mode=REGULAR_MODE,
+    )
+
+
 def tree_entries(
     root: Path,
     *,
     max_bytes: int | None = None,
     max_entries: int | None = None,
     max_manifest_bytes: int | None = None,
+    internal_symlinks: bool = False,
 ) -> list[LayerEntry]:
     """The layer entries `LocalManifestReader.snapshot_tree` would produce.
 
@@ -80,10 +138,10 @@ def tree_entries(
     content digest, size, and a mode normalised to 0644/0755 by the execute
     bit alone.
 
-    Symlinks and other non-regular entries are refused rather than resolved.
-    The reader refuses them outright, so a writer that read through one would
-    describe a tree the reader will not accept -- and the tree that produced
-    the description would no longer be the tree anyone could reconstruct.
+    Symlinks and other non-regular entries are refused (bar the fingerprint-only
+    `internal_symlinks` opt-in); the reader refuses them, so a writer reading
+    through one would describe a tree the reader will not accept -- and the tree
+    that produced it would no longer be the tree anyone could reconstruct.
     """
     entries: list[LayerEntry] = []
     total = 0
@@ -106,12 +164,16 @@ def tree_entries(
                 )
         if max_bytes is not None:
             info = path.lstat()
-            if stat.S_ISREG(info.st_mode):
+            if internal_symlinks and stat.S_ISLNK(info.st_mode):
+                # A reader following the link reads its target again: charge it.
+                target = _link_target(root, path)
+                total += target.stat().st_size if target.is_file() else 0
+            elif stat.S_ISREG(info.st_mode):
                 total += info.st_size
-                if total > max_bytes:
-                    raise LayerManifestError(
-                        f"tree exceeds {max_bytes} bytes before digesting"
-                    )
+            if total > max_bytes:
+                raise LayerManifestError(
+                    f"tree exceeds {max_bytes} bytes before digesting"
+                )
         paths.append(path)
     paths.sort(key=lambda item: item.relative_to(root))
     for path in paths:
@@ -119,6 +181,11 @@ def tree_entries(
         mode = path.lstat().st_mode
         if stat.S_ISDIR(mode):
             entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        if internal_symlinks and stat.S_ISLNK(mode):
+            # Fingerprints only (never a CAS tree): an in-tree file link is digested
+            # by its link text; `_link_target` refuses every other link.
+            entries.append(_symlink_entry(root, path, relative))
             continue
         if not stat.S_ISREG(mode):
             raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
