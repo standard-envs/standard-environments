@@ -1,0 +1,186 @@
+"""Filing a plugin run's report: the trial's shipped report folder becomes the
+analysis by digest, or the analysis records why there is none."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission
+from ge_api.services.analyses import read_analysis_tree
+from ge_api.services.plugin_results import file_plugin_run
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY
+
+REPO = Path(__file__).resolve().parents[3]
+PLUGINS = REPO / "packages" / "plugins"
+REPORT = {
+    "SUMMARY.md": b"# Run analysis\n",
+    "results.csv": b"task,outcome\nwidget,failed\n",
+    "sections/coding/tasks/widget.md": b"# widget\n",
+}
+
+
+async def _finished_run(
+    session,
+    tmp_path: Path,
+    *,
+    report: dict[str, bytes],
+    status: RunStatus = RunStatus.SUCCEEDED,
+    error: str | None = None,
+):
+    """A plugin run whose trial left *report* in `artifacts/app/analysis/` (Harbor's
+    place for a `/app/analysis` artifact), shipped as `gcp_batch` ships its grader
+    phase, with the queued analysis it writes."""
+    from test_trial_artifacts_api import RUNNER, _run, _task
+
+    task = await _task(
+        session, name=f"analysis-{tmp_path.name}", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task, submitted_by=RUNNER)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)
+    folder = local_output / trial.trial_name / "artifacts" / "app" / "analysis"
+    for path, data in {**report, "raw/job/widget/a/agent/trace.json": b"{}"}.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_bytes(data)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+    job.kind = "plugin_run"
+    job.status = status
+    job.last_error = error
+    job.environment = "gcpbatch"
+    job.harbor_job_config = {
+        PLUGIN_RUN_CONFIG_KEY: {"plugin": "run-analysis", "version": "0.3.0"}
+    }
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    analysis = Analysis(
+        target_kind=AnalysisTarget.JOBS,
+        producer="run-analysis@0.3.0",
+        submitted_by=RUNNER,
+        status=AnalysisStatus.QUEUED,
+        job_id=job.job_id,
+    )
+    session.add(analysis)
+    await session.commit()
+    shutil.rmtree(local_output.parent.parent)
+
+    async def lane_outputs(job, phase: str):
+        """The job's lane bucket."""
+        return lane_bucket
+
+    return job, analysis, lane_outputs
+
+
+async def _file(session, api_app, job, lane_outputs):
+    """File *job* the way the worker does when it ends."""
+    return await file_plugin_run(
+        session,
+        api_app.state.services.storage,
+        job,
+        plugins_root=PLUGINS,
+        lane_output_storage=lane_outputs,
+    )
+
+
+async def test_a_succeeded_run_files_its_report_and_leaves_the_downloads(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The report's files land on the analysis by path; the plugin's raw/ does not."""
+    job, analysis, lane_outputs = await _finished_run(session, tmp_path, report=REPORT)
+
+    await _file(session, api_app, job, lane_outputs)
+
+    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
+    files = {entry.path for entry in entries if not entry.directory}
+    assert analysis.status == AnalysisStatus.READY
+    assert files == set(REPORT)
+    assert analysis.file_count == len(REPORT)
+
+
+async def test_a_run_without_its_report_fails_naming_it(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A run that succeeded without writing the report folder is a failed analysis."""
+    job, analysis, lane_outputs = await _finished_run(session, tmp_path, report={})
+
+    await _file(session, api_app, job, lane_outputs)
+
+    assert (analysis.status, analysis.error) == (
+        AnalysisStatus.FAILED,
+        "report folder missing",
+    )
+
+
+async def test_a_report_without_its_summary_or_past_a_files_limit_fails(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The upload's limits hold for a filed report: SUMMARY.md, and 2 MiB a file."""
+    job, analysis, lanes = await _finished_run(
+        session,
+        tmp_path / "big",
+        report={**REPORT, "results.csv": b"x" * (2 * 1024 * 1024 + 1)},
+    )
+    bare_job, bare, bare_lanes = await _finished_run(
+        session, tmp_path / "bare", report={"results.csv": b"a\n"}
+    )
+
+    await _file(session, api_app, job, lanes)
+    await _file(session, api_app, bare_job, bare_lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and "results.csv" in analysis.error
+    assert (bare.status, bare.error) == (
+        AnalysisStatus.FAILED,
+        "the report has no SUMMARY.md",
+    )
+
+
+async def test_failed_and_cancelled_runs_are_recorded_as_such(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A failed run's error becomes the analysis's; a cancelled run's is cancelled."""
+    failed_job, failed, lanes = await _finished_run(
+        session,
+        tmp_path / "failed",
+        report=REPORT,
+        status=RunStatus.FAILED,
+        error="agent timed out",
+    )
+    cancelled_job, cancelled, more_lanes = await _finished_run(
+        session, tmp_path / "cancelled", report=REPORT, status=RunStatus.CANCELLED
+    )
+
+    await _file(session, api_app, failed_job, lanes)
+    await _file(session, api_app, cancelled_job, more_lanes)
+
+    assert (failed.status, failed.error) == (AnalysisStatus.FAILED, "agent timed out")
+    assert cancelled.status == AnalysisStatus.CANCELLED
+    assert failed.manifest_digest is None and cancelled.manifest_digest is None
+
+
+async def test_a_redelivered_end_leaves_the_first_record(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Filing runs once: a second call after the job is relabelled changes nothing."""
+    job, analysis, lane_outputs = await _finished_run(session, tmp_path, report=REPORT)
+    await _file(session, api_app, job, lane_outputs)
+    digest = analysis.manifest_digest
+    job.status = RunStatus.FAILED
+
+    await _file(session, api_app, job, lane_outputs)
+
+    assert (analysis.status, analysis.manifest_digest) == (AnalysisStatus.READY, digest)
