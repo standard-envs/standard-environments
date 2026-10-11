@@ -70,8 +70,12 @@ def _owned_surfaces() -> list[Path]:
         relative = Path(relative_text)
         if UNOWNED_DIRS.intersection(relative.parts):
             continue
-        in_code_surface = relative.parts[:1] in (("packages",), ("services",)) or (
-            relative.parts[:2] in (("cli", "src"), ("cli", "tests"))
+        # The code-review plugin is its own product: its skills name boto3 as a
+        # finding to look for in reviewed code, not a platform dependency.
+        in_plugin = relative.parts[:2] == ("packages", "plugins")
+        in_code_surface = not in_plugin and (
+            relative.parts[:1] in (("packages",), ("services",))
+            or relative.parts[:2] in (("cli", "src"), ("cli", "tests"))
         )
         is_project_file = relative.name in {"pyproject.toml", "uv.lock"}
         is_root_surface = any(
