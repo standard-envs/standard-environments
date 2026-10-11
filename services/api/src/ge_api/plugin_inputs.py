@@ -352,6 +352,9 @@ async def prepare_plugin_run(
     bind_recorded_round(analysis, recorded)
     reference = await publish_skill(found, reads.services.storage, entries)
     config = dict(job.harbor_job_config)
+    # A deploy since the click may ship a newer plugin: name the version that runs.
+    config[PLUGIN_RUN_CONFIG_KEY] = {"plugin": found.name, "version": found.version}
+    analysis.producer = f"{found.name}@{found.version}"
     config["agents"] = [
         {**agent, "skills": [reference]} for agent in config.get("agents") or []
     ]

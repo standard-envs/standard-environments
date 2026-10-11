@@ -16,6 +16,7 @@ from ge_api.services.plugin_runs import launch_plugin_run
 from ge_core.bundle import materialise_bundle, skill_reference_parts
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY
 from ge_worker.testing import drive
 
 
@@ -174,3 +175,30 @@ async def test_a_launch_cancelled_before_its_claim_ends_cancelled(
     row = await session.get(Analysis, analysis.analysis_id, populate_existing=True)
     assert runner.submissions == []
     assert row is not None and row.status == AnalysisStatus.CANCELLED
+
+
+async def test_a_launch_queued_before_a_plugin_update_names_the_version_it_ran(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A deploy between the click and the claim ships a newer plugin; the job runs the
+    shipped one, and its analysis and config name that version, not the clicked one."""
+    service, runner, analysis, _ = await _launched(
+        session, bundle_storage, tmp_path, monkeypatch
+    )
+    job = await session.get(JobSubmission, analysis.job_id)
+    assert job is not None
+    shipped = job.harbor_job_config[PLUGIN_RUN_CONFIG_KEY]["version"]
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        PLUGIN_RUN_CONFIG_KEY: {"plugin": "run-analysis", "version": "0.0.1"},
+    }
+    analysis.producer = "run-analysis@0.0.1"
+    await session.commit()
+
+    await drive(service)
+
+    row = await session.get(Analysis, analysis.analysis_id, populate_existing=True)
+    ran = await session.get(JobSubmission, analysis.job_id, populate_existing=True)
+    assert row is not None and row.producer == f"run-analysis@{shipped}"
+    assert ran is not None
+    assert ran.harbor_job_config[PLUGIN_RUN_CONFIG_KEY]["version"] == shipped
