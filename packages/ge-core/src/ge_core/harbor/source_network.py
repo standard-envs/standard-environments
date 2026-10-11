@@ -14,6 +14,8 @@ from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128
+#: RUN steps' own proxy port when they are held to narrower hosts than the daemon.
+_RUN_PORT = 3129
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 _DENY4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
@@ -109,20 +111,22 @@ def _proxy_rules() -> str:
 """
 
 
-def _builder_rules(proxy_ip: str | None) -> str:
-    allowed = ""
+def _builder_rules(proxy_ip: str | None, run_port: int = _PORT) -> str:
+    """The daemon (output) reaches the daemon port; RUN workers (forward) theirs."""
+    daemon = run = ""
     if proxy_ip is not None:
         ipaddress.IPv4Address(proxy_ip)
-        allowed = f"ip daddr {proxy_ip} tcp dport {_PORT} accept"
+        daemon = f"ip daddr {proxy_ip} tcp dport {_PORT} accept"
+        run = f"ip daddr {proxy_ip} tcp dport {run_port} accept"
     return f"""table inet ge_build_client {{
  chain output {{
   type filter hook output priority -150; policy drop;
-  {allowed}
+  {daemon}
  }}
  chain forward {{
   type filter hook forward priority filter; policy drop;
   ct state established,related accept
-  {allowed}
+  {run}
  }}
 }}
 """
@@ -133,13 +137,23 @@ class DockerCommand(Protocol):
 
 
 class BuildNetwork:
-    def __init__(self, name: str, root: Path, policy: BuildNetworkPolicy) -> None:
+    def __init__(
+        self,
+        name: str,
+        root: Path,
+        policy: BuildNetworkPolicy,
+        run_policy: BuildNetworkPolicy | None = None,
+    ) -> None:
+        """`policy` is what the daemon may fetch; `run_policy`, when given, is all
+        RUN steps may reach, through their own proxy port."""
         self.name, self.root, self.policy = name, root, policy
+        self.run_policy = run_policy
         self.policy_root = root / "network-policy"
         self.proxy = name + "-proxy"
         self.owner = name + "-netns"
         self.network = name + "-network"
         self.proxy_url: str | None = None
+        self.run_proxy_url: str | None = None
 
     def _write_public_policy(self, name: str, content: str) -> None:
         path = self.policy_root / name
@@ -161,23 +175,29 @@ class BuildNetwork:
                 "source build requires the pre-staged trusted egress image"
             )
         await command("network", "create", "--internal", self.network)
+        run_port = _RUN_PORT if self.run_policy is not None else _PORT
         if self.policy.mode == "allowlist":
+            listeners = [("build", _PORT, self.policy)]
+            if self.run_policy is not None:
+                listeners.append(("run", _RUN_PORT, self.run_policy))
             config = {
                 "services": [
                     {
-                        "name": "build",
-                        "addr": f":{_PORT}",
-                        "bypass": "approved",
+                        "name": name,
+                        "addr": f":{port}",
+                        "bypass": name + "-approved",
                         "handler": {"type": "http"},
                         "listener": {"type": "tcp"},
                     }
+                    for name, port, _ in listeners
                 ],
                 "bypasses": [
                     {
-                        "name": "approved",
+                        "name": name + "-approved",
                         "whitelist": True,
-                        "matchers": list(self.policy.allowed_hosts),
+                        "matchers": list(policy.allowed_hosts),
                     }
+                    for name, _, policy in listeners
                 ],
                 "log": {"level": "fatal"},
             }
@@ -198,6 +218,7 @@ class BuildNetwork:
             )[self.network]["IPAddress"]
             ipaddress.IPv4Address(proxy_ip)
             self.proxy_url = f"http://{proxy_ip}:{_PORT}"
+            self.run_proxy_url = f"http://{proxy_ip}:{run_port}"
             await command(
                 "exec",
                 "--detach",
@@ -212,13 +233,16 @@ class BuildNetwork:
                 "/bin/sh",
                 "-c",
                 'i=0; while [ "$i" -lt 100 ]; do '
-                "grep -q ':0C38 .* 0A ' /proc/net/tcp /proc/net/tcp6 && exit 0; "
-                "i=$((i+1)); sleep 0.1; done; exit 1",
+                f"grep -q ':{_PORT:04X} .* 0A ' /proc/net/tcp /proc/net/tcp6 && "
+                f"grep -q ':{run_port:04X} .* 0A ' /proc/net/tcp /proc/net/tcp6 && "
+                "exit 0; i=$((i+1)); sleep 0.1; done; exit 1",
                 timeout=15,
             )
         else:
             proxy_ip = None
-        self._write_public_policy("build-client.nft", _builder_rules(proxy_ip))
+        self._write_public_policy(
+            "build-client.nft", _builder_rules(proxy_ip, run_port)
+        )
         await self._container(command, image, self.owner)
         await command("exec", self.owner, "nft", "-f", "/policy/build-client.nft")
         await command("network", "disconnect", "none", self.owner)
@@ -233,6 +257,7 @@ class BuildNetwork:
                 )
             )[self.network]["IPAddress"]
             ipaddress.IPv4Address(client_ip)
+            ports = f"{{ {_PORT}, {run_port} }}" if run_port != _PORT else str(_PORT)
             self._write_public_policy(
                 "build-proxy-input.nft",
                 f"""table inet ge_build_proxy_input {{
@@ -240,7 +265,7 @@ class BuildNetwork:
   type filter hook input priority filter; policy drop;
   ct state established,related accept
   iifname "lo" ip daddr 127.0.0.11 meta l4proto udp accept
-  ip saddr {client_ip} tcp dport {_PORT} accept
+  ip saddr {client_ip} tcp dport {ports} accept
  }}
 }}
 """,
@@ -284,21 +309,26 @@ class BuildNetwork:
         )
 
     def driver_options(self) -> list[str]:
+        """`buildx create` options; split ports put RUN workers in their own netns."""
         args = ["--driver-opt", f"network=container:{self.owner}"]
+        if self.run_policy is not None:
+            args.extend(["--buildkitd-flags", "--oci-worker-net=bridge"])
         for name, value in self.proxy_environment().items():
             args.extend(["--driver-opt", f"env.{name}={value}"])
         return args
 
-    def proxy_environment(self) -> dict[str, str]:
+    def proxy_environment(self, url: str | None = None) -> dict[str, str]:
+        """Proxy variables naming *url*, the daemon's proxy by default."""
         return {
-            name: self.proxy_url or ""
+            name: url or self.proxy_url or ""
             for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
         } | {"NO_PROXY": "", "no_proxy": "", "ALL_PROXY": "", "all_proxy": ""}
 
     def build_args(self) -> list[str]:
+        """RUN steps' proxy variables, naming their own port when they have one."""
         return [
             part
-            for name, value in self.proxy_environment().items()
+            for name, value in self.proxy_environment(self.run_proxy_url).items()
             for part in ("--build-arg", f"{name}={value}")
         ]
 
