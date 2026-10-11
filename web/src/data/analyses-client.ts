@@ -1,0 +1,253 @@
+/** Analyses of a round, a run group or chosen jobs: read them, and run one in the app. */
+import { z } from "zod";
+
+import { API_BASE_URL } from "@/lib/api-base";
+import {
+  datasetJson,
+  manifestEntryFromWire,
+  manifestEntryWireSchema,
+  taskFileFromWire,
+  taskFileWireSchema,
+  type ManifestEntry,
+  type TaskFile,
+} from "./dataset-client";
+
+export type AnalysisTargetKind = "round" | "run_group" | "jobs";
+/** `queued` while its run goes, `ready` once the report is filed, `failed` without one,
+ *  `cancelled` when its run was stopped. */
+export type AnalysisStatus = "queued" | "ready" | "failed" | "cancelled";
+
+/** Exactly one target: a completed round, a run group, or a set of jobs. */
+export type AnalysisTarget =
+  | { readonly kind: "round"; readonly roundId: string }
+  | { readonly kind: "run_group"; readonly groupId: string }
+  | { readonly kind: "jobs"; readonly jobIds: readonly string[] };
+
+export interface Analysis {
+  readonly analysisId: string;
+  readonly targetKind: AnalysisTargetKind;
+  readonly roundId: string | null;
+  readonly roundRevision: number | null;
+  readonly currentRevision: number | null;
+  /** True once the round's members changed after the revision this read. */
+  readonly stale: boolean;
+  readonly groupId: string | null;
+  readonly jobIds: readonly string[];
+  readonly status: AnalysisStatus;
+  readonly jobId: string | null;
+  readonly agent: string | null;
+  readonly error: string | null;
+  readonly fileCount: number | null;
+  readonly producer: string;
+  readonly model: string | null;
+  readonly author: string;
+  readonly createdAt: string;
+}
+
+export interface AnalysisDetail extends Analysis {
+  readonly datasetId: string | null;
+  readonly customBenchmarkId: string | null;
+  readonly configDigest: string | null;
+  readonly roundNumber: number | null;
+  /** The file the analysis opens on, at the root of its tree. */
+  readonly entryFile: string;
+  readonly files: readonly ManifestEntry[];
+}
+
+/** Why the caller may not launch the plugin: an admin switched it off, limited it to
+ *  admins, or has not chosen its agent, model and credential yet. */
+export type LaunchRefusal = "off" | "admins_only" | "not_set_up";
+
+/** The plugin the Analyze control runs, the targets it reads, and why the caller may
+ *  not launch it, if they may not. */
+export interface AnalysisLaunchOptions {
+  readonly plugin: string;
+  readonly version: string;
+  readonly targets: readonly AnalysisTargetKind[];
+  readonly refusal: LaunchRefusal | null;
+}
+
+const analysisWireSchema = z.object({
+  analysis_id: z.string().uuid(),
+  target_kind: z.enum(["round", "run_group", "jobs"]),
+  round_id: z.string().uuid().nullable().optional(),
+  round_revision: z.number().int().positive().nullable().optional(),
+  current_revision: z.number().int().positive().nullable().optional(),
+  stale: z.boolean().optional(),
+  group_id: z.string().uuid().nullable().optional(),
+  job_ids: z.array(z.string().uuid()).optional(),
+  status: z.enum(["queued", "ready", "failed", "cancelled"]).optional(),
+  run_job_id: z.string().uuid().nullable().optional(),
+  agent: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  file_count: z.number().int().positive().nullable().optional(),
+  producer: z.string().min(1),
+  model: z.string().nullable(),
+  author: z.string(),
+  created_at: z.string().datetime({ offset: true }),
+});
+
+const analysisDetailWireSchema = analysisWireSchema.extend({
+  dataset_id: z.string().uuid().nullable().optional(),
+  custom_benchmark_id: z.string().uuid().nullable().optional(),
+  config_digest: z.string().nullable().optional(),
+  round_number: z.number().int().positive().nullable().optional(),
+  entry_file: z.string().min(1),
+  files: z.array(manifestEntryWireSchema),
+});
+
+const launchOptionsWireSchema = z.object({
+  plugin: z.string(),
+  version: z.string(),
+  targets: z.array(z.enum(["round", "run_group", "jobs"])),
+  refusal: z.enum(["off", "admins_only", "not_set_up"]).nullable(),
+});
+
+/** One analysis's wire form, mapped to the client's names. */
+function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
+  return {
+    analysisId: wire.analysis_id,
+    targetKind: wire.target_kind,
+    roundId: wire.round_id ?? null,
+    roundRevision: wire.round_revision ?? null,
+    currentRevision: wire.current_revision ?? null,
+    stale: wire.stale ?? false,
+    groupId: wire.group_id ?? null,
+    jobIds: wire.job_ids ?? [],
+    status: wire.status ?? "ready",
+    jobId: wire.run_job_id ?? null,
+    agent: wire.agent ?? null,
+    error: wire.error ?? null,
+    fileCount: wire.file_count ?? null,
+    producer: wire.producer,
+    model: wire.model,
+    author: wire.author,
+    createdAt: wire.created_at,
+  };
+}
+
+/** The key a target's analyses are cached under, shared by every view of it. */
+export function analysesKey(userId: string | undefined, target: AnalysisTarget) {
+  return ["analyses", userId, "target", target] as const;
+}
+
+/** Whether *entry* analyzed *target* itself: a jobs list also holds analyses of larger
+ *  job sets that include these jobs. */
+export function analyzedTarget(entry: Analysis, target: AnalysisTarget): boolean {
+  return target.kind !== "jobs" || readsSameJobs(entry, target.jobIds);
+}
+
+/** Whether *entry* read exactly *jobIds*, not just one of them. */
+export function readsSameJobs(entry: Analysis, jobIds: readonly string[]): boolean {
+  return entry.jobIds.length === jobIds.length && jobIds.every((jobId) => entry.jobIds.includes(jobId));
+}
+
+/** The query naming *target* on the `/analyses` routes. */
+export function targetQuery(target: AnalysisTarget): URLSearchParams {
+  const query = new URLSearchParams();
+  if (target.kind === "round") query.set("round_id", target.roundId);
+  else if (target.kind === "run_group") query.set("group_id", target.groupId);
+  else for (const jobId of target.jobIds) query.append("job_id", jobId);
+  return query;
+}
+
+/** One analysis with every file it holds; a queued or failed one has none. */
+export async function fetchAnalysis(
+  analysisId: string,
+  signal?: AbortSignal,
+): Promise<AnalysisDetail> {
+  const wire = analysisDetailWireSchema.parse(
+    await datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal),
+  );
+  return {
+    ...analysisFromWire(wire),
+    datasetId: wire.dataset_id ?? null,
+    customBenchmarkId: wire.custom_benchmark_id ?? null,
+    configDigest: wire.config_digest ?? null,
+    roundNumber: wire.round_number ?? null,
+    entryFile: wire.entry_file,
+    files: wire.files.map(manifestEntryFromWire),
+  };
+}
+
+/** Every analysis of *target* the caller may read, newest first. */
+export async function fetchAnalyses(
+  target: AnalysisTarget,
+  signal?: AbortSignal,
+): Promise<Analysis[]> {
+  const wire = z.array(analysisWireSchema).parse(
+    await datasetJson(`/analyses?${targetQuery(target)}`, signal),
+  );
+  return wire.map(analysisFromWire);
+}
+
+/** One bounded UTF-8 file of a stored analysis. */
+export async function fetchAnalysisFile(
+  analysisId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<TaskFile> {
+  const query = new URLSearchParams({ path });
+  return taskFileFromWire(taskFileWireSchema.parse(
+    await datasetJson(`/analyses/${encodeURIComponent(analysisId)}/files/content?${query}`, signal),
+  ));
+}
+
+/** The key the launch options are cached under, shared by every Analyze control. */
+export const LAUNCH_OPTIONS_KEY = ["analyses", "launch-options"] as const;
+
+/** Whether the caller may run the analysis plugin, and on which targets. */
+export async function fetchAnalysisLaunchOptions(
+  signal?: AbortSignal,
+): Promise<AnalysisLaunchOptions> {
+  const wire = launchOptionsWireSchema.parse(await datasetJson("/analyses/launch-options", signal));
+  return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
+}
+
+/** A refused launch, with the message and code the API gave. */
+export class AnalysisLaunchError extends Error {
+  /** A refusal saying *message*, with the *code* a control maps to a repair. */
+  constructor(message: string, readonly code: string | null) {
+    super(message);
+    this.name = "AnalysisLaunchError";
+  }
+}
+
+/** Run the analysis plugin in the app on *target*, on the agent, model and credential an
+ *  admin chose; the analysis comes back queued. */
+export async function launchAnalysis(target: AnalysisTarget): Promise<Analysis> {
+  return analysisAction("/analyses/launch", {
+    ...(target.kind === "round" ? { round_id: target.roundId } : {}),
+    ...(target.kind === "run_group" ? { group_id: target.groupId } : {}),
+    ...(target.kind === "jobs" ? { job_ids: target.jobIds } : {}),
+  });
+}
+
+/** Stop the run writing *analysisId*; the analysis is filed as cancelled once it ends. */
+export async function cancelAnalysis(analysisId: string): Promise<Analysis> {
+  return analysisAction(`/analyses/${encodeURIComponent(analysisId)}/cancel`);
+}
+
+/** POST one analysis action, refused as an `AnalysisLaunchError` with the API's code. */
+async function analysisAction(path: string, body?: object): Promise<Analysis> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = (payload as { detail?: unknown } | null)?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : typeof (detail as { message?: unknown } | undefined)?.message === "string"
+          ? (detail as { message: string }).message
+          : `Analysis launch failed (${response.status}).`;
+    const code = typeof (detail as { code?: unknown } | undefined)?.code === "string"
+      ? (detail as { code: string }).code
+      : null;
+    throw new AnalysisLaunchError(message, code);
+  }
+  return analysisFromWire(analysisWireSchema.parse(payload));
+}

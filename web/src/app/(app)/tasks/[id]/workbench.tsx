@@ -9,6 +9,8 @@
  * could be swapped by editing `workbenchLayout` — no bespoke view code.
  */
 
+import { AnalyzeControl } from "@/components/analyze-control";
+import { TaskSuggestions } from "@/components/task-suggestions";
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder } from "@/components/run-folder";
@@ -426,6 +428,7 @@ export function Workbench({
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
+            {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} taskName={task.name} /> : null}
             <ModuleHost
               layout={workbenchLayout}
               slot="author"
@@ -439,6 +442,12 @@ export function Workbench({
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
+          {/* A finished run of this task can be analyzed on its own. */}
+          {run.job && sourceJobTerminal && !configuring ? (
+            <div className="flex shrink-0 items-center justify-end border-b border-border-soft px-3 py-1">
+              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} label="Analyze run" />
+            </div>
+          ) : null}
           {trackedJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}

@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
+import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
+import * as runsApi from "@/data/runs-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -130,6 +132,68 @@ describe("TasksPage", () => {
       "href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     );
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
+  });
+
+  it("analyzes the selected tasks' latest finished runs as one report", async () => {
+    mockTaskLists(() => taskPage(0, "Page zero"));
+    const runs = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [{ jobId: "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", status: "succeeded" }] as unknown as runsApi.Run[],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    });
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      plugin: "run-analysis",
+      version: "0.3.0",
+      targets: ["round", "run_group", "jobs"],
+      refusal: null,
+    });
+    const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue({} as analysesApi.Analysis);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const user = userEvent.setup();
+
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /Analyze .* selected/ })).toBeNull();
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-zero" }));
+    await user.click(await screen.findByRole("button", { name: "Analyze 1 selected" }));
+
+    await vi.waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({ kind: "jobs", jobIds: ["5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"] }),
+    );
+    expect(runs).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+    );
+  });
+
+  it("analyzes tasks picked on different pages together (CI review, PR 819)", async () => {
+    mockTaskLists((offset) => (offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one")));
+    const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
+      items: [{ jobId: `job-${query?.taskId}`, status: "succeeded" }] as unknown as runsApi.Run[],
+      total: 1,
+      limit: 1,
+      offset: 0,
+    }));
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      plugin: "run-analysis",
+      version: "0.3.0",
+      targets: ["round", "run_group", "jobs"],
+      refusal: null,
+    });
+    const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue({} as analysesApi.Analysis);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-zero" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-one" }));
+    await user.click(await screen.findByRole("button", { name: "Analyze 2 selected" }));
+
+    await vi.waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(runs.mock.calls.map(([query]) => query?.taskId).sort()).toEqual([
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+    ]);
   });
 
   it("keeps only the current bounded visible page", async () => {

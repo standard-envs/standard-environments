@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
@@ -526,6 +527,11 @@ function GroupRow({
               >
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}
               </button>
+            ) : null}
+            {/* Mounted only while open, so rows fetch nothing; a group with runs still going
+                or failures awaiting a retry is analyzed over what it has (R4). */}
+            {expanded ? (
+              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} label="Analyze runs" />
             ) : null}
             {cancellation.error ? (
               <span role="alert" className="text-err">

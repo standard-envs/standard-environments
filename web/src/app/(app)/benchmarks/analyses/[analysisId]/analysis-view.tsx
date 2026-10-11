@@ -1,18 +1,24 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Markdown } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { ManifestEntry } from "@/data/dataset-client";
 import {
-  fetchRoundAnalyses,
-  fetchRoundAnalysis,
-  fetchRoundAnalysisFile,
-} from "@/data/round-analyses-client";
+  analysesKey,
+  cancelAnalysis,
+  fetchAnalyses,
+  fetchAnalysis,
+  fetchAnalysisFile,
+  analyzedTarget,
+  type AnalysisDetail,
+  type AnalysisTarget,
+} from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
@@ -142,54 +148,123 @@ function ResultsTable({ text }: { text: string }) {
   );
 }
 
-/** One published analysis of a round: its summary, sections and results table. */
-export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
+/** The target an analysis read, as the list routes name it. */
+// Review (CI, PR 819), shown invalid: the table's checks `round_target` and
+// `run_group_target` make each kind carry its id, so these assertions cannot fail on a
+// row the API returns; a union type would restate that constraint, not enforce it.
+function targetOf(detail: AnalysisDetail): AnalysisTarget {
+  if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
+  if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
+  return { kind: "jobs", jobIds: detail.jobIds };
+}
+
+/** The header's link back, title and what the analysis read, per target kind. */
+function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  if (detail.targetKind === "round") {
+    return {
+      href: `/benchmarks/${detail.datasetId}`,
+      eyebrow: "benchmark / round analysis",
+      title: `Round #${detail.roundNumber} analysis`,
+    };
+  }
+  if (detail.targetKind === "run_group") {
+    return {
+      href: detail.customBenchmarkId
+        ? `/benchmarks/custom/${detail.customBenchmarkId}`
+        : `/benchmarks/${detail.datasetId}`,
+      eyebrow: "benchmark / run analysis",
+      title: "Run group analysis",
+    };
+  }
+  const count = detail.jobIds.length;
+  return { href: "/tasks", eyebrow: "my tasks / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
+}
+
+/** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
+export function AnalysisView({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
   const analysis = useQuery({
-    queryKey: ["round-analyses", identity.userId, analysisId],
-    queryFn: ({ signal }) => fetchRoundAnalysis(analysisId, signal),
+    queryKey: ["analyses", identity.userId, analysisId],
+    queryFn: ({ signal }) => fetchAnalysis(analysisId, signal),
+    // A launched analysis fills when its run is filed; until then, check back.
+    refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
   });
-  const [selected, setSelected] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () => cancelAnalysis(analysisId),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["analyses", identity.userId, analysisId] }),
+  });
+  // The open file belongs to one analysis; navigating to another opens its entry file.
+  const [opened, setOpened] = useState<{ analysisId: string; path: string } | null>(null);
+  const selected = opened?.analysisId === analysisId ? opened.path : null;
+  /** Open *next* in this analysis. */
+  const setSelected = (next: string) => setOpened({ analysisId, path: next });
   const path = selected ?? analysis.data?.entryFile ?? null;
+  const ready = analysis.data?.status === "ready";
   const file = useQuery({
-    queryKey: ["round-analyses", identity.userId, analysisId, "file", path],
-    queryFn: ({ signal }) => fetchRoundAnalysisFile(analysisId, path!, signal),
-    enabled: path !== null && analysis.isSuccess,
+    queryKey: ["analyses", identity.userId, analysisId, "file", path],
+    queryFn: ({ signal }) => fetchAnalysisFile(analysisId, path!, signal),
+    enabled: path !== null && ready,
   });
   const detail = analysis.data;
-  const groups = detail ? navGroups(detail.files, detail.entryFile) : [];
+  const groups = detail && ready ? navGroups(detail.files, detail.entryFile) : [];
+  const target = detail ? targetOf(detail) : null;
   const others = useQuery({
-    queryKey: ["round-analyses", identity.userId, "round", detail?.roundId],
-    queryFn: ({ signal }) => fetchRoundAnalyses(detail!.roundId, signal),
-    enabled: detail !== undefined,
+    queryKey: analysesKey(identity.userId, target!),
+    queryFn: ({ signal }) => fetchAnalyses(target!, signal),
+    enabled: target !== null,
   });
-  const earlier = (others.data ?? []).filter((entry) => entry.analysisId !== analysisId);
+  // A jobs list holds every analysis naming any of these jobs; only the same set is this target's.
+  const earlier = (others.data ?? []).filter(
+    (entry) =>
+      entry.analysisId !== analysisId && target !== null && analyzedTarget(entry, target),
+  );
+  const head = detail ? heading(detail) : null;
+  // Reachable whatever this analysis's status, so a queued or failed one still links its others.
+  const othersNav =
+    earlier.length > 0 ? (
+      <nav aria-label="Other analyses of this target" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
+        <span>Other analyses:</span>
+        {earlier.map((entry) => (
+          <Link key={entry.analysisId} href={`/benchmarks/analyses/${entry.analysisId}`} className="text-muted hover:text-text">
+            {formatViewerDate(entry.createdAt)} · {entry.producer}
+            {entry.roundRevision ? ` · revision ${entry.roundRevision}` : ""}
+            {entry.status !== "ready" ? ` · ${entry.status}` : ""}
+          </Link>
+        ))}
+      </nav>
+    ) : null;
 
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow={
-          detail ? (
-            <Link href={`/benchmarks/${detail.datasetId}`} className="hover:text-text">
-              benchmark / round analysis
+          head ? (
+            <Link href={head.href} className="hover:text-text">
+              {head.eyebrow}
             </Link>
-          ) : "benchmark / round analysis"
+          ) : "analysis"
         }
-        title={detail ? `Round #${detail.roundNumber} analysis` : "Round analysis"}
+        title={head ? head.title : "Analysis"}
         description={
           detail
             ? `${detail.producer}${detail.model ? ` · ${detail.model}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
-            : "A published analysis of one completed round."
+            : "An analysis of a round, a run group or chosen task runs."
         }
         meta={
           detail ? (
             <>
-              <Chip title={detail.configDigest}>revision {detail.roundRevision}</Chip>
+              {detail.targetKind === "round" ? (
+                <Chip title={detail.configDigest ?? undefined}>revision {detail.roundRevision}</Chip>
+              ) : null}
               {detail.stale ? (
                 <Chip tone="warn" title="The round's members changed after this analysis read it">
                   round now at revision {detail.currentRevision}
                 </Chip>
               ) : null}
+              {detail.status === "queued" ? <Chip tone="accent">running on {detail.agent}</Chip> : null}
+              {detail.status === "failed" ? <Chip tone="err">failed</Chip> : null}
+              {detail.status === "cancelled" ? <Chip tone="warn">cancelled</Chip> : null}
             </>
           ) : null
         }
@@ -197,7 +272,29 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
       {analysis.isError ? (
         <p role="alert" className="px-4 py-3 text-sm text-err">This analysis could not be loaded.</p>
       ) : null}
-      {detail ? (
+      {detail?.status === "queued" ? (
+        <div className="flex items-center gap-3 px-4 py-3">
+          <p role="status" className="font-mono text-[12px] text-muted">
+            The analysis is running on {detail.agent}; this page fills in when its report is filed.
+          </p>
+          <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
+            {cancel.isSuccess ? "Cancelling…" : "Cancel"}
+          </Button>
+          {cancel.error ? <span role="alert" className="font-mono text-[11px] text-err">{cancel.error.message}</span> : null}
+        </div>
+      ) : null}
+      {detail?.status === "cancelled" ? (
+        <p role="status" className="px-4 py-3 font-mono text-[12px] text-muted">
+          This analysis was cancelled before its report was filed.
+        </p>
+      ) : null}
+      {detail?.status === "failed" ? (
+        <p role="alert" className="px-4 py-3 text-sm text-err">
+          The analysis ended without a report: {detail.error ?? "no reason was recorded"}.
+        </p>
+      ) : null}
+      {detail && !ready && othersNav ? <div className="px-4">{othersNav}</div> : null}
+      {detail && ready ? (
         <div className="flex flex-col gap-4 px-4 py-3 md:flex-row">
           <nav aria-label="Analysis files" className="shrink-0 font-mono text-[12px] md:w-60">
             {groups.map((group) => {
@@ -235,16 +332,7 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
             })}
           </nav>
           <section aria-label="Analysis file" className="min-w-0 flex-1">
-            {earlier.length > 0 ? (
-              <nav aria-label="Other analyses of this round" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
-                <span>Other analyses of this round:</span>
-                {earlier.map((entry) => (
-                  <Link key={entry.analysisId} href={`/benchmarks/analyses/${entry.analysisId}`} className="text-muted hover:text-text">
-                    {formatViewerDate(entry.createdAt)} · {entry.producer} · revision {entry.roundRevision}
-                  </Link>
-                ))}
-              </nav>
-            ) : null}
+            {othersNav}
             {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
             {file.data ? (
               file.data.path.endsWith(".csv") ? (
