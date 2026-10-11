@@ -886,6 +886,9 @@ working storage. Server configuration supplies defaults and upload size.
 
 ## Hosted runner operations
 
+API startup configures publication verification for task-kind runners before
+capability probes, using the same trusted authority as request-time checks.
+
 For an already configured GCP/GCS deployment, enable conversion with
 `GE_SKILL2ENV__ENABLED=true` and restart its API/worker normally. Generation and
 packaging default to the ordinary `GE_GCPBATCH__RUNNER_IMAGE` and configured account.

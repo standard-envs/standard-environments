@@ -330,6 +330,9 @@ hosted admission is introduced by the phase adapter.
 
 ## Signed runner publications (2026-10-01)
 
+API startup binds publication consumers to the configured trusted Temporal
+authority before capability probes, without starting a build or workflow.
+
 `RunnerImageWorkflow` prepares clean committed runner snapshots on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must
 differ from the dataset queue. `RunnerPublicationWorkflow` stays on the dataset

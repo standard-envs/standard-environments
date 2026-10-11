@@ -71,7 +71,8 @@ def preparation(monkeypatch):
         side_effect=["runner_image_behind_contract: old", None]
     )
     runner._prepared_runner_image = None
-    runner.publication_verifier = None
+    runner._publication_verifier = None
+    runner._contract_reason_cache = None
     runner._contract_reason_generation = 0
     runner._launch_runner_image = ContextVar("test_verified_image", default=None)
 
