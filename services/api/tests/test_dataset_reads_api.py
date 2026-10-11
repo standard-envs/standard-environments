@@ -37,6 +37,7 @@ import ge_api.routers.datasets as datasets_router
 import ge_api.services.completed_rounds as completed_rounds_service
 from ge_api.db.tables import (
     CLI_TASK_RUN,
+    Analysis,
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -47,7 +48,6 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RegistryComponent,
-    Analysis,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
