@@ -94,6 +94,7 @@ function IdentityTasksPage({
   });
   // One selection across My tasks and Forks and their pages, in the order it was made.
   const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
+  const [selectionHeld, setSelectionHeld] = useState(false);
 
   /** Checkbox state for one table's page; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
@@ -103,8 +104,10 @@ function IdentityTasksPage({
     const fits = unpicked.length <= MAX_SUBSET_TASKS - picked.size;
     return {
       isSelected: (taskId) => picked.has(taskId),
-      isDisabled: (taskId) => !picked.has(taskId) && picked.size >= MAX_SUBSET_TASKS,
+      isDisabled: (taskId) =>
+        selectionHeld || (!picked.has(taskId) && picked.size >= MAX_SUBSET_TASKS),
       onToggle: (taskId) => {
+        if (selectionHeld) return;
         const task = rows.find((row) => row.id === taskId);
         setPicked((current) => {
           const next = new Map(current);
@@ -117,7 +120,7 @@ function IdentityTasksPage({
         label,
         checked: selectable.length > 0 && unpicked.length === 0,
         indeterminate: pickedHere > 0 && unpicked.length > 0,
-        disabled: selectable.length === 0 || (pickedHere === 0 && !fits),
+        disabled: selectionHeld || selectable.length === 0 || (pickedHere === 0 && !fits),
         title: fits ? undefined : `A run holds at most ${MAX_SUBSET_TASKS} tasks.`,
         onToggle: () =>
           setPicked((current) => {
@@ -478,6 +481,7 @@ function IdentityTasksPage({
           devUserId={identity.userId}
           tasks={[...picked.values()]}
           onClear={() => setPicked(new Map())}
+          onBusyChange={setSelectionHeld}
         />
       ) : null}
 

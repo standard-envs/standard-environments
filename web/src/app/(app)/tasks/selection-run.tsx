@@ -41,20 +41,28 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-/** Runs the selected task versions: a live custom benchmark holding exactly them is
- * reused, or one is created and filled, then the run launcher opens on it. A parent
- * keys this by the selection, so a new selection starts over. */
+/** Runs the selected task versions on a live benchmark holding exactly them, reused or
+ * created and filled; a parent keys it by the selection, so a new one starts over. */
 export function SelectionRun({
   devUserId,
   tasks,
   onClear,
+  onBusyChange,
 }: {
   devUserId: string;
   tasks: readonly CorpusTask[];
   onClear: () => void;
+  /** Told while a create or append is in flight, so the parent holds the selection. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>({ kind: "idle" });
+  // A selection changed mid-create would unmount this and leave an empty benchmark.
+  const busy = (step.kind === "create" || step.kind === "unfilled") && step.busy;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const [error, setError] = useState<string>();
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
@@ -152,7 +160,7 @@ export function SelectionRun({
         >
           {step.kind === "finding" ? "Checking your benchmarks…" : `Configure run (${count})`}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onClear}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>
           Clear selection
         </Button>
       </div>

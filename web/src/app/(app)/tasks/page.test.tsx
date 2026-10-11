@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
@@ -881,6 +882,39 @@ describe("TasksPage", () => {
         ],
         expect.anything(),
       );
+    });
+
+    it("holds the selection while its benchmark is created and filled", async () => {
+      const created = customBenchmark({ benchmarkId: "new-benchmark", taskCount: 0 });
+      let finishCreate: (benchmark: CustomBenchmark) => void = () => undefined;
+      vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+        new Promise((resolve) => {
+          finishCreate = resolve;
+        }),
+      );
+      const append = vi
+        .spyOn(customBenchmarksApi, "appendOwnedTasks")
+        .mockResolvedValue({ ...created, taskCount: 2 });
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
+
+      expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeDisabled();
+      expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
+      await act(async () => finishCreate(created));
+
+      expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
+      expect(append).toHaveBeenCalledWith(
+        "new-benchmark",
+        [
+          { taskId: MINE.id, digest: MINE.digest },
+          { taskId: FORK.id, digest: FORK.digest },
+        ],
+        expect.anything(),
+      );
+      expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeEnabled();
     });
 
     it("shows a create refusal under the form and adds nothing", async () => {

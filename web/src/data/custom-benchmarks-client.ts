@@ -353,6 +353,8 @@ export async function findExactBenchmark(
   const wanted = new Set(selection.map((task) => `${task.taskId}@${task.digest}`));
   for (const benchmark of benchmarks) {
     if (benchmark.archivedAt !== null || benchmark.taskCount !== wanted.size) continue;
+    // A failed read ends the search with an error, never a create: creating anyway could
+    // duplicate a benchmark that holds the selection, and Configure run reads again.
     const held = await memberVersions(benchmark.benchmarkId, signal);
     if (held.every((task) => wanted.has(`${task.taskId}@${task.digest}`))) return benchmark;
   }
