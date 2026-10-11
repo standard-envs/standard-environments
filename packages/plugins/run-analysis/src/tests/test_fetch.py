@@ -472,6 +472,22 @@ def test_a_round_member_whose_files_are_refused_is_marked_unreadable(api, out, c
     assert refused["files"]["unreadable"] is True and refused["files"]["count"] == 0
 
 
+def test_a_round_member_whose_job_is_not_served_is_left_out_and_named(api, out, capsys):
+    """A contributor reads another contributor's round member as 404 (job and trial are
+    theirs alone); the round is analyzed from the members it can read, and run.json
+    names the rest, since a member's ids alone say nothing of its outcome."""
+    round_world(api)
+    api.world[f"/jobs/{TRIAL_RERUN_JOB}"] = {"__status__": 404}
+
+    code = ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"])
+    index = json.loads((out / "run.json").read_text())
+
+    assert code == 0
+    assert index["members_unreadable"] == [TRIAL_RERUN_JOB]
+    assert [e["trial_id"] for e in index["executions"]] == [TRIAL_PASSED_ONCE]
+    assert set(index["tasks"]) == {TASK_PASSED_ONCE}
+
+
 def test_several_jobs_are_indexed_as_one_set_of_tasks(api, out, capsys):
     """ge-analyze (2026-10-10): a My-tasks selection names one job per task; each is read,
     a repeat counts once, and run.json keeps the jobs it was given."""

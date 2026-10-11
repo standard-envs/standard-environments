@@ -321,13 +321,23 @@ def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, A
     """Index one completed leaderboard round: each member trial, read through its job."""
     found = api.json(f"/rounds/{uid(round_id, 'round')}")
     executions: list[dict[str, Any]] = []
+    task_ids: list[str] = []
+    unreadable: list[str] = []
     for member in found["members"]:
-        job = api.json(f"/jobs/{uid(member['job_id'], 'job')}")
+        try:
+            job = api.json(f"/jobs/{uid(member['job_id'], 'job')}")
+        except NotFound:
+            # Another contributor's job is theirs alone, and a member's ids carry no outcome.
+            unreadable.append(member["job_id"])
+            continue
         executions += [
             e
             for e in job_executions(api, job, bar, group_id=member["run_group_id"])
             if e["trial_id"] == member["trial_id"]
         ]
+        task_ids.append(member["task_id"])
+    if not executions:
+        raise Fatal(f"no member of round {round_id} is readable, so there is nothing to analyze")
     return {
         "schema": 1,
         "mode": "round",
@@ -335,8 +345,9 @@ def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, A
         "benchmark": {"kind": "dataset", "id": found["dataset_id"]},
         "pass_bar": bar,
         "run_groups": [],
-        "tasks": file_tasks(api, executions, [m["task_id"] for m in found["members"]]),
+        "tasks": file_tasks(api, executions, task_ids),
         "executions": executions,
+        "members_unreadable": unreadable,
     }
 
 
