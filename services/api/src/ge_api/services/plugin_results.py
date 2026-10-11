@@ -19,7 +19,7 @@ from ge_api.services.analyses import (
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
 from ge_api.services.run_outputs import LaneOutputStorage, StoredTree
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, resolve_job_trial
-from ge_api.services.upload_secrets import SecretsRefused, check_written_files
+from ge_api.services.upload_secrets import UploadRefused, check_written_files
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
@@ -62,7 +62,7 @@ async def file_plugin_run(
             # The byte check an uploaded report passes (store_analysis).
             await check_written_files(storage, entries)
             await _record(storage, analysis, entries)
-        except (ReportRefused, SecretsRefused) as exc:
+        except (ReportRefused, UploadRefused) as exc:
             analysis.status = AnalysisStatus.FAILED
             analysis.error = str(exc)
     await session.flush()
@@ -139,6 +139,9 @@ async def _copied(
     they are, another bucket's copied over streamed."""
     if len(report) > MAX_ANALYSIS_ENTRIES:
         raise ReportRefused(f"the report holds more than {MAX_ANALYSIS_ENTRIES} files")
+    # Checked on the stored sizes, before any byte is copied or scanned.
+    if sum(entry.size or 0 for entry in report.values()) > MAX_ANALYSIS_UNPACKED_BYTES:
+        raise ReportRefused("the report is past the 64 MiB an analysis holds")
     entries: list[LayerEntry] = []
     for inside, entry in sorted(report.items()):
         assert entry.digest is not None
@@ -162,8 +165,6 @@ async def _record(
     if ENTRY_FILE not in {entry.path for entry in files}:
         raise ReportRefused(f"the report has no {ENTRY_FILE}")
     unpacked = sum(entry.size or 0 for entry in files)
-    if unpacked > MAX_ANALYSIS_UNPACKED_BYTES:
-        raise ReportRefused("the report is past the 64 MiB an analysis holds")
     folders = {
         str(parent)
         for entry in files

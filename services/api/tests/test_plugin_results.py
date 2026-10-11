@@ -202,3 +202,50 @@ async def test_a_report_holding_a_credential_fails_unpublished(
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.manifest_digest is None
     assert analysis.error is not None and "SUMMARY.md" in analysis.error
+
+
+async def test_a_scan_that_runs_out_of_time_fails_the_analysis(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """Any refusal from the byte check ends the analysis failed; none escapes filing
+    and leaves it queued."""
+    from ge_api.services import plugin_results
+    from ge_api.services.upload_secrets import UploadRefused
+
+    async def spent(storage, entries):  # noqa: ANN001, ANN202
+        """The scan's time budget runs out."""
+        raise UploadRefused("the credential check ran out of time")
+
+    monkeypatch.setattr(plugin_results, "check_written_files", spent)
+    job, analysis, lanes = await _finished_run(session, tmp_path, report=REPORT)
+
+    await _file(session, api_app, job, lanes)
+
+    assert (analysis.status, analysis.error) == (
+        AnalysisStatus.FAILED,
+        "the credential check ran out of time",
+    )
+
+
+async def test_a_report_past_the_total_limit_is_refused_before_it_is_read(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """The 64 MiB total is checked on the stored sizes before any byte is copied or
+    scanned, so the check never reads more than an analysis may hold."""
+    from ge_api.services import plugin_results
+
+    scanned: list[object] = []
+
+    async def scan(storage, entries):  # noqa: ANN001, ANN202
+        """Record that the scan ran."""
+        scanned.append(entries)
+
+    monkeypatch.setattr(plugin_results, "check_written_files", scan)
+    monkeypatch.setattr(plugin_results, "MAX_ANALYSIS_UNPACKED_BYTES", 10)
+    job, analysis, lanes = await _finished_run(session, tmp_path, report=REPORT)
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and "64 MiB" in analysis.error
+    assert scanned == []
