@@ -3,6 +3,7 @@ end it with its key revoked, whichever way the job ends."""
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _report
 from ge_api.db.tables import Analysis, JobSubmission, SkillOverlay
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.analysis_launch import (
+    ANALYSIS_AGENT_TIMEOUT_SEC,
     GE_ANALYZE_KIND,
     KEY_ENV,
     LAUNCH_ENV,
@@ -92,15 +94,19 @@ async def _launch(client, group_id, credential_id, agent="claude-code"):  # noqa
     )
 
 
-async def _instruction(api_app, job: JobSubmission) -> str:  # noqa: ANN001
-    """The generated task's instruction, read back from CAS."""
+async def _instruction(
+    api_app,  # noqa: ANN001
+    job: JobSubmission,
+    path: str = "instruction.md",
+) -> str:
+    """One file of the generated task, its instruction by default, read from CAS."""
     from ge_api.services.task_tree import read_manifest, read_manifest_file
 
     storage = api_app.state.services.storage
     digest = task_reference_digest(job.harbor_job_config["tasks"][0]["path"])
     assert digest is not None
     entries = await read_manifest(storage, digest, subject="task")
-    found = await read_manifest_file(storage, entries, "instruction.md", subject="task")
+    found = await read_manifest_file(storage, entries, path, subject="task")
     return found.content
 
 
@@ -154,6 +160,9 @@ async def test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task(
     assert f"ra_fetch.py --group {group_id} --out /app/analysis" in text
     assert "no earlier analysis" in text
     assert "cp /app/analysis/published.json /app/output.txt" in text
+    # gitar (PR 817): the scaffold's ten minutes cannot fetch, read and publish a run.
+    config = tomllib.loads(await _instruction(api_app, job, "task.toml"))
+    assert config["agent"]["timeout_sec"] == ANALYSIS_AGENT_TIMEOUT_SEC
 
 
 async def test_a_harness_the_plugin_has_not_passed_is_refused(

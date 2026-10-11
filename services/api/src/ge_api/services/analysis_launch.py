@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+import tomlkit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
@@ -49,6 +50,8 @@ API_BRIDGE_PATH = "/api/ge"
 WORK_DIR = "/app/analysis"
 #: A job's key outlives no job: revoked at its end, and expired by then regardless.
 KEY_LIFETIME = timedelta(days=1)
+#: The agent's time to fetch, read and publish an analysis; under long-horizon.
+ANALYSIS_AGENT_TIMEOUT_SEC = 2 * 60 * 60.0
 #: The agent's environment, named once for the instruction and the worker.
 KEY_ENV, URL_ENV, LAUNCH_ENV = (
     "RUN_ANALYSIS_API_KEY",
@@ -256,11 +259,20 @@ async def _store_task(
             file.mode,
         )
         if file.path == "instruction.md"
+        else ScaffoldFile(file.path, _analysis_timeout(file.data), file.mode)
+        if file.path == "task.toml"
         else file
         for file in scaffold.files
     )
     stored, _ = await store_task_scaffold(storage, replace(scaffold, files=files))
     return stored.digest
+
+
+def _analysis_timeout(task_toml: bytes) -> bytes:
+    """The scaffold's task.toml with the agent given an analysis run's time."""
+    doc = tomlkit.parse(task_toml.decode())
+    doc["agent"]["timeout_sec"] = ANALYSIS_AGENT_TIMEOUT_SEC  # type: ignore[index]
+    return tomlkit.dumps(doc).encode()
 
 
 async def launch_secrets(

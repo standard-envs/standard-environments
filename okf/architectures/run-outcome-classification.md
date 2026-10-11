@@ -36,6 +36,11 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T06:00:00Z"
+    details: "ge-analyze launch (gitar, PR 817): the generated analysis task gives its agent two hours (ANALYSIS_AGENT_TIMEOUT_SEC) instead of the scaffold's ten minutes."
+    method: "ge-analyze launch (2026-10-11): read the launch sentence against _store_task and _analysis_timeout in analysis_launch.py and the launch test's task.toml assertion; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T05:00:00Z"
     details: "ge-analyze launch review (2026-10-10): the leaderboard links only a ready analysis, and a second launch of a queued target returns the first."
     method: "ge-analyze launch review (2026-10-10): read both sentences against dataset_leaderboard's latest_analysis subquery, _active_launch and their two tests; the rest was not re-read."
@@ -924,7 +929,8 @@ same rule and blocked codes as trial analysis). It refuses a harness the `analys
 row does not list (only `claude-code` until another passes a live run), a round for anyone
 but a contributor or admin, and every launch while no plugin is registered, `GE_WEB_ORIGIN`
 is unset or the default lane is refused; `GET /analyses/launch-options` says which. The
-launch stores a scaffold task in CAS whose instruction runs the plugin's `analyze-runs`
+launch stores a scaffold task in CAS, with a two-hour agent timeout
+(`ANALYSIS_AGENT_TIMEOUT_SEC`), whose instruction runs the plugin's `analyze-runs`
 skill (the row's skill overlay folder, given to the agent as a `cas:` skill), names the
 target's newest `ready` analysis so the agent grades its suggestions, and writes a `queued`
 analysis beside a `ge_analyze` job on the default lane. The agent's upload names
