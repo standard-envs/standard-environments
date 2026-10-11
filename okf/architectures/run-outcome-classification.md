@@ -33,7 +33,7 @@ verified:
   - by: "claude/in-app-plugins"
     at: "2026-10-11T17:37:40Z"
     details: "In-app plugins (2026-10-11): new 'Analyses on a run' section on the workbench's Analyze run and suggestions, and the runs list launching over unfinished groups."
-    method: "Read it against workbench.tsx, task-suggestions.tsx (indexedReportPath first) and run-groups-table.tsx with their tests; the rest of the body was not re-read."
+    method: "Read it against workbench.tsx, task-suggestions.tsx (indexedReportPath on tasks[<id>].report, else the summary) and run-groups-table.tsx with their tests; the rest of the body was not re-read."
     status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
@@ -1264,7 +1264,8 @@ The transcript read model retains the API's task name for trial-page orientation
 ## Analyses on a run (2026-10-11)
 
 A task's finished run offers "Analyze run" in its workbench, and the run's newest ready
-analysis shows that task's suggestions beside its outputs, found through the report's own
-`run.json` (task id to capability group and file) before a match by name. The runs list's
+analysis shows that task's suggestions beside its outputs: the file the report's own
+`run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
+the plugin's folder layout stays its own. The runs list's
 opened run group offers Analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
