@@ -221,24 +221,30 @@ async def _regradable(
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
+    candidates: dict[UUID, UUID] = {}
+    for trial, source in rows.tuples():
+        if trial.task_id is None or trial.task_id in candidates:
+            continue
+        if grading_evidence_refusal(source, trial) is None:
+            candidates[trial.task_id] = trial.trial_id
+    # One read for every candidate's replacements, newest first per trial.
+    newest: dict[UUID, JobSubmission] = {}
+    for job in await session.scalars(
+        sa.select(JobSubmission)
+        .where(JobSubmission.retry_of_trial_id.in_(list(candidates.values())))
+        .order_by(*grading_replacement_order())
+    ):
+        assert job.retry_of_trial_id is not None
+        newest.setdefault(job.retry_of_trial_id, job)
     regrades: dict[UUID, UUID] = {}
     regrading: set[UUID] = set()
-    for trial, source in rows.tuples():
-        if trial.task_id is None or trial.task_id in regrades.keys() | regrading:
-            continue
-        if grading_evidence_refusal(source, trial) is not None:
-            continue
-        replacement = await session.scalar(
-            sa.select(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-            .order_by(*grading_replacement_order())
-            .limit(1)
-        )
+    for task, trial_id in candidates.items():
         # `retry-grading` would hand back this job, so nothing new would launch.
+        replacement = newest.get(trial_id)
         if replacement is not None and grading_replacement_is_active(replacement):
-            regrading.add(trial.task_id)
+            regrading.add(task)
         else:
-            regrades[trial.task_id] = trial.trial_id
+            regrades[task] = trial_id
     return regrades, regrading
 
 
