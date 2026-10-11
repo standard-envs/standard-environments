@@ -1,0 +1,300 @@
+"""In-app analysis: launch the plugin on a target, fill it from the job's upload, and
+end it with its key revoked, whichever way the job ends."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _report
+
+from ge_api.db.tables import Analysis, ApiKey, JobSubmission, SkillOverlay
+from ge_api.services.analysis_launch import (
+    GE_ANALYZE_KIND,
+    KEY_ENV,
+    LAUNCH_ENV,
+    URL_ENV,
+    launch_secrets,
+    record_launch_end,
+    register_analysis_plugin,
+)
+from ge_api.testing import as_user
+from ge_core.bundle import task_reference_digest
+from ge_core.models.credential import CredentialRole
+from ge_core.ports.runner import RunStatus
+
+OVERLAY_DIGEST = "sha256:" + "d" * 64
+ORIGIN = "https://ge.test"
+
+
+def _with_web_origin(api_app, origin: str | None) -> None:  # noqa: ANN001
+    """Set the deployment's `GE_WEB_ORIGIN`, as the VM's control-plane env does."""
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"web_origin": origin})
+    )
+
+
+async def _plugin(session, agents: list[str] | None = None) -> SkillOverlay:
+    """The run-analysis skill folder an operator pushed and registered."""
+    overlay = SkillOverlay(
+        owner_id="dev-admin",
+        manifest_digest=OVERLAY_DIGEST,
+        folders=["analyze-runs"],
+        file_count=12,
+        unpacked_bytes=40_000,
+        label="run-analysis 0.3.0",
+    )
+    session.add(overlay)
+    await session.flush()
+    await register_analysis_plugin(
+        session,
+        overlay_id=overlay.overlay_id,
+        folder="analyze-runs",
+        version="0.3.0",
+        agents=agents or ["claude-code"],
+    )
+    await session.commit()
+    return overlay
+
+
+async def _credential(client) -> str:  # noqa: ANN001
+    """An Anthropic API key the owner registered for claude-code."""
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "analysis key",
+            "secret": "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3,
+        },
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["credential_id"]
+
+
+async def _launch(client, group_id, credential_id, agent="claude-code"):  # noqa: ANN001
+    """POST /analyses/launch for one run group."""
+    return await client.post(
+        "/analyses/launch",
+        json={
+            "group_id": str(group_id),
+            "agent": agent,
+            "model": "claude-sonnet-5-5",
+            "credential_id": credential_id,
+        },
+        headers=as_user(OWNER),
+    )
+
+
+async def _instruction(api_app, job: JobSubmission) -> str:  # noqa: ANN001
+    """The generated task's instruction, read back from CAS."""
+    from ge_api.services.task_tree import read_manifest, read_manifest_file
+
+    storage = api_app.state.services.storage
+    digest = task_reference_digest(job.harbor_job_config["tasks"][0]["path"])
+    assert digest is not None
+    entries = await read_manifest(storage, digest, subject="task")
+    found = await read_manifest_file(storage, entries, "instruction.md", subject="task")
+    return found.text
+
+
+async def test_launch_options_say_why_nothing_can_run(
+    client, api_app, session, users
+) -> None:
+    """No registered plugin, then no web origin: each is named, and nothing runs."""
+    _with_web_origin(api_app, None)
+    bare = await client.get("/analyses/launch-options", headers=as_user(OWNER))
+    await _plugin(session)
+    unset = await client.get("/analyses/launch-options", headers=as_user(OWNER))
+    _with_web_origin(api_app, ORIGIN)
+    ready = await client.get("/analyses/launch-options", headers=as_user(OWNER))
+
+    assert bare.json()["blocked_reason"] == "no analysis plugin is registered"
+    assert unset.json()["blocked_reason"] == "GE_WEB_ORIGIN is not set"
+    assert ready.json() == {
+        "agents": ["claude-code"],
+        "plugin_version": "0.3.0",
+        "runnable": True,
+        "blocked_reason": None,
+    }
+
+
+async def test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task(
+    client, api_app, session, users
+) -> None:
+    """The job runs the chosen harness with the plugin's stored folder as a skill and
+    a CAS task whose instruction fetches this run group; the analysis is queued."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    credential_id = await _credential(client)
+
+    launched = await _launch(client, group.group_id, credential_id)
+
+    assert launched.status_code == 202, launched.text
+    body = launched.json()
+    assert (body["status"], body["agent"], body["target_kind"]) == (
+        "queued",
+        "claude-code",
+        "run_group",
+    )
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.3.0"
+    job = await session.get(JobSubmission, UUID(body["job_id"]), populate_existing=True)
+    assert job is not None and job.kind == GE_ANALYZE_KIND
+    assert job.credential_for(CredentialRole.AGENT) == UUID(credential_id)
+    agent = job.harbor_job_config["agents"][0]
+    assert agent["skills"] == [f"cas:{OVERLAY_DIGEST}/analyze-runs"]
+    text = await _instruction(api_app, job)
+    assert f"ra_fetch.py --group {group.group_id} --out /app/analysis" in text
+    assert "no earlier analysis" in text
+    assert "cp /app/analysis/published.json /app/output.txt" in text
+
+
+async def test_a_harness_the_plugin_has_not_passed_is_refused(
+    client, api_app, session, users
+) -> None:
+    """Codex is offered once a live run passes: until its row says so, it is refused."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    refused = await _launch(client, group.group_id, None, agent="codex")
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "unsupported_route"
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+async def test_the_jobs_report_fills_its_launch_and_the_next_launch_reads_it(
+    client, api_app, session, users, tmp_path: Path
+) -> None:
+    """The upload naming `launch` fills that row once and only for its owner; the next
+    launch of the target asks the agent to grade its suggestions."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    credential_id = await _credential(client)
+    first = (await _launch(client, group.group_id, credential_id)).json()
+    upload = f"/analyses?group_id={group.group_id}&producer=p&launch={first['analysis_id']}"
+
+    stranger = await client.post(
+        upload, content=_report(tmp_path / "s"), headers={**as_user(STRANGER), **GZIP}
+    )
+    filled = await client.post(
+        upload, content=_report(tmp_path / "a"), headers={**as_user(OWNER), **GZIP}
+    )
+    again = await client.post(
+        upload, content=_report(tmp_path / "b"), headers={**as_user(OWNER), **GZIP}
+    )
+    second = (await _launch(client, group.group_id, credential_id)).json()
+
+    assert stranger.status_code == 404
+    assert filled.status_code == 201, filled.text
+    assert filled.json()["analysis_id"] == first["analysis_id"]
+    assert filled.json()["status"] == "ready" and filled.json()["file_count"] == 3
+    assert again.status_code == 422
+    job = await session.get(JobSubmission, UUID(second["job_id"]))
+    assert job is not None
+    text = await _instruction(api_app, job)
+    assert f"ra_previous.py --analysis {first['analysis_id']}" in text
+
+
+async def test_the_job_gets_its_own_key_and_loses_it_when_it_ends(
+    client, api_app, session, users
+) -> None:
+    """Each launch attempt mints a fresh key (revoking the last), the agent gets the
+    URL and the analysis id beside it, and the job's end revokes it and fails an
+    analysis that was never filled."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    job = await session.get(JobSubmission, UUID(launched["job_id"]))
+    assert job is not None
+    settings = api_app.state.services.settings
+
+    first = await launch_secrets(session, job, settings)
+    retried = await launch_secrets(session, job, settings)
+    await record_launch_end(session, job.job_id, run_error="agent timed out")
+    await session.commit()
+
+    assert first[URL_ENV] == f"{ORIGIN}/api/ge"
+    assert first[LAUNCH_ENV] == launched["analysis_id"]
+    assert first[KEY_ENV].startswith(settings.identity.api_key_prefix)
+    keys = (
+        await session.scalars(
+            sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
+        )
+    ).all()
+    assert len(keys) == 2 and all(key.revoked_at is not None for key in keys)
+    assert {key.prefix for key in keys} == {
+        secret[KEY_ENV].removeprefix(settings.identity.api_key_prefix).split(".")[0]
+        for secret in (first, retried)
+    }
+    row = await session.get(Analysis, UUID(launched["analysis_id"]), populate_existing=True)
+    assert row is not None
+    assert (row.status, row.error, row.key_prefix) == ("failed", "agent timed out", None)
+
+
+async def test_every_worker_path_that_ends_the_job_revokes_its_key(
+    client, api_app, session, users
+) -> None:
+    """A launch that fails before Harbor starts goes through `fail_unstarted_launch`,
+    not the terminal path; its key dies all the same."""
+    from ge_worker import store
+
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    job = await session.get(JobSubmission, UUID(launched["job_id"]))
+    assert job is not None
+    await launch_secrets(session, job, api_app.state.services.settings)
+    job.attempts = 1
+
+    await store.fail_unstarted_launch(session, job, error="owner suspended")
+    await session.commit()
+
+    key = await session.scalar(
+        sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
+    )
+    assert key is not None and key.revoked_at is not None
+
+
+async def test_an_analysis_whose_job_ended_elsewhere_reads_failed(
+    client, api_app, session, users
+) -> None:
+    """A job cancelled before the worker claimed it never reaches a worker hook; the
+    read still says the analysis failed, with the job's error."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group = await _custom_run_group(session, OWNER)
+    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == UUID(launched["job_id"]))
+        .values(
+            status=RunStatus.CANCELLED,
+            last_error="cancelled by its owner",
+            finished_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+
+    read = await client.get(
+        f"/analyses/{launched['analysis_id']}", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert (read.json()["status"], read.json()["error"]) == (
+        "failed",
+        "cancelled by its owner",
+    )
+    assert read.json()["files"] == []

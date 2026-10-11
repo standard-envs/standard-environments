@@ -73,7 +73,6 @@ from ge_api.services.analysis_launch import (
     GE_ANALYZE_KIND,
     AnalysisLaunchRefused,
     launch_secrets,
-    record_launch_end,
 )
 from ge_api.services.api_keys import ApiKeyRefused
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -3620,19 +3619,6 @@ class JobService:
                     session,
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
-                    cause=exc,
-                )
-
-        if job.kind == GE_ANALYZE_KIND:
-            try:
-                await record_launch_end(session, job.job_id, run_error=current.error)
-            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
-                if not is_schema_programming_error(exc):
-                    logger.exception("analysis bookkeeping failed for %s", job.job_id)
-                return await self._retry_after_terminal_error(
-                    session,
-                    job,
-                    f"analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                 )
 

@@ -336,6 +336,7 @@ async def ack(
     """Mark work complete."""
     job.status = status
     job.finished_at = datetime.now(UTC)
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -406,6 +407,7 @@ async def fail_pending(
         retryable=failure_retryable,
     )
     job.finished_at = datetime.now(UTC)
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -434,9 +436,7 @@ async def fail_unstarted_launch(
     job.finished_at = datetime.now(UTC)
     if job.attempts == 0:
         job.started_at = None
-    if job.kind == GE_ANALYZE_KIND:
-        # A key minted for this launch dies with it, and the analysis says why.
-        await record_launch_end(session, job.job_id, run_error=error)
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -464,11 +464,19 @@ async def nack(
             )
         )
         job.finished_at = now
+        await _job_ended(session, job)
     else:
         job.status = RunStatus.PENDING
         job.available_at = now + timedelta(seconds=retry_in_seconds)
         _drop_lane_reservation(job)
     await session.flush()
+
+
+async def _job_ended(session: AsyncSession, job: JobSubmission) -> None:
+    """Every way the worker ends a job: an in-app analysis's key dies with it, and an
+    analysis the job never filled is failed with the job's error."""
+    if job.kind == GE_ANALYZE_KIND:
+        await record_launch_end(session, job.job_id, run_error=job.last_error)
 
 
 async def running_count(

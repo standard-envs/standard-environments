@@ -4,7 +4,7 @@ live in CAS only."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -290,6 +290,8 @@ class AnalysisFacts:
     job_ids: dict[UUID, list[UUID]]
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
+    #: Queued analyses whose job already ended, by id, with that job's error.
+    ended: dict[UUID, str | None] = field(default_factory=dict)
 
 
 async def analysis_facts(
@@ -352,10 +354,25 @@ async def analysis_facts(
             return True
         return bool(named) and all(owners.get(j) == principal.user_id for j in named)
 
+    launched = {
+        row.job_id: row.analysis_id
+        for row in rows
+        if row.status == AnalysisStatus.QUEUED and row.job_id is not None
+    }
+    ended: dict[UUID, str | None] = {}
+    if launched:
+        finished = await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.last_error).where(
+                JobSubmission.job_id.in_(launched),
+                JobSubmission.status.in_(_TERMINAL),
+            )
+        )
+        ended = {launched[job_id]: error for job_id, error in finished.all()}
     return AnalysisFacts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        ended=ended,
     )
 
 

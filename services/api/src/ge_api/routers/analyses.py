@@ -138,10 +138,20 @@ def analysis_read(
         job_ids=facts.job_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
-        status=AnalysisStatus(row.status),
+        # A job that ended without filling it, by any path, reads as failed.
+        status=(
+            AnalysisStatus.FAILED
+            if row.analysis_id in facts.ended
+            else AnalysisStatus(row.status)
+        ),
         job_id=row.job_id,
         agent=row.agent,
-        error=row.error,
+        error=row.error
+        or (
+            (facts.ended[row.analysis_id] or "the job ended without a report")
+            if row.analysis_id in facts.ended
+            else None
+        ),
         producer=row.producer,
         model=row.model,
         # A null publisher is a deleted account.
