@@ -353,3 +353,47 @@ def test_a_tar_member_of_an_unknown_type_is_charged_its_size() -> None:
         scan_archive_file(
             io.BytesIO(data), "a.tar.gz", len(data), 0, PLATFORM, [], budget
         )
+
+
+def test_a_zip_whose_directory_is_not_records_is_refused_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An end record declaring a large directory of zeros is unreadable before
+    ZipFile would read that whole directory into memory."""
+    zeros = b"\0" * 4096
+    end = b"PK\x05\x06" + bytes(4) + (1).to_bytes(2, "little") * 2
+    end += len(zeros).to_bytes(4, "little") + (0).to_bytes(4, "little") + bytes(2)
+    data = zeros + end
+
+    def never(*_args: object, **_kwargs: object) -> None:
+        """Fail the test if the archive is opened."""
+        raise AssertionError("ZipFile read the directory")
+
+    monkeypatch.setattr(secret_scan.zipfile, "ZipFile", never)
+    out: list[str] = []
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
+
+    assert out == ["d.zip: unreadable archive (malformed central directory)"]
+
+
+@pytest.mark.parametrize(
+    ("path", "secret"),
+    [
+        (".env", True),
+        ("app/.env.local", True),
+        ("app/prod.env", True),
+        (".env.example", False),
+        ("app/.env.local.sample", False),
+        ("x.env.template", False),
+        (".env.dist", False),
+        (".env." + "a." * 40 + "nope", True),
+    ],
+)
+def test_dotenv_templates_ship_and_other_dotenv_files_do_not(
+    path: str, secret: bool
+) -> None:
+    """Templates carry placeholders; every other dotenv name is a credential file,
+    and a long dotted name is answered at once."""
+    started = time.monotonic()
+    assert secret_scan.secret_name(path) is secret
+    assert time.monotonic() - started < 0.5

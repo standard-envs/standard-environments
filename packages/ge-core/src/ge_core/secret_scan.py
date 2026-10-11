@@ -24,14 +24,23 @@ _SECRET_NAMES = re.compile(
     r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
 )
 #: Committed dotenv templates carry placeholders, so they ship.
-_TEMPLATE_NAMES = re.compile(
-    r"(^|/)[^/]*\.env(\.[^/]+)*\.(example|sample|template|dist)$"
-)
+_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
+
+
+def _template_name(path: str) -> bool:
+    """Whether *path* is a dotenv template: `<any>.env[.<more>].<suffix>`, checked by
+    string search, since a regex for it backtracks exponentially on repeated dots."""
+    name = path.rpartition("/")[2]
+    for suffix in _TEMPLATE_SUFFIXES:
+        if name.endswith(suffix):
+            stem = name[: -len(suffix)]
+            return stem.endswith(".env") or ".env." in stem[:-1]
+    return False
 
 
 def secret_name(path: str) -> bool:
     """Whether *path* names a file that only ever holds credentials."""
-    return bool(_SECRET_NAMES.search(path)) and not _TEMPLATE_NAMES.search(path)
+    return bool(_SECRET_NAMES.search(path)) and not _template_name(path)
 
 
 #: Shapes the platform's sensitive-key registry lacks. They stay here because that
@@ -333,10 +342,11 @@ def _zip_records(handle: Any, limit: int) -> int:
         start -= z.sizeEndCentDir64 + z.sizeEndCentDir64Locator
     handle.seek(start)
     records = 0
-    while size >= _CENTRAL_RECORD.size and records <= limit:
+    while size > 0 and records <= limit:
         fixed = handle.read(_CENTRAL_RECORD.size)
         if len(fixed) < _CENTRAL_RECORD.size or fixed[:4] != z.stringCentralDir:
-            break
+            # ZipFile would read the whole declared directory before finding this.
+            raise zipfile.BadZipFile("malformed central directory")
         name, extra, comment = _CENTRAL_RECORD.unpack(fixed)
         handle.seek(name + extra + comment, io.SEEK_CUR)
         size -= _CENTRAL_RECORD.size + name + extra + comment
