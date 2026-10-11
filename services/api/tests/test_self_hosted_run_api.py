@@ -1770,6 +1770,12 @@ async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
         .where(EndpointModel.gateway_alias == agent_alias)
         .values(disappeared_at=datetime.now(UTC))
     )
+    # Review: a judge with a Studio load setting read as drift from a frozen None.
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(load_cache_type_kv="q8_0")
+    )
     await session.flush()
 
     response = await client.post(
@@ -1789,7 +1795,37 @@ async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
         judge_alias,
         judge_alias,
     )
-    assert not route.model_load_settings
+    assert route.model_load_settings == {"cache_type_kv": "q8_0"}
+
+
+async def test_a_regrade_keeping_its_judge_refuses_what_cannot_serve_that_judge(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """The judge-only route keeps the clone's guards: a silent judge endpoint and a
+    missing gateway each refuse with their own reason."""
+    from ge_api.db.tables import ModelEndpoint
+
+    trial, _, _ = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    headers = as_user("dev-contributor")
+    url = f"/trials/{trial.trial_id}/retry-grading"
+    await session.execute(
+        sa.update(ModelEndpoint).values(
+            last_seen_at=datetime.now(UTC) - timedelta(minutes=10)
+        )
+    )
+    await session.commit()
+    silent = await client.post(url, headers=headers)
+    assert silent.status_code == 409, silent.text
+    assert "has not been checked recently or is disconnected" in silent.text
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    gone = await client.post(url, headers=headers)
+    assert gone.status_code == 409, gone.text
+    assert "platform gateway route is unavailable" in gone.text
 
 
 async def test_the_roster_drops_self_hosted_models_without_the_platform_gateway(

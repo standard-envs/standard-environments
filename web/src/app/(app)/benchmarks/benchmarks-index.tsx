@@ -430,9 +430,15 @@ function taskCount(count: number): string {
   return `${count} task${count === 1 ? "" : "s"}`;
 }
 
+/** Tasks one run-group request selects; the server leaves out tasks still running. */
+function requestTaskCount(request: Readonly<Record<string, unknown>>): number {
+  const selection = request.selection as { task_ids?: unknown } | undefined;
+  return Array.isArray(selection?.task_ids) ? selection.task_ids.length : 0;
+}
+
 /** What a completion started: re-runs plus accepted regrades, never the plan's count. */
 function launchedText(plan: CompletionPlan, regradeFailures: number): string {
-  const reruns = plan.missingTaskCount - plan.regrades.length;
+  const reruns = plan.requests.reduce((sum, request) => sum + requestTaskCount(request), 0);
   const regrades = plan.regrades.length - regradeFailures;
   const parts = [
     reruns ? `${reruns} re-run${reruns === 1 ? "" : "s"}` : null,

@@ -160,7 +160,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   and a credentialed judge carries no route at all. When an alias is still listed but
   its endpoint is disconnected or its probe is older than `CATALOG_FRESH`,
   `self_hosted_route_refusal` names that endpoint and asks for a refresh, instead
-  of saying the model is no longer served.
+  of saying the model is no longer served. That message reaches agent retries
+  (`retry-agent`), regrades (`retry-grading`) and run-group retries on every lane;
+  the worker's launch-time check passes `require_live=False` and never shows it.
 - The `job_submissions` env CHECK admits `REWARDKIT_JUDGE = openai/sh-…`
   alongside the OpenRouter shape (`ge_api/db/job_env_sql.py`).
 

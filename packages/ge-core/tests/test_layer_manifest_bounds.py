@@ -102,6 +102,7 @@ def _npm_workspace(root: Path) -> Path:
 
 
 def test_internal_symlinks_fingerprint_a_link_inside_the_tree(tmp_path: Path) -> None:
+    """The strict rule refuses npm's link; the opt-in digests its link text."""
     _tree(tmp_path)
     link = _npm_workspace(tmp_path)
     with pytest.raises(LayerManifestError, match="not a regular file"):
@@ -114,16 +115,20 @@ def test_internal_symlinks_fingerprint_a_link_inside_the_tree(tmp_path: Path) ->
     assert strict_tree_digest(tmp_path, internal_symlinks=True) != before
 
 
-def test_internal_symlinks_still_refuse_a_link_leaving_the_tree(tmp_path: Path) -> None:
+@pytest.mark.parametrize("target", ["/etc", "../.."])
+def test_internal_symlinks_still_refuse_a_link_leaving_the_tree(
+    tmp_path: Path, target: str
+) -> None:
+    """An absolute link and a relative climb above the root each refuse alone."""
     _tree(tmp_path)
-    (tmp_path / "agent" / "host").symlink_to("/etc")
-    (tmp_path / "agent" / "up").symlink_to("../..")
+    (tmp_path / "agent" / "out").symlink_to(target)
 
     with pytest.raises(LayerManifestError, match="leaves the tree"):
         strict_tree_digest(tmp_path, internal_symlinks=True)
 
 
 def test_internal_symlinks_keep_a_link_free_trees_digest(tmp_path: Path) -> None:
+    """Stored digests of link-free trees stay valid under the opt-in."""
     _tree(tmp_path)
 
     assert strict_tree_digest(tmp_path, internal_symlinks=True) == (
@@ -146,6 +151,7 @@ def test_internal_symlinks_refuse_a_climb_out_and_back_by_the_trees_name(
 
 
 def test_internal_symlinks_refuse_a_loop_and_a_directory_link(tmp_path: Path) -> None:
+    """A loop never resolves, and a directory link would duplicate a subtree."""
     _tree(tmp_path)
     (tmp_path / "a").symlink_to("b")
     (tmp_path / "b").symlink_to("a")

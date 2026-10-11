@@ -606,7 +606,11 @@ describe("BenchmarksPage", () => {
 
     it("confirms the round's exact configuration, then posts the server-built request", async () => {
       const user = userEvent.setup();
-      const request = { idempotency_key: "complete-round:abc", run: { harness_versions: { codex: "0.159.2" } } };
+      const request = {
+        idempotency_key: "complete-round:abc",
+        selection: { mode: "subset", task_ids: ["t1", "t2", "t3", "t4"] },
+        run: { harness_versions: { codex: "0.159.2" } },
+      };
       const preview = vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
@@ -688,7 +692,11 @@ describe("BenchmarksPage", () => {
     it("re-runs or regrades each missing task, the model locked, under the round's judge", async () => {
       // 2026-10-08: codebase-navigation's agent finished; only its grading failed.
       const user = userEvent.setup();
-      const request = { idempotency_key: "complete-round:mixed", run: {} };
+      const request = {
+        idempotency_key: "complete-round:mixed",
+        selection: { mode: "subset", task_ids: ["gh-issue-triage"] },
+        run: {},
+      };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "ready",
         missingTaskCount: 2,
@@ -716,6 +724,27 @@ describe("BenchmarksPage", () => {
       expect(submit).toHaveBeenCalledWith(request);
       expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {});
       expect(await screen.findByRole("status")).toHaveTextContent("Launched 1 re-run and 1 regrade for this round.");
+    });
+
+    it("counts the tasks the requests select, not ones a completion still runs", async () => {
+      const user = userEvent.setup();
+      const request = {
+        idempotency_key: "complete-round:in-flight",
+        selection: { mode: "subset", task_ids: ["t1", "t2", "t3"] },
+        run: {},
+      };
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
+      });
+      vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent("Launched 3 re-runs for this round.");
     });
 
     it("counts only what started when every regrade is refused", async () => {

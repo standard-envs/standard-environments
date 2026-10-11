@@ -1095,13 +1095,24 @@ async def _regrade_source_judge_route(
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
+    # Review (no test for these two guards): a self-hosted judge is never platform
+    # funded, and ck_job_gateway_routes_funding_route_coherent bars a BYOK route from
+    # carrying one, so only a hosted gateway judge reaches them, as in the clone.
     if source.funding_route == "byo_api_key":
         raise JobSubmissionRefused(_byok_retry_refusal(source))
+    # A route freezes no judge load settings, so they come live, as in 445's rebuild.
+    judge_facts = (
+        await owned_alias_facts(
+            session, user_id=user_id, aliases=[judge], hold_sampling=True
+        )
+    ).get(judge)
+    load_settings = judge_facts.load_settings if judge_facts else None
     reason = await self_hosted_route_refusal(
         session,
         user_id=user_id,
         model=judge,
         judge_model=judge,
+        model_load_settings=load_settings,
         model_quantization=source.judge_model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_sampling=source.judge_model_sampling,
@@ -1125,6 +1136,8 @@ async def _regrade_source_judge_route(
         judge_model_context_length=source.judge_model_context_length,
         model_sampling=source.judge_model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=load_settings,
+        model_parallel_slots=judge_facts.parallel_slots if judge_facts else None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
