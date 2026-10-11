@@ -149,6 +149,25 @@ async def rerun_request(
     )
 
 
+async def require_rerun_of(
+    session: AsyncSession, group_ids: list[UUID], rerun_of: UUID
+) -> None:
+    """Refuse a rerun answered with groups that are not that source's rerun: a first
+    launch may sit under a rerun's stored key, with the very same launch."""
+    marked = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunGroup)
+        .where(
+            RunGroup.group_id.in_(group_ids),
+            RunGroup.launch_request["rerun_of"].astext == str(rerun_of),
+        )
+    )
+    if marked != len(set(group_ids)):
+        raise RunGroupRefused(
+            "this key was already used for another launch; run it again under a new key"
+        )
+
+
 def _rerun_key(scope: UUID, idempotency_key: str) -> str:
     """The key a rerun is stored under: the caller's key bound to the run or comparison
     it reruns, so one key reruns two sources as two launches."""

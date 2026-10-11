@@ -577,3 +577,45 @@ async def test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun(
     assert genuine.status_code == 202, genuine.text
     assert replayed.json()["group_id"] == genuine.json()["group_id"]
     assert replayed.json()["group_id"] != unrelated.json()["group_id"]
+
+
+async def test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_either(
+    client, session, users
+) -> None:
+    """A first launch under a rerun's stored key that also repeats its launch exactly
+    is what the submit step would replay; Run again refuses it as a used key (409)."""
+    from ge_api.services.run_group_reruns import _rerun_key
+
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    selection = {"mode": "subset", "task_ids": [str(forks[0].task_id)]}
+    source = await _launch(client, benchmark_id, selection, "source")
+    twin = await _launch(
+        client, benchmark_id, selection, _rerun_key(UUID(source["group_id"]), "again")
+    )
+    await _finish(session, source)
+    await _finish(session, twin)
+
+    again = await _rerun(client, source, "again")
+    genuine = await _rerun(client, source, "another")
+
+    assert again.status_code == 409, again.text
+    assert "already used for another launch" in again.json()["detail"]
+    assert genuine.status_code == 202, genuine.text
+    assert genuine.json()["group_id"] not in {source["group_id"], twin["group_id"]}
+
+
+async def test_an_admin_reruns_another_users_run_that_bound_nothing_of_theirs(
+    client, session, users
+) -> None:
+    """A run with no stored credential and no task draft is an admin's to run again:
+    the rerun is a new group, submitted by the admin."""
+    benchmark_id, _forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "admin-rerun")
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "admin-rerun-again", user=ADMIN)
+
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] != first["group_id"]
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.submitted_by == ADMIN

@@ -1130,6 +1130,14 @@ def require_one_task_source(
         raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
 
 
+def nonblank_idempotency_key(value: str) -> str:
+    """The key as given, refused when it is only whitespace: one rule for every
+    launch, rerun and retry form."""
+    if not value.strip():
+        raise ValueError("idempotency_key must not be blank")
+    return value
+
+
 class RunGroupRerunRequest(BaseModel):
     """Run a finished group's launch again; the same key replays the same rerun."""
 
@@ -1142,9 +1150,7 @@ class RunGroupRerunRequest(BaseModel):
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
         """Refuses a key of only whitespace, as every launch form does."""
-        if not value.strip():
-            raise ValueError("idempotency_key must not be blank")
-        return value
+        return nonblank_idempotency_key(value)
 
 
 class RunGroupSubmitRequest(BaseModel):
@@ -1168,9 +1174,7 @@ class RunGroupSubmitRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("idempotency_key must not be blank")
-        return value
+        return nonblank_idempotency_key(value)
 
 
 class RunGroupComparisonSubmitRequest(BaseModel):
@@ -1196,9 +1200,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("idempotency_key must not be blank")
-        return value
+        return nonblank_idempotency_key(value)
 
 
 class RunGroupLaneRead(BaseModel):
@@ -1429,9 +1431,7 @@ class RunGroupOperatorRetryRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("idempotency_key must not be blank")
-        return value
+        return nonblank_idempotency_key(value)
 
     @field_validator("reason_codes")
     @classmethod

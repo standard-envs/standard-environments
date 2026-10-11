@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T22:16:03.257010+00:00"
+timestamp: "2026-10-11T23:14:12.327282+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T23:14:12Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a first launch under a rerun's key is a 409 also when it repeats the rerun's launch exactly."
+    method: "Read against services/run_group_reruns.require_rerun_of and its two calls in routers/run_group_reruns; test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_either covers it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
@@ -342,7 +347,9 @@ answers with that rerun before anything else is read, the same key on another ru
 reruns that run, and a key a first launch used never answers with that launch. A rerun's
 stored launch carries `rerun_of` (the run or comparison it reran), which only the server
 writes, and only a group carrying it replays: a first launch that happens to sit under a
-rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
+rerun's stored key is a key conflict (409), never passed off as the rerun, also when it
+repeats the rerun's launch exactly (the rerun route checks the mark on what its submit
+answered with). A launch
 that selected all of its source runs all of it again, members added since included;
 a dataset subset runs the same task ids; a custom benchmark subset, even one that
 named every member, runs one member per task it ran: that version while it is still
