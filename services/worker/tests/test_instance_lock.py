@@ -240,8 +240,8 @@ def test_only_the_host_queue_is_locked(tmp_path: Path) -> None:
 
 
 def test_a_worker_that_serves_no_host_scope_writes_nothing(tmp_path: Path) -> None:
-    """The hosted control plane serves shared and control only: it makes no host
-    queue marker and no lock folder, so it needs no work dir at all."""
+    """The hosted control plane serves shared, control and imports, never host: it
+    makes no host queue marker and no lock folder, so it needs no work dir at all."""
     from ge_worker.settings import WorkerSettings
 
     work_dir = tmp_path / "never-created"

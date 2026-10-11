@@ -261,9 +261,10 @@ disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antig
 `cli-model-listing`, which claims users' requested model lists only where
 `GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM, and runs at most
 `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) a pass, and the five-minute `round-registry`,
-which records complete community rounds under stored ids) and starts the dispatcher. The control
-queue also hosts `RepoImportWorkflow`, which the API starts per repository import and which reads
-the import's task folders one activity each (`okf/architectures/repo-imports.md`). Before polling any queue it checks schema currency and
+which records complete community rounds under stored ids) and starts the dispatcher. The API
+starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
+task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only
+finishes imports started on the control queue before the split. Before polling any queue it checks schema currency and
 verifier image parity, and takes an instance lock on the host queue when it serves one. Importing
 `ge_worker` first defaults `GRPC_VERBOSITY` to ERROR (`ge_core.grpc_logging`), so the
 gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the log. The control
