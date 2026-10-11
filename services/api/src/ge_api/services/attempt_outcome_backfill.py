@@ -364,7 +364,11 @@ async def _backfill_graded_timeouts(
             # Review: a split-phase timeout stored as a failed attempt before this rule
             # is not re-read; none exists (the 77 Batch failed attempts naming a timeout
             # on 2026-10-10 are NonZeroAgentExitCodeError, not agent timeouts).
-            zero = ungraded_agent_timeout(payload)
+            # A null result only: ingestion already failed a NOT SCORED one, and an
+            # empty result's stdout is not retained here (Codex, PR 815).
+            zero = payload.get("verifier_result") is None and ungraded_agent_timeout(
+                payload
+            )
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"

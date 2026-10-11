@@ -511,6 +511,32 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
         assert again.repaired_job_ids == []
 
 
+async def test_an_empty_verifier_result_gets_no_backfilled_zero(session, users):
+    """Codex (PR 815): an empty result may sit beside a NOT SCORED judge the backfill
+    cannot read, so only a null result gets the 0."""
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {}},
+            "verifier": {"started_at": "2026-10-08T13:29:57Z"},
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 8, 13, 30, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+
+    assert report.graded_timeout_trial_ids == []
+    assert trial.exception_type == "AgentTimeoutError"
+    assert await _reward_rows(session, trial.trial_id) == []
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_an_ungraded_timeout_backfills_to_a_finished_zero(
     session, users, dry_run
