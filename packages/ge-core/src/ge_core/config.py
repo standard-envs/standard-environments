@@ -307,6 +307,7 @@ class TemporalSettings(BaseModel):
             "run_task_queue",
             "control_task_queue",
             "local_task_queue",
+            "import_task_queue",
         ):
             if self.runner_image_task_queue == getattr(self, name):
                 raise ValueError(f"runner_image_task_queue must differ from {name}")
