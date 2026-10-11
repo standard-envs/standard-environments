@@ -164,8 +164,7 @@ def unsafe_reasons(
                 scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
-                    for reason in toml_secrets(handle.read()):
-                        add_finding(reasons, reason)
+                    toml_secrets(handle.read(), reasons)
     return reasons
 
 

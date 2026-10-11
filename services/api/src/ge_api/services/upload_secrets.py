@@ -86,8 +86,8 @@ def _reasons(
     key_prefix: str,
     allow: Sequence[str] = (),
 ) -> Findings:
-    """Every finding for the stored files, worded as `ge push` words them (thread),
-    sorted by *allow*; every archive in the upload shares one inspection budget."""
+    """Every finding for the stored files as `ge push` words them, sorted by *allow*;
+    it runs on a worker thread, and every archive shares one inspection budget."""
     platform = platform_key(key_prefix)
     budget = InspectionBudget()
     spent: str | None = None  # once the budget runs out, no further archive is opened
@@ -113,8 +113,7 @@ def _reasons(
                     add_finding(out, f"{path}: {exc}")
         # A task.toml past the parse cap is refused by name when it is parsed.
         if path == "task.toml" and 0 < size <= SMALL_OBJECT_BYTES:
-            for reason in toml_secrets(storage.read_range(entry.digest, 0, size - 1)):
-                add_finding(out, reason)
+            toml_secrets(storage.read_range(entry.digest, 0, size - 1), out)
     return out
 
 

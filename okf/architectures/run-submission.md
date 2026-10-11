@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T03:51:18.893916+00:00"
+timestamp: "2026-10-11T04:06:39.013804+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T04:06:39Z"
+    details: "Names and TOML (2026-10-11): the parsing paragraph adds non-UTF-8 tar member names as findings and task.toml literals capped while walked."
+    method: "Read the two sentences against secret_scan._scan_archive's tar loop, _undecodable and toml_secrets."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T03:51:18Z"
     details: "Allowed findings apart (2026-10-11): the parsing paragraph says zip members are read only stored or deflate, and allowed findings are listed and capped apart from refused ones."
@@ -849,9 +854,10 @@ Parsing is bounded too. A zip's central-directory records are counted before Zip
 them, and a directory that is not records, or is past 64 MiB, is refused; members are read in
 file order, and a member compressed other than stored or deflate (zipfile decodes lzma and bzip2
 without an output bound) is a finding, not opened. A tar's extended headers are capped at 1 MiB each, the same cap the upload's own tar
-headers have. A `.tar.xz` is decoded stream after stream with liblzma held to 80 MiB. An
+headers have, and a member whose name is not UTF-8 is a finding shown with its bytes escaped. A `.tar.xz` is decoded stream after stream with liblzma held to 80 MiB. An
 archive inside an archive is copied into memory up to 64 MiB, and past that it is a finding.
-Findings an `allow` glob names are kept apart from the rest, and each kind is listed up to
+Findings, `task.toml` literals among them as its document is walked, are capped as they are
+found. Those an `allow` glob names are kept apart from the rest, and each kind is listed up to
 1,000 or 1 MiB of text with the remainder counted in one last entry, so allowed findings
 never turn into a refused count.
 

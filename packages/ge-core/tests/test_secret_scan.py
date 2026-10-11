@@ -590,3 +590,38 @@ def test_allowed_findings_never_count_toward_the_refused_cap(
 
     assert list(out) == ["a.tar!x/.netrc: credential file name"]
     assert out.allowed[3:] == ["more findings not listed: 2"]
+
+
+def test_task_toml_findings_are_capped_as_the_document_is_walked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long table key over many literal secrets is counted past the cap, never
+    gathered whole first."""
+    monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 2)
+    entries = ", ".join('{api_key = "x"}' for _ in range(5))
+    data = f"[{'k' * 50}]\nitems = [{entries}]\n".encode()
+    out: list[str] = []
+
+    secret_scan.toml_secrets(data, out)
+
+    assert len(out) == 3 and out[-1] == "more findings not listed: 3"
+
+
+def test_a_tar_member_name_that_is_not_utf8_is_a_finding_shown_escaped() -> None:
+    """tarfile keeps undecodable bytes as surrogates that no JSON response can carry,
+    so the member is refused under a name shown with its bytes escaped."""
+    info = tarfile.TarInfo("ok")
+    info.size = 1
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        tar.addfile(info, io.BytesIO(b"x"))
+    data = bytearray(buffer.getvalue())
+    data[0:2] = b"\xff."  # the member's name field, now not UTF-8
+    data[148:156] = b"        "
+    data[148:155] = f"{sum(data[:512]):06o}\0".encode()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(bytes(data)), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar!\\xff.: member name is not UTF-8"]
+    out[0].encode("utf-8")

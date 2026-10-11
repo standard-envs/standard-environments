@@ -382,7 +382,13 @@ def _scan_archive(
                 for member in archive:
                     budget.spend(members=1)
                     entry = archive.extractfile(member) if member.isfile() else None
-                    if entry is None:
+                    if _undecodable(member.name):
+                        # tarfile keeps such bytes as surrogates; no JSON can hold them.
+                        raw = member.name.encode("utf-8", "surrogateescape")
+                        shown = raw.decode("utf-8", "backslashreplace")
+                        add_finding(out, f"{rel}!{shown}: member name is not UTF-8")
+                        budget.spend(size=member.size)
+                    elif entry is None:
                         # tarfile skips any other member's data by decompressing it.
                         budget.spend(size=member.size)
                     else:
@@ -505,6 +511,15 @@ def _zip_records(handle: Any, budget: InspectionBudget) -> int:
     return records
 
 
+def _undecodable(name: str) -> bool:
+    """Whether a tar member's *name* held bytes that are not UTF-8."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
     """Whether a refusal's path matches a glob the author passed to `--allow`, the
     globs compiled once into one pattern for every refusal it is asked about."""
@@ -518,13 +533,13 @@ def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
 _PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
 
 
-def toml_secrets(data: bytes) -> list[str]:
-    """Literal values under the platform's sensitive key names in a task.toml."""
+def toml_secrets(data: bytes, out: list[str]) -> None:
+    """Literal values under the platform's sensitive key names in a task.toml, added
+    to *out* under the finding caps as the document is walked."""
     try:
         document = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return []  # the structure check refuses a task.toml it cannot parse
-    reasons: list[str] = []
+        return  # the structure check refuses a task.toml it cannot parse
 
     def walk(node: Any, path: str) -> None:
         """Visit every string value, naming it by its dotted key path."""
@@ -533,7 +548,7 @@ def toml_secrets(data: bytes) -> list[str]:
                 where = f"{path}.{key}" if path else str(key)
                 if isinstance(value, str) and is_sensitive_key(str(key)):
                     if value and not _PLACEHOLDER.fullmatch(value):
-                        reasons.append(f"task.toml: {where} holds a literal secret")
+                        add_finding(out, f"task.toml: {where} holds a literal secret")
                 else:
                     walk(value, where)
         elif isinstance(node, list):
@@ -541,4 +556,3 @@ def toml_secrets(data: bytes) -> list[str]:
                 walk(item, path)
 
     walk(document, "")
-    return reasons
