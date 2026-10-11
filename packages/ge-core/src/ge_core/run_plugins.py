@@ -57,11 +57,19 @@ class InputSpec(_Strict):
 
 
 class ReportSpec(_Strict):
-    """The output files the app records as the plugin's report."""
+    """Where the plugin writes in the container, and which files the app records."""
 
+    folder: str = Field(pattern=r"^/[^\s]*$")
     entry: str
     files: tuple[str, ...]
     dirs: tuple[str, ...] = ()
+
+
+class InstructionSpec(_Strict):
+    """The agent's instruction template, and how each target kind is named to it."""
+
+    template: str
+    target: dict[TargetKind, str]
 
 
 class PluginManifest(_Strict):
@@ -76,6 +84,7 @@ class PluginManifest(_Strict):
     skill: SkillSpec
     inputs: InputSpec
     report: ReportSpec
+    instruction: InstructionSpec
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +96,7 @@ class Plugin:
     skill_entry: Path
     skill_folders: tuple[Path, ...]
     omit_suffixes: tuple[str, ...]
+    template: str
 
     @property
     def name(self) -> str:
@@ -117,6 +127,17 @@ class Plugin:
     def report(self) -> ReportSpec:
         """The report spec."""
         return self.manifest.report
+
+    def instruction(self, kind: TargetKind, ids: list[str], *, model: str) -> str:
+        """The agent's instruction for a *kind* target over *ids*."""
+        form = self.manifest.instruction.target[kind]
+        target = " ".join(form.format(id=item) for item in ids)
+        return self.template.format(
+            target=target,
+            model=model,
+            inputs=self.inputs.root,
+            out=self.report.folder,
+        )
 
 
 def _inside(folder: Path, relative: str, name: str) -> Path:
@@ -153,7 +174,18 @@ def _load(folder: Path) -> Plugin:
         raise PluginManifestError(
             f"{name}: no archive_suffixes in {rules.name}"
         ) from exc
-    return Plugin(manifest, folder, entry, folders, tuple(str(s) for s in suffixes))
+    unnamed = [
+        kind for kind in manifest.targets if kind not in manifest.instruction.target
+    ]
+    if unnamed:
+        raise PluginManifestError(f"{name}: no instruction form for targets {unnamed}")
+    template = _inside(folder, manifest.instruction.template, name)
+    try:
+        text = template.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PluginManifestError(f"{name}: no instruction template: {exc}") from exc
+    suffixes = tuple(str(suffix) for suffix in suffixes)
+    return Plugin(manifest, folder, entry, folders, suffixes, text)
 
 
 def load_plugins(root: Path) -> tuple[Plugin, ...]:

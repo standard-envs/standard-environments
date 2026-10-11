@@ -15,13 +15,25 @@ entry = "src/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
 
 [inputs]
-# Where the app stages run.json and each trial's files in the agent's container.
-root = "/app/analysis"
+# Where the app stages its recorded responses and each trial's files in the agent's container.
+root = "/app/analysis-inputs"
 # File names ending in these are left out of the inputs and listed as omitted.
 omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
-# What the app records from the run's output: the published report, never the inputs.
+# Where the plugin writes in the container, and which of those files the app records as the
+# report; the downloaded run files beside them are never recorded.
+folder = "/app/analysis"
 entry = "SUMMARY.md"
 files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json"]
 dirs = ["sections"]
+
+[instruction]
+# What the agent is told; {inputs}, {out}, {model} and {target} are filled in at launch.
+template = "src/app/instruction.md"
+
+[instruction.target]
+# How each target kind is named to the plugin; {id} is repeated per id.
+round = "--round {id}"
+run_group = "--group {id}"
+jobs = "--job {id}"

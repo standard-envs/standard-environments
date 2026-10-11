@@ -13,7 +13,9 @@ from ge_core.run_plugins import PluginManifestError, load_plugins, plugin
 REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
 
 
-def _write_plugin(root: Path, name: str, extra: str = "") -> Path:
+def _write_plugin(
+    root: Path, name: str, extra: str = "", targets: str = '["jobs"]'
+) -> Path:
     """A minimal plugin folder with a skill entry and one included folder."""
     folder = root / name
     (folder / "src" / "skills" / "go").mkdir(parents=True)
@@ -23,14 +25,20 @@ def _write_plugin(root: Path, name: str, extra: str = "") -> Path:
     (folder / "src" / "config" / "rules.toml").write_text(
         'archive_suffixes = [".zip"]\n'
     )
+    (folder / "src" / "go.md").write_text(
+        "Run {target} on {inputs} into {out} with {model}.\n"
+    )
     (folder / "plugin.toml").write_text(
         f'name = "{name}"\ntitle = "T"\nversion = "1.0.0"\ndescription = "d"\n'
-        'targets = ["jobs"]\nagent_timeout_sec = 60\n'
+        f"targets = {targets}\nagent_timeout_sec = 60\n"
         f"{extra}"
         '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
         'include = ["src/scripts"]\n'
         '[inputs]\nroot = "/app/in"\nomit_suffixes_from = "src/config/rules.toml"\n'
-        '[report]\nentry = "SUMMARY.md"\nfiles = ["SUMMARY.md"]\ndirs = []\n'
+        '[report]\nfolder = "/app/out"\nentry = "SUMMARY.md"\nfiles = ["SUMMARY.md"]\n'
+        "dirs = []\n"
+        '[instruction]\ntemplate = "src/go.md"\n'
+        '[instruction.target]\njobs = "-j {id}"\n'
     )
     return folder
 
@@ -132,3 +140,26 @@ async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> No
     } <= files
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
     assert (folder / "VERSION").read_text() == f"{found.version}\n"
+
+
+def test_the_instruction_names_the_target_model_and_folders() -> None:
+    """The launch fills the template: each id in the kind's form, and the paths."""
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    text = found.instruction("jobs", ["a1", "b2"], model="claude-sonnet-5-5")
+
+    assert (
+        "--job a1 --job b2 --recorded /app/analysis-inputs --out /app/analysis" in text
+    )
+    assert "--model claude-sonnet-5-5" in text
+    assert "{" not in text
+
+
+def test_an_accepted_target_without_an_instruction_form_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Every target the manifest accepts must say how it is named to the plugin."""
+    _write_plugin(tmp_path, "eps", targets='["jobs", "round"]')
+
+    with pytest.raises(PluginManifestError, match="eps"):
+        load_plugins(tmp_path)
