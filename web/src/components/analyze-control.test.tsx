@@ -113,13 +113,15 @@ it("holds Analyze until an admin sets the plugin up", async () => {
 it("names a refused launch and its repair", async () => {
   const user = userEvent.setup();
   vi.spyOn(analysesApi, "launchAnalysis").mockRejectedValue(
-    new analysesApi.AnalysisLaunchError("The model is unknown.", "model_unknown"),
+    new analysesApi.AnalysisLaunchError("The analysis run could not be launched.", "launch_refused"),
   );
   renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />);
 
   await user.click(await screen.findByRole("button", { name: "Analyze" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("The model is unknown. The analysis model");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The analysis run could not be launched. An admin can check how it runs in Settings → Plugins.",
+  );
 });
 
 it("keeps the last report one click away after a newer launch failed or was cancelled", async () => {

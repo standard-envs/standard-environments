@@ -22,7 +22,7 @@ import { useIdentity } from "@/lib/identity";
 /** What to do about each refusal a launch can give, per its code. */
 const REPAIR: Record<string, string> = {
   not_set_up: "An admin has not chosen the analysis agent, model and credential yet.",
-  model_unknown: "The analysis model is not available on its credential; ask an admin.",
+  launch_refused: "An admin can check how it runs in Settings → Plugins.",
   not_configured: "This deployment cannot run analyses on GCP Batch yet.",
   forbidden: "Analyzing a round needs the contributor role.",
 };
