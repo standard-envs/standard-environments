@@ -291,6 +291,9 @@ __all__ = [
     "Submission",
     "SkillOverlay",
     "GithubInstallationGrant",
+    "RepoBenchmark",
+    "RepoImport",
+    "RepoImportTask",
     "RepoSource",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
@@ -321,7 +324,13 @@ __all__ = [
     "ValidityGateRun",
 ]
 
-from ge_api.db.tables.repo_sources import GithubInstallationGrant, RepoSource
+from ge_api.db.tables.repo_sources import (
+    GithubInstallationGrant,
+    RepoBenchmark,
+    RepoImport,
+    RepoImportTask,
+    RepoSource,
+)
 from ge_api.db.tables.skill2env import (
     Skill2EnvGeneration,
     Skill2EnvShareRequest,

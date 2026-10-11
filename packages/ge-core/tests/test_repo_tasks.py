@@ -1,0 +1,227 @@
+"""Committed eval tasks found in a git tree and packed as the bundle store reads them,
+against tree bodies recorded from GitHub on 2026-10-10."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import tarfile
+from collections.abc import AsyncGenerator, AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, TreeEntry
+from ge_core.repo_tasks import TaskFolder, folder_files, packed, task_folders
+
+FIXTURES = Path(__file__).parent / "fixtures" / "github-app-2026-10-10"
+CONFIG = GithubAppConfig(
+    app_id=1, slug="t", private_key="k", client_id="c", client_secret="s"
+)
+
+
+def recorded(name: str) -> dict:
+    """One recorded GitHub body."""
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def entry(path: str, kind: str = "blob", mode: str = "100644", size: int = 1):
+    """A tree entry; only blobs carry a size."""
+    return TreeEntry(
+        path=path,
+        mode=mode,
+        kind=kind,
+        sha=f"sha-{path}",
+        size=size if kind == "blob" else 0,
+    )
+
+
+def github(status: int, body: object) -> GithubApp:
+    """An App whose every request gets *status* and *body*."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """The one planned answer."""
+        if isinstance(body, bytes):
+            return httpx.Response(status, content=body)
+        return httpx.Response(status, json=body)
+
+    return GithubApp(CONFIG, httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+
+
+async def test_a_recorded_folder_tree_reads_as_entries() -> None:
+    """GitHub's recursive listing of one task folder keeps paths, modes and sizes."""
+    entries = await github(200, recorded("git_tree_folder")).tree("t", "o/r", "x")
+    blobs = {item.path: item for item in entries if item.kind == "blob"}
+    assert blobs["task.toml"].size == 3974
+    assert blobs["solution/solve.sh"].mode == "100755"
+    assert {item.path for item in entries if item.kind == "tree"} >= {"tests/rubric"}
+
+
+async def test_an_unknown_tree_is_missing_and_a_truncated_one_is_refused() -> None:
+    """GitHub's 422 for an unknown sha is missing; a partial listing is never used."""
+    with pytest.raises(GithubFileMissing):
+        await github(422, recorded("git_tree_unknown")).tree("t", "o/r", "0" * 40)
+    with pytest.raises(ValueError, match="truncated"):
+        await github(200, {"sha": "x", "tree": [], "truncated": True}).tree(
+            "t", "o/r", "x"
+        )
+
+
+async def test_an_unknown_blob_is_missing() -> None:
+    """GitHub answers an unknown blob with 404."""
+    with pytest.raises(GithubFileMissing):
+        async for _ in github(404, b"").blob("t", "o/r", "0" * 40):
+            pass
+
+
+def test_task_folders_are_found_under_the_root_and_never_nested() -> None:
+    """A `task.toml` makes a folder a task; one inside a task belongs to that task."""
+    entries = [
+        entry("evals", "tree"),
+        entry("evals/tasks", "tree"),
+        entry("evals/tasks/b", "tree"),
+        entry("evals/tasks/b/task.toml"),
+        entry("evals/tasks/a", "tree"),
+        entry("evals/tasks/a/task.toml"),
+        entry("evals/tasks/a/fixtures", "tree"),
+        entry("evals/tasks/a/fixtures/task.toml"),
+        entry("other", "tree"),
+        entry("other/task.toml"),
+    ]
+    assert task_folders(entries, "evals") == [
+        TaskFolder("evals/tasks/a", "sha-evals/tasks/a"),
+        TaskFolder("evals/tasks/b", "sha-evals/tasks/b"),
+    ]
+    assert task_folders(entries, "missing") == []
+
+
+def test_folder_files_keep_regular_files_and_set_the_gate_result_aside() -> None:
+    """Links and submodules are skipped; the gate result is not part of the version."""
+    listing = folder_files(
+        [
+            entry("task.toml"),
+            entry("solve.sh", mode="100755"),
+            entry("link", mode="120000"),
+            entry("vendor", "commit", mode="160000"),
+            entry("gate.json"),
+            entry("tests", "tree"),
+        ],
+        "gate.json",
+    )
+    assert [item.path for item in listing.files] == ["task.toml", "solve.sh"]
+    assert listing.evidence is not None and listing.evidence.path == "gate.json"
+
+
+def _reader(contents: dict[str, bytes]):
+    """Read each entry's bytes from *contents*, in two chunks."""
+
+    async def read(item: TreeEntry) -> AsyncGenerator[bytes]:
+        """Yield the file's bytes split in half."""
+        data = contents[item.path]
+        yield data[: len(data) // 2]
+        yield data[len(data) // 2 :]
+
+    return read
+
+
+async def _collect(stream: AsyncIterator[bytes]) -> bytes:
+    """Every chunk of *stream*, joined."""
+    return b"".join([chunk async for chunk in stream])
+
+
+async def test_packed_is_a_tar_gz_with_each_file_its_mode_and_no_owner() -> None:
+    """The packed folder opens as a gzip tar holding exactly the files, owner zeroed."""
+    contents = {"task.toml": b"x" * 700, "tests/test.sh": b"#!/bin/sh\n"}
+    files = [
+        entry("task.toml", size=700),
+        entry("tests/test.sh", mode="100755", size=10),
+    ]
+    data = await _collect(packed(files, _reader(contents)))
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
+        members = {member.name: member for member in archive.getmembers()}
+        assert set(members) == set(contents)
+        assert members["tests/test.sh"].mode == 0o755
+        assert members["task.toml"].uid == 0 and members["task.toml"].mtime == 0
+        for name, body in contents.items():
+            extracted = archive.extractfile(members[name])
+            assert extracted is not None and extracted.read() == body
+
+
+@pytest.mark.parametrize("actual", [b"short", b"x" * 20])
+async def test_a_file_not_its_tree_size_is_refused(actual: bytes) -> None:
+    """A blob shorter or longer than its tree entry never becomes a version."""
+    files = [entry("task.toml", size=10)]
+    with pytest.raises(ValueError, match="not the 10 bytes"):
+        await _collect(packed(files, _reader({"task.toml": actual})))
+
+
+def test_the_repository_root_is_a_task_root() -> None:
+    """`output = "."` reads tasks from the repository's root, as `relative_repo_path`
+    allows."""
+    entries = [entry("a", "tree"), entry("a/task.toml"), entry("task.toml")]
+    assert [folder.path for folder in task_folders(entries, ".")] == ["a"]
+
+
+def test_links_and_submodules_are_named_for_refusal() -> None:
+    """A version cannot hold them, so the folder lists them instead of dropping them."""
+    listing = folder_files(
+        [
+            entry("task.toml"),
+            entry("link", mode="120000"),
+            entry("vendor", "commit", mode="160000"),
+        ],
+        "gate.json",
+    )
+    assert listing.skipped == ("link", "vendor")
+
+
+def test_a_root_spelled_with_dot_segments_still_matches() -> None:
+    """`./evals` and `evals/./tasks` are valid roots; git paths never carry `./`."""
+    entries = [entry("evals/tasks/a", "tree"), entry("evals/tasks/a/task.toml")]
+    assert [f.path for f in task_folders(entries, "./evals")] == ["evals/tasks/a"]
+    assert [f.path for f in task_folders(entries, "evals/./tasks")] == ["evals/tasks/a"]
+
+
+async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
+    """Refusing an oversized blob closes its stream then, not when it is collected."""
+    closed: list[str] = []
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Twice the tree's size, recording when GitHub's response would be released."""
+        try:
+            yield b"x" * 10
+            yield b"x" * 10
+        finally:
+            closed.append(file.path)
+
+    stream = packed([entry("task.toml", size=10)], read)
+    with pytest.raises(ValueError, match="not the 10 bytes"):
+        async for _ in stream:
+            assert closed == []
+    assert closed == ["task.toml"]
+
+
+def test_many_sibling_folders_are_found_in_linear_time() -> None:
+    """Ten times the folders costs about ten times the time; the old scan cost 100."""
+    import time
+
+    def best(count: int) -> float:
+        """The fastest of three scans of *count* sibling tasks."""
+        entries = [
+            item
+            for index in range(count)
+            for item in (
+                entry(f"evals/t{index}", "tree"),
+                entry(f"evals/t{index}/task.toml"),
+            )
+        ]
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            assert len(task_folders(entries, "evals")) == count
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    assert best(20_000) / best(2_000) < 40

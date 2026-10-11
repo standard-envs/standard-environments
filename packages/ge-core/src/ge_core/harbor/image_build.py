@@ -87,11 +87,18 @@ class TaskImageBuilder:
             self.registry_images = approved_mirrors(
                 approved, approved if registry_images is None else registry_images
             )
+            fetches = registry_fetch_policy(self.registry_images)
+            # The daemon fetches approved bases in every mode; RUN steps keep the
+            # task's own hosts, on their own proxy port.
             daemon_policy = (
-                registry_fetch_policy(self.registry_images)
+                fetches
                 if self.offline_runs
-                else policy
+                else BuildNetworkPolicy(
+                    "allowlist",
+                    tuple(sorted({*policy.allowed_hosts, *fetches.allowed_hosts})),
+                )
             )
+            run_policy = None if self.offline_runs else policy
         except ImageSourceError as exc:
             raise TaskImageBuildError(f"{role}: source image policy: {exc}") from exc
         self.registry_hosts = tuple(
@@ -131,6 +138,7 @@ class TaskImageBuilder:
                 self.name,
                 self.root,
                 daemon_policy,
+                run_policy,
             )
             self.journal = self.root / "state.json"
             self.save()

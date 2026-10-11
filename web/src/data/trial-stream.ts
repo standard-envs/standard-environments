@@ -5,7 +5,11 @@ import type {
   RewardDetails,
   VerifierArtifacts,
 } from "@/contracts/atif";
-import { credentialFromWire, credentialWireSchema } from "@/data/client";
+import {
+  credentialFromWire,
+  credentialWireSchema,
+  requestErrorDetail,
+} from "@/data/client";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
@@ -1215,6 +1219,8 @@ export async function fetchTrialRetryState(
   };
 }
 
+/** Regrade a trial's retained output; resolves to the replacement job id and
+ * throws the API's refusal text, or its HTTP status when it sent none. */
 export async function retryTrialGrading(
   trialId: string,
   request: GradingRetryRequest = {},
@@ -1237,11 +1243,7 @@ export async function retryTrialGrading(
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail =
-      payload && typeof payload === "object" && "detail" in payload
-        ? (payload as { detail?: unknown }).detail
-        : null;
-    throw new Error(typeof detail === "string" ? detail : "Grading retry failed");
+    throw new Error(requestErrorDetail(payload, response.status, "Grading retry"));
   }
   const parsed = z.object({ job_id: z.string().uuid() }).safeParse(payload);
   if (!parsed.success) {

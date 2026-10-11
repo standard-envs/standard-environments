@@ -13,6 +13,8 @@ sources:
 - resource: https://github.com/NVlabs/Skill2Env/tree/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/engine.py
 - resource: services/api/src/ge_api/services/skill2env.py
+- resource: services/api/src/ge_api/services/review.py
+- resource: services/worker/src/ge_worker/main.py
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
 - resource: packages/ge-core/src/ge_core/plugins/__init__.py
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
@@ -28,6 +30,14 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: claude/security-gaps
+    at: '2026-10-10T23:33:14Z'
+    method: 'Attestation only, for threat-model rows TM-28 and TM-29. Skill2Env generation (skill2env.py:547) calls mint_task_from_revision with base_task=None and no draft base, so it takes the new-task branch (review.py:483-490), which refuses any org/name already in use; TM-28 cannot supersede through it. Skill2Env generation does reach TM-29: _enqueue_generation writes a pending JobSubmission, and the dispatch_start_workflows activity on the control queue starts its JobWorkflow, so saturated control slots leave conversions pending. No sentence in this note changes.'
+    status: pass
+  - by: claude/regrade-judge-only-credential
+    at: "2026-10-10T22:55:00+00:00"
+    method: "Attestation only (regrade judge-only credential, 2026-10-10): web/src/data/client.ts's requestErrorDetail gains a Grading retry subject; searched the body for regrade, retry-grading, requestErrorDetail, error detail and credential selection; no claim rests on the changed code. Not re-read otherwise."
+    status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"
     method: "Scoped diagnostics follow-up: read generate_candidates exception, cleanup and inventory paths against native-login masking. Read native failure extraction and creator wrapping against private-source regressions: host logs contain only trusted code/type, numeric HTTP status and fixed classification; arbitrary exception and transcript text is excluded. Candidate reason codes stay generic. No other passage re-verified and no successful hosted creation claimed."

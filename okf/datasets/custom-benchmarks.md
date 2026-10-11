@@ -20,8 +20,8 @@ sources:
 verified:
   by: "claude/run-readiness"
   at: "2026-10-10T22:17:21Z"
-  details: "Run readiness (2026-10-10): the Private saves section says a push of the owner's next version repoints their live benchmarks as a save does. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Read that sentence against index_prepared_bundle's supersede block in services/bundles.py and repoint_members; test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version fails without the bundles change and passes with it. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  details: "Run readiness (2026-10-10): the Private saves section says a push of the owner's next version repoints their live benchmarks as a save does. Earlier: Repo imports (2026-10-10): custom_benchmarks.py adds replace_owned_tasks, which repository imports use; schemas.py adds the import and repository-benchmark models; the detail page gains the repository panel and My tasks' create form a Repository choice. The Membership and Where it shows sections now say so. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Read that sentence against index_prepared_bundle's supersede block in services/bundles.py and repoint_members; test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version fails without the bundles change and passes with it. The rest of the note was not re-read. Earlier: Repo imports (2026-10-10): read Membership and Where it shows against the diff and added the repository benchmark lines; the rest of the body was not re-read. Earlier: searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists."
   status: pass
 stale_after: "2027-09-30"
 related:
@@ -118,6 +118,8 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
+A repository benchmark (`repo_benchmarks`) is moved by its repository's imports: `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees the repository for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
+
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
@@ -205,6 +207,10 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   forks. A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
+  The create form's Repository choice lists the caller's connected repositories with
+  no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
+  and starts its first import. A link or start that fails keeps the form, says which
+  of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
   nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
@@ -212,6 +218,8 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
+  A repository benchmark also shows its repository, Import newest commit, and each
+  import with Make current; a finished import rereads the members.
   The launcher mounts on first use and is hidden, not unmounted,
   while the order is unsaved or the selection empty, so its settings survive. A
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
