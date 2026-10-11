@@ -32,7 +32,8 @@ export function Plugins() {
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Plugins ship with the app and run as ordinary jobs on GCP Batch. Choose who may launch
         each one, and the agent, model and credential its runs use. Runs are submitted as the
-        credential&apos;s owner, so pick one of your own.
+        credential&apos;s owner, so pick one of your own. Each run&apos;s agent holds the credential while it reads the
+        run&apos;s files, which their launcher wrote.
       </p>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
       {plugins.data?.map((plugin) => (

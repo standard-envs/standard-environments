@@ -40,6 +40,7 @@ it("saves who may launch a plugin and the agent, model and credential its runs u
   );
 
   expect(await screen.findByText("Launches wait until agent, model and credential are set.")).toBeInTheDocument();
+  expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
   await user.selectOptions(await screen.findByLabelText("credential"), CREDENTIAL_ID);
   await user.type(screen.getByLabelText("agent"), "claude-code");
