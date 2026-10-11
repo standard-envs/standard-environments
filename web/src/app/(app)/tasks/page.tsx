@@ -22,7 +22,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
-import { useOrgs } from "@/data/orgs-hooks";
+import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -166,6 +166,8 @@ function IdentityTasksPage({
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      // A draft under an unused org claims it, so the org list is stale now.
+      void queryClient.invalidateQueries({ queryKey: orgKeys.own(identity.userId) });
       router.push(`/tasks/drafts/${result.draftId}`);
     } catch (createRequestError) {
       setCreateError(

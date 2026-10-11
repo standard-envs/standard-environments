@@ -1,10 +1,11 @@
-"""Orgs: who may publish tasks under an `org`, managed from Settings."""
+"""Orgs: who may publish tasks under an `org`, managed from Settings.
+Changes take a browser session, since membership outlives an API key (TM-01)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.deps import Contributor, DbSession
+from ge_api.deps import Contributor, DbSession, SessionUser
 from ge_api.schemas import (
     OrgCreate,
     OrgGithubLink,
@@ -53,7 +54,7 @@ async def read_orgs(session: DbSession, principal: Contributor) -> OrgsRead:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def claim_org(
-    body: OrgCreate, session: DbSession, principal: Contributor
+    body: OrgCreate, session: DbSession, principal: Contributor, _session: SessionUser
 ) -> OrgRead:
     """Claim an unused org name for the caller, who becomes its owner."""
     try:
@@ -68,7 +69,11 @@ async def claim_org(
 
 @router.post("/{org}/members")
 async def add_org_member(
-    org: str, body: OrgMemberAdd, session: DbSession, principal: Contributor
+    org: str,
+    body: OrgMemberAdd,
+    session: DbSession,
+    principal: Contributor,
+    _session: SessionUser,
 ) -> OrgRead:
     """Add a member by email; an owner's act."""
     try:
@@ -81,7 +86,11 @@ async def add_org_member(
 
 @router.delete("/{org}/members/{user_id}")
 async def remove_org_member(
-    org: str, user_id: str, session: DbSession, principal: Contributor
+    org: str,
+    user_id: str,
+    session: DbSession,
+    principal: Contributor,
+    _session: SessionUser,
 ) -> OrgRead:
     """Remove a named member; an owner's act."""
     try:
@@ -94,7 +103,11 @@ async def remove_org_member(
 
 @router.put("/{org}/github")
 async def link_org_github(
-    org: str, body: OrgGithubLink, session: DbSession, principal: Contributor
+    org: str,
+    body: OrgGithubLink,
+    session: DbSession,
+    principal: Contributor,
+    _session: SessionUser,
 ) -> OrgRead:
     """Link the org to a GitHub Organization in the owner's grants, or unlink it."""
     try:

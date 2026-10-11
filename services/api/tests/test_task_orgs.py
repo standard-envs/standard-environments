@@ -541,3 +541,40 @@ async def test_a_fork_of_a_canonical_task_stays_its_authors_to_version(
 
     assert fork.task.provenance is TaskProvenance.BENCHMARK_REFERENCE
     assert second.created and second.task.version == 2
+
+
+async def test_a_removed_member_cannot_mint_their_open_draft(
+    session, users, bundle_storage
+) -> None:
+    """Acceptance mints through this guard, so a draft opened before removal fails."""
+    from ge_api.db.tables import DraftRevision, TaskDraft
+    from ge_api.services.review import IllegalTransition, mint_task_from_revision
+    from ge_core.models.review import ReviewState
+
+    await create_or_resume_new_draft(
+        session, bundle_storage, AUTHOR, org="acme", name="first"
+    )
+    session.add(
+        OrgMember(org="acme", user_id=STRANGER.user_id, added_by=AUTHOR.user_id)
+    )
+    await session.flush()
+    opened = await create_or_resume_new_draft(
+        session, bundle_storage, STRANGER, org="acme", name="theirs"
+    )
+    await session.execute(
+        sa.delete(OrgMember).where(
+            OrgMember.org == "acme", OrgMember.user_id == STRANGER.user_id
+        )
+    )
+
+    with pytest.raises(IllegalTransition):
+        await mint_task_from_revision(
+            session,
+            bundle_storage,
+            await session.get(TaskDraft, opened.draft_id),
+            await session.get(DraftRevision, opened.current_revision_id),
+            base_task=None,
+            fork_parent=None,
+            state=ReviewState.ACCEPTED,
+            refused_from=ReviewState.IN_REVIEW,
+        )

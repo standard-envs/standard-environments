@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import GithubInstallationGrant, User
@@ -270,3 +271,27 @@ async def test_unlinking_github_drops_github_members(client, session, users) -> 
 
     assert [m["user_id"] for m in unlinked.json()["members"]] == [OWNER]
     assert theirs.json()["orgs"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/orgs", {"name": "keyed"}),
+        ("post", "/orgs/acme/members", {"email": "other@example.com"}),
+        ("delete", "/orgs/acme/members/dev-reviewer", None),
+        ("put", "/orgs/acme/github", {"github_login": None}),
+    ],
+)
+async def test_an_api_key_cannot_change_an_org(
+    client, session, users, method, path, body
+) -> None:
+    """Membership outlives a key, so changing an org takes a browser session (TM-01)."""
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    headers = {"Authorization": "Bearer ge-sk-dev-contributor"}
+    kwargs = {"json": body} if body is not None else {}
+
+    response = await getattr(client, method)(path, headers=headers, **kwargs)
+
+    assert response.status_code == 403, response.text
+    assert "browser session" in response.json()["detail"]

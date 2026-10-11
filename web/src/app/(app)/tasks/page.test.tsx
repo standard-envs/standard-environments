@@ -181,6 +181,27 @@ describe("TasksPage", () => {
   });
 
 
+  it("refreshes my orgs once a draft claims an unused one", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(authoringApi, "createNewDraft").mockResolvedValue({
+      draftId: "7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
+      revisionId: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+      org: "brand-new",
+      name: "first",
+    });
+    const orgs = vi.spyOn(orgsApi, "fetchOrgs");
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("Mine");
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    const before = orgs.mock.calls.length;
+    await user.type(screen.getByRole("textbox", { name: "name" }), "first");
+    await user.click(screen.getByRole("button", { name: "Create draft" }));
+
+    await waitFor(() => expect(orgs.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("suggests the orgs I belong to for a new task", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({

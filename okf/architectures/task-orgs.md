@@ -72,7 +72,7 @@ GitHub's `/user/installations` lists every installation the user can reach: the 
 
 ## Settings › Organizations
 
-`/orgs` backs the section. All routes need the contributor role, and only an owner changes an org (otherwise 409; an org the caller is not in is a 404):
+`/orgs` backs the section. All routes need the contributor role. Changes also need a browser session: an API key is refused (403), because membership outlives the key (TM-01). Only an owner changes an org (otherwise 409); an org the caller is not in is a 404:
 
 - `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name. Each member's email reaches only that member (ADR-0010); everyone else sees names and roles. The responses are `private, no-store`. The section shows only to roles that can write, since every route needs the contributor role.
 - `POST /orgs` claims an unused name, in the task identifier shape without `..`, so every claimed org can hold tasks. A taken name is a 409.
