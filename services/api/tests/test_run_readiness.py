@@ -138,12 +138,18 @@ def test_a_generated_version_follows_its_receipts() -> None:
     )
     created = SimpleNamespace(**{**vars(validated), "validated_at": None})
     changed = SimpleNamespace(**{**vars(validated), "digest": "sha256:" + "f" * 64})
+    unreceipted = SimpleNamespace(**{**vars(validated), "evidence_digest": None})
 
     assert _generated(validated, task).runnable is True
     fresh = _generated(created, task)
     assert fresh.runnable is True and fresh.reason is not None
     stale = _generated(changed, task)
     assert (stale.runnable, stale.admission) == (
+        False,
+        RunAdmission.NEEDS_REVALIDATION,
+    )
+    missing = _generated(unreceipted, task)
+    assert (missing.runnable, missing.admission) == (
         False,
         RunAdmission.NEEDS_REVALIDATION,
     )

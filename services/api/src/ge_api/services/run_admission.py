@@ -26,6 +26,9 @@ def source_build_admitted(state: ReviewState, trusted_runtime: bool) -> bool:
 
 def _generated(origin: Skill2EnvTaskOrigin, task: Task) -> RunReadinessRead:
     """A Skill2Env version's readiness from its receipts alone."""
+    # Not verified against the evidence blob: that is one storage read per listed row,
+    # so a creation-only receipt reads runnable with a reason, and the launch verifies
+    # the blob (`runnable_generated_tasks`) before it admits the run.
     if origin.digest == task.digest and origin.evidence_digest is not None:
         if origin.validated_at is not None:
             return RunReadinessRead(runnable=True, admission=RunAdmission.GENERATED)
