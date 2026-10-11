@@ -1021,3 +1021,30 @@ async def test_a_picked_skill_file_picks_its_skill_folder(
         "review-orchestrator": [ORCHESTRATOR, REFERENCE]
     }
     assert body["files"] == []
+
+
+def test_a_repeated_append_leaves_an_instruction_that_already_ends_with_it() -> None:
+    """A retried append (its first answer lost) adds nothing the second time."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import AppendInstructions
+    from ge_api.services.prompt_workspaces import _edited_text
+
+    edit = AppendInstructions(op="append", task_ids=[uuid4()], text="Use the skill.\n")
+    once, reason = _edited_text(edit, "Review the diff.\n")
+    assert (once, reason) == ("Review the diff.\n\nUse the skill.\n", "")
+    again, reason = _edited_text(edit, once)
+    assert (again, reason) == (once, "already ends with that text")
+
+
+def test_a_replacement_with_the_same_text_is_reported_unchanged() -> None:
+    """Replacing a passage with itself edits nothing, so the outcome says why."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import ReplaceInstructions
+    from ge_api.services.prompt_workspaces import _edited_text
+
+    edit = ReplaceInstructions(op="replace", task_ids=[uuid4()], old="diff", new="diff")
+    text, reason = _edited_text(edit, "Review the diff.\n")
+    assert text == "Review the diff.\n"
+    assert reason == "the replacement is the same as the text it replaces"

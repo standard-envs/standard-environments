@@ -121,11 +121,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderWorkspace(onLaunched = vi.fn()) {
+function renderWorkspace(onLaunched = vi.fn(), readOnly = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={onLaunched} />
+      <PromptsWorkspace
+        benchmarkId={BENCHMARK}
+        devUserId="dev-contributor"
+        onLaunched={onLaunched}
+        readOnly={readOnly}
+      />
     </QueryClientProvider>,
   );
   return onLaunched;
@@ -293,4 +298,20 @@ it("drops built arms once an edit changes, so a launch never runs stale prompts"
 
   await waitFor(() => expect(screen.queryByText("launcher for two arms")).not.toBeInTheDocument());
   expect(screen.getByText(/edits changed since/i)).toBeInTheDocument();
+});
+
+it("reads prompts but offers no edit, run, pick or push when the benchmark is read-only", async () => {
+  const user = userEvent.setup();
+  renderWorkspace(vi.fn(), true);
+
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  expect(editor).toHaveAttribute("readonly");
+  expect(screen.queryByRole("button", { name: `Save ${SKILL}` })).not.toBeInTheDocument();
+  for (const name of ["Pick prompts", "Open pull request", "Run edited against committed"]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  expect(screen.queryByRole("region", { name: "Bulk instruction edit" })).not.toBeInTheDocument();
+  expect(screen.getByText(/read-only/)).toBeInTheDocument();
 });

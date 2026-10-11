@@ -896,6 +896,46 @@ describe("BenchmarkRunLauncher", () => {
     ).toBeVisible();
   });
 
+  it("refuses more than two versions when each also runs a committed and an edited prompt arm", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0", "0.8.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const compare = vi.spyOn(runGroupsApi, "submitComparison");
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      promptArms: { committedOverlayId: null, editedOverlayId: null, taskDrafts: {} },
+    });
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    for (const version of ["0.10.0", "0.9.0", "0.8.0"]) {
+      await user.selectOptions(harness, "aider");
+      const pickers = screen.getAllByRole("combobox", { name: "aider version" });
+      await user.selectOptions(pickers[pickers.length - 1]!, version);
+    }
+
+    expect(screen.getByText(/at most 2 versions/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(compare).not.toHaveBeenCalled();
+  });
+
   it("launches nothing and shows the refusal when a compared version is refused (PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

@@ -329,8 +329,16 @@ function BenchmarkRunLauncherIntent({
           taskSelection.taskIds.length - MAX_SUBSET_TASKS
         } to launch.`
       : null;
+  // Each version runs twice with prompt arms, and a comparison takes at most 4 runs.
+  const armsOverCap =
+    promptArms && comparedVersions > 2
+      ? `Running edited against committed prompts takes at most 2 versions: remove ${
+          comparedVersions - 2
+        } to launch.`
+      : null;
   const refusal =
     overCap ??
+    armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
     (targets.length === 0 ? [targets] : siblingRunGroups(targets))

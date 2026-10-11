@@ -101,3 +101,17 @@ it("names failures that no configuration owns", async () => {
     await screen.findByText(/2 failed trials in run group 22222222/),
   ).toBeVisible();
 });
+
+it("shows failures that never reached a round even when no row is scored yet", async () => {
+  const wire = roundsPageWire([], [{ group_id: OTHER_GROUP, failed_trials: 3 }]);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(wire))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkRounds benchmarkId={BENCHMARK_ID} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/3 failed trials in run group 22222222/)).toBeInTheDocument();
+  expect(screen.getByText(/No scored runs yet/)).toBeInTheDocument();
+});

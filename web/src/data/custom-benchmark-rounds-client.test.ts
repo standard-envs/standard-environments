@@ -80,3 +80,27 @@ it("surfaces a refusal's detail", async () => {
     status: 404,
   });
 });
+
+it("pages until it holds every row the total reports", async () => {
+  const other = "22222222-0000-4000-8000-0000000000bb";
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const offset = Number(new URL(String(input), "http://localhost").searchParams.get("offset") ?? 0);
+    const items = offset === 0 ? [roundWire(), roundWire({ score: 0.2 })] : [roundWire({ group_id: other })];
+    return new Response(
+      JSON.stringify({
+        ...roundsPageWire(items, offset === 0 ? [{ group_id: GROUP_ID, failed_trials: 1 }] : []),
+        total: 3,
+        offset,
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const page = await fetchCustomBenchmarkRounds(BENCHMARK_ID);
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain("offset=2");
+  expect(page.items.map((item) => item.groupId)).toEqual([GROUP_ID, GROUP_ID, other]);
+  expect(page.total).toBe(3);
+  expect(page.unattributedFailures.get(GROUP_ID)).toBe(1);
+});

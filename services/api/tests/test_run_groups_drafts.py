@@ -475,3 +475,41 @@ async def test_a_path_that_differs_only_by_case_still_counts_as_admission_input(
         )
         assert response.status_code == 409, (key, response.text)
     assert await session.scalar(sa.select(sa.func.count()).select_from(RunGroup)) == 0
+
+
+async def test_a_reused_key_replays_only_the_same_draft_mapping(
+    client, session, users, bundle_storage
+) -> None:
+    """An identical `task_drafts` replay returns the first group; the same key with
+    another mapping, or with none, is refused and creates no second group."""
+    benchmark_id, tasks = await _benchmark(session, bundle_storage)
+    first = await _draft(
+        session, bundle_storage, tasks[0], {"instruction.md": b"Use the skill.\n"}
+    )
+    other = await _draft(
+        session, bundle_storage, tasks[1], {"instruction.md": b"Read the skill.\n"}
+    )
+    mapping = {str(tasks[0].task_id): _pick(first)}
+    created = await client.post(
+        "/run-groups",
+        json=_request(benchmark_id, "draft-replay", mapping),
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+
+    replay = await client.post(
+        "/run-groups",
+        json=_request(benchmark_id, "draft-replay", mapping),
+        headers=as_user(OWNER),
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == created.json()["group_id"]
+    for changed in ({str(tasks[1].task_id): _pick(other)}, None):
+        refused = await client.post(
+            "/run-groups",
+            json=_request(benchmark_id, "draft-replay", changed),
+            headers=as_user(OWNER),
+        )
+        assert refused.status_code == 409, (changed, refused.text)
+        assert "idempotency key" in refused.text
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RunGroup)) == 1

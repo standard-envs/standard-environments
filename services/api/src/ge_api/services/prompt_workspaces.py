@@ -926,8 +926,12 @@ async def build_overlays(
 def _edited_text(edit: InstructionsEdit, current: str) -> tuple[str, str]:
     """*current* with the bulk edit applied, and why it is unchanged when it is."""
     if edit.op == "append":
-        body = current.rstrip("\n") + "\n\n" + edit.text.strip("\n") + "\n"
-        return body, "already ends with that text" if body == current else ""
+        # Compared before joining, so a retried append adds nothing the second time.
+        if current.rstrip("\n").endswith(edit.text.strip("\n")):
+            return current, "already ends with that text"
+        return current.rstrip("\n") + "\n\n" + edit.text.strip("\n") + "\n", ""
+    if edit.old == edit.new:
+        return current, "the replacement is the same as the text it replaces"
     if edit.old not in current:
         return current, "the text to replace is not in this instruction"
     grown = len(current) + current.count(edit.old) * (len(edit.new) - len(edit.old))
@@ -1131,6 +1135,9 @@ async def push_pull_request(
     content = {path: _blob_id(data) for path, data in texts.items()}
     for path, edit in edits.items():
         content[path] = await _stored_blob_id(storage, edit.digest, edit.size_bytes)
+    # The session stays open over the GitHub writes, as repo_imports.import_task does
+    # over its reads: a push is one owner's click, so the 15-connection pool is not
+    # at risk, and committing mid-push would split the pr_* update from its checks.
     try:
         async with github.user_session(code) as user:
             if user.user_id != base.source.github_user_id:

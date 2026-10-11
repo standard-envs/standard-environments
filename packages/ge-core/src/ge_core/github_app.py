@@ -1,6 +1,5 @@
-"""The platform's GitHub App: proving a user may use an installation, reading a
-repository with a token minted per use, and writing a pull request with a user token
-that lives for one request. Shapes match the probes of 2026-10-09 and 2026-10-11."""
+"""The platform's GitHub App: installation access checks, per-use read tokens, and pull
+requests written with a one-request user token (shapes probed 2026-10-09 and 10-11)."""
 
 from __future__ import annotations
 

@@ -88,11 +88,20 @@ export function CustomBenchmarkRounds({
     );
   }
   const page = rounds.data;
+  const failures = [...page.unattributedFailures].map(([groupId, failed]) => (
+    <p key={groupId} className="mb-2 text-warn">
+      {failed} failed trial{failed === 1 ? "" : "s"} in run group {groupId.slice(0, 8)}{" "}
+      never resolved a configuration, so no row below counts them.
+    </p>
+  ));
   if (page.items.length === 0) {
     return (
-      <p className="p-4 font-mono text-[11.5px] text-faint">
-        No scored runs yet. Launch this benchmark from the Tasks tab to compare targets here.
-      </p>
+      <div className="p-4 font-mono text-[11.5px]">
+        {failures}
+        <p className="text-faint">
+          No scored runs yet. Launch this benchmark from the Tasks tab to compare targets here.
+        </p>
+      </div>
     );
   }
   const best = bestRounds(page.items);
@@ -103,12 +112,7 @@ export function CustomBenchmarkRounds({
         scoring 1.0 or more; a dash means no trial reported the value. Judge cost is not
         included in cost.
       </p>
-      {[...page.unattributedFailures].map(([groupId, failed]) => (
-        <p key={groupId} className="mb-2 text-warn">
-          {failed} failed trial{failed === 1 ? "" : "s"} in run group {groupId.slice(0, 8)}{" "}
-          never resolved a configuration, so no row below counts them.
-        </p>
-      ))}
+      {failures}
       <div className="overflow-x-auto">
         <table aria-label="Run scores" className="w-full text-left">
           <thead className="text-faint">

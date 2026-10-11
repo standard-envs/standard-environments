@@ -542,6 +542,24 @@ async def test_error_rate_counts_failed_trials_and_reports_unattributed_ones(
     ]
 
 
+async def test_failures_before_any_round_still_show_on_the_first_page(
+    client, session, users
+) -> None:
+    """A group whose trials all failed before a configuration resolved has no round,
+    so its failures are listed on the first page instead of vanishing."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], failed=True, configured=False)
+
+    page = (await _rounds(client, benchmark)).json()
+    assert page["items"] == []
+    assert page["unattributed_failures"] == [
+        {"group_id": str(group.group_id), "failed_trials": 1}
+    ]
+    later = (await _rounds(client, benchmark, offset=50)).json()
+    assert later["unattributed_failures"] == []
+
+
 async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
     client, session, users
 ) -> None:

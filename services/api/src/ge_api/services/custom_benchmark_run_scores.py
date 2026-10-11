@@ -193,13 +193,21 @@ async def custom_benchmark_rounds(
     page_rows = (
         (await session.execute(page.limit(limit).offset(offset))).mappings().all()
     )
+    graded, errors, unattributed = await _target_totals(session, scope, eligible)
+    # A group with no round at all appears on no page, so the first page lists it.
+    ranked = set(await session.scalars(sa.select(selected.c.group_id).distinct()))
+    shown = {row["group_id"] for row in page_rows}
+    failures = [
+        CustomBenchmarkUnattributedFailuresRead(group_id=group, failed_trials=count)
+        for group, count in sorted(unattributed.items(), key=lambda item: str(item[0]))
+        if group in shown or (offset == 0 and group not in ranked)
+    ]
     if not page_rows:
-        return CustomBenchmarkRounds([], total, [])
+        return CustomBenchmarkRounds([], total, failures)
 
     judges = await _round_judges(
         session, eligible, [r["round_pool"] for r in page_rows]
     )
-    graded, errors, unattributed = await _target_totals(session, scope, eligible)
     rows = []
     for row in page_rows:
         key = (row["round_pool"], row["config_digest"])
@@ -248,18 +256,7 @@ async def custom_benchmark_rounds(
                 error_rate=error_trials / (error_trials + graded[key]),
             )
         )
-    groups = {row.group_id for row in rows}
-    return CustomBenchmarkRounds(
-        rows,
-        total,
-        [
-            CustomBenchmarkUnattributedFailuresRead(group_id=group, failed_trials=count)
-            for group, count in sorted(
-                unattributed.items(), key=lambda item: str(item[0])
-            )
-            if group in groups
-        ],
-    )
+    return CustomBenchmarkRounds(rows, total, failures)
 
 
 def _count(value: Any) -> int | None:

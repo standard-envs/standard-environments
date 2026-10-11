@@ -36,11 +36,14 @@ export function PromptsWorkspace({
   benchmarkId,
   devUserId,
   onLaunched,
+  readOnly = false,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   /** Told when the comparison launched, so the page can open Run scores. */
   readonly onLaunched: () => void;
+  /** An archived benchmark, or a caller without write access: prompts read only. */
+  readonly readOnly?: boolean;
 }) {
   const listing = usePromptListing(devUserId, benchmarkId);
   const [open, setOpen] = useState<readonly string[]>([]);
@@ -74,13 +77,18 @@ export function PromptsWorkspace({
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
           {data.picked ? "you picked" : "from ge.toml"}. A skill edit reaches every task in
           the run; a picked file outside a skill folder only goes into the pull request.
+          {readOnly ? " This benchmark is read-only here, so its prompts can be read only." : null}
         </span>
-        <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
-          Pick prompts
-        </button>
-        <PullRequestButton benchmarkId={benchmarkId} listing={data} />
+        {readOnly ? null : (
+          <>
+            <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
+              Pick prompts
+            </button>
+            <PullRequestButton benchmarkId={benchmarkId} listing={data} />
+          </>
+        )}
       </div>
-      {picking ? (
+      {picking && !readOnly ? (
         <PromptPicker
           benchmarkId={benchmarkId}
           devUserId={devUserId}
@@ -109,24 +117,29 @@ export function PromptsWorkspace({
                 devUserId={devUserId}
                 path={path}
                 edited={isEdited(data, path)}
+                readOnly={readOnly}
                 onClose={() => toggleOpen(path)}
               />
             ))
           )}
         </div>
       </div>
-      <BulkInstructionBar
-        benchmarkId={benchmarkId}
-        devUserId={devUserId}
-        tasks={data.tasks.filter((task) => selected.has(task.taskId))}
-        onOpen={(path) => setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]))}
-      />
-      <RunEdits
-        benchmarkId={benchmarkId}
-        devUserId={devUserId}
-        listing={data}
-        onLaunched={onLaunched}
-      />
+      {readOnly ? null : (
+        <>
+          <BulkInstructionBar
+            benchmarkId={benchmarkId}
+            devUserId={devUserId}
+            tasks={data.tasks.filter((task) => selected.has(task.taskId))}
+            onOpen={(path) => setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]))}
+          />
+          <RunEdits
+            benchmarkId={benchmarkId}
+            devUserId={devUserId}
+            listing={data}
+            onLaunched={onLaunched}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -227,12 +240,14 @@ function PromptEditor({
   devUserId,
   path,
   edited,
+  readOnly,
   onClose,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly path: string;
   readonly edited: boolean;
+  readonly readOnly: boolean;
   readonly onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -271,24 +286,28 @@ function PromptEditor({
           {path}
         </span>
         {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        <button
-          type="button"
-          className={BUTTON}
-          aria-label={`Save ${path}`}
-          disabled={draft === null || busy}
-          onClick={() => save.mutate(text)}
-        >
-          Save
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
-          aria-label={`Discard ${path}`}
-          disabled={(!edited && draft === null) || busy}
-          onClick={() => (edited ? discard.mutate() : setDraft(null))}
-        >
-          Discard
-        </button>
+        {readOnly ? null : (
+          <>
+            <button
+              type="button"
+              className={BUTTON}
+              aria-label={`Save ${path}`}
+              disabled={draft === null || busy}
+              onClick={() => save.mutate(text)}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              aria-label={`Discard ${path}`}
+              disabled={(!edited && draft === null) || busy}
+              onClick={() => (edited ? discard.mutate() : setDraft(null))}
+            >
+              Discard
+            </button>
+          </>
+        )}
         <button type="button" className={BUTTON} aria-label={`Close ${path}`} onClick={onClose}>
           Close
         </button>
@@ -308,6 +327,7 @@ function PromptEditor({
         aria-label={`Edit ${path}`}
         className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
         value={text}
+        readOnly={readOnly}
         disabled={file.isPending || busy}
         onChange={(event) => {
           if (draft === null) setDraftBase(file.data ?? "");

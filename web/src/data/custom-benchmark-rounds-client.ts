@@ -98,18 +98,29 @@ export async function fetchCustomBenchmarkRounds(
   benchmarkId: string,
   signal?: AbortSignal,
 ): Promise<CustomBenchmarkRoundsPage> {
-  const wire = roundsPageWireSchema.parse(
-    await fetchCustomBenchmarkJson(
-      `/custom-benchmarks/${benchmarkId}/rounds?limit=500`,
-      { signal },
-    ),
-  );
+  // The route caps a page at 500 rows; read them all so no score or best goes missing.
+  const items: z.infer<typeof roundsPageWireSchema>["items"] = [];
+  const unattributed = new Map<string, number>();
+  let total = 0;
+  do {
+    const offset = items.length;
+    const wire = roundsPageWireSchema.parse(
+      await fetchCustomBenchmarkJson(
+        `/custom-benchmarks/${benchmarkId}/rounds?limit=500${offset ? `&offset=${offset}` : ""}`,
+        { signal },
+      ),
+    );
+    total = wire.total;
+    for (const entry of wire.unattributed_failures) {
+      unattributed.set(entry.group_id, entry.failed_trials);
+    }
+    if (wire.items.length === 0) break;
+    items.push(...wire.items);
+  } while (items.length < total);
   return {
-    total: wire.total,
-    unattributedFailures: new Map(
-      wire.unattributed_failures.map((entry) => [entry.group_id, entry.failed_trials]),
-    ),
-    items: wire.items.map((item) => ({
+    total,
+    unattributedFailures: unattributed,
+    items: items.map((item) => ({
       groupId: item.group_id,
       groupSubmittedAt: item.group_submitted_at,
       configuration: leaderboardConfigurationFromWire(item.configuration),

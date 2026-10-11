@@ -320,7 +320,9 @@ null stays a dash. Reward per dollar and the cache ratio use only trials reporti
 terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored timeouts
 (`_ge_timeout_zero`); error rate counts a target's failed or ungraded trials against its
 graded ones. A failed trial that never resolved an evaluation config belongs to no
-target, so the page reports those per run group as unattributed failures. Judge cost,
+target, so the page reports those per run group as unattributed failures, shown even
+when no round has graded yet; the page reads the rounds 500 at a time until it holds
+them all. Judge cost,
 phase timings and ATIF step counts are not stored today, so they are not shown.
 
 ## Where it shows

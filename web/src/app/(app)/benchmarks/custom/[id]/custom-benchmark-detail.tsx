@@ -323,6 +323,7 @@ function CustomBenchmarkDetailView({
               benchmarkId={benchmarkId}
               devUserId={identity.userId}
               onLaunched={() => selectView("scores")}
+              readOnly={!editable}
             />
           ) : null}
           {view === "scores" ? (

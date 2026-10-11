@@ -86,7 +86,8 @@ gets 404, and a lost GitHub grant answers 409 with the reason.
 
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. A task the edit leaves alone (no match,
-already ending with the text, or a replace that would grow it past the file cap,
+already ending with the text, a replace whose new text equals the old, or a replace
+that would grow it past the file cap,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
 bundle is read and rewritten.
@@ -108,8 +109,10 @@ prompts. An editor holding an unsaved draft says so when its file changes undern
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;
 template edits are not run, since no generator runs on the platform. The arm summary
-names any draft that changes files besides its instruction. A launch switches the page
-to Run scores.
+names any draft that changes files besides its instruction. Each version runs twice, so
+the launcher refuses more than two versions with prompt arms. A launch switches the page
+to Run scores. On an archived benchmark, or for a caller without write access, the tab
+opens files read-only and offers no save, pick, bulk edit, run or pull request.
 
 ## Pull requests
 
