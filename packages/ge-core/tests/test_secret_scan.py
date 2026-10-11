@@ -955,3 +955,58 @@ def test_the_toml_depth_bound_is_inclusive(shape) -> None:
     assert secret_scan.task_toml_refusal(len(past), past) == (
         "task.toml nests past 64 levels"
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [
+        ("${OPENAI_API_KEY}", False),
+        ("${OPENAI_API_KEY:-}", False),
+        ("${OPENAI_API_KEY:-vendor-secret-with-no-known-prefix}", True),
+    ],
+    ids=["placeholder", "empty-default", "literal-default"],
+)
+def test_a_nonempty_placeholder_default_is_a_literal(value: str, found: bool) -> None:
+    """The default stands in whenever the variable is unset, so it is the value
+    shipped: only `${NAME}` and `${NAME:-}` hold no secret."""
+    out = secret_scan.Findings()
+
+    secret_scan.toml_secrets(
+        f'[verifier.env]\nOPENAI_API_KEY = "{value}"\n'.encode(), out
+    )
+
+    assert bool(out) is found
+
+
+@pytest.mark.parametrize(
+    ("name", "line", "found"),
+    [
+        (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}", False),
+        (".npmrc", "//registry.npmjs.org/:_authToken = ${NPM_TOKEN:-}", False),
+        (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN:-npm-secret}", True),
+        (".npmrc", "//registry.npmjs.org/:_authToken=npm-secret", True),
+        (".pypirc", "password = ${PYPI_PASSWORD}", False),
+        (".pypirc", "password = hunter2", True),
+    ],
+    ids=[
+        "npm-env",
+        "npm-empty-default",
+        "npm-default",
+        "npm-literal",
+        "pypi-env",
+        "pypi-literal",
+    ],
+)
+def test_a_package_config_may_name_its_token_by_environment_variable(
+    name: str, line: str, found: bool
+) -> None:
+    """npm documents `${NPM_TOKEN}` for a committed `.npmrc`; such a line holds no
+    secret, while any literal, or a nonempty default, is one."""
+    data = f"registry=https://registry.npmjs.org/\n{line}\n".encode()
+    out: list[str] = []
+
+    secret_scan.scan_file(
+        io.BytesIO(data), f"environment/{name}", len(data), 0, PLATFORM, out
+    )
+
+    assert bool(out) is found

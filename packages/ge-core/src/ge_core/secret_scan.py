@@ -63,11 +63,14 @@ _UPLOAD_SHAPES = (
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
 _CONFIG_AUTH = re.compile(
-    rb"^[ \t]*(\S*:)?_(authToken|auth|password)[ \t]*=|^[ \t]*password[ \t]*[=:]",
+    rb"^[ \t]*(?:(?:\S*:)?_(?:authToken|auth|password)[ \t]*=|password[ \t]*[=:])(.*)$",
     re.MULTILINE,
 )
 
 
+#: How a file names a secret it does not hold: `${NAME}`, or `${NAME:-}` with an empty
+#: default; a nonempty default is a literal, used whenever NAME is unset.
+_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-)?\}")
 #: The platform's own key prefix when no stored key says otherwise.
 DEFAULT_KEY_PREFIX = "ge-sk-"
 #: Archive formats opened and scanned member by member, to `_MAX_DEPTH` levels.
@@ -149,7 +152,16 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
         any(pattern.search(text) for pattern in _UPLOAD_SHAPES)
         or _has_jwt(text)
         or platform.search(text)
-        or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
+        or (_CONFIG_NAMES.search(name) and _config_auth(data))
+    )
+
+
+def _config_auth(data: bytes) -> bool:
+    """Whether a package config sets auth to anything but an environment placeholder,
+    the form npm documents for a committed `.npmrc`."""
+    return any(
+        not _PLACEHOLDER.fullmatch(match[1].strip().decode("latin-1"))
+        for match in _CONFIG_AUTH.finditer(data)
     )
 
 
@@ -161,9 +173,20 @@ _SCAN_BYTES = 4 * 1024 * 1024
 _OVERLAP = 64 * 1024
 
 
-def scan_deadline() -> float:
-    """When scanning that starts now passes its time budget, as `LeakScan` reads it."""
-    return time.monotonic() + _MAX_INSPECT_SECONDS
+@dataclass
+class ScanTime:
+    """Seconds of byte scanning one upload may spend, charged per window scanned, so
+    time waiting on the network or storage never counts."""
+
+    left: float = _MAX_INSPECT_SECONDS
+
+    def charge(self, seconds: float) -> None:
+        """Spend *seconds*, or raise `OverBudget` once the budget is gone."""
+        self.left -= seconds
+        if self.left < 0:
+            raise OverBudget(
+                f"scanning for credentials took longer than {_MAX_INSPECT_SECONDS} s"
+            )
 
 
 class LeakScan:
@@ -171,13 +194,13 @@ class LeakScan:
     answer once the last chunk is fed."""
 
     def __init__(
-        self, name: str, platform: re.Pattern[str], deadline: float | None = None
+        self, name: str, platform: re.Pattern[str], spent: ScanTime | None = None
     ) -> None:
         """Check the file called *name* against the shapes and *platform*'s keys,
-        raising `OverBudget` once a window is due past *deadline*, if any."""
+        charging each window's scan to *spent*, if any."""
         self._name = name
         self._platform = platform
-        self._deadline = deadline
+        self._spent = spent
         self._tail = b""
         self._pending: list[bytes] = []
         self._pending_bytes = 0
@@ -200,12 +223,11 @@ class LeakScan:
 
     def _check(self) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap."""
-        if self._deadline is not None and time.monotonic() > self._deadline:
-            raise OverBudget(
-                f"scanning for credentials took longer than {_MAX_INSPECT_SECONDS} s"
-            )
         window = self._tail + b"".join(self._pending)
+        started = time.monotonic()
         self.found = _leaks(self._name, window, self._platform)
+        if self._spent is not None:
+            self._spent.charge(time.monotonic() - started)
         self._tail = window[-_OVERLAP:]
         self._pending, self._pending_bytes = [], 0
 
@@ -707,10 +729,6 @@ def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
         return joined.match(path) is not None
 
     return matches
-
-
-#: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.
-_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
 
 
 def toml_secrets(data: bytes, out: list[str]) -> None:

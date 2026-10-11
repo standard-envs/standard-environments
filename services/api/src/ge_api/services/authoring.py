@@ -1619,6 +1619,16 @@ async def compile_draft(
             raise AuthoringValidationError(
                 "object storage returned the wrong file digest"
             )
+    try:
+        await check_written_files(
+            storage,
+            [
+                LayerEntry(path, digest_bytes(data), len(data))
+                for path, (data, _mode) in replacements.items()
+            ],
+        )
+    except UploadRefused as exc:
+        raise AuthoringValidationError(str(exc)) from exc
     stored_manifest = await storage.put_bytes(manifest, content_type=CONTENT_TYPE)
     manifest_digest = digest_bytes(manifest)
     if stored_manifest.digest != manifest_digest:

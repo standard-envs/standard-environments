@@ -445,22 +445,25 @@ async def test_allow_globs_past_their_matching_budget_refuse_the_upload(
     assert await _task_count(session) == 0
 
 
-async def test_an_upload_whose_scan_runs_past_its_deadline_is_refused(
+class _Clock:
+    """A `time` stand-in whose clock moves only when a test moves it."""
+
+    def __init__(self, step: float = 0.0) -> None:
+        """Start at 0, moving *step* seconds on every read."""
+        self.now, self.step = 0.0, step
+
+    def monotonic(self) -> float:
+        """The current time, then move on by *step*."""
+        self.now += self.step
+        return self.now
+
+
+async def test_an_upload_whose_scanning_takes_too_long_is_refused(
     client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every file of one upload shares one scan deadline; once a window is due past
-    it, the upload is refused with the budget's reason and nothing is indexed."""
-    clock = iter([0.0])
-
-    class _Clock:
-        """Time that stands at 0 for the deadline, then jumps far past it."""
-
-        @staticmethod
-        def monotonic() -> float:
-            """0 once, then an hour later forever."""
-            return next(clock, 3600.0)
-
-    monkeypatch.setattr(secret_scan, "time", _Clock)
+    """Scan time is charged per window across the whole upload; once it passes the
+    budget the upload is refused with the budget's reason and nothing is indexed."""
+    monkeypatch.setattr(secret_scan, "time", _Clock(step=100.0))
 
     refused = await _push(client, bundle_dir)
 
@@ -469,3 +472,30 @@ async def test_an_upload_whose_scan_runs_past_its_deadline_is_refused(
         "scanning for credentials took longer than 120 s" in (refused.json()["detail"])
     )
     assert await _task_count(session) == 0
+
+
+async def test_a_slowly_streamed_clean_upload_is_not_refused(
+    bundle_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Time spent waiting on the network is not scan time: an upload whose chunks
+    arrive an hour apart is stored as usual."""
+    from ge_api.services.bundle_stream import store_streamed_bundle
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    clock = _Clock()
+    monkeypatch.setattr(secret_scan, "time", clock)
+    body = archive_dir(bundle_dir)
+
+    async def slow():
+        """The archive in small chunks, each an hour after the last."""
+        for start in range(0, len(body), 256):
+            clock.now += 3600.0
+            yield body[start : start + 256]
+
+    streamed = await store_streamed_bundle(
+        LocalFileStorage(tmp_path / "cas"),
+        slow(),
+        member_scan=upload_secrets.member_scan("ge-sk-"),
+    )
+
+    assert streamed.flagged == frozenset()

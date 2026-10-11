@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T06:52:31.908540+00:00"
+timestamp: "2026-10-11T07:11:58.522441+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T07:11:58Z"
+    details: "Round 16: compile mutations checked; inherited files' assurance qualified; scan time charged per window, excluding I/O; placeholder defaults and package-config placeholders."
+    method: "Read the passage against authoring.compile_draft (check_written_files on replacements), upload_secrets (ScanTime, _UploadScan), secret_scan (_PLACEHOLDER, _config_auth, LeakScan._check) and private_versions._changed_files at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:52:31Z"
     details: "Round 15: the server's byte scan runs under one 120 s deadline per upload."
@@ -876,14 +881,20 @@ The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with th
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and round analyses take
 none, so any finding refuses an imported folder or a report. The draft editor checks each
-file it writes, and a private save checks every file whose bytes differ from the base
-version's at that path; neither takes globs, so a finding refuses the write or the save,
-while files inherited unchanged are not checked again, having passed their own upload.
+file it writes and each file a compile's mutations write, before the revision is stored, and
+a private save checks every file whose bytes differ from the base version's at that path;
+none of these takes globs, so a finding refuses the write, the compile or the save. Files
+inherited unchanged are not checked again. That rests on the base having passed the check:
+a version indexed before the check existed, or by a path that runs none (dataset
+publication, review approval), carries its files as they were.
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
-as it streams in, every file of one upload sharing one 120-second deadline past which the
-upload is refused; a repeated path is judged by its last copy, the one stored), a platform key
-under this deployment's prefix, and a literal value under a sensitive `task.toml` key. A
+as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
+window so time waiting on the network or storage never counts, past which the upload is
+refused; a repeated path is judged by its last copy, the one stored), a platform key under
+this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but `${NAME}`, and
+a literal value under a sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
+secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep

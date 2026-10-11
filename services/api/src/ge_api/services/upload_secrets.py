@@ -17,11 +17,11 @@ from ge_core.secret_scan import (
     Findings,
     LeakScan,
     OverBudget,
+    ScanTime,
     add_finding,
     allow_limits_refusal,
     platform_key,
     refusal_summary,
-    scan_deadline,
     secret_name,
     task_toml_refusal,
     toml_secrets,
@@ -40,10 +40,10 @@ NESTED_NOT_SCANNED = (
 
 
 class _UploadScan(LeakScan):
-    """A file's scan under its whole upload's deadline, refused once past it."""
+    """A file's scan charged to its whole upload's scan time, refused past it."""
 
     def _check(self) -> None:
-        """Scan the window, or refuse the upload once the deadline has passed."""
+        """Scan the window, refusing the upload once the scan time is spent."""
         try:
             super()._check()
         except OverBudget as exc:
@@ -52,10 +52,10 @@ class _UploadScan(LeakScan):
 
 def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
     """The byte check `store_streamed_bundle` runs on each file as it streams in, all
-    of one upload's files sharing one deadline."""
+    of one upload's files sharing one scan-time budget."""
     platform = platform_key(key_prefix)
-    deadline = scan_deadline()
-    return lambda path: _UploadScan(path, platform, deadline)
+    spent = ScanTime()
+    return lambda path: _UploadScan(path, platform, spent)
 
 
 def _reasons(
@@ -119,12 +119,12 @@ async def check_upload_secrets(
 def _flagged(storage: ObjectStorage, entries: Sequence[LayerEntry]) -> set[str]:
     """Paths among *entries* whose stored bytes look like a credential; blocking."""
     platform = platform_key(get_settings().identity.api_key_prefix)
-    deadline = scan_deadline()
+    spent = ScanTime()
     found = set()
     for entry in entries:
         if entry.directory or entry.digest is None:
             continue
-        scan = _UploadScan(entry.path, platform, deadline)
+        scan = _UploadScan(entry.path, platform, spent)
         size = entry.size or 0
         with storage.open_reader(entry.digest, expected_size=size) as reader:
             while chunk := reader.read(STREAM_CHUNK_BYTES):

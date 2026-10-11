@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T06:24:40.839732+00:00"
+timestamp: "2026-10-11T07:11:58.522441+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T07:11:58Z"
+    details: "Round 16: the private save's assurance for unchanged inherited files is qualified. The rest of the note was not re-read."
+    method: "Read the sentence against private_versions._changed_files, which compares digests with the base and records no scan result."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:24:40Z"
     details: "Credential check (2026-10-11): a private save checks the files its revision changed. The rest of the note was not re-read."
@@ -164,8 +169,10 @@ no submission and no review, because nothing private is published. It is refused
 for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
 and a base the caller does not own or that is not private. It is also refused (422) when a
 file whose bytes differ from the base version's at that path holds what looks like a
-credential, by the upload credential check with no `allow` globs; files inherited unchanged
-passed their own upload and are not checked again. The new version lands
+credential, by the upload credential check with no `allow` globs. Files inherited unchanged
+are not checked again, which rests on the base having passed the check; a base indexed
+before the check existed, or by a path that runs none, carries its files as they were. The
+new version lands
 as `draft`: docker and gcpbatch run it with no review, while source-image builds,
 which run accepted tasks only, stay closed to edited bytes
 until they are reviewed. One lock order governs every writer here: the
