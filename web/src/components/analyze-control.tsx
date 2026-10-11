@@ -15,7 +15,7 @@ import {
 } from "@/data/analyses-client";
 import { fetchCredentials } from "@/data/client";
 import { fetchRunGroups } from "@/data/run-groups-client";
-import { fetchRuns, isActiveRunStatus, type Run } from "@/data/runs-client";
+import { fetchRuns, isActiveRunStatus } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
 /** The model a harness opens on; the reader may type any other the harness takes. */
@@ -120,7 +120,6 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
 
 /** Runs read per task to find its newest finished one; older runs are not analyzed. */
 const RECENT_RUNS = 20;
-const FINISHED: ReadonlySet<Run["status"]> = new Set(["succeeded", "failed", "cancelled"]);
 
 /** Each task's newest finished run of the caller's, and the tasks that have none. */
 export async function latestFinishedJobs(
@@ -133,7 +132,7 @@ export async function latestFinishedJobs(
   const jobIds: string[] = [];
   const missing: string[] = [];
   pages.forEach((page, index) => {
-    const run = page?.items.find((item) => FINISHED.has(item.status));
+    const run = page?.items.find((item) => !isActiveRunStatus(item.status));
     if (run) jobIds.push(run.jobId);
     else missing.push(taskIds[index]);
   });
@@ -149,6 +148,7 @@ interface Resolved {
 /** An Analyze button whose target is looked up on click, then the launch dialog for it. */
 function ResolvingAnalyze({ label, resolve }: { label: string; resolve: () => Promise<Resolved> }) {
   const [open, setOpen] = useState(false);
+  const [launched, setLaunched] = useState<Analysis | null>(null);
   const lookup = useMutation({
     mutationFn: resolve,
     onSuccess: (resolved) => setOpen(resolved.target !== null),
@@ -163,7 +163,15 @@ function ResolvingAnalyze({ label, resolve }: { label: string; resolve: () => Pr
       {lookup.data?.note ? (
         <span role="status" className="font-mono text-[11px] text-faint">{lookup.data.note}</span>
       ) : null}
-      {open && target ? <AnalyzeDialog target={target} onClose={() => setOpen(false)} onLaunched={() => {}} /> : null}
+      {/* The launch stays reachable after its dialog closes; the page holds no list. */}
+      {launched ? (
+        <Link href={`/benchmarks/analyses/${launched.analysisId}`} className="font-mono text-[11px] text-accent underline">
+          Analyzing…
+        </Link>
+      ) : null}
+      {open && target ? (
+        <AnalyzeDialog target={target} onClose={() => setOpen(false)} onLaunched={setLaunched} />
+      ) : null}
     </span>
   );
 }

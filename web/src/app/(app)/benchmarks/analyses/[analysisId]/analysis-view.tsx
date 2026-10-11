@@ -16,6 +16,7 @@ import {
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
+import { analysesKey } from "@/components/analyze-control";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -194,7 +195,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   const groups = detail && ready ? navGroups(detail.files, detail.entryFile) : [];
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({
-    queryKey: ["analyses", identity.userId, "target", target],
+    queryKey: analysesKey(identity.userId, target!),
     queryFn: ({ signal }) => fetchAnalyses(target!, signal),
     enabled: target !== null,
   });

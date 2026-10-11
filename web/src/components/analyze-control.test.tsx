@@ -182,3 +182,26 @@ it("keeps the last report one click away after a newer launch failed", async () 
     "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
   );
 });
+
+it("keeps a link to a launch made from a looked-up target after its dialog closes", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue({
+    items: [{ groupId: GROUP_ID, children: [{ status: "succeeded" }] }] as unknown as runGroupsApi.RunGroup[],
+    total: 1,
+    limit: 20,
+    offset: 0,
+  });
+  vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(
+    analysis({ status: "queued", agent: "claude-code" }),
+  );
+  renderWith(<AnalyzeBenchmark benchmarkId="bench-1" />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze latest run" }));
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+  await user.click(await screen.findByRole("button", { name: "Close" }));
+
+  expect(screen.getByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
+  );
+});

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Markdown } from "@/components/ui/markdown";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import type { ManifestEntry } from "@/data/dataset-client";
+import { analysesKey } from "@/components/analyze-control";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -24,7 +25,7 @@ export function taskReportPath(files: readonly ManifestEntry[], name: string): s
 export function TaskSuggestions({ jobId, taskName }: { jobId: string; taskName: string }) {
   const { identity } = useIdentity();
   const list = useQuery({
-    queryKey: ["analyses", identity.userId, "target", { kind: "jobs", jobIds: [jobId] }],
+    queryKey: analysesKey(identity.userId, { kind: "jobs", jobIds: [jobId] }),
     queryFn: ({ signal }) => fetchAnalyses({ kind: "jobs", jobIds: [jobId] }, signal),
   });
   const newest = list.data?.find((analysis) => analysis.status === "ready");
