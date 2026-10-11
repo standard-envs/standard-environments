@@ -36,6 +36,7 @@ from ge_core.secret_scan import (
     allow_limits_refusal,
     platform_key,
     scan_file,
+    task_toml_refusal,
     toml_secrets,
 )
 from ge_core.secret_scan import key_prefix as key_prefix
@@ -165,6 +166,10 @@ def unsafe_reasons(
     data = pack(task_dir) if bundle is None else bundle
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
+            if member.name == "task.toml" and (
+                refusal := task_toml_refusal(member.size)
+            ):
+                raise PushRefused(refusal)  # as the API does, past any `allow`
             handle = archive.extractfile(member) if member.isfile() else None
             if handle is not None:
                 scan_file(handle, member.name, member.size, 0, platform, reasons)

@@ -958,3 +958,24 @@ def test_allow_globs_past_the_servers_limits_are_refused_before_upload(
         assert result.exit_code == 2, result.output
         assert "allow globs" in result.output
     assert seen == []
+
+
+def test_a_task_toml_past_the_toml_bound_is_refused_whatever_is_allowed(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The API refuses a task.toml past 256 KiB outright, so `ge push` does too, with
+    the same words, before any upload; no `--allow` glob changes that."""
+    task = make_task(tmp_path / "task")
+    toml = task / "task.toml"
+    toml.write_text("#" + "x" * (300 * 1024) + "\n" + toml.read_text())
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+
+    result = runner.invoke(
+        app, ["push", "--allow", "task.toml", "--allow", "*", str(task)]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert f"task.toml is past {secret_scan.MAX_TASK_TOML_BYTES} bytes" in result.output
+    assert seen == []

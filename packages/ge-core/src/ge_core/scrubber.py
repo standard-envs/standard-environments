@@ -262,7 +262,9 @@ def _normalized_key(key: str) -> str:
         if updated == decoded:
             break
         decoded = updated
-    acronym_split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", decoded)
+    # Lookarounds, not `([A-Z]+)([A-Z][a-z])`, which retries an uppercase run at
+    # every offset; the split points are the same.
+    acronym_split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", decoded)
     camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", acronym_split)
     ascii_lowered = re.sub(
         r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), camel_split
@@ -270,8 +272,14 @@ def _normalized_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
 
+#: No credential field name is longer; a longer key is never normalized.
+MAX_SENSITIVE_KEY_CHARS = 256
+
+
 def is_sensitive_key(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
+    if len(key) > MAX_SENSITIVE_KEY_CHARS:
+        return False
     normalized = _normalized_key(key)
     return normalized not in _SAFE_KEYS and (
         normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)

@@ -88,7 +88,7 @@ _MAX_FINDINGS = 1000
 _MAX_FINDING_BYTES = 1024 * 1024
 #: A task.toml read for literal secrets: its size, and the dots on one line and the
 #: bracket depth (an over-count, strings included) past which it is not parsed.
-_MAX_TASK_TOML_BYTES = 256 * 1024
+MAX_TASK_TOML_BYTES = 256 * 1024
 _MAX_TOML_DEPTH = 64
 #: `allow` globs one push may pass, and the length of each; real ones name a path.
 MAX_ALLOW_GLOBS = 64
@@ -544,10 +544,18 @@ def _zip_records(handle: Any, budget: InspectionBudget) -> int:
     return records
 
 
+def task_toml_refusal(size: int) -> str | None:
+    """Why a root task.toml of *size* bytes is refused outright, past any `allow`; both
+    `ge push` and the API refuse it before reading, so it never reaches a parse."""
+    if size > MAX_TASK_TOML_BYTES:
+        return f"task.toml is past {MAX_TASK_TOML_BYTES} bytes"
+    return None
+
+
 def _toml_too_complex(data: bytes) -> bool:
     """Whether *data* is past the size, dotted-key or bracket depth tomllib can parse
     without memory far beyond its size (a long dotted key builds a table per part)."""
-    if len(data) > _MAX_TASK_TOML_BYTES:
+    if len(data) > MAX_TASK_TOML_BYTES:
         return True
     if any(line.count(b".") > _MAX_TOML_DEPTH for line in data.splitlines()):
         return True

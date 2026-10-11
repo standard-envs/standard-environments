@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T04:58:58.293460+00:00"
+timestamp: "2026-10-11T05:19:01.319703+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T05:19:01Z"
+    details: "Round 11: task.toml past 256 KiB refused on the server before scan and parse, and by ge push before upload (shared task_toml_refusal); extended headers charged to the upload's unpacked limit; sensitive-key names capped at 256 characters and normalized in linear time."
+    method: "Read the credential-check text against upload_secrets._reasons and _push.unsafe_reasons (task_toml_refusal), bundle_stream._consume (unpack, _Charged.charge), and scrubber.is_sensitive_key/_normalized_key at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T04:58:58Z"
     details: "Round 10: every sparse form refused by the upload's tar reader; nested links checked by name in ge push; allow globs matched against the finding path."
@@ -852,10 +857,12 @@ from the CLI) on what it stored, before anything indexes it (`services/upload_se
 It finds a credential file name, bytes that look like a credential (each file scanned as it
 streams in; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
-past the 2 MiB parse cap is not read (the parse refuses it by name), and one past 256 KiB, or
-with more than 64 dots on a line or brackets nested past 64 deep, is a finding unparsed. The
-upload's own tar reader refuses extended headers past 1 MiB, any link, and any sparse member
-(old GNU, or a PAX record with a `GNU.sparse.*` key).
+past 256 KiB refuses the upload unread, whatever `allow` says, so it never reaches the parse
+(`ge push` refuses it the same way, before uploading);
+one with more than 64 dots on a line or brackets nested past 64 deep is a finding unparsed,
+and a key past 256 characters is never a credential name. The upload's own tar reader refuses
+extended headers past 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a
+`GNU.sparse.*` key), and counts every extended header against the unpacked-byte limit.
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally

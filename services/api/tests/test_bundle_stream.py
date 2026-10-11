@@ -287,6 +287,26 @@ async def test_extended_headers_are_capped_together(tmp_path) -> None:
         )
 
 
+async def test_per_member_headers_count_toward_the_unpacked_cap(tmp_path) -> None:
+    """Each header resets the per-member cap, so headers before empty members are
+    charged as unpacked bytes, or such an upload would decode gigabytes free."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, then empty files each behind a 900 KiB PAX comment."""
+        _add_bytes(tar, "task.toml", b"")
+        for at in range(4):
+            info = tarfile.TarInfo(f"environment/empty{at}")
+            info.pax_headers = {"comment": "x" * (900 * 1024)}
+            tar.addfile(info, io.BytesIO(b""))
+
+    with pytest.raises(UploadRefused, match="unpacks past"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"),
+            _chunks(_archive(build)),
+            max_unpacked=2 * MIB,
+        )
+
+
 async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> None:
     """Review (Gitar, PR 783): parents of a very long path cost memory with the square
     of its length, so a path past the cap is refused before any parent is built."""

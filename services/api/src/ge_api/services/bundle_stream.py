@@ -198,10 +198,23 @@ def _consume(
             raise _StoreFailed from exc
 
     collected = _Collected()
+
+    def unpack(size: int) -> None:
+        """Count *size* unpacked bytes, refusing the upload past *max_unpacked*."""
+        collected.unpacked += size
+        if collected.unpacked > max_unpacked:
+            raise UploadRefused(f"bundle unpacks past {max_unpacked} bytes; refused")
+
+    class _Charged(_BoundedTarInfo):
+        """Extended headers count as unpacked bytes, as the files they precede do."""
+
+        @classmethod
+        def charge(cls, cost: int) -> None:
+            """Count *cost* header bytes against the upload's unpacked limit."""
+            unpack(cost)
+
     try:
-        with tarfile.open(
-            fileobj=body, mode="r|gz", tarinfo=_BoundedTarInfo
-        ) as archive:
+        with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
             for member in archive:
                 if collected.members >= max_entries:
                     raise UploadRefused(f"bundle has more than {max_entries} entries")
@@ -220,11 +233,7 @@ def _consume(
                         "link" if member.issym() or member.islnk() else "special file"
                     )
                     raise UploadRefused(f"bundle contains a {kind}: {path}")
-                collected.unpacked += member.size
-                if collected.unpacked > max_unpacked:
-                    raise UploadRefused(
-                        f"bundle unpacks past {max_unpacked} bytes; refused"
-                    )
+                unpack(member.size)
                 extracted = archive.extractfile(member)
                 assert extracted is not None
                 scan = None if member_scan is None else member_scan(path)

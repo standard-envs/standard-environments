@@ -208,10 +208,10 @@ async def test_a_wrapped_bundle_names_findings_by_their_path_in_the_task(
     assert (await post("environment/fixture.py")).status_code == 201
 
 
-def test_a_task_toml_past_the_parse_cap_is_not_read_for_secrets() -> None:
-    """The parse step refuses such a task.toml by name; the credential check reads
-    none of it first, so a near-2 GiB one costs the API no memory."""
-    from ge_api.services.bundle_stream import StreamedBundle
+def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
+    """Such a task.toml is refused before any byte is read, so a near-2 GiB one
+    costs the API no memory."""
+    from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
     from ge_core.layer_manifest import LayerEntry
     from ge_core.ports.storage import StoredObject
 
@@ -229,7 +229,30 @@ def test_a_task_toml_past_the_parse_cap_is_not_read_for_secrets() -> None:
         size,
     )
 
-    assert upload_secrets._reasons(_NoReads(), streamed, "ge-sk-") == []  # type: ignore[arg-type]
+    with pytest.raises(UploadRefused, match="task.toml is past"):
+        upload_secrets._reasons(_NoReads(), streamed, "ge-sk-")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("padding", [300 * 1024, SMALL_OBJECT_BYTES + 1])
+async def test_a_padded_task_toml_is_refused_whatever_is_allowed(
+    client, session, users, bundle_dir: Path, padding: int
+) -> None:
+    """A literal secret after padding is never parsed unchecked: past the TOML bound
+    the task.toml is refused outright, which no `allow` glob changes."""
+    toml = bundle_dir / "task.toml"
+    toml.write_text(
+        "#"
+        + "x" * padding
+        + "\n"
+        + toml.read_text()
+        + '\n[verifier.env]\nAPI_KEY = "sk-live-1"\n'
+    )
+
+    refused = await _push(client, bundle_dir, "task.toml", "*")
+
+    assert refused.status_code == 422, refused.text
+    assert "task.toml is past" in refused.json()["detail"]
+    assert await _task_count(session) == 0
 
 
 async def test_too_many_allow_globs_are_refused(

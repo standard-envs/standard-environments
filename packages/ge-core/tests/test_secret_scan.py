@@ -809,3 +809,20 @@ def test_an_allow_glob_matches_a_finding_path_whatever_its_diagnostic_says() -> 
     assert out.allowed == [
         "environment/bad.tar: unreadable archive (method gz: bad: header)"
     ]
+
+
+def test_a_long_uppercase_key_is_checked_in_linear_time() -> None:
+    """A 32K uppercase key once took seconds to normalize while holding the GIL; it
+    is now neither normalized for task.toml nor slow to normalize at all."""
+    from ge_core import scrubber
+
+    key = "A" * 32 * 1024
+    started = time.monotonic()
+
+    out = secret_scan.Findings()
+    secret_scan.toml_secrets(f'{key} = "x"\n'.encode(), out)
+    normalized = scrubber._normalized_key(key + "b")
+
+    assert out == [] and normalized == "a" * (len(key) - 1) + "_ab"
+    assert time.monotonic() - started < 1
+    assert scrubber._normalized_key("HTTPServerAPIKey") == "http_server_api_key"

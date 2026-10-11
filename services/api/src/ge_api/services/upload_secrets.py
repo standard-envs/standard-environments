@@ -17,9 +17,9 @@ from ge_core.secret_scan import (
     platform_key,
     refusal_summary,
     secret_name,
+    task_toml_refusal,
     toml_secrets,
 )
-from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 
 class SecretsRefused(UploadRefused):
@@ -58,8 +58,10 @@ def _reasons(
             add_finding(out, path, "looks like a credential")
         if path.lower().endswith(ARCHIVE_SUFFIXES):
             add_finding(out, path, NESTED_NOT_SCANNED)
-        # A task.toml past the parse cap is refused by name when it is parsed.
-        if path == "task.toml" and 0 < size <= SMALL_OBJECT_BYTES:
+        if path == "task.toml" and (refusal := task_toml_refusal(size)):
+            # Refused, not a finding: no glob may let it reach the uncapped parse.
+            raise UploadRefused(refusal)
+        if path == "task.toml" and size > 0:
             toml_secrets(storage.read_range(entry.digest, 0, size - 1), out)
     return out
 
