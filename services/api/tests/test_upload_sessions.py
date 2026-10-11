@@ -226,19 +226,39 @@ async def test_a_second_finalize_answers_with_the_same_task(
     assert first.status_code == 201, first.text
     assert second.status_code == 200, second.text
     assert second.json()["task"]["task_id"] == first.json()["task"]["task_id"]
+    assert second.json()["size_bytes"] == first.json()["size_bytes"] > 0
 
 
 async def test_sessions_are_capped_owned_and_listed_files_checked(
     client, session, users, tmp_path: Path
 ) -> None:
-    """Two open sessions per user; another user's session reads as not found; an
+    """Two open sessions per user, a third replacing the oldest so a push that never
+    finalized cannot lock its owner out; another user's session reads as not found; an
     unsafe path or a list without task.toml is refused before anything is sent."""
     root = write_bundle(tmp_path / "bundle")
     first, second = await _open(client, root), await _open(client, root)
     third = await _open(client, root)
+    replaced, kept = [
+        await client.get(
+            f"/uploads/{opened.json()['session_id']}/targets", headers=as_user(OWNER)
+        )
+        for opened in (first, second)
+    ]
     stranger = await client.get(
-        f"/uploads/{first.json()['session_id']}/targets", headers=as_user(OTHER)
+        f"/uploads/{second.json()['session_id']}/targets", headers=as_user(OTHER)
     )
+    far = [
+        await client.get(
+            f"/uploads/{second.json()['session_id']}/targets",
+            params={"start": 2**40},
+            headers=as_user(OWNER),
+        ),
+        await client.put(
+            f"/uploads/{second.json()['session_id']}/files/{2**40}",
+            content=b"x",
+            headers=as_user(OWNER),
+        ),
+    ]
     files = _files(root)
     unsafe = await client.post(
         "/uploads",
@@ -252,8 +272,11 @@ async def test_sessions_are_capped_owned_and_listed_files_checked(
     )
 
     assert (first.status_code, second.status_code) == (201, 201)
-    assert third.status_code == 429, third.text
+    assert third.status_code == 201, third.text
+    assert (replaced.status_code, kept.status_code) == (404, 200)
     assert stranger.status_code == 404
+    # An index past any file is a validation error, never a driver overflow.
+    assert [response.status_code for response in far] == [422, 422]
     assert unsafe.status_code == 422 and "unsafe path" in unsafe.json()["detail"]
     assert rootless.status_code == 422 and "no task.toml" in rootless.json()["detail"]
     assert (
@@ -301,3 +324,61 @@ async def test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version(
     assert [item["task"]["task_id"] for item in page.json()["items"]] == [
         second["task_id"]
     ]
+
+
+async def test_one_callers_concurrent_opens_stay_under_the_cap(
+    isolated_engine, tmp_path: Path
+) -> None:
+    """An open waits on the caller's user row, so it counts what an open in another
+    API process has just committed and the cap holds."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.schemas import UploadSessionCreate
+    from ge_api.services.upload_sessions import MAX_OPEN_SESSIONS, open_session
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.ports.identity import Principal, Role
+
+    caller = Principal(user_id="lock-opener", role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    body = UploadSessionCreate(files=_files(write_bundle(tmp_path / "bundle")))
+    storage = LocalFileStorage(tmp_path / "cas")
+    async with factory() as seed:
+        seed.add(User(user_id=caller.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        for _ in range(MAX_OPEN_SESSIONS - 1):
+            await open_session(seed, storage, caller, body)
+        await seed.commit()
+
+    async with factory() as holder, factory() as opener:
+        # Another process's open, mid-flight: it holds the row and has inserted.
+        await holder.execute(
+            sa.select(User.user_id)
+            .where(User.user_id == caller.user_id)
+            .with_for_update(key_share=True)
+        )
+        holder.add(
+            UploadSession(
+                owner_id=caller.user_id,
+                allow=[],
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        await holder.flush()
+        waiting = asyncio.ensure_future(open_session(opener, storage, caller, body))
+        done, _ = await asyncio.wait({waiting}, timeout=0.5)
+        assert not done
+        await holder.commit()
+        await asyncio.wait_for(waiting, timeout=10)
+        await opener.commit()
+
+    async with factory() as check:
+        held = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(UploadSession)
+            .where(UploadSession.owner_id == caller.user_id)
+        )
+    assert held == MAX_OPEN_SESSIONS

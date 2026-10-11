@@ -32515,6 +32515,8 @@
             "name": "ordinal",
             "required": true,
             "schema": {
+              "maximum": 100000,
+              "minimum": 0,
               "title": "Ordinal",
               "type": "integer"
             }
@@ -32606,6 +32608,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 100000,
               "minimum": 0,
               "title": "Start",
               "type": "integer"

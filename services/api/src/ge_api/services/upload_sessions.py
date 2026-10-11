@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     Task,
     UploadSession,
     UploadSessionFile,
+    User,
     ValidityGateResult,
 )
 from ge_api.schemas import (
@@ -61,7 +62,8 @@ from ge_core.storage_stream import STREAM_CHUNK_BYTES, CorruptObject, HashingRea
 
 #: How long a client has to send its files and finalize.
 SESSION_TTL = timedelta(hours=24)
-#: Open sessions one user may hold, across every API process.
+#: Open sessions one user may hold, across every API process; a further open
+#: replaces the oldest.
 MAX_OPEN_SESSIONS = 2
 #: Upload targets one page signs.
 TARGET_PAGE = 100
@@ -71,10 +73,6 @@ SKIP_VERSIONS = 5
 
 class UploadSessionNotFound(LookupError):
     """No open session of the caller's has this id."""
-
-
-class UploadSessionLimit(RuntimeError):
-    """The caller already holds `MAX_OPEN_SESSIONS` open sessions."""
 
 
 class UploadNotSent(UploadRefused):
@@ -97,30 +95,45 @@ async def open_session(
     if refusal := allow_limits_refusal(body.allow):
         raise UploadRefused(refusal)
     now = datetime.now(UTC)
+    owned = await _owned_digests(session, storage, principal, body.task)
+    # One caller's opens run one at a time, in every API process, so the cap holds;
+    # a no-key lock, taken after the storage reads, holds up nothing else of theirs.
+    await session.execute(
+        sa.select(User.user_id)
+        .where(User.user_id == principal.user_id)
+        .with_for_update(key_share=True)
+    )
     await session.execute(
         sa.delete(UploadSession).where(
             UploadSession.owner_id == principal.user_id,
             UploadSession.expires_at <= now,
         )
     )
-    held = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(UploadSession)
-        .where(
-            UploadSession.owner_id == principal.user_id,
-            UploadSession.finalized_at.is_(None),
+    open_ids = list(
+        await session.scalars(
+            sa.select(UploadSession.session_id)
+            .where(
+                UploadSession.owner_id == principal.user_id,
+                UploadSession.finalized_at.is_(None),
+            )
+            .order_by(UploadSession.created_at, UploadSession.session_id)
         )
     )
-    if (held or 0) >= MAX_OPEN_SESSIONS:
-        raise UploadSessionLimit(
-            f"at most {MAX_OPEN_SESSIONS} uploads open at once; finish one first"
+    # At the cap the oldest open session gives way: a refused or interrupted push
+    # never finalizes, and would otherwise lock its owner out until it expired.
+    if stale := open_ids[: max(0, len(open_ids) - MAX_OPEN_SESSIONS + 1)]:
+        await session.execute(
+            sa.delete(UploadSession).where(
+                UploadSession.session_id.in_(stale),
+                UploadSession.finalized_at.is_(None),
+            )
         )
-    owned = await _owned_digests(session, storage, principal, body.task)
     row = UploadSession(
         owner_id=principal.user_id,
         task_name=body.task,
         allow=list(body.allow),
         expires_at=now + SESSION_TTL,
+        created_at=now,
     )
     session.add(row)
     await session.flush()
@@ -232,7 +245,9 @@ async def _owned_session(
         .with_for_update()
     )
     if row is None:
-        raise UploadSessionNotFound(f"no open upload {session_id}")
+        raise UploadSessionNotFound(
+            f"no open upload {session_id}: it expired or a newer push replaced it"
+        )
     return row
 
 
@@ -364,7 +379,12 @@ async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
     gate = None if task is None else await session.get(ValidityGateResult, task.task_id)
     if task is None or gate is None or task.archive_digest is None:
         raise UploadSessionNotFound(f"upload {row.session_id}'s task is gone")
-    return IngestResult(task, task.digest, task.archive_digest, 0, False, gate)
+    size = await session.scalar(
+        sa.select(sa.func.coalesce(sa.func.sum(UploadSessionFile.size), 0)).where(
+            UploadSessionFile.session_id == row.session_id
+        )
+    )
+    return IngestResult(task, task.digest, task.archive_digest, size or 0, False, gate)
 
 
 def _read_back(

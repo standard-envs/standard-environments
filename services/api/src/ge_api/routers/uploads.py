@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, status
 
 from ge_api.deps import Contributor, CoreServices, DbSession, Storage, UploadSlot
 from ge_api.routers.bundles import ingest_refusals, ingest_response
@@ -20,30 +20,24 @@ from ge_api.schemas import (
 )
 from ge_api.services.bundle_stream import staged_upload
 from ge_api.services.upload_sessions import (
-    UploadSessionLimit,
     UploadSessionNotFound,
     finalize,
     needed_file,
     open_session,
     upload_targets,
 )
+from ge_core.bundle import MAX_BUNDLE_ENTRIES
 
 router = APIRouter(prefix="/uploads", tags=["bundles"])
 
 
 @contextmanager
 def _session_errors() -> Iterator[None]:
-    """A missing session as 404 and the open-session cap as 429."""
+    """A missing session, or one a newer open replaced, as 404."""
     try:
         yield
     except UploadSessionNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-    except UploadSessionLimit as exc:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            str(exc),
-            headers={"Retry-After": "60"},
-        ) from exc
 
 
 @router.post(
@@ -74,7 +68,7 @@ async def list_targets(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
-    start: Annotated[int, Query(ge=0)] = 0,
+    start: Annotated[int, Query(ge=0, le=MAX_BUNDLE_ENTRIES)] = 0,
 ) -> UploadTargetPage:
     """Signed resumable-start URLs, or API PUT paths on a store that signs nothing."""
     with _session_errors():
@@ -90,7 +84,7 @@ async def list_targets(
 )
 async def put_file(
     session_id: UUID,
-    ordinal: int,
+    ordinal: Annotated[int, Path(ge=0, le=MAX_BUNDLE_ENTRIES)],
     request: Request,
     principal: Contributor,
     session: DbSession,

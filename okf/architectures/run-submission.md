@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T17:58:09.240324+00:00"
+timestamp: "2026-10-11T18:07:50.127237+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T18:07:50Z"
+    details: "Upload sessions review (2026-10-11): the open-session cap sentence now says a further open replaces the oldest and that one caller's opens are serialized on the user row; the finalize sentence says a repeat answers with the same task and size."
+    method: "Read both sentences against services/upload_sessions.open_session and _indexed; test_upload_sessions covers the replaced session (404), the concurrent open staying at the cap, the out-of-range ordinal and start (422) and the repeat's size_bytes. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T17:58:09Z"
     details: "Upload sessions rebuilt on main (2026-10-11): the upload-session passage read again after #810 merged; finalize runs the same credential check, with each file's size and the allow limits, and a session re-push repoints the pusher's benchmarks."
@@ -960,7 +965,9 @@ their own executor, so concurrent uploads never hold the threads their storage c
 crosses the web tier. `POST /uploads` takes the task's file list (path, sha256, size,
 executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
 path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
-open per user, 429 past that; the caller's expired sessions are deleted on their next open).
+open per user: a further open replaces the oldest, so a refused or interrupted push never
+locks its owner out, and one caller's opens are serialized on their user row (a no-key
+lock) so the cap holds across API processes; the caller's expired sessions are deleted on their next open).
 A file is skipped only when it is in one of the caller's own five newest versions of that
 `org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
 pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`,
@@ -972,8 +979,9 @@ to storage. `POST /uploads/{id}/finalize` (holding an upload slot) reads every f
 staged ones from staging and skipped ones from their content address, refusing any whose
 sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
 same pass, publishes the staged files, writes the layer manifest and then runs the same
-credential check, parse and index as `POST /bundles` (201, or 200 when already indexed; a
-repeated finalize answers with the same task).
+credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
+as it does (201, or 200 when already indexed; a repeated finalize answers with the same
+task and size).
 
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
