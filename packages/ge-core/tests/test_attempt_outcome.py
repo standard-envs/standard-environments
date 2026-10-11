@@ -529,7 +529,7 @@ def test_a_timeout_with_no_reward_is_ungraded_and_reads_as_zero(verifier_result)
 )
 def test_only_a_finished_rewardless_agent_timeout_is_ungraded(change):
     """A reward (a step's too), a malformed reward, another exception, an unfinished
-    trial or a verifier that never started (teardown failed after the timeout) is not."""
+    trial or a verifier that never started (teardown failed after it) is not."""
     from ge_core.harbor.attempt_outcome import ungraded_agent_timeout
 
     payload = {

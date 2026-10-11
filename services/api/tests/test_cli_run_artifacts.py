@@ -3023,7 +3023,7 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
 
 
 def test_publication_analysis_accepts_an_agent_timeout_with_no_reward(tmp_path):
-    """An analyzer that ran out of time before any reward is a finished 0, as ingested."""
+    """An analyzer that ran out of time before any reward is a finished 0."""
     catalog, jobs, _, _ = _publication_evidence(tmp_path)
     paths = list(jobs.glob("**/analysis-0/result.json"))
     assert paths
