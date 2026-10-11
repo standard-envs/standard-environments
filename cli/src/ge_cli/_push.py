@@ -29,7 +29,7 @@ from ge_core.bundle import (
 
 # `allowed` and `key_prefix` are re-exported for `ge push` and `ge skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
-from ge_core.secret_scan import allowed as allowed
+from ge_core.secret_scan import allow_matcher as allow_matcher
 from ge_core.secret_scan import key_prefix as key_prefix
 from ge_core.secret_scan import platform_key, scan_file, toml_secrets
 

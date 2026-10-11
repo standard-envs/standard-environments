@@ -298,7 +298,10 @@ def _scan_archive(
                 for member in archive:
                     budget.spend(members=1)
                     entry = archive.extractfile(member) if member.isfile() else None
-                    if entry is not None:
+                    if entry is None:
+                        # tarfile skips any other member's data by decompressing it.
+                        budget.spend(size=member.size)
+                    else:
                         where = f"{rel}!{member.name}"
                         scan_file(
                             entry, where, member.size, depth, platform, out, budget
@@ -342,13 +345,9 @@ def _zip_records(handle: Any, limit: int) -> int:
     return records
 
 
-def allowed(reason: str, patterns: list[str]) -> bool:
-    """Whether a refusal's path matches a glob the author passed to `--allow`."""
-    return allow_matcher(patterns)(reason)
-
-
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
-    """`allowed` for many refusals: the globs compiled once into one pattern."""
+    """Whether a refusal's path matches a glob the author passed to `--allow`, the
+    globs compiled once into one pattern for every refusal it is asked about."""
     if not patterns:
         return lambda _reason: False
     joined = re.compile("|".join(fnmatch.translate(pattern) for pattern in patterns))

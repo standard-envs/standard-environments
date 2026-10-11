@@ -661,7 +661,8 @@ def _push_one(
     typer.echo(f"{task_dir}")
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key))
-    allowed = [r for r in reasons if _push.allowed(r, allow)]
+    matches = _push.allow_matcher(allow)
+    allowed = [r for r in reasons if matches(r)]
     if refused := [r for r in reasons if r not in allowed]:
         raise _push.PushRefused("; ".join(refused[:10]))
     for reason in allowed:
@@ -747,7 +748,8 @@ def skills_push(
         login = _push.load_login()
         bundle = _push.pack_skills(skills_dir)
         reasons = _push.unsafe_reasons(skills_dir, bundle, _push.key_prefix(login.key))
-        if refused := [r for r in reasons if not _push.allowed(r, allow)]:
+        matches = _push.allow_matcher(allow)
+        if refused := [r for r in reasons if not matches(r)]:
             raise _push.PushRefused("; ".join(refused[:10]))
         for reason in reasons:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)

@@ -335,3 +335,21 @@ def test_the_compiled_allow_matcher_agrees_with_fnmatch() -> None:
     for path in paths:
         expected = any(fnmatch.fnmatchcase(path, p) for p in patterns)
         assert allowed(f"{path}: looks like a credential") is expected
+
+
+def test_a_tar_member_of_an_unknown_type_is_charged_its_size() -> None:
+    """tarfile skips an unsupported member's data by decompressing it, so it costs
+    the budget as a read file would."""
+    info = tarfile.TarInfo("odd")
+    info.type = b"Z"
+    info.size = 6_000_000
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        archive.addfile(info, io.BytesIO(b"x" * info.size))
+    data = buffer.getvalue()
+    budget = InspectionBudget(bytes_left=5_000_000)
+
+    with pytest.raises(OverBudget, match="expands past"):
+        scan_archive_file(
+            io.BytesIO(data), "a.tar.gz", len(data), 0, PLATFORM, [], budget
+        )
