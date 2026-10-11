@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    details: "Attestation only (ge-analyze, 2026-10-10): schemas.py renames RoundAnalysisRead to AnalysisRead with optional round fields; nothing this note describes changed."
+    method: "ge-analyze (2026-10-10): searched the body for analyses and round reads; its round text covers completion, not analyses."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: schemas.py and openapi.json gained the org models and /orgs routes; taxonomy publication schemas are unchanged, and admin publication is exempt from the org guard."

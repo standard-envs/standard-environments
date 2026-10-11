@@ -27,6 +27,11 @@ verified:
     details: "Run readiness (2026-10-10): the Immutable source dependencies section gains a paragraph on run_readiness: every task read carries it, from services/run_admission.py, with its values and what it leaves to the launch."
     method: "Read that paragraph against run_admission.run_readiness and source_build_admitted, sandbox._require_generated_validation and skill2env.runnable_generated_tasks, task_reads.attach_run_readiness and the detail route; test_run_readiness.py covers needs_trust then trusted, needs_review, image on list and detail, no_bundle and the generated receipts. The rest of the note was not re-read."
     status: pass
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:58:20Z"
+    details: "ge-analyze (2026-10-10): the skill-overlay paragraph's upload-slot list now says analysis uploads of a round, run group or jobs share the slots (POST /analyses joins POST /rounds/{id}/analyses); the analyses rename and ALEMBIC_HEAD move change nothing else here."
+    method: "ge-analyze (2026-10-10): read the upload-slot sentence against deps.upload_slot and publish_analysis in routers/analyses.py; searched the rest of the body for analyses, schema-head and SecretPayload claims, none moved."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
@@ -1560,7 +1565,7 @@ before sending. `ge skills
 push DIR` and the launcher's Prompts step upload the same shape and refuse a folder name
 the server would refuse before uploading. A browser cannot read file modes, so the Prompts step archives a
 file that starts with `#!` as 0755 and every other file as 0644. While it streams, the upload holds one of its uploader's two upload slots
-(`deps.upload_slot`, shared with bundle, round-analysis and Skill2Env uploads; 429 past that).
+(`deps.upload_slot`, shared with bundle, analysis (round, run group or jobs) and Skill2Env uploads; 429 past that).
 
 `POST /jobs`, a run group's `run` and the operator's `job-submit --skill-overlay` take
 `skill_overlay_id`. The launch writes `cas:<digest>/<folder>` for every folder into
