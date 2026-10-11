@@ -484,3 +484,20 @@ async def test_a_jobs_analysis_stays_listed_while_its_job_is_retried(
     assert [row["analysis_id"] for row in listed.json()] == [
         published.json()["analysis_id"]
     ]
+
+
+async def test_a_revision_names_only_a_round(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 814): only a round has revisions, so a run group or jobs upload that
+    names one is a 422 rather than a 201 that dropped it."""
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    refused = await client.post(
+        f"/analyses?group_id={group_id}&producer=p&revision=2",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert "revision" in refused.text

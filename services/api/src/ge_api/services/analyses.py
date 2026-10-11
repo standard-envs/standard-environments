@@ -72,6 +72,8 @@ class AnalysisTargetMissing(LookupError):
     """The target does not exist, or the caller may not read it."""
 
 
+# Review (CI, PR 814), shown invalid: every spec comes from `target_spec`, which
+# refuses a contradictory or empty target, so no caller builds one by hand.
 @dataclass(frozen=True)
 class AnalysisTargetSpec:
     """Exactly one of a round, a run group, or a set of jobs."""

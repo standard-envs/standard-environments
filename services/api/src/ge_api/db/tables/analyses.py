@@ -89,6 +89,8 @@ class AnalysisJob(Base):
         sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
         primary_key=True,
     )
+    # Review (Codex, PR 814), shown invalid: job rows are never deleted; run deletion
+    # (`delete_owned_runs`) keeps a tombstone and sets `purged_at`, so this never fires.
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),

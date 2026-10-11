@@ -232,6 +232,11 @@ async def publish_analysis(
 ) -> AnalysisRead:
     """The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root.
     Name exactly one target; a run group or job must be one the caller may read."""
+    if revision is not None and round_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="revision names a round's revision; a run group or jobs have none",
+        )
     return await publish(
         principal,
         session,
@@ -255,8 +260,8 @@ async def list_target_analyses(
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
     job_ids: JobQuery = None,
-    # No cursor past 200 (Codex, PR 814, shown edge-case): a target gains an analysis
-    # only when someone uploads or launches one by hand, so a list stays far below it.
+    # No cursor past 200 (Codex, PR 814, shown edge-case): nothing caps a target's
+    # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AnalysisRead]:
     """The newest *limit* analyses of one target; for jobs, every analysis that read

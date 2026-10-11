@@ -35,6 +35,11 @@ verified:
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
   - by: "claude/ge-analyze"
+    at: "2026-10-11T06:20:00Z"
+    details: "ge-analyze (Codex, PR 814): POST /analyses refuses a revision on a run group or jobs target with 422."
+    method: "ge-analyze (2026-10-11): read the refusal sentence against publish_analysis in routers/analyses.py and test_a_revision_names_only_a_round; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze"
     at: "2026-10-11T04:30:00Z"
     details: "ge-analyze review (2026-10-10): a jobs target names finished harbor_run jobs only; a queued or non-run job is refused like another user's."
     method: "ge-analyze review (2026-10-10): read the sentence against resolve_target in services/analyses.py and test_a_jobs_target_must_be_finished_runs; the rest was not re-read."
@@ -852,7 +857,8 @@ upload, a member's own summed and at most 8, checked before tarfile reads them, 
 reader's 100,000 entries with its folders, counted as members arrive; a file past the 2 MiB a reader can open; a
 manifest past the reader's 16 MiB; or a `SUMMARY.md` that is missing or not UTF-8 (each 422).
 An unknown round is a 404; a revision the round never had, or a round removed while the body
-streamed, is a 409. These rules apply to every
+streamed, is a 409; a `revision` on a run group or jobs upload is a 422, since only a round
+has revisions. These rules apply to every
 round's analyses, whichever lane ran the round's trials. The route
 streams the body file by file into CAS through `store_streamed_bundle` without holding a database
 connection, and records an `analyses` row with target `round`: the round revision it read (the one current
