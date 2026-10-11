@@ -15,8 +15,9 @@ entry = "src/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
 
 [inputs]
-# Where the app stages its recorded responses and each trial's files in the agent's container.
-root = "/app/analysis-inputs"
+# The folder inside the installed skill where the app stages its recorded responses and each
+# trial's files: tasks cannot build their own image, so inputs travel with the skill.
+folder = "inputs"
 # File names ending in these are left out of the inputs and listed as omitted.
 omit_suffixes_from = "src/config/fetch-rules.toml"
 
@@ -29,7 +30,7 @@ files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations
 dirs = ["sections"]
 
 [instruction]
-# What the agent is told; {inputs}, {out}, {model} and {target} are filled in at launch.
+# What the agent is told; {skill}, {inputs}, {out}, {model} and {target} are filled in at launch.
 template = "src/app/instruction.md"
 
 [instruction.target]

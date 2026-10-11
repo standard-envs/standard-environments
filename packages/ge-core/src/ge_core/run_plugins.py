@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -50,9 +51,9 @@ class SkillSpec(_Strict):
 
 
 class InputSpec(_Strict):
-    """Where inputs are staged in the container, and which names are left out."""
+    """The skill-folder subfolder inputs are staged in, and which names are left out."""
 
-    root: str = Field(pattern=r"^/[^\s]*$")
+    folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     omit_suffixes_from: str
 
 
@@ -133,9 +134,10 @@ class Plugin:
         form = self.manifest.instruction.target[kind]
         target = " ".join(form.format(id=item) for item in ids)
         return self.template.format(
+            skill=self.skill.name,
             target=target,
             model=model,
-            inputs=self.inputs.root,
+            inputs=self.inputs.folder,
             out=self.report.folder,
         )
 
@@ -228,9 +230,11 @@ def _file_entry(path: str, source: Path) -> LayerEntry:
     return LayerEntry(path, f"sha256:{hasher.hexdigest()}", size, mode=REGULAR_MODE)
 
 
-async def publish_skill(found: Plugin, storage: ObjectStorage) -> str:
-    """Store the plugin's skill folder in *storage* as an overlay and return its
-    `cas:<digest>/<name>` reference; the same files give the same digest."""
+async def publish_skill(
+    found: Plugin, storage: ObjectStorage, inputs: Sequence[LayerEntry] = ()
+) -> str:
+    """Store the plugin's skill folder in *storage* as an overlay, with *inputs*
+    (entries already stored there) under its inputs folder; returns its reference."""
     name = found.skill.name
     entries = [LayerEntry(name, directory=True)]
     files = [(_file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
@@ -250,6 +254,16 @@ async def publish_skill(found: Plugin, storage: ObjectStorage) -> str:
         assert entry.digest is not None
         await storage.put_file(source, expected_digest=entry.digest)
         entries.append(entry)
+    if inputs:
+        under = f"{name}/{found.inputs.folder}"
+        folders = {under}
+        for entry in inputs:
+            parents = PurePosixPath(entry.path).parents
+            folders.update(
+                f"{under}/{parent}" for parent in parents if str(parent) != "."
+            )
+            entries.append(replace(entry, path=f"{under}/{entry.path}"))
+        entries.extend(LayerEntry(path, directory=True) for path in sorted(folders))
     version = f"{found.version}\n".encode()
     stored = await storage.put_bytes(version)
     entries.append(

@@ -34,7 +34,7 @@ def _write_plugin(
         f"{extra}"
         '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
         'include = ["src/scripts"]\n'
-        '[inputs]\nroot = "/app/in"\nomit_suffixes_from = "src/config/rules.toml"\n'
+        '[inputs]\nfolder = "in"\nomit_suffixes_from = "src/config/rules.toml"\n'
         '[report]\nfolder = "/app/out"\nentry = "SUMMARY.md"\nfiles = ["SUMMARY.md"]\n'
         "dirs = []\n"
         '[instruction]\ntemplate = "src/go.md"\n'
@@ -149,7 +149,8 @@ def test_the_instruction_names_the_target_model_and_folders() -> None:
     text = found.instruction("jobs", ["a1", "b2"], model="claude-sonnet-5-5")
 
     assert (
-        "--job a1 --job b2 --recorded /app/analysis-inputs --out /app/analysis" in text
+        "--job a1 --job b2 --recorded <analyze-runs folder>/inputs --out /app/analysis"
+        in text
     )
     assert "--model claude-sonnet-5-5" in text
     assert "{" not in text
@@ -163,3 +164,32 @@ def test_an_accepted_target_without_an_instruction_form_is_refused(
 
     with pytest.raises(PluginManifestError, match="eps"):
         load_plugins(tmp_path)
+
+
+async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -> None:
+    """Staged inputs are entries under <skill>/inputs/ naming digests already stored, so
+    the runner installs them with the skill and nothing is uploaded twice."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    found = plugin("run-analysis", REPO_PLUGINS)
+    stored = await store.put_bytes(b'{"/jobs/a": {}}')
+    trace = await store.put_bytes(b"trajectory")
+    inputs = [
+        LayerEntry("responses.json", stored.digest, 15),
+        LayerEntry("files/t1/agent/trajectory.json", trace.digest, 10),
+    ]
+
+    reference = await publish_skill(found, store, inputs)
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    root = await materialise_bundle(store, parts[0], tmp_path / "bundles")
+    folder = root / parts[1] / "inputs"
+
+    assert (folder / "responses.json").read_bytes() == b'{"/jobs/a": {}}'
+    assert (folder / "files" / "t1" / "agent" / "trajectory.json").read_text() == (
+        "trajectory"
+    )
