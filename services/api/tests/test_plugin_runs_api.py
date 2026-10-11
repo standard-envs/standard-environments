@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
+from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services import plugin_runs
@@ -503,3 +504,27 @@ async def test_a_launch_charges_the_ordinary_job_estimate_to_the_ceiling(
     job = await session.get(JobSubmission, row.job_id)
     assert asked == [1.5]  # 100,000 tokens at $15 per million
     assert job is not None and job.estimated_usd == 1.5
+
+
+async def test_a_round_launch_is_for_contributors_and_names_its_round(
+    client, session, users, two_publications
+) -> None:
+    """A contributor's round launch ties the analysis to that round at its revision; a
+    lab user, who may read the leaderboard but not publish to it, queues nothing."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    lab = await _launch(client, user=LAB, round_id=stored.round_id)
+    jobs_after_refusal = await session.scalar(
+        sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+    )
+    launched = await _launch(client, round_id=stored.round_id)
+
+    assert (lab.status_code, lab.json()["detail"]["code"]) == (403, "forbidden")
+    assert jobs_after_refusal == 0
+    assert launched.status_code == 201, launched.text
+    body = launched.json()
+    assert (body["target_kind"], body["round_id"]) == ("round", str(stored.round_id))
+    assert body["round_revision"] == stored.revision
