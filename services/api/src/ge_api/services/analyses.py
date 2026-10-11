@@ -22,6 +22,7 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.run_groups import can_read_run_group
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
 from ge_api.services.task_tree import (
     TaskFile,
@@ -32,6 +33,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 #: The file every analysis opens on, at the root of its tree.
@@ -57,6 +59,9 @@ __all__ = [
     "store_analysis",
     "target_spec",
 ]
+
+
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 class AnalysisRefused(ValueError):
@@ -117,7 +122,12 @@ async def resolve_target(
         return group
     jobs = list(
         await session.scalars(
-            sa.select(JobSubmission).where(JobSubmission.job_id.in_(spec.job_ids))
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id.in_(spec.job_ids),
+                # Analyses read finished runs; a queued or non-run job is no target.
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.status.in_(_TERMINAL),
+            )
         )
     )
     found = {job.job_id: job for job in jobs if viewer_owns(job, principal)}

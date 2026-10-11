@@ -35,6 +35,11 @@ verified:
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
   - by: "claude/ge-analyze"
+    at: "2026-10-11T04:30:00Z"
+    details: "ge-analyze review (2026-10-10): a jobs target names finished harbor_run jobs only; a queued or non-run job is refused like another user's."
+    method: "ge-analyze review (2026-10-10): read the sentence against resolve_target in services/analyses.py and test_a_jobs_target_must_be_finished_runs; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "ge-analyze targets (2026-10-10): the analyses section names the renamed `analyses` table, the run-group and jobs targets, their read rule and the `/analyses` routes, keeping `/round-analyses` for reads."
     method: "ge-analyze targets (2026-10-10): read the analyses section against routers/analyses.py, services/analyses.py, the migration e4b7c2a91d35 and tests/test_analyses_api.py; the rest of the note was not re-read."
@@ -873,8 +878,8 @@ Both reads still answer at their first paths, `/round-analyses/{id}` and its `/f
 
 An analysis can also target a run group or a chosen set of jobs (ge-analyze, 2026-10-10), so
 My tasks, a custom benchmark's runs and a single task's run get reports too. `POST /analyses`
-names exactly one of `round_id`, `group_id` or repeated `job_id` (at most 200 jobs; none or
-several kinds is a 422) and takes the same body and limits; `POST /rounds/{round_id}/analyses`
+names exactly one of `round_id`, `group_id` or repeated `job_id` (at most 200 jobs, each a
+finished `harbor_run`; none or several kinds is a 422) and takes the same body and limits; `POST /rounds/{round_id}/analyses`
 is that route for a round. The `analyses` table keeps the target kind, `round_id` and
 `round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
 jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the

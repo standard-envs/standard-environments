@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     RunGroup,
 )
 from ge_api.testing import as_user, recorded_disk_writes
+from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -69,8 +70,10 @@ async def _custom_run_group(session, owner: str) -> RunGroup:
 
 
 async def _job(session, owner: str) -> JobSubmission:
-    """A job *owner* submitted, standing for one task's run."""
-    job = JobSubmission(harbor_job_config={}, submitted_by=owner)
+    """A finished run *owner* submitted, standing for one task's run."""
+    job = JobSubmission(
+        harbor_job_config={}, submitted_by=owner, status=RunStatus.SUCCEEDED
+    )
     session.add(job)
     await session.flush()
     await session.commit()
@@ -393,3 +396,27 @@ async def test_the_jobs_cap_answers_422_on_the_wire(client, users) -> None:
     response = await client.get(f"/analyses?{query}", headers=as_user(OWNER))
 
     assert response.status_code == 422
+
+
+async def test_a_jobs_target_must_be_finished_runs(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 814): a queued job or a non-run job of the caller's is no finished run,
+    so naming it is the target's own 404, as for a job that is not theirs."""
+    queued = JobSubmission(harbor_job_config={}, submitted_by=OWNER)
+    build = JobSubmission(
+        harbor_job_config={},
+        submitted_by=OWNER,
+        kind="image_build",
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add_all([queued, build])
+    await session.commit()
+
+    for job_id in (queued.job_id, build.job_id):
+        refused = await client.post(
+            f"/analyses?job_id={job_id}&producer=p",
+            content=_report(tmp_path / str(job_id)),
+            headers={**as_user(OWNER), **GZIP},
+        )
+        assert refused.status_code == 404, refused.text
