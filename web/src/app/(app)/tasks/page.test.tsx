@@ -1019,6 +1019,45 @@ describe("TasksPage", () => {
       expect(stale).toBeEnabled();
     });
 
+    it("counts only runnable picks against the cap, so a blocked pick can be replaced", async () => {
+      launcherCap.max = 1;
+      let mine = page([MINE]);
+      mockTaskLists(() => mine, page([FORK]));
+      const user = userEvent.setup();
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+      expect(await screen.findByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
+
+      mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }]);
+      await act(() => client.invalidateQueries());
+
+      await waitFor(() =>
+        expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeEnabled(),
+      );
+      await user.click(screen.getByRole("checkbox", { name: "Select Forked one" }));
+      expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent(
+        "1 task version",
+      );
+    });
+
+    it("clears a pick that turned unrunnable from the page header", async () => {
+      let mine = page([MINE]);
+      mockTaskLists(() => mine, page([FORK]));
+      const user = userEvent.setup();
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+
+      mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }]);
+      await act(() => client.invalidateQueries());
+      await screen.findByText(/not runnable/);
+      const header = screen.getByRole("checkbox", { name: "Select this page of tasks" });
+      expect(header).toBeEnabled();
+      await user.click(header);
+
+      expect(screen.getByRole("checkbox", { name: "Select Mine" })).not.toBeChecked();
+      expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull();
+    });
+
     it("starts no selection create while another create is in flight", async () => {
       vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
         new Promise(() => undefined),

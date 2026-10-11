@@ -101,9 +101,11 @@ function IdentityTasksPage({
   const live = new Map(
     [...(data?.items ?? []), ...(forks.data?.items ?? [])].map((task) => [task.id, task]),
   );
+  // Cut at the cap: a blocked pick that runs again may come back beside its replacement.
   const runnablePicks = [...picked]
     .map(([id, task]) => live.get(id) ?? task)
-    .filter(isSelectable);
+    .filter(isSelectable)
+    .slice(0, MAX_SUBSET_TASKS);
   // Frozen while a create, append or launch is in flight: a refetch that changed the
   // list would remount the run section and drop the request.
   const [heldPicks, setHeldPicks] = useState<readonly CorpusTask[]>();
@@ -115,33 +117,37 @@ function IdentityTasksPage({
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
     const selectable = rows.filter(isSelectable);
     const unpicked = selectable.filter((task) => !picked.has(task.id));
-    const pickedHere = selectable.length - unpicked.length;
-    const fits = unpicked.length <= MAX_SUBSET_TASKS - picked.size;
+    // A pick that turned unrunnable still counts here, so the header can clear it,
+    // but not against the cap: only runnable picks reach the run.
+    const pickedHere = rows.filter((task) => picked.has(task.id)).length;
+    const room = MAX_SUBSET_TASKS - runnablePicks.length;
+    const fits = unpicked.length <= room;
     return {
       isSelected: (taskId) => picked.has(taskId),
-      isDisabled: (taskId) =>
-        selectionHeld || (!picked.has(taskId) && picked.size >= MAX_SUBSET_TASKS),
+      isDisabled: (taskId) => selectionHeld || (!picked.has(taskId) && room <= 0),
       onToggle: (taskId) => {
         if (selectionHeld) return;
         const task = rows.find((row) => row.id === taskId);
         setPicked((current) => {
           const next = new Map(current);
           if (next.has(taskId)) next.delete(taskId);
-          else if (task && next.size < MAX_SUBSET_TASKS) next.set(taskId, task);
+          else if (task && room > 0) next.set(taskId, task);
           return next;
         });
       },
       header: {
         label,
         checked: selectable.length > 0 && unpicked.length === 0,
-        indeterminate: pickedHere > 0 && unpicked.length > 0,
-        disabled: selectionHeld || selectable.length === 0 || (pickedHere === 0 && !fits),
+        indeterminate: pickedHere > 0 && (unpicked.length > 0 || selectable.length === 0),
+        disabled:
+          selectionHeld ||
+          (pickedHere === 0 && (selectable.length === 0 || !fits)),
         title: fits ? undefined : `A run holds at most ${MAX_SUBSET_TASKS} tasks.`,
         onToggle: () =>
           setPicked((current) => {
             const next = new Map(current);
             // A page that cannot all fit, or is all picked, is cleared instead.
-            if (unpicked.length === 0 || !fits) for (const task of selectable) next.delete(task.id);
+            if (unpicked.length === 0 || !fits) for (const task of rows) next.delete(task.id);
             else for (const task of unpicked) next.set(task.id, task);
             return next;
           }),
