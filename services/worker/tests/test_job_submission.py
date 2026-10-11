@@ -6762,3 +6762,189 @@ async def test_ingested_graded_timeout_is_not_demoted(
     )
     handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
     assert await service._demote_failed_attempts(session, job, handle) is handle
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "in_agent_record", "promoted"),
+    [
+        ("AgentTimeoutError", False, True),
+        ("AgentTimeoutError", True, True),
+        ("RewardFileNotFoundError", False, False),
+    ],
+)
+async def test_a_harbor_failed_timeout_job_finishes_once_its_zero_is_scored(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    exception_type,
+    in_agent_record,
+    promoted,
+):
+    """Harbor exits non-zero when a timed-out agent left no reward; ingestion scores
+    that trial 0, so the job finished. Any other ungraded trial keeps it failed."""
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ungraded-timeout",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    result = {
+        "id": str(trial.trial_id),
+        "trial_name": trial.trial_name,
+        "task_name": trial.task_name,
+        "started_at": "2026-10-08T13:25:00Z",
+        "finished_at": "2026-10-08T13:30:06Z",
+        "agent_result": {
+            "n_input_tokens": 352703,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 2855,
+        },
+        "agent_execution": {"finished_at": "2026-10-08T13:29:57Z"},
+        "exception_info": {"exception_type": exception_type},
+        "verifier": {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        },
+        "verifier_result": None,
+    }
+    # A regrade ingests the grader's result; the timeout is in the agent record.
+    agent_record = None
+    if in_agent_record:
+        agent_record = {**result}
+        result = {**result, "exception_info": None}
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job.job_id,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="invalid",
+            reason="verifier_isolation_unproven",
+            agent_record=agent_record,
+        ),
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.FAILED, error="exit 1")
+
+    after = await service._promote_graded_timeouts(session, job, handle)
+
+    if promoted:
+        assert (after.status, after.error) == (RunStatus.SUCCEEDED, None)
+    else:
+        assert after is handle
+
+
+@pytest.mark.parametrize("case", ["mixed", "runner_reason", "cancelled"])
+async def test_a_timeout_zero_promotes_only_a_harbor_failure_with_every_trial_graded(
+    session, users, ingested_task, bundle_storage, tmp_path, case
+):
+    """An ungraded sibling, a runner failure reason or a cancellation keeps the
+    outcome Harbor reported, even beside a scored timeout 0."""
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "timeout-guard",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [{}, {}] if case == "mixed" else [{}]
+    )
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id == job.job_id)
+            .order_by(Trial.trial_name)
+        )
+    )
+    for index, trial in enumerate(trials):
+        await ingest_trial_result(
+            session,
+            {
+                "id": str(trial.trial_id),
+                "trial_name": trial.trial_name,
+                "task_name": trial.task_name,
+                "started_at": "2026-10-08T13:25:00Z",
+                "finished_at": "2026-10-08T13:30:06Z",
+                "agent_result": {
+                    "n_input_tokens": 352703,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 2855,
+                },
+                "agent_execution": {"finished_at": "2026-10-08T13:29:57Z"},
+                "exception_info": {
+                    "exception_type": "AgentTimeoutError"
+                    if index == 0
+                    else "RewardFileNotFoundError"
+                },
+                "verifier": {
+                    "started_at": "2026-10-08T13:29:57Z",
+                    "finished_at": "2026-10-08T13:30:06Z",
+                },
+                "verifier_result": None,
+            },
+            job_id=job.job_id,
+            submitted_by="dev-admin",
+            _evidence=_TrialEvidence(
+                authority="invalid", reason="verifier_isolation_unproven"
+            ),
+        )
+    handle = RunHandle(
+        job_id=job.job_id,
+        status=RunStatus.CANCELLED if case == "cancelled" else RunStatus.FAILED,
+        error="exit 1",
+        failure_reason="vm_preempted" if case == "runner_reason" else None,
+    )
+
+    assert await service._promote_graded_timeouts(session, job, handle) is handle
+
+
+async def test_usage_reconciliation_reads_the_promoted_status(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 815): the gateway records the job's outcome, so a timeout 0's job is
+    promoted before usage reconciliation runs, and the stored job agrees."""
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.FAILED
+    service = make_service(
+        session, runner, data_dir=tmp_path / "promote-order", storage=bundle_storage
+    )
+    seen: list[RunStatus] = []
+    reconcile = service._reconcile_model_usage
+
+    async def record(session, job, status, **kwargs):
+        """Keep the status reconciliation was given."""
+        seen.append(status)
+        return await reconcile(session, job, status, **kwargs)
+
+    async def promote(session, job, current):
+        """Stand in for a job whose only trial scored a timeout 0."""
+        return current.model_copy(update={"status": RunStatus.SUCCEEDED, "error": None})
+
+    service._reconcile_model_usage = record
+    service._promote_graded_timeouts = promote
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)  # claim + materialise + launch
+    await drive(service)  # poll -> terminal -> ingest -> promote -> reconcile -> ack
+
+    await session.refresh(job)
+    assert seen == [RunStatus.SUCCEEDED]
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.terminal_status is RunStatus.SUCCEEDED

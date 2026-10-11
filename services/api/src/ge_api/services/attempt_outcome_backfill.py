@@ -33,9 +33,12 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     classify_agent_phase,
     classify_score_reason,
     graded_agent_timeout,
+    scored_agent_timeout,
+    ungraded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
@@ -276,7 +279,7 @@ async def _retained_no_answer(
     payload = trial.harbor_payload or {}
     if (
         payload.get(SCORE_REASON_KEY) is not None
-        or graded_agent_timeout(payload)
+        or scored_agent_timeout(payload)
         or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
     ):
         return None
@@ -310,7 +313,8 @@ async def _backfill_graded_timeouts(
     trial_ids: list[UUID],
     dry_run: bool,
 ) -> tuple[list[UUID], list[UUID]]:
-    """Clear historical timeout errors only when persisted primary grading succeeded."""
+    """Clear historical timeout errors when persisted primary grading succeeded, and
+    score 0 a timeout the verifier left with no reward at all."""
     query = (
         sa.select(Trial)
         .where(
@@ -357,6 +361,12 @@ async def _backfill_graded_timeouts(
         )
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
+            # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
+            # failed a NOT SCORED one). Review: a stored failed attempt isn't re-read.
+            zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
+                payload.get("verifier_result") is None
+                and ungraded_agent_timeout(payload)
+            )
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
@@ -364,7 +374,7 @@ async def _backfill_graded_timeouts(
                     payload.get("_ge_evidence_authority"),
                     payload.get("_ge_evidence_reason"),
                 )
-                or not graded_agent_timeout(payload)
+                or not (zero or graded_agent_timeout(payload))
                 or classify_agent_phase(
                     payload,
                     gateway_requests=_gateway_requests(payload),
@@ -379,12 +389,28 @@ async def _backfill_graded_timeouts(
                     sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
                 )
             )
-            if not rewards or any(
-                row.status != RewardStatus.SCORED or row.value is None
-                for row in rewards
+            if zero and not rewards:
+                # As ingestion now records it: a scored 0 beside Harbor's raw timeout.
+                session.add(
+                    TrialReward(
+                        trial_id=trial.trial_id,
+                        dimension=PREFERRED_REWARD_DIMENSION,
+                        value=0.0,
+                        status=RewardStatus.SCORED,
+                    )
+                )
+                payload[TIMEOUT_ZERO_KEY] = True
+                trial.harbor_payload = payload
+            elif (
+                not rewards
+                or any(
+                    row.status != RewardStatus.SCORED or row.value is None
+                    for row in rewards
+                )
+                or not any(
+                    row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards
+                )
             ):
-                continue
-            if not any(row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards):
                 continue
             if trial.exception_type == AGENT_TIMEOUT:
                 trial.exception_type = None
@@ -400,6 +426,8 @@ async def _backfill_graded_timeouts(
                 submission is None
                 or submission.kind != "harbor_run"
                 or submission.status != RunStatus.FAILED
+                # Review: a stored error names a runner failure, so it is kept; a job
+                # that failed only on a timeout 0 stores none.
                 or submission.last_error
                 or submission.terminal_error
             ):

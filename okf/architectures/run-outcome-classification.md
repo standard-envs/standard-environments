@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T02:30:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -32,6 +32,11 @@ verified:
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
     method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
+  - by: "claude/timeout-scores-zero"
+    at: "2026-10-11T02:30:00Z"
+    details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
+    method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
@@ -129,6 +134,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | graded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, and grading produced finite rewards without reward errors | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor timeout evidence is retained |
+| ungraded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, its verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded timeout |
 | void | Harbor raised an exception other than a successfully graded agent timeout, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
 Graded agent timeouts count as completed across Local Docker, split GCP Batch,
@@ -138,6 +144,16 @@ grade, including credit for partial output, is retained. Grader timeouts,
 infrastructure exceptions, cancellation, and incomplete evidence keep their
 existing handling. The transcript and run list use the effective exception
 column; operators can still inspect the raw Harbor timeout record.
+An agent timeout the verifier left with no reward at all (`ungraded_agent_timeout`)
+is a finished attempt that scores 0: ingestion reads `timeout_zero_view`, which
+adds `reward: 0.0`, and stores Harbor's payload unchanged beside `_ge_timeout_zero`.
+A verifier that never started (teardown failed after the timeout), a judge that
+printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
+unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
+`_promote_graded_timeouts` ends a `harbor_run` job `succeeded` once a trial carries
+`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run`).
+`attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
+timeouts ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
 clear a timeout; attested evidence and existing legacy compatibility retain their
 policy. Completion also requires a parseable finished timestamp and finite primary

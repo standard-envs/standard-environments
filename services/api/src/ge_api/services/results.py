@@ -103,6 +103,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
@@ -113,6 +114,8 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_timeout,
+    timeout_zero_view,
+    ungraded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import (
     PhaseTree,
@@ -1437,10 +1440,16 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
-    scored_timeout = timeout_grade_evidence(
-        evidence.authority, evidence.reason
-    ) and graded_agent_timeout(
+    timeout_evidence = timeout_grade_evidence(evidence.authority, evidence.reason)
+    # An agent timeout the verifier left without any reward is a finished 0, graded
+    # through the same timeout path; the stored payload keeps Harbor's raw result.
+    timeout_zero = timeout_evidence and ungraded_agent_timeout(
         scrubbed_trial,
+        agent_record=evidence.agent_record,
+        reward_errors=reward_errors,
+    )
+    scored_timeout = timeout_evidence and graded_agent_timeout(
+        timeout_zero_view(scrubbed_trial) if timeout_zero else scrubbed_trial,
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
@@ -1530,6 +1539,8 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
+        if timeout_zero:
+            harbor_payload[TIMEOUT_ZERO_KEY] = True
         # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
         # graded timeout made model calls and its empty answer is known to be the agent
         # running out of time, so it earns 0; `no_answer` voids an empty answer with no
@@ -1985,7 +1996,9 @@ async def ingest_trial_result(
         n_rewards = await _ingest_rewards(
             session,
             trial_id,
-            trial_result,
+            timeout_zero_view(trial_result)
+            if timeout_zero and attempt_failure is None
+            else trial_result,
             reward_errors=reward_errors if sidecars_allowed else None,
             scrub=scrub,
             attempt_failure=attempt_failure,
