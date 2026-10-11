@@ -18,6 +18,7 @@ verified:
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Regrade route, symlinks, messages (2026-10-10): an unchanged judge keeps only its own route (_regrade_source_judge_route; no route for a self-hosted agent with a non-gateway judge, a hosted route still cloned), and bounded_tree_digest admits in-tree symlinks by link text while a link leaving the trial refuses."
+    method: "Regrade route, symlinks, messages (2026-10-10): read the retry-grading and evidence-digest paragraphs against _regrade_source_judge_route and bounded_tree_digest in services/api/src/ge_api/services/jobs.py and tree_entries in packages/ge-core/src/ge_core/layer_manifest.py; test_a_regrade_keeping_its_judge_carries_no_agent_model, test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model and test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks fail before and pass after. The rest of the note was not re-read."
     status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
