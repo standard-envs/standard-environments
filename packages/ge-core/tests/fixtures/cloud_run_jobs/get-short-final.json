@@ -1,0 +1,75 @@
+{
+  "status": 200,
+  "body": {
+    "name": "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-probe-plugin-run/executions/ge-probe-plugin-run-r9xdz",
+    "uid": "60b67f09-2c80-4dc5-ad8a-54da579903ce",
+    "generation": "1",
+    "labels": {
+      "purpose": "probe"
+    },
+    "createTime": "2026-10-11T23:33:28.447262Z",
+    "completionTime": "2026-10-11T23:33:48.936471Z",
+    "updateTime": "2026-10-11T23:33:28.447262Z",
+    "launchStage": "GA",
+    "job": "ge-probe-plugin-run",
+    "parallelism": 1,
+    "taskCount": 1,
+    "template": {
+      "containers": [
+        {
+          "image": "us-docker.pkg.dev/cloudrun/container/job@sha256:17582ad4c9953d54c33745d8a95c33dcf4eb3e881cfac3781c27ccec309e4f84",
+          "env": [
+            {
+              "name": "SLEEP_MS",
+              "value": "1000"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "1000m",
+              "memory": "512Mi"
+            }
+          }
+        }
+      ],
+      "maxRetries": 0,
+      "timeout": "600s",
+      "serviceAccount": "453345977606-compute@developer.gserviceaccount.com",
+      "executionEnvironment": "EXECUTION_ENVIRONMENT_GEN2"
+    },
+    "conditions": [
+      {
+        "type": "Started",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Started deployed execution in 14.19s.",
+        "lastTransitionTime": "2026-10-11T23:33:44.643588Z"
+      },
+      {
+        "type": "Completed",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Execution completed successfully in 15.35s.",
+        "lastTransitionTime": "2026-10-11T23:33:48.936471Z"
+      },
+      {
+        "type": "ContainerReady",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Imported container image in 1.91s.",
+        "lastTransitionTime": "2026-10-11T23:33:30.358681Z"
+      },
+      {
+        "type": "ResourcesAvailable",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Provisioned imported containers.",
+        "lastTransitionTime": "2026-10-11T23:33:30.449349Z"
+      }
+    ],
+    "observedGeneration": "1",
+    "succeededCount": 1,
+    "startTime": "2026-10-11T23:33:33.585175Z",
+    "logUri": "https://console.cloud.google.com/logs/viewer?project=general-envs-poc-20260824&advancedFilter=resource.type%3D%22cloud_run_job%22%0Aresource.labels.job_name%3D%22ge-probe-plugin-run%22%0Aresource.labels.location%3D%22us-east1%22%0Alabels.%22run.googleapis.com/execution_name%22%3D%22ge-probe-plugin-run-r9xdz%22",
+    "creator": "davidbzyk@gmail.com",
+    "client": "gcloud",
+    "clientVersion": "581.0.0",
+    "etag": "\"CMi5sNYGELDaotUB/cHJvamVjdHMvZ2VuZXJhbC1lbnZzLXBvYy0yMDI2MDgyNC9sb2NhdGlvbnMvdXMtZWFzdDEvam9icy9nZS1wcm9iZS1wbHVnaW4tcnVuL2V4ZWN1dGlvbnMvZ2UtcHJvYmUtcGx1Z2luLXJ1bi1yOXhkeg\""
+  }
+}

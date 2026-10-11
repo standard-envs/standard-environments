@@ -1,0 +1,122 @@
+"""The Cloud Run job adapter against bodies recorded from the live API on 2026-10-11."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ge_core.adapters.cloud_run_jobs import CloudRunJobs, ExecutionState
+
+RECORDED = Path(__file__).parent / "fixtures" / "cloud_run_jobs"
+EXECUTION = (
+    "projects/general-envs-poc-20260824/locations/us-east1/jobs/"
+    "ge-probe-plugin-run/executions/ge-probe-plugin-run-r9xdz"
+)
+
+
+class _Response:
+    """A recorded response as `AuthorizedSession` returns it."""
+
+    def __init__(self, name: str) -> None:
+        recorded = json.loads((RECORDED / f"{name}.json").read_text())
+        self.status_code = recorded["status"]
+        self._body = recorded["body"]
+        self.content = json.dumps(self._body).encode()
+
+    def json(self) -> Any:
+        """The recorded body."""
+        return self._body
+
+
+class _Session:
+    """Answers each call with the next recorded response and keeps what was sent."""
+
+    def __init__(self, *names: str) -> None:
+        self.responses = [_Response(name) for name in names]
+        self.calls: list[tuple[str, str, Any]] = []
+
+    def request(self, method: str, url: str, json: Any = None, **_: Any) -> _Response:
+        """Record the call; return the next recorded response."""
+        self.calls.append((method, url, json))
+        return self.responses.pop(0)
+
+
+def _jobs(session: _Session) -> CloudRunJobs:
+    """The adapter on the probe's job, over *session*."""
+    return CloudRunJobs(
+        project="general-envs-poc-20260824",
+        region="us-east1",
+        job="ge-probe-plugin-run",
+        session=session,
+    )
+
+
+async def test_run_sends_the_overrides_and_returns_the_execution_name() -> None:
+    """`jobs:run` carries the env and timeout; the operation names the execution."""
+    session = _Session("run-short")
+
+    name = await _jobs(session).run({"PLUGIN_RUN": "abc"}, timeout_seconds=3600)
+
+    assert name == EXECUTION
+    method, url, body = session.calls[0]
+    assert (method, url) == (
+        "POST",
+        "https://run.googleapis.com/v2/projects/general-envs-poc-20260824/"
+        "locations/us-east1/jobs/ge-probe-plugin-run:run",
+    )
+    assert body == {
+        "overrides": {
+            "containerOverrides": [{"env": [{"name": "PLUGIN_RUN", "value": "abc"}]}],
+            "taskCount": 1,
+            "timeout": "3600s",
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("recorded", "state", "message"),
+    [
+        ("get-long-running", ExecutionState.RUNNING, None),
+        ("get-short-final", ExecutionState.SUCCEEDED, None),
+        (
+            "get-fail-final",
+            ExecutionState.FAILED,
+            "Task ge-probe-plugin-run-fxhh4-task0 failed with exit code: 1 and "
+            "message: The container exited with an error.",
+        ),
+        ("get-long-final", ExecutionState.CANCELLED, None),
+    ],
+)
+async def test_get_reads_each_recorded_state(
+    recorded: str, state: ExecutionState, message: str | None
+) -> None:
+    """Running until `completionTime`; then whichever count the execution ended with."""
+    view = await _jobs(_Session(recorded)).get(EXECUTION)
+
+    assert view is not None
+    assert (view.state, view.message) == (state, message)
+
+
+async def test_get_of_an_unknown_execution_is_none() -> None:
+    """A 404 means the execution is gone, not an error."""
+    assert await _jobs(_Session("get-missing")).get(EXECUTION) is None
+
+
+async def test_cancel_of_a_running_execution_posts_cancel() -> None:
+    """Cancel posts to the execution's `:cancel`."""
+    session = _Session("cancel-long")
+
+    await _jobs(session).cancel(EXECUTION)
+
+    assert session.calls[0][:2] == (
+        "POST",
+        f"https://run.googleapis.com/v2/{EXECUTION}:cancel",
+    )
+
+
+async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
+    """The API refuses to cancel what is no longer running; that is the goal reached."""
+    await _jobs(_Session("cancel-finished")).cancel(EXECUTION)
