@@ -1432,6 +1432,10 @@ async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
     timeout = {"exception_type": "AgentTimeoutError", "exception_message": "300.0 s"}
     result["exception_info"] = timeout
     result["verifier_result"] = verifier_result
+    result["verifier"] = {
+        "started_at": "2026-10-08T13:29:57Z",
+        "finished_at": "2026-10-08T13:30:06Z",
+    }
     await ingest_trial_result(
         session,
         result,
@@ -1457,6 +1461,10 @@ async def test_a_timeout_whose_judge_did_not_score_stays_failed(session, users):
     result = _trial_result(trial_id, usage=412, rewards={})
     result["exception_info"] = {"exception_type": "AgentTimeoutError"}
     result["verifier_result"] = None
+    result["verifier"] = {
+        "started_at": "2026-10-08T13:29:57Z",
+        "finished_at": "2026-10-08T13:30:06Z",
+    }
     await ingest_trial_result(
         session,
         result,
@@ -1479,6 +1487,10 @@ async def test_an_ungraded_timeout_without_model_calls_stays_failed(session, use
     result = _trial_result(trial_id, usage=0, rewards={})
     result["exception_info"] = {"exception_type": "AgentTimeoutError"}
     result["verifier_result"] = None
+    result["verifier"] = {
+        "started_at": "2026-10-08T13:29:57Z",
+        "finished_at": "2026-10-08T13:30:06Z",
+    }
     await ingest_trial_result(session, result, submitted_by="dev-admin")
     trial = await session.get(Trial, trial_id)
     assert trial.exception_type == "AgentTimeoutError"
@@ -1509,15 +1521,20 @@ async def test_graded_timeout_without_model_calls_remains_failed(session, users)
         ("invalid", "batch_phase_not_succeeded"),
     ],
 )
+@pytest.mark.parametrize("rewardless", [False, True])
 async def test_timeout_grade_cannot_hide_missing_or_incomplete_evidence(
-    session, users, authority, reason
+    session, users, authority, reason, rewardless
 ):
-    """Absent evidence and a failed grader retain the effective timeout error."""
+    """Absent evidence and a failed grader retain the effective timeout error, and
+    give a timeout the verifier left without a reward no 0 either."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()
     result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
     result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    if rewardless:
+        result["verifier_result"] = None
+        result["verifier"] = {"started_at": "2026-10-08T13:29:57Z"}
     await ingest_trial_result(
         session,
         result,
@@ -1526,11 +1543,14 @@ async def test_timeout_grade_cannot_hide_missing_or_incomplete_evidence(
     )
     trial = await session.get(Trial, trial_id)
     assert trial.exception_type == "AgentTimeoutError"
+    assert TIMEOUT_ZERO_KEY not in trial.harbor_payload
+    if rewardless:
+        assert ("reward", 0.0, "scored", None) not in await _rows(session, trial_id)
     if reason == "batch_grader_incomplete":
         assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
-        assert await _rows(session, trial_id) == [
-            ("reward", None, "errored", "agent_failed")
-        ]
+        assert await _rows(session, trial_id) == (
+            [] if rewardless else [("reward", None, "errored", "agent_failed")]
+        )
 
 
 @pytest.mark.parametrize(

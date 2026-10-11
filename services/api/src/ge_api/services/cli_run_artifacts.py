@@ -32,6 +32,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_verifier_phase,
     graded_agent_timeout,
+    scored_agent_timeout,
     timeout_scoring_view,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
@@ -862,8 +863,8 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        scored_timeout = graded_agent_timeout(
-            _scored_result(candidate),
+        scored_timeout = scored_agent_timeout(
+            candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
         )

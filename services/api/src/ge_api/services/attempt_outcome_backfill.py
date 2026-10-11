@@ -383,9 +383,7 @@ async def _backfill_graded_timeouts(
                     sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
                 )
             )
-            if zero:
-                if rewards:
-                    continue
+            if zero and not rewards:
                 # As ingestion now records it: a scored 0 beside Harbor's raw timeout.
                 session.add(
                     TrialReward(
@@ -396,6 +394,7 @@ async def _backfill_graded_timeouts(
                     )
                 )
                 payload[TIMEOUT_ZERO_KEY] = True
+                trial.harbor_payload = payload
             elif (
                 not rewards
                 or any(
@@ -421,6 +420,9 @@ async def _backfill_graded_timeouts(
                 submission is None
                 or submission.kind != "harbor_run"
                 or submission.status != RunStatus.FAILED
+                # Review: a stored error names a runner failure, so it is kept. A
+                # job that failed only on a timeout 0 stores none (the 2026-10-08
+                # PinchBench rows), so the backfill and the worker's promotion agree.
                 or submission.last_error
                 or submission.terminal_error
             ):

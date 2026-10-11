@@ -238,15 +238,31 @@ def ungraded_agent_timeout(
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
 ) -> bool:
-    """A typed agent timeout whose verifier wrote no reward and no reward error: the
-    agent ran out of time, so the attempt is finished and scores 0."""
+    """A typed agent timeout whose verifier started but wrote no reward and no reward
+    error: the agent ran out of time, so the attempt is finished and scores 0."""
     if not _finished_agent_timeout(trial_result, agent_record) or reward_errors:
         return False
+    steps = trial_result.get("step_results")
+    records = [trial_result, *(steps if isinstance(steps, list) else [])]
+    # A verifier that never started (teardown failed after the timeout) graded nothing.
+    if not any(_verifier_started(record) for record in records):
+        return False
     verifier = trial_result.get("verifier_result")
-    if verifier is None:
-        return True
-    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
-    return isinstance(verifier, Mapping) and not rewards
+    if verifier is not None and not isinstance(verifier, Mapping):
+        return False
+    try:
+        dimensions, _ = collect_reward_dimensions(trial_result)
+    except ValueError:
+        return False
+    # Unknown agent usage is not proof of zero calls, so a hung agent also scores 0:
+    # the principal's rule is that a timed-out attempt is finished, whatever it did.
+    return not dimensions and not (verifier and verifier.get("rewards"))
+
+
+def _verifier_started(record: Any) -> bool:
+    """Harbor's verifier timing on this record shows the verifier ran."""
+    timing = record.get("verifier") if isinstance(record, Mapping) else None
+    return isinstance(timing, Mapping) and timing.get("started_at") is not None
 
 
 def timeout_zero_view(trial_result: Mapping[str, Any]) -> dict[str, Any]:
@@ -270,6 +286,23 @@ def timeout_scoring_view(
     ):
         return timeout_zero_view(trial_result)
     return trial_result
+
+
+def scored_agent_timeout(
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
+) -> bool:
+    """A typed agent timeout that counts as graded: its own rewards, or a 0 when the
+    verifier left none (`timeout_scoring_view`)."""
+    return graded_agent_timeout(
+        timeout_scoring_view(
+            trial_result, agent_record=agent_record, reward_errors=reward_errors
+        ),
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+    )
 
 
 def classify_agent_record(

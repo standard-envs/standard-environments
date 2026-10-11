@@ -627,7 +627,10 @@ def build_parser() -> argparse.ArgumentParser:
     outcome_backfill.add_argument(
         "--include-graded-timeouts",
         action="store_true",
-        help="Clear historical agent timeout errors when persisted grading succeeded.",
+        help=(
+            "Clear historical agent timeout errors when persisted grading succeeded, "
+            "and score 0 a timeout whose verifier wrote no reward."
+        ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
     outcome_backfill.add_argument("--job-id", type=UUID, default=None)

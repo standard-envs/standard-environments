@@ -6807,6 +6807,10 @@ async def test_a_harbor_failed_timeout_job_finishes_once_its_zero_is_scored(
         },
         "agent_execution": {"finished_at": "2026-10-08T13:29:57Z"},
         "exception_info": {"exception_type": exception_type},
+        "verifier": {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        },
         "verifier_result": None,
     }
     # A regrade ingests the grader's result; the timeout is in the agent record.
@@ -6833,3 +6837,69 @@ async def test_a_harbor_failed_timeout_job_finishes_once_its_zero_is_scored(
         assert (after.status, after.error) == (RunStatus.SUCCEEDED, None)
     else:
         assert after is handle
+
+
+@pytest.mark.parametrize("case", ["mixed", "runner_reason", "cancelled"])
+async def test_a_timeout_zero_promotes_only_a_harbor_failure_with_every_trial_graded(
+    session, users, ingested_task, bundle_storage, tmp_path, case
+):
+    """An ungraded sibling, a runner failure reason or a cancellation keeps the
+    outcome Harbor reported, even beside a scored timeout 0."""
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "timeout-guard",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [{}, {}] if case == "mixed" else [{}]
+    )
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id == job.job_id)
+            .order_by(Trial.trial_name)
+        )
+    )
+    for index, trial in enumerate(trials):
+        await ingest_trial_result(
+            session,
+            {
+                "id": str(trial.trial_id),
+                "trial_name": trial.trial_name,
+                "task_name": trial.task_name,
+                "started_at": "2026-10-08T13:25:00Z",
+                "finished_at": "2026-10-08T13:30:06Z",
+                "agent_result": {
+                    "n_input_tokens": 352703,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 2855,
+                },
+                "agent_execution": {"finished_at": "2026-10-08T13:29:57Z"},
+                "exception_info": {
+                    "exception_type": "AgentTimeoutError"
+                    if index == 0
+                    else "RewardFileNotFoundError"
+                },
+                "verifier": {
+                    "started_at": "2026-10-08T13:29:57Z",
+                    "finished_at": "2026-10-08T13:30:06Z",
+                },
+                "verifier_result": None,
+            },
+            job_id=job.job_id,
+            submitted_by="dev-admin",
+            _evidence=_TrialEvidence(
+                authority="invalid", reason="verifier_isolation_unproven"
+            ),
+        )
+    handle = RunHandle(
+        job_id=job.job_id,
+        status=RunStatus.CANCELLED if case == "cancelled" else RunStatus.FAILED,
+        error="exit 1",
+        failure_reason="vm_preempted" if case == "runner_reason" else None,
+    )
+
+    assert await service._promote_graded_timeouts(session, job, handle) is handle

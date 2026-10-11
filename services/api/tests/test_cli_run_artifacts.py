@@ -3031,6 +3031,10 @@ def test_publication_analysis_accepts_an_agent_timeout_with_no_reward(tmp_path):
         result = json.loads(path.read_text())
         result["exception_info"] = {"exception_type": "AgentTimeoutError"}
         result["verifier_result"] = None
+        result["verifier"] = {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        }
         path.write_text(json.dumps(result))
     assert not _publication_inventory(catalog, jobs).issues
 
