@@ -2304,9 +2304,7 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     suite erasing the evidence it just committed. The name derives from the
     run's own database name, so a fresh run gets a fresh sibling and a
     repeated run against the same name appends -- harmless, because every
-    identity written into either carries a UUID no other run will claim. The
-    one exception: a sibling another branch migrated to a revision this
-    checkout lacks is dropped and rebuilt, since no upgrade can reach it.
+    identity written into either carries a UUID no other run will claim.
 
     **Operator note: these are never cleaned up by the suite.** Each distinct
     `GE_API_TEST_DATABASE_URL` these files run against leaves a permanent
