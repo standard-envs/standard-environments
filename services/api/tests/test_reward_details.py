@@ -342,6 +342,34 @@ def test_rewardkit_0_1_8_names_identify_criteria_without_an_id() -> None:
     assert row.reasoning == "No finding discusses a whitespace-only list."
 
 
+def test_programmatic_checks_sharing_a_name_keep_the_judge_rows() -> None:
+    """RewardKit names a programmatic check `<function>:<first argument>` and never
+    de-duplicates those, so a repeated name is skipped, not the whole document."""
+    rows = _parse_reward_details(
+        {
+            "files": {
+                "score": 0.5,
+                "criteria": [
+                    {"name": "file_contains:a.txt", "value": 1.0, "weight": 1.0},
+                    {"name": "file_contains:a.txt", "value": 0.0, "weight": 1.0},
+                ],
+                "kind": "programmatic",
+            },
+            "recall": {
+                "score": 1.0,
+                "criteria": [{"name": "g01", "value": 1.0, "raw": "yes"}],
+                "kind": "agent",
+            },
+        },
+        scrub=Scrubber(),
+    )
+
+    assert [(row.dimension, row.criterion_id) for row in rows] == [
+        ("files", "file_contains:a.txt"),
+        ("recall", "g01"),
+    ]
+
+
 def test_rewardkit_metadata_is_scrubbed_and_bounded() -> None:
     secret = "sk-proj-" + "CriterionMetadata9" * 2
     oversized = f"metadata-{secret}-" + "x" * 20_000

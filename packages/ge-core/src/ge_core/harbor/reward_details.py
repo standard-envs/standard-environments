@@ -159,6 +159,9 @@ def parse_reward_details(
                     )
                 identity = (dimension, criterion_id)
                 if identity in identities:
+                    if criterion.get("id") is None:
+                        # RewardKit never de-duplicates programmatic check names.
+                        continue
                     raise InvalidRewardDetails(
                         "duplicate criterion id within one reward dimension"
                     )

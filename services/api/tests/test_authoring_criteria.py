@@ -941,3 +941,40 @@ async def test_criteria_reads_are_private_and_mutations_keep_the_revision_fence(
             weight=2.0,
         )
     assert caught.value.current_revision_id == advanced.current_revision_id
+
+
+async def test_a_judge_rubric_in_a_nested_rubric_folder_can_be_written_and_listed(
+    session, users, bundle_storage
+) -> None:
+    """The editor writes the rubric layouts the criteria panel reads, so a criterion it
+    lists at `tests/rubric/recall/judge.toml` can be edited, one TOML per folder."""
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="rubric-folder"
+    )
+    await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/rubric/recall/judge.toml",
+        """[judge]
+timeout = 600
+
+[[criterion]]
+name = "pr-720-g01"
+description = "Empty mirror list passes installation"
+type = "binary"
+weight = 1.0
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [
+        ("pr-720-g01", "recall")
+    ]

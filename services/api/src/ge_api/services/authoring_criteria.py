@@ -17,6 +17,7 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
     delete_draft_file,
     get_draft,
+    is_rubric_toml_path,
     list_draft_tree,
     read_draft_file,
     write_draft_file,
@@ -446,13 +447,7 @@ def is_criteria_source(path: str, dimensions: Collection[str]) -> bool:
         return (not dimensions and len(parts) == 2) or (
             len(parts) == 3 and parts[1] in dimensions
         )
-    if not path.endswith(".toml"):
-        return False
-    return (
-        path == "tests/reward.toml"
-        or (len(parts) == 3 and parts[1] in dimensions)
-        or len(parts) == 4
-    )
+    return is_rubric_toml_path(path)
 
 
 def project_criteria_sources(
