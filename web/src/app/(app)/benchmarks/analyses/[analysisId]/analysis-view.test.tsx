@@ -207,4 +207,33 @@ describe("AnalysisView", () => {
     );
     expect(screen.queryByText(/^revision \d+$/)).toBeNull();
   });
+
+  it("fills in a queued analysis once it publishes, without a reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderView({ ...DETAIL, status: "queued", agent: "claude-code", files: [] });
+      expect(await screen.findByRole("status")).toHaveTextContent("running on claude-code");
+      vi.mocked(analysesApi.fetchAnalysis).mockResolvedValue(DETAIL);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(await screen.findByText(/Of 147 tasks, 138 passed/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists only analyses of the same job set as this target's others", async () => {
+    const jobs = { ...DETAIL, targetKind: "jobs" as const, roundId: null, roundRevision: null, stale: false };
+    renderView({ ...jobs, jobIds: ["job-a", "job-b"] });
+    vi.mocked(analysesApi.fetchAnalyses).mockResolvedValue([
+      { ...jobs, analysisId: "11111111-1111-4111-8111-111111111111", jobIds: ["job-b", "job-a"] },
+      { ...jobs, analysisId: "22222222-2222-4222-8222-222222222222", jobIds: ["job-a"] },
+      { ...jobs, analysisId: "33333333-3333-4333-8333-333333333333", jobIds: ["job-a", "job-c"] },
+    ]);
+
+    const nav = await screen.findByRole("navigation", { name: "Other analyses of this target" });
+    const links = within(nav).getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(links).toEqual(["/benchmarks/analyses/11111111-1111-4111-8111-111111111111"]);
+  });
 });

@@ -57,7 +57,8 @@ function IdentityTasksPage({
   const router = useRouter();
   const [offset, setOffset] = useState(0);
   const [forkOffset, setForkOffset] = useState(0);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // Picked tasks by id with their names, kept across pages for the Analyze note.
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
   const { data, error, isPending } = useTaskList(identity.userId, offset, 50, {
@@ -490,8 +491,8 @@ function IdentityTasksPage({
           {selected.size > 0 ? (
             <div className="flex items-center gap-3 border-b border-border-soft bg-elev/65 px-3.5 py-2">
               <span className="font-mono text-[11px] text-muted">{selected.size} selected</span>
-              <AnalyzeTasks taskIds={[...selected]} />
-              <button type="button" className="font-mono text-[11px] text-faint underline" onClick={() => setSelected(new Set())}>
+              <AnalyzeTasks tasks={[...selected].map(([id, label]) => ({ id, label }))} />
+              <button type="button" className="font-mono text-[11px] text-faint underline" onClick={() => setSelected(new Map())}>
                 Clear
               </button>
             </div>
@@ -533,8 +534,8 @@ function IdentityTasksPage({
                       aria-label={`Select ${task.org}/${task.name}`}
                       checked={selected.has(task.id)}
                       onChange={(event) => {
-                        const next = new Set(selected);
-                        if (event.target.checked) next.add(task.id);
+                        const next = new Map(selected);
+                        if (event.target.checked) next.set(task.id, `${task.org}/${task.name}`);
                         else next.delete(task.id);
                         setSelected(next);
                       }}

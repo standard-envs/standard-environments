@@ -40,6 +40,11 @@ verified:
     details: "ge-analyze launch (PR 817): a second launch returns the first while its job is pending or running, even after it published."
     method: "ge-analyze launch: read the sentence against _active_launch and test_a_filled_launch_still_holds_its_target_until_its_job_ends; the rest was not re-read."
     status: pass
+  - by: "claude/ge-analyze-web"
+    at: "2026-10-11T11:55:54Z"
+    details: "ge-analyze web (PR 819 round 2): the web paragraph names the finished-status run lookup, the 200-task refusal, the roster's credentials, the exact job set for other analyses, and the clash-suffixed task report."
+    method: "ge-analyze web: read the web paragraph against analyze-control.tsx, task-suggestions.tsx, analysis-view.tsx and their tests; the rest was not re-read."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
@@ -989,11 +994,14 @@ says which harness is running it and re-reads every five seconds until it is `re
 (the error shown). Analyze (`components/analyze-control.tsx`) appears on a completed leaderboard
 row for contributors and admins, on an expanded run group whose runs have all ended, on a task
 page beside a finished run, on My tasks for the selected tasks (each task's newest finished run
-of the caller's, from `GET /runs?task_id=&submitted_by=`; a task with none is named and left
-out), and on each My benchmarks card (the benchmark's newest run group with no run still
-active). The task page folds the newest `ready` analysis of its run above the task definition,
-opening the plugin's report for that task (`sections/*/tasks/<slug>.md`) or the summary when
-there is none.
+of the caller's, from `GET /runs?task_id=&submitted_by=` with the finished statuses; a task with
+none is named and left out, and more than 200 tasks, the launch's job cap, is refused before the
+dialog), and on each My benchmarks card (the newest of the benchmark's 20 latest run groups with
+no run still active). The dialog offers the credentials the roster lists for the chosen harness.
+A jobs analysis lists as "other analyses" only those of the same job set. The task page folds
+the newest `ready` analysis of its run above the task definition, opening the plugin's report
+for that task (`sections/*/tasks/<slug>.md`, or `<slug>-<first 8 of the task id>.md` when the
+plugin suffixed a clashing name) or the summary when there is none.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

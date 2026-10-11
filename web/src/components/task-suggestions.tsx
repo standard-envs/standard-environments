@@ -4,9 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { Markdown } from "@/components/ui/markdown";
-import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
+import { analysesKey, fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import type { ManifestEntry } from "@/data/dataset-client";
-import { analysesKey } from "@/components/analyze-control";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 

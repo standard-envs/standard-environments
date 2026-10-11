@@ -121,6 +121,19 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
 }
 
 /** The query naming *target* on the `/analyses` routes. */
+/** The key a target's analyses are cached under, shared by every view of it. */
+export function analysesKey(userId: string | undefined, target: AnalysisTarget) {
+  return ["analyses", userId, "target", target] as const;
+}
+
+/** The most jobs one launch may name (`AnalysisLaunchCreate.job_ids`). */
+export const MAX_ANALYSIS_JOBS = 200;
+
+/** Whether *entry* read exactly *jobIds*, not just one of them. */
+export function readsSameJobs(entry: Analysis, jobIds: readonly string[]): boolean {
+  return entry.jobIds.length === jobIds.length && jobIds.every((jobId) => entry.jobIds.includes(jobId));
+}
+
 export function targetQuery(target: AnalysisTarget): URLSearchParams {
   const query = new URLSearchParams();
   if (target.kind === "round") query.set("round_id", target.roundId);

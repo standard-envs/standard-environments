@@ -7,16 +7,19 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import {
+  analysesKey,
   fetchAnalyses,
   fetchAnalysisLaunchOptions,
   launchAnalysis,
+  MAX_ANALYSIS_JOBS,
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
-import { fetchCredentials } from "@/data/client";
+import { useAgentRoster } from "@/data/hooks";
 import { fetchRunGroups } from "@/data/run-groups-client";
-import { fetchRuns, isActiveRunStatus } from "@/data/runs-client";
+import { FINISHED_RUN_STATUSES, fetchRuns, isActiveRunStatus } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
+import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 
 /** The model a harness opens on; the reader may type any other the harness takes. */
 const DEFAULT_MODEL: Record<string, string> = { "claude-code": "claude-sonnet-5-5" };
@@ -29,11 +32,6 @@ const REPAIR: Record<string, string> = {
   unsupported_route: "Choose a harness the analysis plugin runs on.",
   not_configured: "In-app analysis is not set up on this deployment yet.",
 };
-
-/** The key a target's analyses are cached under, shared by every control on it. */
-export function analysesKey(userId: string | undefined, target: AnalysisTarget) {
-  return ["analyses", userId, "target", target] as const;
-}
 
 /** An Analyze button and its launch dialog, fetching nothing until opened; tables use
  *  it per row, and *onLaunched* hears of the queued analysis. */
@@ -50,7 +48,6 @@ export function AnalyzeButton({
 }) {
   const [open, setOpen] = useState(false);
   const [launched, setLaunched] = useState<Analysis | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <>
       {/* A caller with no list of its own (the leaderboard) still links what it launched. */}
@@ -59,16 +56,13 @@ export function AnalyzeButton({
           Analyzing…
         </Link>
       ) : null}
-      <Button ref={triggerRef} variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
+      <Button variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
         {label}
       </Button>
       {open ? (
         <AnalyzeDialog
           target={target}
-          onClose={() => {
-            setOpen(false);
-            triggerRef.current?.focus();
-          }}
+          onClose={() => setOpen(false)}
           onLaunched={(analysis) => (onLaunched ? onLaunched(analysis) : setLaunched(analysis))}
         />
       ) : null}
@@ -125,23 +119,31 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
   );
 }
 
-/** Runs read per task to find its newest finished one; older runs are not analyzed. */
-const RECENT_RUNS = 20;
+/** Run groups read per benchmark to find its newest finished one. */
+const RECENT_GROUPS = 20;
+
+/** A task picked on My tasks: its id, and the name a note shows. */
+export interface PickedTask {
+  readonly id: string;
+  readonly label: string;
+}
 
 /** Each task's newest finished run of the caller's, and the tasks that have none. */
 export async function latestFinishedJobs(
-  taskIds: readonly string[],
+  tasks: readonly PickedTask[],
   userId: string,
-): Promise<{ jobIds: string[]; missing: string[] }> {
+): Promise<{ jobIds: string[]; missing: PickedTask[] }> {
   const pages = await Promise.all(
-    taskIds.map((taskId) => fetchRuns({ taskId, submittedBy: userId, limit: RECENT_RUNS })),
+    tasks.map((task) =>
+      fetchRuns({ taskId: task.id, submittedBy: userId, status: FINISHED_RUN_STATUSES, limit: 1 }),
+    ),
   );
   const jobIds: string[] = [];
-  const missing: string[] = [];
+  const missing: PickedTask[] = [];
   pages.forEach((page, index) => {
-    const run = page?.items.find((item) => !isActiveRunStatus(item.status));
+    const run = page?.items[0];
     if (run) jobIds.push(run.jobId);
-    else missing.push(taskIds[index]);
+    else missing.push(tasks[index]);
   });
   return { jobIds, missing };
 }
@@ -184,21 +186,24 @@ function ResolvingAnalyze({ label, resolve }: { label: string; resolve: () => Pr
 }
 
 /** Analyze chosen tasks as one report over each one's latest finished run. */
-export function AnalyzeTasks({ taskIds }: { taskIds: readonly string[] }) {
+export function AnalyzeTasks({ tasks }: { tasks: readonly PickedTask[] }) {
   const { identity } = useIdentity();
   return (
     <ResolvingAnalyze
       // A new selection starts over: no note or launch link from the last one.
-      key={[...taskIds].sort().join(",")}
-      label={`Analyze ${taskIds.length} selected`}
+      key={tasks.map((task) => task.id).sort().join(",")}
+      label={`Analyze ${tasks.length} selected`}
       resolve={async () => {
-        const { jobIds, missing } = await latestFinishedJobs(taskIds, identity.userId);
+        if (tasks.length > MAX_ANALYSIS_JOBS) {
+          return { target: null, note: `One analysis reads at most ${MAX_ANALYSIS_JOBS} tasks; ${tasks.length} are selected.` };
+        }
+        const { jobIds, missing } = await latestFinishedJobs(tasks, identity.userId);
         const note =
           missing.length === 0
             ? null
-            : missing.length === taskIds.length
+            : missing.length === tasks.length
               ? "None of these tasks has a finished run of yours."
-              : `${missing.length} of ${taskIds.length} have no finished run and are left out.`;
+              : `Left out, no finished run of yours: ${missing.map((task) => task.label).join(", ")}.`;
         return { target: jobIds.length > 0 ? { kind: "jobs", jobIds } : null, note };
       }}
     />
@@ -211,7 +216,7 @@ export function AnalyzeBenchmark({ benchmarkId }: { benchmarkId: string }) {
     <ResolvingAnalyze
       label="Analyze latest run"
       resolve={async () => {
-        const page = await fetchRunGroups({ kind: "custom", id: benchmarkId }, { limit: RECENT_RUNS });
+        const page = await fetchRunGroups({ kind: "custom", id: benchmarkId }, { limit: RECENT_GROUPS });
         const group = page.items.find((item) => !item.children.some((child) => isActiveRunStatus(child.status)));
         return group
           ? { target: { kind: "run_group", groupId: group.groupId }, note: null }
@@ -232,20 +237,21 @@ function AnalyzeDialog({
   onLaunched: (analysis: Analysis) => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
+  const { identity } = useIdentity();
+  const roster = useAgentRoster(identity.userId);
+  // Declared before the focus effect, so it records the opener, not the dialog.
+  useRestoreFocus();
   const options = useQuery({
     queryKey: ["analyses", "launch-options"],
     queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal),
-  });
-  const credentials = useQuery({
-    queryKey: ["settings", "credentials"],
-    queryFn: ({ signal }) => fetchCredentials(signal),
   });
   const [agent, setAgent] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [credentialId, setCredentialId] = useState("");
   const chosenAgent = agent ?? options.data?.agents[0] ?? "";
   const chosenModel = model ?? DEFAULT_MODEL[chosenAgent] ?? "";
-  const usable = (credentials.data ?? []).filter((credential) => credential.usable);
+  // The roster's runnable credentials for this harness, as a run's launcher offers them.
+  const choices = roster.data?.verdicts.find((verdict) => verdict.name === chosenAgent)?.credentialChoices ?? [];
   const launch = useMutation({
     mutationFn: () =>
       launchAnalysis(target, {
@@ -272,6 +278,7 @@ function AnalyzeDialog({
           event.stopPropagation();
           onClose();
         }
+        trapTab(event, dialogRef.current);
       }}
     >
       <section
@@ -317,7 +324,14 @@ function AnalyzeDialog({
             </p>
             <label className="grid gap-1 font-mono text-[10.5px] text-faint">
               harness
-              <select className="input" value={chosenAgent} onChange={(event) => setAgent(event.target.value)}>
+              <select
+                className="input"
+                value={chosenAgent}
+                onChange={(event) => {
+                  setAgent(event.target.value);
+                  setCredentialId("");
+                }}
+              >
                 {options.data.agents.map((name) => (
                   <option key={name} value={name}>
                     {name}
@@ -338,9 +352,9 @@ function AnalyzeDialog({
               credential
               <select className="input" value={credentialId} onChange={(event) => setCredentialId(event.target.value)}>
                 <option value="">your default for this harness</option>
-                {usable.map((credential) => (
-                  <option key={credential.id} value={credential.id}>
-                    {credential.label} ({credential.provider})
+                {choices.map((choice) => (
+                  <option key={choice.credentialId} value={choice.credentialId}>
+                    {choice.label}
                   </option>
                 ))}
               </select>

@@ -9,14 +9,15 @@ import { Markdown } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { ManifestEntry } from "@/data/dataset-client";
 import {
+  analysesKey,
   fetchAnalyses,
   fetchAnalysis,
   fetchAnalysisFile,
+  readsSameJobs,
   type AnalysisDetail,
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
-import { analysesKey } from "@/components/analyze-control";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -199,7 +200,11 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     queryFn: ({ signal }) => fetchAnalyses(target!, signal),
     enabled: target !== null,
   });
-  const earlier = (others.data ?? []).filter((entry) => entry.analysisId !== analysisId);
+  // A jobs list holds every analysis naming any of these jobs; only the same set is this target's.
+  const earlier = (others.data ?? []).filter(
+    (entry) =>
+      entry.analysisId !== analysisId && (target?.kind !== "jobs" || readsSameJobs(entry, target.jobIds)),
+  );
   const head = detail ? heading(detail) : null;
 
   return (

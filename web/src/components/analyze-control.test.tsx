@@ -39,16 +39,27 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
   };
 }
 
+/** One runnable credential the roster offers a harness. */
+function CHOICE(credentialId: string, label: string) {
+  return { credentialId, label, kind: "api_key", source: "user", preferred: false };
+}
+
 /** Render *ui* in a fresh query client, with the plugin runnable on Claude Code. */
 function renderWith(ui: ReactNode) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
-    agents: ["claude-code"],
+    agents: ["claude-code", "codex"],
     pluginVersion: "0.3.0",
     runnable: true,
     blockedReason: null,
   });
-  vi.spyOn(client, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(client, "fetchAgentVerdicts").mockResolvedValue({
+    verdicts: [
+      { name: "claude-code", state: "available", credentialKinds: [], credentialChoices: [CHOICE("cred-ant", "Anthropic key")] },
+      { name: "codex", state: "available", credentialKinds: [], credentialChoices: [CHOICE("cred-oai", "OpenAI key")] },
+    ] as unknown as Awaited<ReturnType<typeof client.fetchAgentVerdicts>>["verdicts"],
+    unreadable: [],
+  });
   return render(<QueryClientProvider client={queries}>{ui}</QueryClientProvider>);
 }
 
@@ -121,29 +132,72 @@ it("says why nothing can run when the plugin is not set up", async () => {
   expect(screen.queryByRole("button", { name: "Launch analysis" })).toBeNull();
 });
 
+const TASK_A = { id: "task-a", label: "acme/review-depth" };
+const TASK_B = { id: "task-b", label: "acme/voice-notes" };
+
 it("analyzes each selected task's newest finished run and names the ones left out", async () => {
   const user = userEvent.setup();
+  // The server filters by status, so twenty newer live runs cannot hide a finished one.
   const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-    items:
-      query?.taskId === "task-a"
-        ? ([
-            { jobId: "job-running", status: "running" },
-            { jobId: "job-finished", status: "failed" },
-          ] as unknown as runsApi.Run[])
-        : [],
+    items: query?.taskId === "task-a" ? ([{ jobId: "job-finished", status: "failed" }] as unknown as runsApi.Run[]) : [],
     total: 0,
-    limit: 20,
+    limit: 1,
     offset: 0,
   }));
   const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
-  renderWith(<AnalyzeTasks taskIds={["task-a", "task-b"]} />);
+  renderWith(<AnalyzeTasks tasks={[TASK_A, TASK_B]} />);
 
   await user.click(screen.getByRole("button", { name: "Analyze 2 selected" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("1 of 2 have no finished run");
+  expect(await screen.findByRole("status")).toHaveTextContent("Left out, no finished run of yours: acme/voice-notes.");
   await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
 
-  expect(runs).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-a", limit: 20 }));
+  expect(runs).toHaveBeenCalledWith(
+    expect.objectContaining({ taskId: "task-a", status: runsApi.FINISHED_RUN_STATUSES, limit: 1 }),
+  );
   expect(launch.mock.calls[0][0]).toEqual({ kind: "jobs", jobIds: ["job-finished"] });
+});
+
+it("says a selection past the launch limit cannot be one analysis", async () => {
+  const user = userEvent.setup();
+  const runs = vi.spyOn(runsApi, "fetchRuns");
+  const tasks = Array.from({ length: 201 }, (_, index) => ({ id: `task-${index}`, label: `acme/t${index}` }));
+  renderWith(<AnalyzeTasks tasks={tasks} />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze 201 selected" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("at most 200 tasks; 201 are selected");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(runs).not.toHaveBeenCalled();
+});
+
+it("offers only the credentials the chosen harness accepts", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const credential = await screen.findByLabelText("credential");
+  await screen.findByRole("option", { name: "Anthropic key" });
+  expect(screen.queryByRole("option", { name: "OpenAI key" })).toBeNull();
+  await user.selectOptions(credential, "cred-ant");
+  await user.selectOptions(screen.getByLabelText("harness"), "codex");
+
+  expect(screen.getByRole("option", { name: "OpenAI key" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Anthropic key" })).toBeNull();
+  expect(credential).toHaveValue("");
+});
+
+it("keeps Tab inside the open dialog", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const launch = await screen.findByRole("button", { name: "Launch analysis" });
+  launch.focus();
+  await user.tab();
+
+  expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
 });
 
 it("analyzes a benchmark's newest run group whose runs have all ended", async () => {
@@ -224,13 +278,13 @@ it("keeps a bare button's launch linked after its dialog closes", async () => {
 it("drops the last selection's note when the selection changes", async () => {
   const user = userEvent.setup();
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 });
-  const view = renderWith(<AnalyzeTasks taskIds={["task-a", "task-b"]} />);
+  const view = renderWith(<AnalyzeTasks tasks={[TASK_A, TASK_B]} />);
 
   await user.click(screen.getByRole("button", { name: "Analyze 2 selected" }));
   expect(await screen.findByRole("status")).toHaveTextContent("None of these tasks");
   view.rerender(
     <QueryClientProvider client={new QueryClient()}>
-      <AnalyzeTasks taskIds={["task-c"]} />
+      <AnalyzeTasks tasks={[{ id: "task-c", label: "acme/c" }]} />
     </QueryClientProvider>,
   );
 
