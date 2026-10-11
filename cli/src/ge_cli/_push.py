@@ -33,6 +33,7 @@ from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import (
     Findings,
     add_finding,
+    allow_limits_refusal,
     platform_key,
     scan_file,
     toml_secrets,
@@ -137,6 +138,19 @@ def check_url(url: str) -> None:
         parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
     ):
         raise PushRefused(f"{url}: use an https:// URL (plain http only for localhost)")
+
+
+def check_allow(allow: Sequence[str]) -> None:
+    """Refuse *allow* globs past the server's limits before anything is packed."""
+    if refusal := allow_limits_refusal(allow):
+        raise PushRefused(refusal)
+
+
+def refusal_text(reasons: Findings) -> str:
+    """The first refused findings, and how many more there were."""
+    unlisted = len(reasons) - 10 + reasons.omitted
+    more = f"; and {unlisted} more" if unlisted > 0 else ""
+    return "; ".join(reasons[:10]) + more
 
 
 def unsafe_reasons(

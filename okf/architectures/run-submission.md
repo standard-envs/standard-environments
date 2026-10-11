@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T04:06:39.013804+00:00"
+timestamp: "2026-10-11T04:23:54.430042+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T04:23:54Z"
+    details: "Omitted count and CLI limits (2026-10-11): the paragraph says findings past the caps are counted in a field and the CLI checks the allow limits before packing."
+    method: "Read the sentences against secret_scan.FindingList, Findings, add_finding and allow_limits_refusal, upload_secrets.check_upload_secrets, and cli _push.check_allow and refusal_text."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T04:06:39Z"
     details: "Names and TOML (2026-10-11): the parsing paragraph adds non-UTF-8 tar member names as findings and task.toml literals capped while walked."
@@ -858,11 +863,12 @@ headers have, and a member whose name is not UTF-8 is a finding shown with its b
 archive inside an archive is copied into memory up to 64 MiB, and past that it is a finding.
 Findings, `task.toml` literals among them as its document is walked, are capped as they are
 found. Those an `allow` glob names are kept apart from the rest, and each kind is listed up to
-1,000 or 1 MiB of text with the remainder counted in one last entry, so allowed findings
-never turn into a refused count.
+1,000 or 1 MiB of text with the remainder counted in a separate field (`omitted`), so no
+path can be read as that count and allowed findings never turn into refused ones; the 422
+names the first ten and how many more.
 
 Any finding that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512
-characters, matched as one compiled pattern) names refuses the upload with a 422 listing the
+characters, which `ge push` and `ge skills push` check before packing, matched as one compiled pattern) names refuses the upload with a 422 listing the
 findings, so nothing is indexed. The byte check uses the scrubber's shapes except its PEM and
 JWT forms, whose search time grows with the square of a hostile input: a PEM key's BEGIN line
 alone is a finding, and a JWT is found at each word boundary by a linear search. The stored

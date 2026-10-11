@@ -61,7 +61,7 @@ _UPLOAD_SHAPES = (
 )
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
-_CONFIG_NAMES = re.compile(r"(^|/)\.(npmrc|pypirc)$")
+_CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
 _CONFIG_AUTH = re.compile(
     rb"^[ \t]*(\S*:)?_(authToken|auth|password)[ \t]*=|^[ \t]*password[ \t]*[=:]",
     re.MULTILINE,
@@ -83,10 +83,12 @@ _MAX_INSPECT_MEMBERS = 100_000
 _MAX_INSPECT_SECONDS = 120
 #: Charged before each archive is opened, so empty ones still spend the budget.
 _ARCHIVE_OPEN_BYTES = 64 * 1024
-#: Findings listed in full; the rest are counted in one last entry.
+#: Findings listed in full; the rest are counted in `FindingList.omitted`.
 _MAX_FINDINGS = 1000
 _MAX_FINDING_BYTES = 1024 * 1024
-_MORE = "more findings not listed: "
+#: `allow` globs one push may pass, and the length of each; real ones name a path.
+MAX_ALLOW_GLOBS = 64
+MAX_ALLOW_GLOB_CHARS = 512
 #: Zip member compressions read here; zipfile decodes lzma and bzip2 without an output
 #: bound, so members in them are refused.
 _ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
@@ -240,31 +242,38 @@ def _stream_leaks(
     return scan.close()
 
 
-class Findings(list[str]):
+class FindingList(list[str]):
+    """Findings listed up to the caps, and how many past them were left out."""
+
+    def __init__(self) -> None:
+        """An empty list with nothing left out."""
+        super().__init__()
+        self.omitted = 0
+
+
+class Findings(FindingList):
     """The refused findings, with those an `--allow` glob names kept apart in `allowed`,
-    so the caps never turn an allowed finding into a refused count."""
+    so the caps never turn an allowed finding into a refused one."""
 
     def __init__(self, allow: Sequence[str] = ()) -> None:
         """Findings an upload's *allow* globs sort into `allowed`."""
         super().__init__()
         self.matches = allow_matcher(list(allow))
-        self.allowed: list[str] = []
+        self.allowed = FindingList()
 
 
 def add_finding(out: list[str], finding: str) -> None:
     """Add *finding* to *out* (its `allowed` list if a glob names it) while that list is
-    under `_MAX_FINDINGS` and `_MAX_FINDING_BYTES`; past either, one entry counts on."""
+    under `_MAX_FINDINGS` and `_MAX_FINDING_BYTES`; past either, it is counted only."""
     if isinstance(out, Findings) and out.matches(finding):
         out = out.allowed
-    if out and out[-1].startswith(_MORE):
-        count = int(out[-1].rpartition(" ")[2]) + 1
-        out[-1] = f"{_MORE}{count}"
-    elif len(out) >= _MAX_FINDINGS or (
+    if len(out) >= _MAX_FINDINGS or (
         out and sum(map(len, out)) + len(finding) > _MAX_FINDING_BYTES
     ):
-        out.append(f"{_MORE}1")
-    else:
-        out.append(finding)
+        if isinstance(out, FindingList):
+            out.omitted += 1
+        return
+    out.append(finding)
 
 
 def scan_file(
@@ -518,6 +527,18 @@ def _undecodable(name: str) -> bool:
     except UnicodeEncodeError:
         return True
     return False
+
+
+def allow_limits_refusal(patterns: Sequence[str]) -> str | None:
+    """Why *patterns* pass the `allow` limits the server holds a push to, or None."""
+    if len(patterns) > MAX_ALLOW_GLOBS or any(
+        len(pattern) > MAX_ALLOW_GLOB_CHARS for pattern in patterns
+    ):
+        return (
+            f"pass at most {MAX_ALLOW_GLOBS} allow globs of at most "
+            f"{MAX_ALLOW_GLOB_CHARS} characters each"
+        )
+    return None
 
 
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:

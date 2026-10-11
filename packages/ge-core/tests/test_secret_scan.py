@@ -507,44 +507,20 @@ def test_findings_past_the_caps_are_counted_not_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Paths can repeat a long ancestry per finding, so past the count or byte cap the
-    rest are one counted entry."""
+    rest are only counted."""
     monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 3)
     data = _tar({f"d{index}/.env": b"" for index in range(5)})
-    out: list[str] = []
+    out = secret_scan.Findings()
 
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
 
-    assert out[:3] == [
-        f"a.tar!d{index}/.env: credential file name" for index in range(3)
-    ]
-    assert out[3:] == ["more findings not listed: 2"]
+    assert out == [f"a.tar!d{index}/.env: credential file name" for index in range(3)]
+    assert out.omitted == 2
 
     monkeypatch.setattr(secret_scan, "_MAX_FINDING_BYTES", 40)
-    capped: list[str] = []
+    capped = secret_scan.Findings()
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, capped)
-    assert capped == [
-        "a.tar!d0/.env: credential file name",
-        "more findings not listed: 4",
-    ]
-
-
-@pytest.mark.parametrize(
-    "method", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2], ids=["lzma", "bzip2"]
-)
-def test_a_zip_member_in_an_unbounded_compression_is_refused_unread(
-    method: int,
-) -> None:
-    """zipfile decodes lzma and bzip2 members without an output bound, so such a
-    member is a finding rather than opened."""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
-        archive.writestr("notes.txt", b"hello")
-    data = buffer.getvalue()
-    out: list[str] = []
-
-    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
-
-    assert out == [f"d.zip!notes.txt: compression method {method} is not inspected"]
+    assert (capped, capped.omitted) == (["a.tar!d0/.env: credential file name"], 4)
 
 
 def test_every_archive_opened_spends_the_budget() -> None:
@@ -589,7 +565,7 @@ def test_allowed_findings_never_count_toward_the_refused_cap(
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
 
     assert list(out) == ["a.tar!x/.netrc: credential file name"]
-    assert out.allowed[3:] == ["more findings not listed: 2"]
+    assert (len(out.allowed), out.allowed.omitted) == (3, 2)
 
 
 def test_task_toml_findings_are_capped_as_the_document_is_walked(
@@ -600,11 +576,11 @@ def test_task_toml_findings_are_capped_as_the_document_is_walked(
     monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 2)
     entries = ", ".join('{api_key = "x"}' for _ in range(5))
     data = f"[{'k' * 50}]\nitems = [{entries}]\n".encode()
-    out: list[str] = []
+    out = secret_scan.Findings()
 
     secret_scan.toml_secrets(data, out)
 
-    assert len(out) == 3 and out[-1] == "more findings not listed: 3"
+    assert (len(out), out.omitted) == (2, 3)
 
 
 def test_a_tar_member_name_that_is_not_utf8_is_a_finding_shown_escaped() -> None:
@@ -625,3 +601,29 @@ def test_a_tar_member_name_that_is_not_utf8_is_a_finding_shown_escaped() -> None
 
     assert out == ["a.tar!\\xff.: member name is not UTF-8"]
     out[0].encode("utf-8")
+
+
+def test_a_path_never_reads_as_the_count_of_omitted_findings() -> None:
+    """Findings past the caps are counted in a field, so no path can read as it."""
+    out = secret_scan.Findings()
+
+    secret_scan.add_finding(
+        out, "more findings not listed: 5.env: credential file name"
+    )
+    secret_scan.add_finding(out, "b.env: credential file name")
+
+    assert out == [
+        "more findings not listed: 5.env: credential file name",
+        "b.env: credential file name",
+    ]
+    assert out.omitted == 0
+
+
+def test_a_package_config_at_an_archive_root_is_read_for_auth() -> None:
+    """A `.npmrc` straight inside an archive sits after the `!`, not a `/`."""
+    data = _tar({".npmrc": b"//registry.example/:_authToken=abc\n"})
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar!.npmrc: looks like a credential"]

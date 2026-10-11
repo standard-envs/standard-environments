@@ -938,3 +938,23 @@ def test_push_trust_passes_the_judge_effort_to_the_ladder(tmp_path, monkeypatch,
         "gemini-3.6-flash",
         "low",
     )
+
+
+def test_allow_globs_past_the_servers_limits_are_refused_before_upload(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The server refuses more than its glob count or length, so the CLI says so
+    first and sends nothing."""
+    task = make_task(tmp_path / "task")
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+    globs = [arg for index in range(65) for arg in ("--allow", f"g{index}/*")]
+
+    many = runner.invoke(app, ["push", *globs, str(task)])
+    long = runner.invoke(app, ["push", "--allow", "g" * 513, str(task)])
+
+    for result in (many, long):
+        assert result.exit_code == 2, result.output
+        assert "allow globs" in result.output
+    assert seen == []

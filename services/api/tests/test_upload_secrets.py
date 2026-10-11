@@ -15,6 +15,7 @@ from ge_api.db.tables import SkillOverlay, Task
 from ge_api.services import upload_secrets
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
+from ge_core import secret_scan
 from ge_core.secret_scan import InspectionBudget
 from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
@@ -258,7 +259,7 @@ async def test_too_many_allow_globs_are_refused(
 ) -> None:
     """Every finding is matched against every glob, so their number and length are
     capped before any is matched."""
-    globs = [f"g{index}/*" for index in range(upload_secrets.MAX_ALLOW_GLOBS + 1)]
+    globs = [f"g{index}/*" for index in range(secret_scan.MAX_ALLOW_GLOBS + 1)]
 
     refused = await _push(client, bundle_dir, *globs)
 
@@ -271,7 +272,7 @@ async def test_an_overlong_allow_glob_is_refused(
     client, session, users, bundle_dir: Path
 ) -> None:
     """A single glob past the length cap is refused before any is matched."""
-    glob = "g" * (upload_secrets.MAX_ALLOW_GLOB_CHARS + 1)
+    glob = "g" * (secret_scan.MAX_ALLOW_GLOB_CHARS + 1)
 
     refused = await _push(client, bundle_dir, glob)
 

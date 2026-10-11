@@ -606,6 +606,7 @@ def push(
 ) -> None:
     """Validate, then upload task directories to your private My tasks."""
     try:
+        _push.check_allow(allow)
         login = _push.load_login()
         tasks = _push.task_dirs(paths)
     except _push.PushRefused as exc:
@@ -662,9 +663,13 @@ def _push_one(
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
-        raise _push.PushRefused("; ".join(reasons[:10]))
+        raise _push.PushRefused(_push.refusal_text(reasons))
     for reason in reasons.allowed:
         typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
+    if reasons.allowed.omitted:
+        typer.secho(
+            f"  allowed: {reasons.allowed.omitted} more", fg=typer.colors.YELLOW
+        )
     structure = _profile.check_structure(task_dir)
     if not all(finding.ok for finding in structure):
         raise _push.PushRefused(
@@ -743,15 +748,19 @@ def skills_push(
 ) -> None:
     """Upload skill folders as an overlay; a launch names its id to run them."""
     try:
+        _push.check_allow(allow)
         login = _push.load_login()
         bundle = _push.pack_skills(skills_dir)
         reasons = _push.unsafe_reasons(
             skills_dir, bundle, _push.key_prefix(login.key), allow
         )
         if reasons:
-            raise _push.PushRefused("; ".join(reasons[:10]))
+            raise _push.PushRefused(_push.refusal_text(reasons))
         for reason in reasons.allowed:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
+        if reasons.allowed.omitted:
+            more = reasons.allowed.omitted
+            typer.secho(f"  allowed: {more} more", fg=typer.colors.YELLOW)
         with _push.client() as http:
             overlay = _push.upload_skills(login, http, bundle, label, allow)
     except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
