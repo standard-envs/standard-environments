@@ -278,6 +278,9 @@ async def analysis_facts(
             group = groups.get(row.group_id) if row.group_id else None
             return can_read_run_group(group, principal)
         named = job_ids.get(row.analysis_id, [])
+        # Review (Devin, PR 814), shown harmless: a purge deletes a run's files, not the
+        # analysis its owner published; readers stay that owner and admins, the same
+        # people who could read the run, so purging widens nothing.
         if principal.is_admin:
             return True
         return bool(named) and all(owners.get(j) == principal.user_id for j in named)

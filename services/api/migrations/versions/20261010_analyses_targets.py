@@ -87,6 +87,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the non-round analyses, then restore `round_analyses` as it was."""
+    # Review (Devin, PR 814), shown edge-case: the old table has no column for a run
+    # group or job target, so a rollback can only drop those rows; their report blobs
+    # stay in CAS. A downgrade is a same-deploy rollback, before such rows pile up.
     op.drop_table("analysis_jobs")
     op.execute("DELETE FROM analyses WHERE target_kind <> 'round'")
     op.drop_index("ix_analyses_group_created", table_name="analyses")
