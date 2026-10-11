@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
+import { criterionKey } from "@/lib/criterion-key";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
@@ -324,7 +325,7 @@ function Criteria({ task }: { task: TaskInspection }) {
     <ul className="px-3.5 py-2">
       {task.criteria.criteria.map((criterion) => (
         <li
-          key={criterion.id}
+          key={criterionKey(criterion)}
           className="border-b border-border-soft py-1.5 last:border-b-0"
         >
           <div className="flex items-center gap-2">
