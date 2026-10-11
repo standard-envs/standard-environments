@@ -399,6 +399,36 @@ async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
     assert resolved == []
 
 
+async def test_a_rewardless_timeout_gets_no_score_reason() -> None:
+    """Codex (PR 815): a timeout 0 is a scored grade, so the no-answer pass skips it
+    before reading any retained details, as it does a graded timeout."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services import attempt_outcome_backfill
+
+    async def resolve(_trial_id):
+        """Would open the retained tree."""
+        raise AssertionError("a timeout 0 needs no retained details")
+
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        harbor_payload={
+            "finished_at": "2026-10-08T13:30:06Z",
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier": {"started_at": "2026-10-08T13:29:57Z"},
+            "verifier_result": None,
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+
+    assert (
+        await attempt_outcome_backfill._retained_no_answer(object(), trial, resolve)
+        is None
+    )
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
     session, users, dry_run

@@ -1453,14 +1453,18 @@ async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
 
 
-async def test_a_timeout_whose_judge_did_not_score_stays_failed(session, users):
-    """A verifier that printed NOT SCORED failed to grade; that is no timeout's 0."""
+@pytest.mark.parametrize("verifier_result", [None, {}, {"rewards": {}}])
+async def test_a_timeout_whose_judge_did_not_score_stays_failed(
+    session, users, verifier_result
+):
+    """A verifier that printed NOT SCORED failed to grade, whether it left no result
+    or an empty one (Codex, PR 815); that is no timeout's 0."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()
     result = _trial_result(trial_id, usage=412, rewards={})
     result["exception_info"] = {"exception_type": "AgentTimeoutError"}
-    result["verifier_result"] = None
+    result["verifier_result"] = verifier_result
     result["verifier"] = {
         "started_at": "2026-10-08T13:29:57Z",
         "finished_at": "2026-10-08T13:30:06Z",

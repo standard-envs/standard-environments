@@ -354,7 +354,11 @@ def classify_verifier_phase(
             )
     if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
         return None
-    if trial_result.get("verifier_result") is not None:
+    # An empty result object scored nothing either (Codex, PR 815).
+    verifier = trial_result.get("verifier_result")
+    if verifier is not None and (
+        not isinstance(verifier, Mapping) or verifier.get("rewards")
+    ):
         return None
     return _not_scored_failure(verifier_stdout)
 

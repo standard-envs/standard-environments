@@ -6903,3 +6903,48 @@ async def test_a_timeout_zero_promotes_only_a_harbor_failure_with_every_trial_gr
     )
 
     assert await service._promote_graded_timeouts(session, job, handle) is handle
+
+
+async def test_usage_reconciliation_reads_the_promoted_status(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 815): the gateway records the job's outcome, so a timeout 0's job is
+    promoted before usage reconciliation runs, and the stored job agrees."""
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.FAILED
+    service = make_service(
+        session, runner, data_dir=tmp_path / "promote-order", storage=bundle_storage
+    )
+    seen: list[RunStatus] = []
+    reconcile = service._reconcile_model_usage
+
+    async def record(session, job, status, **kwargs):
+        """Keep the status reconciliation was given."""
+        seen.append(status)
+        return await reconcile(session, job, status, **kwargs)
+
+    async def promote(session, job, current):
+        """Stand in for a job whose only trial scored a timeout 0."""
+        return current.model_copy(update={"status": RunStatus.SUCCEEDED, "error": None})
+
+    service._reconcile_model_usage = record
+    service._promote_graded_timeouts = promote
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)  # claim + materialise + launch
+    await drive(service)  # poll -> terminal -> ingest -> promote -> reconcile -> ack
+
+    await session.refresh(job)
+    assert seen == [RunStatus.SUCCEEDED]
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.terminal_status is RunStatus.SUCCEEDED

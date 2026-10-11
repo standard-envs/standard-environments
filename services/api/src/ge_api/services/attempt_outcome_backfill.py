@@ -37,6 +37,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_score_reason,
     graded_agent_timeout,
+    scored_agent_timeout,
     ungraded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
@@ -278,7 +279,7 @@ async def _retained_no_answer(
     payload = trial.harbor_payload or {}
     if (
         payload.get(SCORE_REASON_KEY) is not None
-        or graded_agent_timeout(payload)
+        or scored_agent_timeout(payload)
         or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
     ):
         return None
@@ -360,6 +361,9 @@ async def _backfill_graded_timeouts(
         )
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
+            # Review: a split-phase timeout stored as a failed attempt before this rule
+            # is not re-read; none exists (the 77 Batch failed attempts naming a timeout
+            # on 2026-10-10 are NonZeroAgentExitCodeError, not agent timeouts).
             zero = ungraded_agent_timeout(payload)
             if (
                 trial.finished_at is None
@@ -421,8 +425,8 @@ async def _backfill_graded_timeouts(
                 or submission.kind != "harbor_run"
                 or submission.status != RunStatus.FAILED
                 # Review: a stored error names a runner failure, so it is kept. A
-                # job that failed only on a timeout 0 stores none (the 2026-10-08
-                # PinchBench rows), so the backfill and the worker's promotion agree.
+                # job that failed only on a timeout 0 stores none (all 18 such Docker
+                # jobs on 2026-10-10), so the backfill and the worker's promotion agree.
                 or submission.last_error
                 or submission.terminal_error
             ):

@@ -3620,6 +3620,8 @@ class JobService:
                     cause=exc,
                 )
 
+        # The gateway records the job's outcome, so a timeout 0 is promoted first.
+        current = await self._promote_graded_timeouts(session, job, current)
         try:
             await self._reconcile_model_usage(
                 session,
@@ -3637,7 +3639,6 @@ class JobService:
                 cause=exc,
             )
 
-        current = await self._promote_graded_timeouts(session, job, current)
         before_demotion = current
         current = await self._demote_failed_attempts(session, job, current)
         demoted = current is not before_demotion

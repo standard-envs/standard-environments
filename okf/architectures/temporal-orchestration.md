@@ -21,7 +21,7 @@ verified:
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the agent-time-limit paragraph now says a rewardless timeout scores 0 and the worker promotes its Harbor-failed job to succeeded once every trial is graded."
-    method: "Timeout scores zero (2026-10-10): read that paragraph against _promote_graded_timeouts and its call before _demote_failed_attempts in ge_worker/service.py, and the worker test; the rest of the note was not re-read."
+    method: "Timeout scores zero (2026-10-10): read that paragraph against _promote_graded_timeouts and its call before usage reconciliation and _demote_failed_attempts in ge_worker/service.py, and the worker tests; the rest of the note was not re-read."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:45:35Z"
@@ -297,7 +297,7 @@ Ingest clears the effective timeout error, so the worker keeps Harbor's successf
 terminal result; proven no-model-call and incomplete-grader attempts still fail.
 A timeout the verifier left with no reward at all scores 0 at ingest; Harbor exits
 non-zero for it, so the worker's `_promote_graded_timeouts` ends the job `succeeded`
-once every trial has a complete grade.
+once every trial has a complete grade, before usage reconciliation reads the status.
 
 See [run submission](run-submission.md) (its "Where run files live" section maps which
 bucket holds a job's trees, wheels and `jobs/` state), [outcomes](run-outcome-classification.md),
