@@ -13,7 +13,7 @@ is checkable by reading the imports below rather than by argument.
 
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
-from ge_api.db.tables.analyses import Analysis, AnalysisJob
+from ge_api.db.tables.analyses import Analysis, AnalysisJob, AnalysisPlugin
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftQualityCheckRun,
@@ -179,6 +179,7 @@ from ge_api.db.tables.user_cli_models import UserCliModels
 __all__ = [
     "Analysis",
     "AnalysisJob",
+    "AnalysisPlugin",
     "AnalysisTarget",
     "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",

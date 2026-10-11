@@ -985,11 +985,33 @@ class Settings(BaseSettings):
     #: Hidden until switched on: the worker's listing sweep runs vendor CLIs for
     #: users' model lists. On the main VM only; laptops read the same rows.
     cli_model_listing_enabled: bool = False
+    #: The web app's public origin (`GE_WEB_ORIGIN`, which the web app reads too); an
+    #: in-app analysis's lane machine reaches the API through its bridge at /api/ge.
+    web_origin: str | None = None
     #: Ticket 424 follow-up: caps unrevoked credentials per user at
     #: registration (0 refuses every registration; negative is a config error).
     max_credentials_per_user: int = Field(
         default=DEFAULT_MAX_CREDENTIALS_PER_USER, ge=0
     )
+
+    @field_validator("web_origin")
+    @classmethod
+    def validate_web_origin(cls, value: str | None) -> str | None:
+        """An http(s) origin with no path, query or credentials; trailing slash dropped."""
+        if value is None or not value.strip():
+            return None
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("GE_WEB_ORIGIN must be an origin such as https://host")
+        return f"{parsed.scheme}://{parsed.netloc}"
 
     @field_validator("openrouter_base_url")
     @classmethod

@@ -239,6 +239,66 @@ async def issue_own_key(
         raise ApiKeyLimited(
             f"at most {MAX_KEYS_PER_HOUR} keys an hour; try again later", rate=True
         )
+    return await _allocate(
+        session,
+        user_id,
+        key_prefix=key_prefix,
+        label=label,
+        expires_at=(
+            now + timedelta(days=expires_in_days)
+            if expires_in_days is not None
+            else None
+        ),
+        actor="owner",
+    )
+
+
+async def issue_job_key(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    key_prefix: str,
+    label: str,
+    expires_at: datetime,
+) -> tuple[ApiKey, str]:
+    """A key the platform issues *user_id* for one job and revokes when it ends;
+    outside the owner's cap and rate, audited as the operator's."""
+    if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
+        raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
+    return await _allocate(
+        session,
+        user_id,
+        key_prefix=key_prefix,
+        label=label,
+        expires_at=expires_at,
+        actor="operator",
+    )
+
+
+async def revoke_job_key(session: AsyncSession, prefix: str) -> bool:
+    """Revoke a job's key by prefix; False when it is unknown or already revoked."""
+    row = await session.scalar(
+        sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
+    )
+    if row is None or row.revoked_at is not None:
+        return False
+    row.revoked_at = datetime.now(UTC)
+    session.add(_event(prefix, row.user_id, "revoked", "operator"))
+    await session.flush()
+    return True
+
+
+async def _allocate(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    key_prefix: str,
+    label: str,
+    expires_at: datetime | None,
+    actor: str,
+) -> tuple[ApiKey, str]:
+    """Insert one key row under a fresh unique prefix and its audit row; return it
+    with the whole key, which exists nowhere else."""
     secret = secrets.token_urlsafe(_SECRET_BYTES)
     salt = secrets.token_hex(_SALT_BYTES)
     for _ in range(_PREFIX_ATTEMPTS):
@@ -248,11 +308,7 @@ async def issue_own_key(
             salt=salt,
             key_hash=_hash(secret, salt),
             label=label,
-            expires_at=(
-                now + timedelta(days=expires_in_days)
-                if expires_in_days is not None
-                else None
-            ),
+            expires_at=expires_at,
         )
         try:
             async with session.begin_nested():
@@ -262,7 +318,7 @@ async def issue_own_key(
             if getattr(exc.orig, "sqlstate", None) != "23505":
                 raise
             continue
-        session.add(_event(row.prefix, user_id, "created", "owner"))
+        session.add(_event(row.prefix, user_id, "created", actor))
         await session.flush()
         return row, f"{key_prefix}{row.prefix}.{secret}"
     raise RuntimeError("could not allocate a unique API key prefix")

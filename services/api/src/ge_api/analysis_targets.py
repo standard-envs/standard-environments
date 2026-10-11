@@ -9,3 +9,12 @@ class AnalysisTarget(StrEnum):
     ROUND = "round"
     RUN_GROUP = "run_group"
     JOBS = "jobs"
+
+
+class AnalysisStatus(StrEnum):
+    """An in-app analysis is `queued` until its job uploads the tree, then `ready`;
+    `failed` when the job ended without one. Uploads from a laptop are `ready`."""
+
+    QUEUED = "queued"
+    READY = "ready"
+    FAILED = "failed"

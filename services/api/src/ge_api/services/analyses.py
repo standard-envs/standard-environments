@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -26,6 +27,7 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
 from ge_api.services.task_tree import (
     TaskFile,
+    TaskFileNotFound,
     TaskFileUnsupported,
     TaskTreeEntry,
     project_entries,
@@ -51,12 +53,14 @@ __all__ = [
     "AnalysisRefused",
     "AnalysisTargetMissing",
     "AnalysisTargetSpec",
+    "add_analysis",
     "analysis_facts",
     "list_analyses",
     "read_analysis_file",
     "read_analysis_tree",
     "resolve_target",
     "store_analysis",
+    "target_row",
     "target_spec",
 ]
 
@@ -153,9 +157,10 @@ async def store_analysis(
     producer: str,
     model: str | None,
     revision: int | None,
+    launch: UUID | None = None,
 ) -> Analysis:
-    """Stream a packed report into CAS, then record it against its target; a round
-    analysis's revision defaults to the round's current one."""
+    """Stream a packed report into CAS and record it against its target, or fill the
+    caller's queued *launch* of it; a round defaults to its current revision."""
     # The body may take minutes to arrive; hold no pooled connection while it does.
     # Review (Codex, PR 783), shown edge-case: only an admin's run_purge deletes CAS
     # objects, and it would need to purge a blob equal to one this upload writes while
@@ -183,29 +188,64 @@ async def store_analysis(
         )
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
+    tree = {
+        "manifest_digest": streamed.manifest.digest,
+        "file_count": sum(not entry.directory for entry in streamed.entries),
+        "unpacked_bytes": streamed.unpacked_bytes,
+        "status": AnalysisStatus.READY,
+    }
+    if launch is not None:
+        row = await _queued_launch(session, launch, spec, principal)
+        for name, value in tree.items():
+            setattr(row, name, value)
+        await session.flush()
+        return row
     try:
         target = await resolve_target(session, spec, principal, finished_only=True)
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
+    row = target_row(spec, target, principal, producer=producer, model=model)
+    if isinstance(target, CompletedRound) and revision is not None:
+        if not 1 <= revision <= target.revision:
+            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+        row.round_revision = revision
+        row.membership_digest = (
+            target.membership_digest if revision == target.revision else None
+        )
+    for name, value in tree.items():
+        setattr(row, name, value)
+    await add_analysis(session, row, spec)
+    return row
+
+
+def target_row(
+    spec: AnalysisTargetSpec,
+    target: CompletedRound | RunGroup | list[JobSubmission],
+    principal: Principal,
+    *,
+    producer: str,
+    model: str | None,
+) -> Analysis:
+    """A new, unsaved analysis of *target* by *principal*; a round's is of its current
+    revision, and the caller adds the tree or leaves it queued."""
     row = Analysis(
         target_kind=spec.kind,
         group_id=spec.group_id,
-        manifest_digest=streamed.manifest.digest,
-        file_count=sum(not entry.directory for entry in streamed.entries),
-        unpacked_bytes=streamed.unpacked_bytes,
         producer=producer,
         model=model,
         submitted_by=principal.user_id,
     )
     if isinstance(target, CompletedRound):
-        revision = target.revision if revision is None else revision
-        if not 1 <= revision <= target.revision:
-            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
         row.round_id = target.round_id
-        row.round_revision = revision
-        row.membership_digest = (
-            target.membership_digest if revision == target.revision else None
-        )
+        row.round_revision = target.revision
+        row.membership_digest = target.membership_digest
+    return row
+
+
+async def add_analysis(
+    session: AsyncSession, row: Analysis, spec: AnalysisTargetSpec
+) -> None:
+    """Insert *row* and, for a jobs target, the jobs it names."""
     session.add(row)
     await session.flush()
     session.add_all(
@@ -213,7 +253,34 @@ async def store_analysis(
         for job_id in spec.job_ids
     )
     await session.flush()
+
+
+async def _queued_launch(
+    session: AsyncSession, launch: UUID, spec: AnalysisTargetSpec, principal: Principal
+) -> Analysis:
+    """The caller's queued analysis *launch* of exactly *spec*, locked; refused when
+    it is another user's, already filled, or of a different target."""
+    row = await session.get(Analysis, launch, with_for_update=True)
+    named = set(await _named_jobs(session, launch)) if row is not None else set()
+    if (
+        row is None
+        or row.submitted_by != principal.user_id
+        or row.status != AnalysisStatus.QUEUED
+        or row.target_kind != spec.kind
+        or row.round_id != spec.round_id
+        or row.group_id != spec.group_id
+        or named != set(spec.job_ids)
+    ):
+        raise AnalysisRefused(f"no queued analysis {launch} of this target is yours")
     return row
+
+
+async def _named_jobs(session: AsyncSession, analysis_id: UUID) -> list[UUID]:
+    """The jobs a jobs analysis names."""
+    found = await session.scalars(
+        sa.select(AnalysisJob.job_id).where(AnalysisJob.analysis_id == analysis_id)
+    )
+    return list(found)
 
 
 @dataclass(frozen=True)
@@ -293,7 +360,12 @@ async def analysis_facts(
 
 
 async def list_analyses(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    limit: int,
+    ready_only: bool = False,
 ) -> list[tuple[Analysis, str | None]]:
     """The target's newest *limit* analyses with publishers' names; for a job, only
     `jobs` analyses naming the caller's jobs alone (any, for an admin)."""
@@ -326,6 +398,8 @@ async def list_analyses(
                 .exists()
             )
             query = query.where(~foreign)
+    if ready_only:
+        query = query.where(Analysis.status == AnalysisStatus.READY)
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit
@@ -337,7 +411,9 @@ async def list_analyses(
 async def read_analysis_tree(
     storage: ObjectStorage, analysis: Analysis
 ) -> tuple[TaskTreeEntry, ...]:
-    """The analysis's files, sorted by path."""
+    """The analysis's files, sorted by path; none while it is queued or failed."""
+    if analysis.manifest_digest is None:
+        return ()
     return project_entries(
         await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     )
@@ -346,6 +422,8 @@ async def read_analysis_tree(
 async def read_analysis_file(
     storage: ObjectStorage, analysis: Analysis, path: str
 ) -> TaskFile:
-    """One bounded UTF-8 file of the analysis."""
+    """One bounded UTF-8 file of the analysis; `TaskFileNotFound` before it has one."""
+    if analysis.manifest_digest is None:
+        raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no files yet")
     entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     return await read_manifest_file(storage, entries, path, subject="analysis")

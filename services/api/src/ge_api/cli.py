@@ -72,6 +72,10 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
+from ge_api.services.analysis_launch import (
+    AnalysisLaunchRefused,
+    register_analysis_plugin,
+)
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
@@ -1316,6 +1320,20 @@ def build_parser() -> argparse.ArgumentParser:
     key_issue.add_argument("--label", default=None)
     key_revoke = api_key_sub.add_parser("revoke", help="Revoke a key by its prefix.")
     key_revoke.add_argument("prefix")
+
+    plugin = sub.add_parser(
+        "analysis-plugin", help="The skill folder an in-app analysis runs (ge-analyze)."
+    )
+    plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
+    plugin_set = plugin_sub.add_parser(
+        "set", help="Point the plugin row at a folder of an uploaded skill overlay."
+    )
+    plugin_set.add_argument("--overlay-id", type=UUID, required=True)
+    plugin_set.add_argument("--folder", default="analyze-runs")
+    plugin_set.add_argument("--version", required=True)
+    plugin_set.add_argument(
+        "--agent", action="append", required=True, help="a harness; repeatable"
+    )
 
     # `image` is a group rather than a flat verb because ticket 018 adds
     # `image compose` beside `image check`, and two sibling top-level verbs
@@ -4621,6 +4639,24 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_analysis_plugin_set(args: argparse.Namespace) -> int:
+    """Register the analysis plugin's overlay folder, version and harnesses."""
+    try:
+        async with session_scope() as session:
+            row = await register_analysis_plugin(
+                session,
+                overlay_id=args.overlay_id,
+                folder=args.folder,
+                version=args.version,
+                agents=args.agent,
+            )
+            print(f"{row.name}: {row.folder}@{row.version} on {', '.join(row.agents)}")
+    except AnalysisLaunchRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 async def _run_users_set_role(args: argparse.Namespace) -> int:
     try:
         async with session_scope() as session:
@@ -4894,6 +4930,8 @@ async def _main(argv: list[str] | None = None) -> int:
             if args.credentials_command == "migrate-store":
                 return await _run_credentials_migrate_store(args)
             return await _run_credentials_import(args)
+        if args.command == "analysis-plugin":
+            return await _run_analysis_plugin_set(args)
         if args.command == "users":
             if args.users_command == "set-role":
                 return await _run_users_set_role(args)

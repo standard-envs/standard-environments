@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     RunGroupPlacementDecision,
     Task,
 )
+from ge_api.services.analysis_launch import GE_ANALYZE_KIND, record_launch_end
 from ge_api.services.job_env import build_job_env
 from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
@@ -433,6 +434,9 @@ async def fail_unstarted_launch(
     job.finished_at = datetime.now(UTC)
     if job.attempts == 0:
         job.started_at = None
+    if job.kind == GE_ANALYZE_KIND:
+        # A key minted for this launch dies with it, and the analysis says why.
+        await record_launch_end(session, job.job_id, run_error=error)
     await session.flush()
 
 

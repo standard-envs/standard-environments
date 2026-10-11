@@ -131,10 +131,20 @@ async def _resolve_analysis_credential(
         return None
     if credential_id is None and agent == trial.agent_name:
         credential_id = source_job.credential_for(CredentialRole.AGENT)
+    return await resolve_agent_credential(
+        session, agent=agent, credential_id=credential_id, user_id=submitted_by
+    )
+
+
+async def resolve_agent_credential(
+    session: AsyncSession, *, agent: str, credential_id: UUID | None, user_id: str
+) -> UUID:
+    """The one runnable credential *user_id* runs *agent* with, or a refusal carrying
+    the blocked code a launch control shows; shared by every analysis launch."""
     try:
         selected = await select_credentials_for_job(
             session,
-            user_id=submitted_by,
+            user_id=user_id,
             agents=[agent],
             agent_credential_id=credential_id,
             judge_credential_id=None,
@@ -148,7 +158,7 @@ async def _resolve_analysis_credential(
         if credential_id is not None:
             try:
                 supplied = await read_credential(
-                    session, credential_id=credential_id, user_id=submitted_by
+                    session, credential_id=credential_id, user_id=user_id
                 )
             except (CredentialNotFound, CredentialForbidden):
                 supplied = None

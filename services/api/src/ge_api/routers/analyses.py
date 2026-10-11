@@ -9,10 +9,13 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
-from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import (
     AnalysisDetailRead,
+    AnalysisLaunchCreate,
+    AnalysisLaunchOptionsRead,
     AnalysisRead,
     TaskFileRead,
     TaskTreeEntryRead,
@@ -31,6 +34,11 @@ from ge_api.services.analyses import (
     resolve_target,
     store_analysis,
     target_spec,
+)
+from ge_api.services.analysis_launch import (
+    AnalysisLaunchRefused,
+    launch_analysis,
+    launch_options,
 )
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.dataset_leaderboard import contributor_label
@@ -62,6 +70,10 @@ _GZIP_BODY = {
 RoundQuery = Annotated[UUID | None, Query(description="A completed round")]
 GroupQuery = Annotated[UUID | None, Query(description="A run group")]
 JobQuery = Annotated[list[UUID] | None, Query(alias="job_id", description="Jobs")]
+LaunchQuery = Annotated[
+    UUID | None,
+    Query(description="The caller's queued in-app analysis this report fills."),
+]
 
 
 class _UploadTooLarge(ValueError):
@@ -126,6 +138,10 @@ def analysis_read(
         job_ids=facts.job_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
+        status=AnalysisStatus(row.status),
+        job_id=row.job_id,
+        agent=row.agent,
+        error=row.error,
         producer=row.producer,
         model=row.model,
         # A null publisher is a deleted account.
@@ -144,6 +160,7 @@ async def publish(
     producer: str,
     model: str | None,
     revision: int | None,
+    launch: UUID | None = None,
 ) -> AnalysisRead:
     """Check the target before the body is read, stream it into CAS, record it."""
     if spec.kind is AnalysisTarget.ROUND and not (
@@ -178,6 +195,7 @@ async def publish(
             producer=producer,
             model=model,
             revision=revision,
+            launch=launch,
         )
     except _UploadTooLarge as exc:
         raise HTTPException(
@@ -229,6 +247,7 @@ async def publish_analysis(
     job_ids: JobQuery = None,
     model: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
+    launch: LaunchQuery = None,
 ) -> AnalysisRead:
     """The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root.
     Name exactly one target; a run group or job must be one the caller may read."""
@@ -246,6 +265,7 @@ async def publish_analysis(
         producer=producer,
         model=model,
         revision=revision,
+        launch=launch,
     )
 
 
@@ -268,6 +288,70 @@ async def list_target_analyses(
     any of them, and only those the caller may read."""
     spec = _spec(round_id, group_id, job_ids)
     return await readable_analyses(session, spec, principal, limit)
+
+
+@router.get(
+    "/launch-options",
+    response_model=AnalysisLaunchOptionsRead,
+    summary="The harnesses an in-app analysis may run on, or why none can",
+)
+async def get_analysis_launch_options(
+    _principal: CurrentUser, session: DbSession, services: CoreServices
+) -> AnalysisLaunchOptionsRead:
+    """Guidance for the Analyze control; `POST /analyses/launch` re-checks it all."""
+    options = await launch_options(session, services.settings)
+    lane = services.settings.runner.environment.value
+    refusal = options.refusal or services.settings.runner.lane_refusal(lane)
+    return AnalysisLaunchOptionsRead(
+        agents=list(options.agents),
+        plugin_version=options.version,
+        runnable=refusal is None,
+        blocked_reason=refusal,
+    )
+
+
+@router.post(
+    "/launch",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run the analysis plugin in the app on one target",
+)
+async def launch_target_analysis(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
+    body: AnalysisLaunchCreate,
+) -> AnalysisRead:
+    """Queue a `ge_analyze` job on the default lane; the analysis is `queued` until
+    the job publishes its report, and `failed` if it ends without one."""
+    spec = _spec(body.round_id, body.group_id, body.job_ids)
+    lane = services.settings.runner.environment.value
+    lane_refusal = services.settings.runner.lane_refusal(lane)
+    if lane_refusal:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=lane_refusal)
+    try:
+        row = await launch_analysis(
+            session,
+            storage,
+            services.settings,
+            spec,
+            principal,
+            agent=body.agent,
+            model=body.model,
+            credential_id=body.credential_id,
+            environment=lane,
+        )
+    except AnalysisTargetMissing as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except AnalysisLaunchRefused as exc:
+        code = 403 if exc.code == "forbidden" else 409
+        raise HTTPException(
+            status_code=code, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+    await session.commit()
+    facts = await analysis_facts(session, [row], principal)
+    return analysis_read(row, await _author(session, row), facts)
 
 
 async def _analysis(

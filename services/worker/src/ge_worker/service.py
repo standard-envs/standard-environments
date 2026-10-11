@@ -69,6 +69,13 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.plugins.registry import lifecycle_for
+from ge_api.services.analysis_launch import (
+    GE_ANALYZE_KIND,
+    AnalysisLaunchRefused,
+    launch_secrets,
+    record_launch_end,
+)
+from ge_api.services.api_keys import ApiKeyRefused
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -1831,6 +1838,21 @@ class JobService:
                     failure_retryable=False,
                 )
             return job
+        agent_secret_env: dict[str, str] = {}
+        if job.kind == GE_ANALYZE_KIND:
+            try:
+                agent_secret_env = await launch_secrets(
+                    session, job, self._services.settings
+                )
+            except (AnalysisLaunchRefused, ApiKeyRefused) as exc:
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=f"analysis launch refused: {exc}",
+                    failure_reason="environment_configuration",
+                    failure_retryable=False,
+                )
+                return job
         spec = JobSpec(
             job_id=job.job_id,
             # Rows name tasks by reference; only the local lane needs host paths.
@@ -1859,6 +1881,7 @@ class JobService:
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
+            agent_secret_env=agent_secret_env,
         )
         # Persist the exact tier selected for this process before external IO;
         # terminal ingest must not re-derive provenance from mutable metadata.
@@ -3534,7 +3557,7 @@ class JobService:
                     quality_run is not None
                     or (gate_run is not None and gate_run.draft_revision_id is not None)
                 )
-            elif job.kind == TRIAL_ANALYZE_KIND:
+            elif job.kind in (TRIAL_ANALYZE_KIND, GE_ANALYZE_KIND):
                 resolve_task_by_digest = False
             elif job.kind == HARBOR_RUN_KIND:
                 resolve_task_by_digest = (
@@ -3597,6 +3620,19 @@ class JobService:
                     session,
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
+                    cause=exc,
+                )
+
+        if job.kind == GE_ANALYZE_KIND:
+            try:
+                await record_launch_end(session, job.job_id, run_error=current.error)
+            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
+                if not is_schema_programming_error(exc):
+                    logger.exception("analysis bookkeeping failed for %s", job.job_id)
+                return await self._retry_after_terminal_error(
+                    session,
+                    job,
+                    f"analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                 )
 

@@ -45,7 +45,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ge_api.analysis_targets import AnalysisTarget
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -3627,12 +3627,41 @@ class AnalysisRead(BaseModel):
     )
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
-    file_count: int = Field(ge=1)
-    unpacked_bytes: int = Field(ge=0)
+    file_count: int | None = Field(default=None, ge=1)
+    unpacked_bytes: int | None = Field(default=None, ge=0)
+    status: AnalysisStatus = AnalysisStatus.READY
+    job_id: UUID | None = Field(
+        default=None, description="The in-app job writing it; null for an upload."
+    )
+    agent: str | None = None
+    error: str | None = None
     producer: str
     model: str | None = None
     author: str = Field(description="`contributor_label` of the publisher, never an id")
     created_at: datetime
+
+
+class AnalysisLaunchCreate(BaseModel):
+    """Run the analysis plugin in the app on exactly one target, with the caller's
+    harness, model and credential."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    round_id: UUID | None = None
+    group_id: UUID | None = None
+    job_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    agent: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=200)
+    credential_id: UUID | None = None
+
+
+class AnalysisLaunchOptionsRead(BaseModel):
+    """The harnesses an in-app analysis may run on, or why none can run here."""
+
+    agents: list[str]
+    plugin_version: str | None = None
+    runnable: bool
+    blocked_reason: str | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):
