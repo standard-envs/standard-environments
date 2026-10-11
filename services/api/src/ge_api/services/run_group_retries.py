@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
 from ge_api.db.tables import (
+    DraftRevisionRun,
     Job,
     JobCredential,
     JobEnv,
@@ -1342,6 +1343,7 @@ async def _create_run_group_attempt_replacement(
     image_liveness: ImageLiveness | None = None,
     regrade: GradingRegrade | None = None,
 ) -> AttemptReplacementResult:
+    """Create the replacement job for a failed attempt slot under the retry policy."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if not isinstance(policy, AttemptRetryPolicy):
@@ -1583,6 +1585,15 @@ async def _create_run_group_attempt_replacement(
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
     await session.flush()
+    if (draft_run := await session.get(DraftRevisionRun, source.job_id)) is not None:
+        # The replacement replays the source's draft bytes: it runs that revision too.
+        session.add(
+            DraftRevisionRun(
+                job_id=replacement.job_id,
+                revision_id=draft_run.revision_id,
+                digest=draft_run.digest,
+            )
+        )
     execution = RunGroupAttemptExecution(
         slot_id=slot.slot_id,
         attempt_number=attempt_number,

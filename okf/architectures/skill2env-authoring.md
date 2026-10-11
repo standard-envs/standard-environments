@@ -33,6 +33,9 @@ verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"
     method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+  - by: claude/benchmark-prompts-workspace
+    at: '2026-10-11T18:30:00Z'
+    method: 'Attestation only (prompt workspaces, 2026-10-11): main.py registers the prompt_workspaces router; searched the body for main.py, router and include_router, and no passage names the API''s routers.'
     status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'

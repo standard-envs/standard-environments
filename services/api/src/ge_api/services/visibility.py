@@ -11,7 +11,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from ge_api.db.tables import JobSubmission, Task, TaskShare, Trial
+from ge_api.db.tables import DraftRevisionRun, JobSubmission, Task, TaskShare, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
@@ -114,12 +114,19 @@ def public_task_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
+    """Whether the job ran a draft revision, which stays its submitter's even in a
+    public member's slot."""
+    return sa.exists().where(DraftRevisionRun.job_id == job_id)
+
+
 def public_task_trial_clause() -> sa.ColumnElement[bool]:
     """THE public-task set (benchmark, or listed+accepted) for Trial rows;
     shared so trials/traces/runs cannot drift apart again (PR 102)."""
     return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
+            ~ran_a_draft(Trial.job_id).correlate(Trial),
             ~sa.exists()
             .where(
                 Skill2EnvTaskOrigin.task_id == Trial.task_id,

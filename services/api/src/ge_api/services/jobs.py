@@ -831,9 +831,10 @@ async def _litellm_byok_intent(
 
 @dataclass(frozen=True, slots=True)
 class DraftRunSubject:
-    """Stored bytes and immutable identity for one authoring revision."""
+    """Stored bytes and immutable identity for one authoring revision; `task_id`
+    names the run-group member whose slot it runs in, None for a lone draft run."""
 
-    task_id: None
+    task_id: UUID | None
     draft_id: UUID
     draft_revision_id: UUID
     archive_digest: str

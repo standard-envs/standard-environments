@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T02:30:00Z"
+timestamp: "2026-10-11T12:00:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -24,6 +24,7 @@ sources:
   - resource: "services/api/src/ge_api/services/evaluation_config_backfill.py"
   - resource: "services/api/src/ge_api/services/evaluation_config_lineage.py"
   - resource: "services/api/src/ge_api/services/dataset_leaderboard.py"
+  - resource: "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -34,6 +35,15 @@ verified:
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
     method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Attestation only (custom benchmark runs filter, 2026-10-11): list_runs and the runs router gained a custom_benchmark filter and runs-client.ts a customBenchmark key; classification, reward summaries and the purged-run rule are unchanged."
+    method: "Read the list_runs paragraph (leaves out purged runs unless include_purged) against list_runs: the new condition is one more WHERE ANDed with the existing ones and does not touch the purged_at condition."
+    status: pass
+  - by: "claude/benchmark-run-scores"
+    at: "2026-10-11T12:00:00Z"
+    details: "Private rounds (2026-10-11): a paragraph in the community leaderboard section says the round computation takes a RoundScope, with community_scope and private_group_scope, an ungraded mode for errored trials, and shared round_score_columns."
+    method: "Read the new paragraph against dataset_leaderboard.py and custom_benchmark_run_scores.py after the refactor; the leaderboard and round-registry tests stayed green. The rest of the note was not re-read."
     status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
@@ -782,6 +792,16 @@ the last day whose digest differs from `round_identity_digest` of their document
 round lists `judges`: every judge that graded its tasks with a trial count, most first;
 the public row sums one judge's shares across credential routes it does not show. Finishing a round
 with a more lenient judge is the accepted cost of this; the list is how a reader sees it.
+
+The round computation is scope-parameterised (`RoundScope` in `dataset_leaderboard.py`):
+`community_scope(dataset_id)` is everything above (exact dataset members, the public-task
+clause, the `community` pool). `private_group_scope` in
+`custom_benchmark_run_scores.py` serves `GET /custom-benchmarks/{id}/rounds` with the
+owner's run groups of one custom benchmark and the group id as the pool, so a private
+round is one group's attempt at one target and is computed on read, never registered.
+`eligible_round_trials(scope, ungraded=True)` returns the same scope's errored trials
+for the error rate. The aggregate columns shared by both consumers live in
+`round_score_columns`; see `okf/datasets/custom-benchmarks.md` for the metrics.
 
 Incomplete progress is separate and actionable: every viewer gets the communal
 rounds, and a round is offered only when every missing task is visible to that viewer.

@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T11:57:12.600006+00:00"
+timestamp: "2026-10-11T12:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -32,6 +32,10 @@ verified:
     at: "2026-10-11T11:57:12Z"
     details: "Attestation only (result key, 2026-10-11): run-submission.md's launch-hold section gained the launcher's resultKey, a web-only change."
     method: "Searched this note's body for launcher, resultKey, onLaunchingChange and selection; nothing here describes the web launcher, so nothing it says changed. The rest of the note was not re-read."
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Attestation only (custom benchmark runs filter, 2026-10-11): run-submission.md gained a section on the custom_benchmark filter of GET /runs and /runs/active; no workflow, queue or job-state claim here moves."
+    method: "Searched this note for runs.py, list_runs, GET /runs and run listing; it describes only the job_submissions state machine and workflows, which the filter does not touch."
     status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"

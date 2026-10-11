@@ -14,6 +14,7 @@ from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
 from ge_api.schemas import (
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
+    CustomBenchmarkRoundsPage,
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
     Page,
@@ -21,6 +22,7 @@ from ge_api.schemas import (
     TaxonomyRegistryRead,
     TaxonomyTermRead,
 )
+from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -255,6 +257,40 @@ async def list_benchmark_tasks(
         total=total,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get(
+    "/{benchmark_id}/rounds",
+    response_model=CustomBenchmarkRoundsPage,
+    responses=_ERRORS,
+    summary="A custom benchmark's rounds: one run group's attempt per target",
+)
+async def list_benchmark_rounds(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    group_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CustomBenchmarkRoundsPage:
+    """Scored rounds of the owner's run groups, complete first; others get 404."""
+    limit = min(limit, settings.max_page_size)
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    rounds = await custom_benchmark_rounds(
+        session, row.benchmark, limit=limit, offset=offset, group_id=group_id
+    )
+    return CustomBenchmarkRoundsPage(
+        items=rounds.rows,
+        total=rounds.total,
+        limit=limit,
+        offset=offset,
+        benchmark_id=benchmark_id,
+        unattributed_failures=rounds.unattributed,
     )
 
 

@@ -21,7 +21,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.run_groups import RunGroupJob
 from ge_api.schemas import CompletedRoundMemberRead
-from ge_api.services.dataset_leaderboard import eligible_round_trials
+from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
@@ -99,7 +99,7 @@ async def _register_dataset(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"round-registry:{dataset_id}"},
     )
-    eligible = eligible_round_trials(dataset_id)
+    eligible = eligible_round_trials(community_scope(dataset_id))
     complete = await session.execute(
         sa.select(
             eligible.c.config_digest,

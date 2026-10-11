@@ -1,0 +1,866 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
+
+import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
+import {
+  buildPromptOverlays,
+  clearPromptPicks,
+  discardPromptFile,
+  editInstructions,
+  PromptFileNotText,
+  savePromptFile,
+  savePromptPicks,
+  startPullRequest,
+  type InstructionOutcome,
+  type PromptFile,
+  type PromptListing,
+  type PromptTask,
+} from "@/data/prompt-workspaces-client";
+import {
+  promptWorkspaceKeys,
+  usePromptFile,
+  usePromptListing,
+  usePromptTree,
+} from "@/data/prompt-workspaces-hooks";
+import { customBenchmarkSource } from "@/data/run-groups-client";
+import { cn } from "@/lib/utils";
+
+const PANEL = "border-b border-border-soft p-4 font-mono text-[11.5px]";
+const BUTTON =
+  "rounded border border-border-soft px-2 py-1 text-[11px] text-muted hover:bg-elev disabled:opacity-50";
+
+/** A repository benchmark's prompts: tick files to edit them side by side, edit many
+ * instructions at once, and run the edits against the committed prompts. */
+export function PromptsWorkspace({
+  benchmarkId,
+  devUserId,
+  onLaunched,
+  readOnly = false,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  /** Told when the comparison launched, so the page can open Run scores. */
+  readonly onLaunched: () => void;
+  /** An archived benchmark, or a caller without write access: prompts read only. */
+  readonly readOnly?: boolean;
+}) {
+  const listing = usePromptListing(devUserId, benchmarkId);
+  const [open, setOpen] = useState<readonly string[]>([]);
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
+  /** Records whether the editor of *path* holds unsaved text. */
+  const markDirty = useCallback((path: string, unsaved: boolean) => {
+    setDirty((current) => {
+      if (current.has(path) === unsaved) return current;
+      const next = new Set(current);
+      if (unsaved) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [picking, setPicking] = useState(false);
+
+  if (listing.isPending) return <p className={PANEL}>loading…</p>;
+  if (listing.error) {
+    return (
+      <p role="alert" className={cn(PANEL, "text-err")}>
+        {listing.error.message}
+      </p>
+    );
+  }
+  const data = listing.data;
+  /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
+  const toggleOpen = (path: string) => {
+    if (dirty.has(path)) return;
+    setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
+  };
+  /** Adds or removes a task from the bulk edit's selection. */
+  const toggleSelected = (taskId: string) =>
+    setSelected((ids) => {
+      const next = new Set(ids);
+      if (!next.delete(taskId)) next.add(taskId);
+      return next;
+    });
+
+  return (
+    <div>
+      <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-faint")}>
+        <span className="min-w-0 flex-1">
+          {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
+          {data.picked ? "you picked" : "from ge.toml"}. A skill edit reaches every task in
+          the run; a picked file outside a skill folder only goes into the pull request.
+          {readOnly ? " This benchmark is read-only here, so its prompts can be read only." : null}
+        </span>
+        {readOnly ? null : (
+          <>
+            <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
+              Pick prompts
+            </button>
+            <PullRequestButton benchmarkId={benchmarkId} listing={data} unsaved={dirty.size > 0} />
+          </>
+        )}
+      </div>
+      {picking && !readOnly ? (
+        <PromptPicker
+          benchmarkId={benchmarkId}
+          devUserId={devUserId}
+          listing={data}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
+      <div className="grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]">
+        <PromptTree
+          listing={data}
+          open={open}
+          selected={selected}
+          onToggleOpen={toggleOpen}
+          onToggleSelected={toggleSelected}
+        />
+        <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
+          {open.length === 0 ? (
+            <p className="font-mono text-[11.5px] text-faint">
+              Tick a file, or Open a task&apos;s instruction, to edit it here.
+            </p>
+          ) : (
+            open.map((path) => (
+              <PromptEditor
+                key={path}
+                benchmarkId={benchmarkId}
+                devUserId={devUserId}
+                path={path}
+                edited={isEdited(data, path)}
+                readOnly={readOnly}
+                onClose={() => toggleOpen(path)}
+                onDirtyChange={markDirty}
+              />
+            ))
+          )}
+        </div>
+      </div>
+      {data.unlisted.length > 0 ? (
+        <UnlistedEdits
+          benchmarkId={benchmarkId}
+          devUserId={devUserId}
+          files={data.unlisted}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {readOnly ? null : (
+        <>
+          <BulkInstructionBar
+            benchmarkId={benchmarkId}
+            devUserId={devUserId}
+            tasks={data.tasks.filter((task) => selected.has(task.taskId))}
+            onOpen={(path) => setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]))}
+          />
+          <RunEdits
+            benchmarkId={benchmarkId}
+            devUserId={devUserId}
+            listing={data}
+            onLaunched={onLaunched}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Whether the workspace holds an edit of *path*. */
+function isEdited(listing: PromptListing, path: string): boolean {
+  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
+  return (
+    files.some((file) => file.path === path && file.edited) ||
+    listing.tasks.some((task) => task.path === path && task.edited)
+  );
+}
+
+/** The skill, template and instruction files, each ticked to open its editor. */
+function PromptTree({
+  listing,
+  open,
+  selected,
+  onToggleOpen,
+  onToggleSelected,
+}: {
+  readonly listing: PromptListing;
+  readonly open: readonly string[];
+  readonly selected: ReadonlySet<string>;
+  readonly onToggleOpen: (path: string) => void;
+  readonly onToggleSelected: (taskId: string) => void;
+}) {
+  return (
+    <nav aria-label="Prompts" className="border-r border-border-soft p-4 font-mono text-[11.5px]">
+      {listing.skills.map((skill) => (
+        <section key={skill.path} className="mb-3">
+          <h3 className="text-faint">{skill.folder}</h3>
+          {skill.files.map((file) => (
+            <FileRow key={file.path} file={file} ticked={open.includes(file.path)} onToggle={onToggleOpen} />
+          ))}
+        </section>
+      ))}
+      {listing.files.length > 0 ? (
+        <section className="mb-3">
+          <h3 className="text-faint">Templates</h3>
+          {listing.files.map((file) => (
+            <FileRow key={file.path} file={file} ticked={open.includes(file.path)} onToggle={onToggleOpen} />
+          ))}
+        </section>
+      ) : null}
+      <section>
+        <h3 className="text-faint">Task instructions · {listing.tasks.length}</h3>
+        {listing.tasks.map((task) => (
+          <div key={task.taskId} className="flex items-center gap-2 py-0.5">
+            <input
+              type="checkbox"
+              aria-label={`Select ${task.name}`}
+              checked={selected.has(task.taskId)}
+              onChange={() => onToggleSelected(task.taskId)}
+            />
+            <span className="min-w-0 flex-1 truncate" title={task.path}>
+              {task.name}
+            </span>
+            {task.edited ? <span className="text-accent">edited</span> : null}
+            <button
+              type="button"
+              className="text-accent underline-offset-2 hover:underline"
+              aria-pressed={open.includes(task.path)}
+              onClick={() => onToggleOpen(task.path)}
+            >
+              Open
+            </button>
+          </div>
+        ))}
+      </section>
+    </nav>
+  );
+}
+
+/** One file's tick box, marked when edited or changed upstream. */
+function FileRow({
+  file,
+  ticked,
+  onToggle,
+}: {
+  readonly file: PromptFile;
+  readonly ticked: boolean;
+  readonly onToggle: (path: string) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 py-0.5" title={file.path}>
+      <input type="checkbox" aria-label={file.path} checked={ticked} onChange={() => onToggle(file.path)} />
+      <span className="min-w-0 flex-1 truncate">{file.path.split("/").pop()}</span>
+      {file.edited ? <span className="text-accent">edited</span> : null}
+      {file.changedUpstream ? <span className="text-warn">changed upstream</span> : null}
+    </label>
+  );
+}
+
+/** One file's editor: save, discard or close, warning when it changed underneath. */
+function PromptEditor({
+  benchmarkId,
+  devUserId,
+  path,
+  edited,
+  readOnly,
+  onClose,
+  onDirtyChange,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly path: string;
+  readonly edited: boolean;
+  readonly readOnly: boolean;
+  readonly onClose: () => void;
+  /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
+  readonly onDirtyChange: (path: string, dirty: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const file = usePromptFile(devUserId, benchmarkId, path);
+  const [draft, setDraft] = useState<string | null>(null);
+  // The text the draft started from, to tell when the file changed under it.
+  const [draftBase, setDraftBase] = useState<string | null>(null);
+  /** Refetches the listing and this file after a save or discard. */
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
+      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path) }),
+    ]);
+  const save = useMutation({
+    mutationFn: (text: string) => savePromptFile(benchmarkId, path, text),
+    onSuccess: async () => {
+      await refresh();
+      setDraft(null);
+    },
+  });
+  const discard = useMutation({
+    mutationFn: () => discardPromptFile(benchmarkId, path),
+    onSuccess: async () => {
+      await refresh();
+      setDraft(null);
+    },
+  });
+  const dirty = draft !== null;
+  useEffect(() => {
+    onDirtyChange(path, dirty);
+    return () => onDirtyChange(path, false);
+  }, [dirty, onDirtyChange, path]);
+  const notText = file.error instanceof PromptFileNotText;
+  const text = draft ?? file.data ?? "";
+  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
+  const busy = save.isPending || discard.isPending;
+  const error = file.error ?? save.error ?? discard.error;
+  return (
+    <section aria-label={path} className="flex flex-col rounded border border-border-soft font-mono text-[11.5px]">
+      <header className="flex items-center gap-2 border-b border-border-soft px-3 py-2">
+        <span className="min-w-0 flex-1 truncate" title={path}>
+          {path}
+        </span>
+        {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
+        {readOnly || notText ? null : (
+          <>
+            <button
+              type="button"
+              className={BUTTON}
+              aria-label={`Save ${path}`}
+              disabled={draft === null || busy}
+              onClick={() => save.mutate(text)}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              aria-label={`Discard ${path}`}
+              disabled={(!edited && draft === null) || busy}
+              onClick={() => (edited ? discard.mutate() : setDraft(null))}
+            >
+              Discard
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className={BUTTON}
+          aria-label={`Close ${path}`}
+          disabled={dirty}
+          title={dirty ? "Save or discard first" : undefined}
+          onClick={onClose}
+        >
+          Close
+        </button>
+      </header>
+      {error ? (
+        <p role="alert" className="px-3 py-2 text-err">
+          {error.message}
+        </p>
+      ) : null}
+      {changedUnderDraft ? (
+        <p role="status" className="px-3 py-2 text-warn">
+          This file changed since you started editing; Discard to see it, or Save to
+          overwrite it.
+        </p>
+      ) : null}
+      {notText ? null : (
+        <textarea
+          aria-label={`Edit ${path}`}
+          className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
+          value={text}
+          readOnly={readOnly}
+          disabled={file.isPending || busy}
+          onChange={(event) => {
+            if (draft === null) setDraftBase(file.data ?? "");
+            setDraft(event.target.value);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Replaces one passage in every selected task's instruction at once. */
+function BulkInstructionBar({
+  benchmarkId,
+  devUserId,
+  tasks,
+  onOpen,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly tasks: readonly PromptTask[];
+  readonly onOpen: (path: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [text, setText] = useState("");
+  const [replacement, setReplacement] = useState("");
+  const apply = useMutation({
+    mutationFn: () =>
+      editInstructions(benchmarkId, {
+        op: "replace",
+        taskIds: tasks.map((task) => task.taskId),
+        old: text,
+        new: replacement,
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: [...promptWorkspaceKeys.listing(devUserId, benchmarkId)],
+      }),
+  });
+  const names = new Map(tasks.map((task) => [task.taskId, task.name]));
+  return (
+    <section aria-label="Bulk instruction edit" className={PANEL}>
+      <h3 className="mb-2 text-faint">Edit selected instructions · {tasks.length}</h3>
+      <fieldset className="flex flex-wrap items-end gap-3" disabled={apply.isPending}>
+        <label className="flex min-w-64 flex-1 flex-col gap-1">
+          Replace this text
+          <textarea className="min-h-16 bg-bg p-2" value={text} onChange={(event) => setText(event.target.value)} />
+        </label>
+        <label className="flex min-w-64 flex-1 flex-col gap-1">
+          With
+          <textarea
+            className="min-h-16 bg-bg p-2"
+            value={replacement}
+            onChange={(event) => setReplacement(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={tasks.length === 0 || !text}
+          onClick={() => apply.mutate()}
+        >
+          Apply to {tasks.length} task{tasks.length === 1 ? "" : "s"}
+        </button>
+      </fieldset>
+      {apply.error ? (
+        <p role="alert" className="mt-2 text-err">
+          {apply.error.message}
+        </p>
+      ) : null}
+      {apply.data ? <BulkOutcome outcomes={apply.data} names={names} onOpen={onOpen} /> : null}
+    </section>
+  );
+}
+
+/** What the last bulk edit did: the tasks edited and those left alone, with why. */
+function BulkOutcome({
+  outcomes,
+  names,
+  onOpen,
+}: {
+  readonly outcomes: readonly InstructionOutcome[];
+  readonly names: ReadonlyMap<string, string>;
+  readonly onOpen: (path: string) => void;
+}) {
+  const edited = outcomes.filter((item) => item.reason === null);
+  const left = outcomes.filter((item) => item.reason !== null);
+  /** One task's line in the outcome. */
+  const row = (item: InstructionOutcome) => (
+    <li key={item.taskId} className="flex gap-2">
+      <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => onOpen(item.path)}>
+        {names.get(item.taskId) ?? item.path}
+      </button>
+      {item.reason ? <span className="text-faint">{item.reason}</span> : null}
+    </li>
+  );
+  return (
+    <section aria-label="Bulk edit outcome" className="mt-3 grid gap-2 sm:grid-cols-2">
+      <div>
+        <h4 className="text-ok">Edited {edited.length}</h4>
+        <ul>{edited.map(row)}</ul>
+      </div>
+      <div>
+        <h4 className="text-warn">Left as they were {left.length}</h4>
+        <ul>{left.map(row)}</ul>
+      </div>
+    </section>
+  );
+}
+
+/** Picks the tasks and launches committed against edited prompts as one comparison. */
+function RunEdits({
+  benchmarkId,
+  devUserId,
+  listing,
+  onLaunched,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly listing: PromptListing;
+  readonly onLaunched: () => void;
+}) {
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const included = listing.tasks.filter((task) => !excluded.has(task.taskId));
+  const drafted = included.filter((task) => task.draftId && task.revisionId);
+  const skillsEdited = listing.skills.some((skill) => skill.files.some((file) => file.edited));
+  const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
+  // What the built arms ran from: an edit made after building makes them stale.
+  const editsKey = JSON.stringify([
+    // A newer import changes the committed bytes even when no edit changed.
+    listing.commit,
+    listing.skills.flatMap((skill) => skill.files.map((file) => [file.path, file.digest])),
+    drafted.map((task) => [task.taskId, task.revisionId]),
+  ]);
+  const [builtKey, setBuiltKey] = useState<string | null>(null);
+  const overlays = useMutation({
+    mutationFn: () => buildPromptOverlays(benchmarkId),
+    onSuccess: () => setBuiltKey(editsKey),
+  });
+  const stale = overlays.data !== undefined && builtKey !== editsKey;
+  const arms: PromptArms | null = overlays.data && !stale
+    ? {
+        committedOverlayId: overlays.data.committedOverlayId,
+        editedOverlayId: overlays.data.editedOverlayId,
+        taskDrafts: Object.fromEntries(
+          drafted.map((task) => [
+            task.taskId,
+            { draftId: task.draftId!, expectedRevisionId: task.revisionId! },
+          ]),
+        ),
+      }
+    : null;
+  const widened = drafted.filter((task) => task.otherChanges.length > 0);
+  return (
+    <section aria-label="Run the edits" className={PANEL}>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={!ready || overlays.isPending}
+          onClick={() => overlays.mutate()}
+        >
+          Run edited against committed
+        </button>
+        <span className="text-faint">
+          {ready
+            ? `Edited prompts: ${drafted.length} instruction${drafted.length === 1 ? "" : "s"}${skillsEdited ? " and skill files" : ""}. Committed prompts: the repository as imported.`
+            : included.length === 0
+              ? "Include at least one task."
+              : "Edit a skill file or an instruction first."}
+        </span>
+      </div>
+      <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1" disabled={overlays.isPending}>
+        <legend className="text-faint">
+          Tasks in this run · {included.length} of {listing.tasks.length}
+        </legend>
+        {listing.tasks.map((task) => (
+          <label key={task.taskId} className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              aria-label={`Run ${task.name}`}
+              checked={!excluded.has(task.taskId)}
+              onChange={() =>
+                setExcluded((ids) => {
+                  const next = new Set(ids);
+                  if (!next.delete(task.taskId)) next.add(task.taskId);
+                  return next;
+                })
+              }
+            />
+            {task.name}
+          </label>
+        ))}
+      </fieldset>
+      {overlays.error ? (
+        <p role="alert" className="mt-2 text-err">
+          {overlays.error.message}
+        </p>
+      ) : null}
+      {widened.length > 0 ? (
+        <ul className="mt-2 text-warn">
+          {widened.map((task) => (
+            <li key={task.taskId}>
+              {task.name} also changes {task.otherChanges.join(", ")}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {stale ? (
+        <p role="status" className="mt-2 text-warn">
+          Edits changed since the arms were built; press Run again to launch them.
+        </p>
+      ) : null}
+      {arms ? (
+        <div className="mt-3">
+          <BenchmarkRunLauncher
+            source={customBenchmarkSource(benchmarkId)}
+            devUserId={devUserId}
+            taskSelection={
+              excluded.size === 0
+                ? { mode: "all" }
+                : { mode: "subset", taskIds: included.map((task) => task.taskId) }
+            }
+            selectedTaskCount={included.length}
+            totalTaskCount={listing.tasks.length}
+            promptArms={arms}
+            onLaunched={onLaunched}
+          />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** A path's parent folder, "" at the top. */
+function parentOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
+}
+
+/** Every ancestor folder of *path*, nearest last. */
+function ancestorsOf(path: string): string[] {
+  const parts = path.split("/");
+  return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+/** Edits whose file the listing no longer shows; each still reaches a pull until discarded. */
+function UnlistedEdits({
+  benchmarkId,
+  devUserId,
+  files,
+  readOnly,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly files: readonly PromptFile[];
+  readonly readOnly: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const discard = useMutation({
+    mutationFn: (path: string) => discardPromptFile(benchmarkId, path),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
+  });
+  return (
+    <section
+      aria-label="Edits not in this listing"
+      className="border-t border-border-soft px-4 py-3 font-mono text-[11.5px]"
+    >
+      <p className="text-faint">
+        These edits are for files this listing no longer shows. They still go into a pull
+        request until you discard them.
+      </p>
+      <ul className="mt-2 grid gap-1">
+        {files.map((file) => (
+          <li key={file.path} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate" title={file.path}>
+              {file.path}
+            </span>
+            <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
+              {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
+            </span>
+            {readOnly ? null : (
+              <button
+                type="button"
+                className={BUTTON}
+                aria-label={`Discard ${file.path}`}
+                disabled={discard.isPending}
+                onClick={() => discard.mutate(file.path)}
+              >
+                Discard
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {discard.error ? (
+        <p role="alert" className="mt-2 text-err">
+          {discard.error.message}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** The repository tree, to pick the skill folders and files this benchmark edits. */
+function PromptPicker({
+  benchmarkId,
+  devUserId,
+  listing,
+  onClose,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly listing: PromptListing;
+  readonly onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const tree = usePromptTree(devUserId, benchmarkId);
+  // The configured roots, not their expansion, so a parent folder or glob stays one pick.
+  const current = [...listing.roots.skills, ...listing.roots.files];
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(current));
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(current.flatMap(ancestorsOf)));
+  const [filter, setFilter] = useState("");
+  /** Refetches the listing after the picks change. */
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) });
+  const kinds = new Map((tree.data?.entries ?? []).map((entry) => [entry.path, entry.kind]));
+  const save = useMutation({
+    mutationFn: () => {
+      const paths = [...checked].sort();
+      return savePromptPicks(benchmarkId, {
+        skills: paths.filter((path) => kinds.get(path) === "folder"),
+        files: paths.filter((path) => kinds.get(path) !== "folder"),
+      });
+    },
+    onSuccess: async () => {
+      await refresh();
+      onClose();
+    },
+  });
+  const reset = useMutation({
+    mutationFn: () => clearPromptPicks(benchmarkId),
+    onSuccess: async () => {
+      await refresh();
+      onClose();
+    },
+  });
+  // Either request in flight holds both, so the last one sent is the one kept.
+  const busy = save.isPending || reset.isPending;
+  const entries = tree.data?.entries ?? [];
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? entries.filter((entry) => entry.path.toLowerCase().includes(needle)).slice(0, 300)
+    : entries.filter((entry) => ancestorsOf(entry.path).every((folder) => open.has(folder)));
+  /** *set* with *path* added, or removed when present. */
+  const toggle = (set: ReadonlySet<string>, path: string) => {
+    const next = new Set(set);
+    if (!next.delete(path)) next.add(path);
+    return next;
+  };
+  // Configured globs have no row in the tree, so they are listed to be unticked.
+  const patterns = tree.data ? current.filter((path) => !kinds.has(path)) : [];
+  return (
+    <section aria-label="Pick prompts" className={PANEL}>
+      <p className="mb-2 text-faint">
+        Tick a skill folder (one holding SKILL.md, or a folder of them) or a file. Your picks
+        replace ge.toml for this benchmark.
+      </p>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          aria-label="Filter paths"
+          placeholder="filter paths"
+          className="min-w-64 flex-1 rounded border border-border-soft bg-bg px-2 py-1"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy || !tree.data}
+          onClick={() => save.mutate()}
+        >
+          Save picks
+        </button>
+        {listing.picked ? (
+          <button type="button" className={BUTTON} disabled={busy} onClick={() => reset.mutate()}>
+            Use ge.toml
+          </button>
+        ) : null}
+        <button type="button" className={BUTTON} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+      {tree.isPending ? <p className="text-faint">loading…</p> : null}
+      {tree.error ?? save.error ?? reset.error ? (
+        <p role="alert" className="text-err">
+          {(tree.error ?? save.error ?? reset.error)?.message}
+        </p>
+      ) : null}
+      {patterns.length > 0 ? (
+        <ul aria-label="Configured patterns" className="mb-2">
+          {patterns.map((pattern) => (
+            <li key={pattern} className="flex items-center gap-2 py-0.5">
+              <span className="w-4" />
+              <input
+                type="checkbox"
+                aria-label={pattern}
+                checked={checked.has(pattern)}
+                onChange={() => setChecked((paths) => toggle(paths, pattern))}
+              />
+              <span>{pattern}</span>
+              <span className="text-faint">pattern</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <ul className="max-h-96 overflow-auto">
+        {shown.map((entry) => (
+          <li
+            key={entry.path}
+            className="flex items-center gap-2 py-0.5"
+            style={needle ? undefined : { paddingLeft: `${ancestorsOf(entry.path).length}rem` }}
+          >
+            {entry.kind === "folder" && !needle ? (
+              <button
+                type="button"
+                className="w-4 text-faint"
+                aria-label={`${open.has(entry.path) ? "Close" : "Open"} ${entry.path}`}
+                onClick={() => setOpen((folders) => toggle(folders, entry.path))}
+              >
+                {open.has(entry.path) ? "▾" : "▸"}
+              </button>
+            ) : (
+              <span className="w-4" />
+            )}
+            <input
+              type="checkbox"
+              aria-label={entry.path}
+              checked={checked.has(entry.path)}
+              onChange={() => setChecked((paths) => toggle(paths, entry.path))}
+            />
+            <span className="truncate" title={entry.path}>
+              {needle ? entry.path : entry.path.slice(parentOf(entry.path).length + (parentOf(entry.path) ? 1 : 0))}
+              {entry.kind === "folder" ? "/" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Sends the owner to GitHub's sign-in; the callback pushes the edits as one commit. */
+function PullRequestButton({
+  benchmarkId,
+  listing,
+  unsaved,
+}: {
+  readonly benchmarkId: string;
+  readonly listing: PromptListing;
+  /** An open editor holds text the push would leave behind (and the redirect would drop). */
+  readonly unsaved: boolean;
+}) {
+  const start = useMutation({
+    mutationFn: () => startPullRequest(benchmarkId),
+    onSuccess: (url) => window.location.assign(url),
+  });
+  const pull = listing.pullRequest;
+  return (
+    <span className="flex items-center gap-2">
+      {pull ? (
+        <a href={pull.url} target="_blank" rel="noreferrer" className="underline">
+          #{pull.number}
+        </a>
+      ) : null}
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={start.isPending || unsaved}
+        title="Commits every edited skill, template and instruction under your GitHub account: to the open pull request, or a new one"
+        onClick={() => start.mutate()}
+      >
+        {/* A merged or closed pull gets a new one on the next push, so no number here. */}
+        {pull ? "Push edits to GitHub" : "Open pull request"}
+      </button>
+      {unsaved ? <span className="text-warn">Save or discard unsaved edits first.</span> : null}
+      {start.error ? (
+        <span role="alert" className="text-err">
+          {start.error.message}
+        </span>
+      ) : null}
+    </span>
+  );
+}

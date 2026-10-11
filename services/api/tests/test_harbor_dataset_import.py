@@ -2613,6 +2613,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "run_group_sample_ordinals",
         "run_group_targets",
         "run_group_tasks",
+        "run_group_task_revisions",
     }
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
         (_transitively_under("canonical_dataset_publications") - external_consumers)

@@ -35,13 +35,16 @@ from ge_core.repo_manifest import (
 
 __all__ = [
     "ManifestReport",
+    "SourceUnavailable",
     "RepoSourceNotFound",
     "RepoSourceRefused",
     "add_repo_source",
+    "authorize_source",
     "connect_github",
     "delete_repo_source",
     "list_repo_sources",
     "load_repo_source",
+    "manifest_at",
     "read_manifest",
 ]
 
@@ -197,28 +200,34 @@ class ManifestReport:
     manifest: RepoManifest | None = None
 
 
-async def read_manifest(
-    session: AsyncSession,
-    source: RepoSource,
-    github: GithubApp,
-    *,
-    ref: str | None = None,
-) -> ManifestReport:
-    """The source's manifest at *ref* (its default branch when None); a repository
-    renamed or given a new default branch on GitHub is refreshed first."""
+class SourceUnavailable(RuntimeError):
+    """The App is gone from the repository, or its owner may no longer read it;
+    `status` is the `ManifestReport` status that says so."""
+
+    def __init__(self, status: Literal["disconnected", "no-access"], reason: str):
+        """Carry *status* beside the *reason* shown to the user."""
+        super().__init__(reason)
+        self.status = status
+
+
+async def authorize_source(
+    session: AsyncSession, source: RepoSource, github: GithubApp
+) -> str:
+    """A read token for *source* once GitHub confirms its owner may still read it, with
+    a rename or new default branch since refreshed; `SourceUnavailable` otherwise."""
     try:
         token = await github.installation_token(
             source.installation_id, source.github_repo_id
         )
     except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
-        return ManifestReport(status="disconnected", reason=str(exc))
+        raise SourceUnavailable("disconnected", str(exc)) from exc
     repository = await github.repository(token, source.github_repo_id)
     # Removed from the repository or org on GitHub: nothing from there is read, and a
     # rename since is neither stored nor named back.
     if not await github.can_read(token, repository.full_name, source.github_user_id):
-        return ManifestReport(
-            status="no-access",
-            reason=f"the owner no longer has access to {source.full_name} on GitHub",
+        raise SourceUnavailable(
+            "no-access",
+            f"the owner no longer has access to {source.full_name} on GitHub",
         )
     if (repository.full_name, repository.default_branch) != (
         source.full_name,
@@ -227,11 +236,16 @@ async def read_manifest(
         source.full_name = repository.full_name
         source.default_branch = repository.default_branch
         await session.flush()
+    return token
+
+
+async def manifest_at(
+    source: RepoSource, github: GithubApp, token: str, ref: str
+) -> ManifestReport:
+    """The manifest *token* reads at *ref* of *source*."""
     commit: str | None = None
     try:
-        commit = await github.head_commit(
-            token, source.full_name, ref or source.default_branch
-        )
+        commit = await github.head_commit(token, source.full_name, ref)
         raw = await github.read_file(
             token, source.full_name, source.manifest_path, commit, MAX_MANIFEST_BYTES
         )
@@ -246,6 +260,22 @@ async def read_manifest(
     except ManifestInvalid as exc:
         return ManifestReport(status="invalid", commit=commit, reason=str(exc))
     return ManifestReport(status="found", commit=commit, manifest=manifest)
+
+
+async def read_manifest(
+    session: AsyncSession,
+    source: RepoSource,
+    github: GithubApp,
+    *,
+    ref: str | None = None,
+) -> ManifestReport:
+    """The source's manifest at *ref* (its default branch when None); a repository
+    renamed or given a new default branch on GitHub is refreshed first."""
+    try:
+        token = await authorize_source(session, source, github)
+    except SourceUnavailable as exc:
+        return ManifestReport(status=exc.status, reason=str(exc))
+    return await manifest_at(source, github, token, ref or source.default_branch)
 
 
 def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:

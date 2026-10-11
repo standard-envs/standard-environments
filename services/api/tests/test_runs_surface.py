@@ -46,11 +46,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Dataset,
+    DraftRevision,
+    DraftRevisionRun,
     Job,
     JobEnv,
     JobSubmission,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
 )
@@ -1424,6 +1429,151 @@ async def test_dataset_filter_uses_canonical_membership(
     assert _row(page, corpus["bench_failed"])["dataset_id"] == str(dataset.dataset_id)
 
     assert (await _page(client, RUNNER, f"?dataset={uuid4()}"))["total"] == 0
+
+
+async def _custom_benchmark(
+    session: AsyncSession, owner: str, *tasks: Task
+) -> CustomBenchmark:
+    """A saved custom benchmark whose members pin each task's exact digest."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name=f"mine-{uuid4().hex[:8]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=index,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+        for index, task in enumerate(tasks)
+    )
+    await session.flush()
+    return benchmark
+
+
+async def test_custom_benchmark_filter_lists_every_run_of_its_members(
+    client, session, corpus
+) -> None:
+    """`?custom_benchmark=` is member-task membership; total agrees."""
+    benchmark = await _custom_benchmark(session, RUNNER, corpus["private_task"])
+
+    page = await _page(client, RUNNER, f"?custom_benchmark={benchmark.benchmark_id}")
+
+    assert _ids(page) == {
+        str(corpus[key].job_id)
+        for key in ("own_failed", "own_running", "private_succeeded")
+    }
+    assert page["total"] == 3
+
+
+async def test_a_draft_run_in_a_members_slot_lists_under_that_member(
+    client, session, corpus
+) -> None:
+    """A run-group child running a draft revision carries its member's task id, as
+    `run_groups.with_task_drafts` launches it, so both lists show it."""
+    task = corpus["private_task"]
+    benchmark = await _custom_benchmark(session, RUNNER, task)
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add_all(
+        [
+            TaskDraft(
+                draft_id=draft_id,
+                contributor_id=RUNNER,
+                org=task.org,
+                name=task.name,
+                base_task_id=task.task_id,
+                current_revision_id=revision_id,
+            ),
+            DraftRevision(
+                revision_id=revision_id,
+                draft_id=draft_id,
+                parent_revision_id=None,
+                sequence=1,
+                manifest_digest=_digest("slot-draft-archive"),
+                harbor_digest=_digest("slot-draft"),
+                created_by=RUNNER,
+            ),
+        ]
+    )
+    await session.flush()
+    job = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    session.add(
+        DraftRevisionRun(
+            job_id=job.job_id, revision_id=revision_id, digest=_digest("slot-draft")
+        )
+    )
+    await session.flush()
+
+    listed = await _page(client, RUNNER, f"?custom_benchmark={benchmark.benchmark_id}")
+    by_task = await _page(client, RUNNER, f"?task_id={task.task_id}")
+
+    assert str(job.job_id) in _ids(listed)
+    assert str(job.job_id) in _ids(by_task)
+
+
+async def test_custom_benchmark_filter_is_owner_only(
+    client, session, corpus, visitors
+) -> None:
+    """Non-owner 404, admin 200, visitor 401."""
+    benchmark = await _custom_benchmark(session, RUNNER, corpus["private_task"])
+    query = f"/runs?custom_benchmark={benchmark.benchmark_id}"
+
+    assert (await client.get(query, headers=as_user(STRANGER))).status_code == 404
+    assert (await client.get(query, headers=as_user(ADMIN))).status_code == 200
+    assert (await client.get(query)).status_code == 401
+
+
+async def test_custom_benchmark_filter_never_widens(client, session, corpus) -> None:
+    """Another user's run of a member private task is not the owner's to see."""
+    other = await _run(
+        session,
+        task=corpus["private_task"],
+        submitted_by=STRANGER,
+        status=RunStatus.SUCCEEDED,
+    )
+    benchmark = await _custom_benchmark(session, RUNNER, corpus["private_task"])
+
+    page = await _page(client, RUNNER, f"?custom_benchmark={benchmark.benchmark_id}")
+
+    assert str(other.job_id) not in _ids(page)
+
+
+async def test_custom_benchmark_and_dataset_are_exclusive(
+    client, session, corpus
+) -> None:
+    """One task source per request, as for run groups."""
+    benchmark = await _custom_benchmark(session, RUNNER, corpus["private_task"])
+    response = await client.get(
+        f"/runs?custom_benchmark={benchmark.benchmark_id}&dataset={uuid4()}",
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 422
+
+
+async def test_active_runs_honour_the_custom_benchmark_filter(
+    client, session, corpus
+) -> None:
+    """The in-flight strip narrows to the benchmark's members too."""
+    benchmark = await _custom_benchmark(session, RUNNER, corpus["benchmark_task"])
+    response = await client.get(
+        f"/runs/active?custom_benchmark={benchmark.benchmark_id}",
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    stranger = await client.get(
+        f"/runs/active?custom_benchmark={benchmark.benchmark_id}",
+        headers=as_user(STRANGER),
+    )
+    assert stranger.status_code == 404
 
 
 # --------------------------------------------------------------------------

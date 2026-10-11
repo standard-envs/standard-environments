@@ -1,0 +1,109 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as runGroupsApi from "@/data/run-groups-client";
+import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
+import type { Run, RunPage } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { BenchmarkRuns } from "./benchmark-runs";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+
+/** One finished run as the runs API returns it, with an ingested trial. */
+function run(): Run {
+  return {
+    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    taskName: "code-review-1",
+    org: "dev-contributor",
+    dataset: null,
+    agent: "codex",
+    model: "gpt-5.4",
+    status: "succeeded",
+    cancelRequestedAt: null,
+    reward: 0.5,
+    costUsd: 0.36,
+    lastError: null,
+    failureStage: null,
+    failureReason: null,
+    failureRetryable: null,
+    retryOfJobId: null,
+    retryOfTrialId: null,
+    replacedByJobId: null,
+    replacedByJobStatus: null,
+    submittedAt: "2026-08-27T02:15:00Z",
+    startedAt: "2026-08-27T02:15:04Z",
+    finishedAt: "2026-08-27T02:17:41Z",
+    submittedBy: "dev-contributor",
+    trialIds: [TRIAL_ID],
+  };
+}
+
+const EMPTY: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
+
+/** Renders the benchmark's Runs tab for a source. */
+function renderRuns(source: runGroupsApi.BenchmarkSource) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  /** Provides this test's query client to the tree under test. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<BenchmarkRuns source={source} />, { wrapper: Wrapper });
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue({
+    items: [],
+    total: 0,
+    limit: 50,
+    offset: 0,
+  });
+  vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("lists every individual run of a custom benchmark, group children included", async () => {
+  const fetchRuns = vi
+    .spyOn(runsApi, "fetchRuns")
+    .mockResolvedValue({ ...EMPTY, items: [run()], total: 1 });
+
+  renderRuns(customBenchmarkSource(BENCHMARK_ID));
+
+  await waitFor(() => expect(fetchRuns).toHaveBeenCalled());
+  const query = fetchRuns.mock.calls[0]?.[0];
+  expect(query).toMatchObject({ customBenchmark: BENCHMARK_ID });
+  expect(query).not.toHaveProperty("grouped");
+  expect(await screen.findByText("dev-contributor/code-review-1")).toBeInTheDocument();
+  expect(
+    screen.getAllByRole("link").some((link) => link.getAttribute("href") === `/trials/${TRIAL_ID}`),
+  ).toBe(true);
+  expect(runsApi.fetchActiveRuns).toHaveBeenCalledWith(
+    expect.objectContaining({ customBenchmark: BENCHMARK_ID }),
+    expect.anything(),
+  );
+});
+
+it("keeps a dataset's individual runs to those outside run groups", async () => {
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
+
+  renderRuns(datasetSource("3ca16ac3-0000-4000-8000-000000000001"));
+
+  await waitFor(() => expect(fetchRuns).toHaveBeenCalled());
+  expect(fetchRuns.mock.calls[0]?.[0]).toMatchObject({
+    dataset: "3ca16ac3-0000-4000-8000-000000000001",
+    grouped: false,
+  });
+});
