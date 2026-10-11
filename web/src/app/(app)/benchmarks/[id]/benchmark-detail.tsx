@@ -244,7 +244,9 @@ function BenchmarkDetailForDataset({
   const [launcherOpenedFor, setLauncherOpenedFor] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [held, setHeld] = useState<HeldLaunch | null>(null);
-  const nextHeld = heldLaunch(held, { selection: taskSelection, count: launchTaskCount }, launching);
+  const liveKey = JSON.stringify(taskSelection);
+  const picksKey = JSON.stringify([wholeBenchmarkSelected, ...selectedTaskIds]);
+  const nextHeld = heldLaunch(held, liveKey, picksKey, launching);
   if (nextHeld !== held) setHeld(nextHeld);
   if (selectedTaskCount > 0 && launcherOpenedFor !== launcherKey) {
     setLauncherOpenedFor(launcherKey);
@@ -583,12 +585,13 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
-        <div hidden={(nextHeld?.count ?? launchTaskCount) === 0}>
+        <div hidden={nextHeld === null && launchTaskCount === 0}>
           <BenchmarkRunLauncher
             source={source}
             devUserId={identity.userId}
-            taskSelection={nextHeld?.selection ?? taskSelection}
-            selectedTaskCount={nextHeld?.count ?? launchTaskCount}
+            taskSelection={taskSelection}
+            selectedTaskCount={launchTaskCount}
+            resultKey={nextHeld?.key ?? liveKey}
             totalTaskCount={totalTaskCount}
             onLaunchingChange={setLaunching}
           />

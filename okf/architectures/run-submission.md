@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T11:56:58.883624+00:00"
 status: stable
 verified:
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:56:58Z"
+    details: "Result key (2026-10-11): the launch-hold section says the launcher can show its result under resultKey while submitting the live selection."
+    method: "Read the added sentences against benchmark-run-launcher.tsx (resultKey, controlledSelectionKey, stale), lib/held-launch.ts and both detail pages; the launcher result-key test fails on the previous code and passes. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
@@ -238,7 +243,11 @@ committed after admission is seen before the job row exists.
 A page that owns the launcher's task selection (the catalog and custom benchmark
 pages) is told through `onLaunchingChange` while a launch is in flight, and
 holds its selection controls until it lands: the launch captured the selection,
-and its outcome is dropped as stale once that selection changes. Both pages keep
+and its outcome is dropped as stale once that selection changes. A page may pass
+`resultKey` to name that selection apart from what is submitted: both pages keep the
+launched selection's key until the reader's picks move after the launch settles, so a
+task turning unrunnable keeps the result, while every launch submits the live runnable
+selection. Both pages keep
 their Tasks view, launcher included, mounted and hidden under Runs, so a tab
 switch neither drops a pending launch's lock nor offers a second launch. A
 launcher that does unmount mid-launch reports `false`, so its page never keeps

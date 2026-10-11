@@ -40,9 +40,11 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
       taskSelection?: { mode: "all" } | { mode: "subset"; taskIds: readonly string[] };
       selectedTaskCount?: number;
       totalTaskCount?: number;
+      resultKey?: string;
       onLaunchingChange?: (launching: boolean) => void;
     }) => (
       <section role="region" aria-label="Launch benchmark">
+        <output data-testid="result-key">{props.resultKey}</output>
         <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
           Start mocked launch
         </button>
@@ -445,7 +447,7 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
   });
 
-  it("keeps the launch's selection through a readiness refresh until the reader changes it", async () => {
+  it("keeps a launch's result key through a readiness refresh, while a relaunch submits runnable picks", async () => {
     const blockedNow = {
       ...task(1),
       runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
@@ -460,19 +462,23 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
     await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
     const selection = () => JSON.parse(screen.getByTestId("task-selection").textContent ?? "{}");
-    const launched = { mode: "subset", taskIds: [task(1).id, task(2).id] };
+    const resultKey = () => screen.getByTestId("result-key").textContent;
+    const launched = JSON.stringify({ mode: "subset", taskIds: [task(1).id, task(2).id] });
+    expect(resultKey()).toBe(launched);
 
     await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
     rows = [blockedNow, task(2), task(3)];
     await act(() => client.invalidateQueries());
     expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(selection()).toEqual(launched);
-    // Settled, the launcher still holds what it launched, so its result link stays.
     await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
-    expect(selection()).toEqual(launched);
+    // The result stays under the launched key; the next launch would send only Task 2.
+    expect(resultKey()).toBe(launched);
+    expect(selection()).toEqual({ mode: "subset", taskIds: [task(2).id] });
 
     await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
-    expect(selection()).toEqual({ mode: "subset", taskIds: [task(2).id, task(3).id] });
+    const picked = { mode: "subset", taskIds: [task(2).id, task(3).id] };
+    expect(selection()).toEqual(picked);
+    expect(resultKey()).toBe(JSON.stringify(picked));
   });
 
   it("returns a pick to the launch once a refetch reports it runnable again", async () => {

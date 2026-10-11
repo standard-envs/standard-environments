@@ -1,24 +1,20 @@
-import type { SubmitRunGroupInput } from "@/data/run-groups-client";
-
-type BenchmarkTaskSelection = SubmitRunGroupInput["selection"];
-
-/** A launch's selection and count, kept from its start; `settledKey` is the live key when it ended. */
+/** The key a launch's result is shown under, kept from its start; `settled` is the
+ * reader's picks when it ended. */
 export interface HeldLaunch {
-  readonly selection: BenchmarkTaskSelection;
-  readonly count: number;
-  readonly settledKey: string | null;
+  readonly key: string;
+  readonly settled: string | null;
 }
 
-/** The selection a launcher shows: the one held since a launch began, until the live one moves
- * after it settles, so a readiness refresh mid-launch keeps the launch's response and link. */
+/** The launched selection's key from a launch's start until the reader's picks (*picksKey*)
+ * move after it settles; launches still submit the live selection. */
 export function heldLaunch(
   held: HeldLaunch | null,
-  live: { selection: BenchmarkTaskSelection; count: number },
+  liveKey: string,
+  picksKey: string,
   launching: boolean,
 ): HeldLaunch | null {
-  const liveKey = JSON.stringify(live.selection);
-  if (launching) return held ?? { ...live, settledKey: null };
+  if (launching) return held ?? { key: liveKey, settled: null };
   if (held === null) return null;
-  if (held.settledKey === null) return { ...held, settledKey: liveKey };
-  return held.settledKey === liveKey ? held : null;
+  if (held.settled === null) return { ...held, settled: picksKey };
+  return held.settled === picksKey ? held : null;
 }

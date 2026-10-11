@@ -2767,6 +2767,53 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByRole("link", { name: "Open run group" })).toBeVisible();
   });
 
+  it("keeps a result under its result key while the submitted selection narrows, and relaunches the narrower one", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ selectedTaskCount: 1 }));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const controlled = (ids: readonly string[]) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          source={datasetSource(DATASET_ID)}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: ids }}
+          selectedTaskCount={ids.length}
+          totalTaskCount={2}
+          resultKey="picked-1-and-2"
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled([task(1).id, task(2).id]));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("link", { name: "Open run group" })).toBeVisible();
+
+    // Task 1 turned unrunnable: the page narrows the selection but keeps the key.
+    view.rerender(controlled([task(2).id]));
+    expect(screen.getByRole("link", { name: "Open run group" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[0]![0].selection).toEqual({
+      mode: "subset",
+      taskIds: [task(1).id, task(2).id],
+    });
+    expect(submit.mock.calls[1]![0].selection).toEqual({ mode: "subset", taskIds: [task(2).id] });
+  });
+
   it("keeps judge selection unresolved while its catalog is loading", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({

@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T11:44:13.162338+00:00"
+timestamp: "2026-10-11T11:56:22.941301+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:56:22Z"
+    details: "Result key (2026-10-11): the launch sentence says the result stays under the launched selection and the next launch submits only runnable picks."
+    method: "Read that sentence against custom-benchmark-detail.tsx, lib/held-launch.ts and benchmark-run-launcher.tsx resultKey. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T11:44:13Z"
     details: "Held launch (2026-10-11): the launch sentence says the launcher keeps the launched selection until the live one moves after the launch."
@@ -245,9 +250,10 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   the order, the selection (Select every task included) and moves span every page.
   While an archive or a field save is in flight the table and the launcher are held
   with the header. While a launch is in flight the selection and the table are held (the launcher's
-  `onLaunchingChange`; the catalog benchmark page holds its selection the same way). The launcher keeps the
-  selection it launched until the live one next changes after the launch settles, so
-  a member turning unrunnable mid-launch keeps the result and its link.
+  `onLaunchingChange`; the catalog benchmark page holds its selection the same way). The launcher keeps its
+  result under the launched selection until the reader's picks next change after the
+  launch settles, so a member turning unrunnable mid-launch keeps the result and its link,
+  while the next launch submits only the runnable picks.
   While an order save or a launch is pending in the table, it tells the page
   (`onPendingChange`) and Edit and Archive are held with the move and remove
   controls; an archive in flight also holds Keep, so nothing a request did not

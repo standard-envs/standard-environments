@@ -510,14 +510,12 @@ function MemberTable({
   // Over the cap the header cannot select, but once some rows are picked it clears them.
   const headerCannotFit = runnableSetOverCap && !someRunnableSelected;
   const overLimit = !allSelected && launchIds.length > MAX_SUBSET_TASKS;
-  const nextHeld = heldLaunch(
-    held,
-    {
-      selection: allSelected ? { mode: "all" } : { mode: "subset", taskIds: launchIds },
-      count: launchIds.length,
-    },
-    launching,
-  );
+  const liveSelection = allSelected
+    ? ({ mode: "all" } as const)
+    : ({ mode: "subset", taskIds: launchIds } as const);
+  const liveKey = JSON.stringify(liveSelection);
+  const picksKey = JSON.stringify([...selected]);
+  const nextHeld = heldLaunch(held, liveKey, picksKey, launching);
   if (nextHeld !== held) setHeld(nextHeld);
   const launchable = (nextHeld !== null || launchIds.length > 0) && !dirty && !overLimit;
   // Mounted on first use and hidden after, so run settings survive order edits.
@@ -572,11 +570,9 @@ function MemberTable({
           <BenchmarkRunLauncher
             source={customBenchmarkSource(benchmark.benchmarkId)}
             devUserId={devUserId}
-            taskSelection={
-              nextHeld?.selection ??
-              (allSelected ? { mode: "all" } : { mode: "subset", taskIds: launchIds })
-            }
-            selectedTaskCount={nextHeld?.count ?? launchIds.length}
+            taskSelection={liveSelection}
+            selectedTaskCount={launchIds.length}
+            resultKey={nextHeld?.key ?? liveKey}
             totalTaskCount={order.length}
             onLaunchingChange={setLaunching}
           />

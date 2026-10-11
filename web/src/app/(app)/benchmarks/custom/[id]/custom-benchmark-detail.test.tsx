@@ -32,9 +32,11 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
     taskSelection: unknown;
     selectedTaskCount: number;
     totalTaskCount: number;
+    resultKey?: string;
     onLaunchingChange?: (launching: boolean) => void;
   }) => (
     <section aria-label="Launch benchmark">
+      <output data-testid="result-key">{props.resultKey}</output>
       <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
         Start mocked launch
       </button>
@@ -303,26 +305,51 @@ it("drops a picked member from the launch once a refetch reports it unrunnable",
   });
 });
 
-it("keeps the launch's selection through a readiness refresh until the reader changes it", async () => {
+it("keeps a launch's result key through a readiness refresh, while a relaunch submits runnable picks", async () => {
   serve([member(1), member(2), member(3)]);
   const user = userEvent.setup();
   const { client } = renderDetail();
   await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-  const launched = [member(1).task.id, member(2).task.id];
+  const launched = JSON.stringify({ mode: "subset", taskIds: [member(1).task.id, member(2).task.id] });
   const selection = () => JSON.parse(screen.getByTestId("launch").textContent ?? "{}").selection;
+  const resultKey = () => screen.getByTestId("result-key").textContent;
+  expect(resultKey()).toBe(launched);
 
   await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
   serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2), member(3)]);
   await act(() => client.invalidateQueries());
   expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
-  expect(selection()).toEqual({ mode: "subset", taskIds: launched });
-  // Settled, the launcher still holds what it launched, so its result link stays.
   await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
-  expect(selection()).toEqual({ mode: "subset", taskIds: launched });
+  // The result stays under the launched key; the next launch would send only Task 2.
+  expect(resultKey()).toBe(launched);
+  expect(selection()).toEqual({ mode: "subset", taskIds: [member(2).task.id] });
 
   await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
-  expect(selection()).toEqual({ mode: "subset", taskIds: [member(2).task.id, member(3).task.id] });
+  const picked = { mode: "subset", taskIds: [member(2).task.id, member(3).task.id] };
+  expect(selection()).toEqual(picked);
+  expect(resultKey()).toBe(JSON.stringify(picked));
+});
+
+it("lets a held launch go once the reader unticks picks that all turned unrunnable", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  const launched = JSON.stringify({ mode: "subset", taskIds: [member(1).task.id] });
+  await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+  serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2)]);
+  await act(() => client.invalidateQueries());
+  await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
+  expect(screen.getByTestId("result-key").textContent).toBe(launched);
+
+  // The live selection was already empty; only the picks move.
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+  expect(screen.getByTestId("result-key").textContent).toBe(
+    JSON.stringify({ mode: "subset", taskIds: [] }),
+  );
+  expect(screen.getByRole("region", { name: "Launch benchmark", hidden: true })).not.toBeVisible();
 });
 
 it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {

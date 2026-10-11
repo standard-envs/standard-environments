@@ -121,6 +121,7 @@ export function BenchmarkRunLauncher({
   taskSelection,
   selectedTaskCount,
   totalTaskCount,
+  resultKey,
   onLaunchingChange,
 }: {
   source: BenchmarkSource;
@@ -128,6 +129,9 @@ export function BenchmarkRunLauncher({
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
+  /** What a result is shown under, when it is not the submitted selection itself; a
+   * launch always submits `taskSelection`. */
+  resultKey?: string;
   /** Told while a launch is in flight, so a page that owns the selection holds it. */
   onLaunchingChange?: (launching: boolean) => void;
 }) {
@@ -139,6 +143,7 @@ export function BenchmarkRunLauncher({
       taskSelection={taskSelection}
       selectedTaskCount={selectedTaskCount}
       totalTaskCount={totalTaskCount}
+      resultKey={resultKey}
       onLaunchingChange={onLaunchingChange}
     />
   );
@@ -151,6 +156,7 @@ function BenchmarkRunLauncherIntent({
   taskSelection,
   selectedTaskCount: controlledSelectedCount,
   totalTaskCount: controlledTotalCount,
+  resultKey,
   onLaunchingChange,
 }: {
   source: BenchmarkSource;
@@ -159,6 +165,7 @@ function BenchmarkRunLauncherIntent({
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
+  resultKey?: string;
 }) {
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
@@ -258,13 +265,13 @@ function BenchmarkRunLauncherIntent({
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
     refetchInterval: 5_000,
   });
-  const controlledSelectionKey = taskSelection
+  const controlledSelectionKey = resultKey ?? (taskSelection
     ? JSON.stringify(
         taskSelection.mode === "all"
           ? ["all"]
           : ["subset", ...taskSelection.taskIds],
       )
-    : null;
+    : null);
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
