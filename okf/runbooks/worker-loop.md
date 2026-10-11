@@ -142,7 +142,8 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
 (tickets 181, 414). The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
 only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
-does not require the tailer to own the file or its directories: Harbor runs the agent as a task's
+does not require the tailer to own the file or its directories, and neither does the live read of
+`verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's
 `[agent] user` (the code-review tasks use `reviewer`) and chowns its logs only after the agent
 exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
 file" until the run ended. Most harness logs never echo the prompt they were started

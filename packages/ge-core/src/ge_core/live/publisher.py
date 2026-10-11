@@ -795,6 +795,8 @@ def _judge_component_identity(label: str, detail: dict[str, Any]) -> str:
 
 
 def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
+    """The verifier's reward-details.json bytes and JSON, or None when it cannot be
+    read as a stable, bounded regular file through unfollowed descriptors."""
     if (
         not hasattr(os, "O_DIRECTORY")
         or not hasattr(os, "O_NOFOLLOW")
@@ -818,13 +820,12 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
         trial_stat = os.fstat(trial_fd)
         verifier_stat = os.fstat(verifier_fd)
         before = os.fstat(source_fd)
+        # No owner check: a task's `[verifier] user` owns these until Harbor's
+        # end-of-run chown, as in `native_tail`; descriptors and mode carry the safety.
         if (
             not stat.S_ISDIR(trial_stat.st_mode)
             or not stat.S_ISDIR(verifier_stat.st_mode)
             or not stat.S_ISREG(before.st_mode)
-            or trial_stat.st_uid != os.geteuid()
-            or verifier_stat.st_uid != os.geteuid()
-            or before.st_uid != os.geteuid()
             or stat.S_IMODE(before.st_mode) & 0o022
             or before.st_nlink != 1
             or before.st_size < 0
