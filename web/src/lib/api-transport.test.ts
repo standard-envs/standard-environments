@@ -420,14 +420,19 @@ describe("API-key bridge (TM-01)", () => {
 });
 
 it("forwards API timings and measures the upstream wait without caching the response", async () => {
-  // Fixed API durations distinguish forwarded values from the bridge's measured wait.
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok", {
-    headers: { "server-timing": "api;dur=80, db;dur=60" },
-  }));
-  const response = await forwardAuthenticatedRequest(
-    new Request("https://ge.test/api/ge/tasks"), ["tasks"], configuration, "token", fetcher,
-  );
-  expect(response.headers.get("server-timing")).toMatch(/^api;dur=80, db;dur=60, upstream;dur=\d+\.\d{2}$/);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(await response.text()).toBe("ok");
+  // Controlled clocks distinguish forwarded API durations from the bridge's wait.
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(100).mockReturnValueOnce(225);
+  try {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok", {
+      headers: { "server-timing": "api;dur=80, db;dur=60" },
+    }));
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/tasks"), ["tasks"], configuration, "token", fetcher,
+    );
+    expect(response.headers.get("server-timing")).toBe("api;dur=80, db;dur=60, upstream;dur=125.00");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe("ok");
+  } finally {
+    clock.mockRestore();
+  }
 });

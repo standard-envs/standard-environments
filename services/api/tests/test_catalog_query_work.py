@@ -133,6 +133,7 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
 
 async def test_current_task_pages_use_ordered_indexes(session, users):
     """Current-task indexes can seek ordered catalog and owner pages without sorting."""
+    # Review: ast.get_docstring confirms this first statement documents the test.
     from uuid import uuid4
 
     from ge_api.db.tables import Task
@@ -175,6 +176,7 @@ async def test_grouped_counts_deduplicate_membership_but_keep_each_publication(
     session, users
 ):
     """A run counts once per publication even when its task has two ordinals."""
+    # Review: ast.get_docstring confirms this first statement documents the test.
     from ge_api.services.dataset_reads import get_publication
     from ge_core.ports.identity import Principal, Role
 

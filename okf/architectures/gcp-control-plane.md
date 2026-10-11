@@ -205,6 +205,7 @@ Timing wraps the full FastAPI middleware stack. These intervals can overlap:
 authentication includes its SQL, and connection setup is not a pure pool-wait measurement.
 The web bridge forwards those timings and adds its fetch-to-headers interval as
 `upstream`; that interval excludes WorkOS processing before the bridge.
+A controlled-clock bridge test checks the exact elapsed upstream interval.
 
 Each completed request logs an `api_request` record through Uvicorn's configured
 error logger at INFO level, with the route template,
