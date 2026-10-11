@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -683,12 +684,19 @@ _BUILD_FILE = re.compile(
 )
 
 
+def _folded(path: str) -> str:
+    """*path* as a case-insensitive, normalizing filesystem (the Mac docker lane) sees
+    it, so `Environment/` cannot slip past a check for `environment/`."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
 def _admission_changes(
     base: Sequence[LayerEntry], draft: Sequence[LayerEntry]
 ) -> list[str]:
     """Changed paths that could change what images run, judged by names alone so no
     parser can read a build file differently from Docker. With a Compose file or a
-    top-level build file, a build may read any folder, so only instructions change."""
+    top-level build file, a build may read any folder, so only instructions change.
+    Paths compare folded, as a case-insensitive filesystem would place them."""
     before = {entry.path: entry for entry in base}
     after = {entry.path: entry for entry in draft}
     paths = before.keys() | after.keys()
@@ -698,17 +706,18 @@ def _admission_changes(
         "compose" in PurePosixPath(path).name.lower() or "/" not in path
         for path in builds
     )
-    folders = {"environment", *(str(PurePosixPath(path).parent) for path in builds)}
+    folders = {"environment", *(_folded(str(PurePosixPath(p).parent)) for p in builds)}
+    protected = {"task.toml", *(_folded(path) for path in builds)}
     return sorted(
         path
         for path in paths
         if before.get(path) != after.get(path)
         and (
             (composed and not _INSTRUCTION.fullmatch(path))
-            or path == "task.toml"
-            or path in builds
+            or _folded(path) in protected
             or any(
-                path.startswith(f"{folder}/") or path == folder for folder in folders
+                _folded(path).startswith(f"{folder}/") or _folded(path) == folder
+                for folder in folders
             )
         )
     )

@@ -283,9 +283,12 @@ nothing that decides its images changed, judged by file names so no parser can r
 a build file differently from Docker (`_admission_changes`): never `task.toml`,
 `environment/`, any Dockerfile or Compose file, or a folder holding one; and when
 either bundle has a Compose file or a top-level build file, nothing but
-`instruction.md` and `steps/*/instruction.md`. A grader edit under a `tests/` with
-no build file runs. Any other draft, a stale revision, or a draft of another task is
-refused with 409 before a job exists. The draft's Harbor digest replaces the
+`instruction.md` and `steps/*/instruction.md`. Paths compare after NFC and case
+folding, as the Mac docker lane's filesystem places them, so `Environment/` or
+`TASK.TOML` counts too. A grader edit under a `tests/` with no build file runs. Any
+other draft, a stale revision, a draft of another task, or a draft in a task the
+caller does not own (its trials would be stamped with that task) is refused with 409
+before a job exists. The draft's Harbor digest replaces the
 member's in the task-set digest and the comparison fingerprint, and the comparison
 route's sameness check includes the map, so a committed arm and an edited arm are
 distinct siblings. A group retry copies the source's `draft_revision_runs` row, and
