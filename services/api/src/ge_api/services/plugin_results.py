@@ -71,7 +71,7 @@ async def file_plugin_run(
             await _record(storage, analysis, entries)
         except (ReportRefused, UploadRefused) as exc:
             analysis.status = AnalysisStatus.FAILED
-            analysis.error = str(exc)
+            analysis.error = _public_error(str(exc))
     await session.flush()
     return analysis
 
@@ -207,16 +207,21 @@ def _looks_like_a_credential(text: str) -> bool:
     return scan.close()
 
 
+def _public_error(error: str) -> str:
+    """*error*, or a generic one when it looks like it holds a credential: a refusal
+    may name a file, and every signed-in user reads a round analysis."""
+    if _looks_like_a_credential(error):
+        return "the plugin run failed; its error looked like a credential"
+    return error
+
+
 def _end(analysis: Analysis, status: RunStatus, error: str | None) -> None:
-    """Mark *analysis* cancelled, or failed with the run's error, withheld when it looks
-    like a credential: every signed-in user reads a round analysis."""
+    """Mark *analysis* cancelled, or failed with the run's error (`_public_error`)."""
     if status is RunStatus.CANCELLED:
         analysis.status = AnalysisStatus.CANCELLED
     else:
         analysis.status = AnalysisStatus.FAILED
-        if error and _looks_like_a_credential(error):
-            error = "the plugin run failed; its error looked like a credential"
-        analysis.error = error or "the plugin run failed"
+        analysis.error = _public_error(error or "the plugin run failed")
 
 
 async def end_unfiled(session: AsyncSession, job: JobSubmission) -> None:

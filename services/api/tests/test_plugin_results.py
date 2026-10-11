@@ -302,3 +302,20 @@ async def test_a_failed_run_error_holding_a_credential_is_withheld(
 
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_refusal_naming_a_key_shaped_path_is_withheld(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A size refusal names its file, so the message itself passes the key check
+    before it lands on an analysis every signed-in user may read."""
+    job, analysis, lanes = await _finished_run(
+        session,
+        tmp_path,
+        report={**REPORT, f"sections/{LEAKED_KEY}.md": b"x" * (2 * 1024 * 1024 + 1)},
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
