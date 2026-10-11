@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import Any, Literal
 
+from fastapi import FastAPI
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -160,3 +161,11 @@ class RequestTimingMiddleware:
                     }
                 ),
             )
+
+
+class TimedFastAPI(FastAPI):
+    """Include server-generated error responses in request instrumentation."""
+
+    def build_middleware_stack(self) -> ASGIApp:
+        """Measure the full stack, including Starlette's outer error handler."""
+        return RequestTimingMiddleware(super().build_middleware_stack())

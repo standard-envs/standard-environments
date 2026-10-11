@@ -68,16 +68,20 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
     from ge_api.services.dataset_leaderboard import dataset_leaderboard
     from ge_core.ports.runner import RunStatus
 
+    task_count, history_length = 8, 12
     dataset_id = await _publication(
-        session, name="query-rounds", seed="query-rounds", task_count=24
+        session, name="query-rounds", seed="query-rounds", task_count=task_count
     )
-    for index in range(24):
+    for index in range(task_count):
         task = await _member(
             session, dataset_id, ordinal=index, seed=f"query-rounds-{index}"
         )
-        for attempt in range(2):
+        previous = None
+        for attempt in range(history_length):
             job = await _run(session, task, status=RunStatus.SUCCEEDED)
-            await _score(
+            if previous is not None:
+                job.retry_of_trial_id = previous.trial_id
+            previous = await _score(
                 session, job, task, seed=f"{index}-{attempt}", config_version="1.0.0"
             )
     await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
@@ -107,7 +111,7 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
         )
     finally:
         sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
-    assert result.total == 2
+    assert result.total == 1
     sql, parameters = statements[-1]
     plan = (
         await connection.exec_driver_sql(
@@ -119,7 +123,7 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
         for node in _plan_nodes(plan)
         if node.get("Alias") == "regrade_job"
     )
-    assert lookups <= 48, lookups
+    assert lookups <= task_count * history_length, lookups
 
 
 async def test_current_task_pages_use_ordered_indexes(session, users):

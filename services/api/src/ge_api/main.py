@@ -36,7 +36,7 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
-from ge_api.performance import RequestTimingMiddleware
+from ge_api.performance import TimedFastAPI
 from ge_api.routers import (
     agents,
     authoring,
@@ -499,7 +499,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     """Build the API application and its routes."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
-    app = FastAPI(
+    app = TimedFastAPI(
         title=settings.title,
         version=settings.version,
         lifespan=lifespan,
@@ -520,7 +520,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.middleware("http")(_private_cache_boundary)
-    app.add_middleware(RequestTimingMiddleware)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

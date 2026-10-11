@@ -7,6 +7,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -165,3 +166,31 @@ async def test_failed_sql_is_counted_and_request_context_is_reset(engine, caplog
     assert timing["db_ms"] > 0
     assert timing["status"] == 503
     assert "SELECT" not in record.message
+
+
+async def test_unhandled_error_response_keeps_timings(api_app, caplog):
+    """Unhandled failures keep the application's error body and request timings."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    @api_app.get("/timing-failure")
+    async def fail():
+        """Raise through the application's registered server error handler."""
+        raise RuntimeError("private failure details")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api_app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        response = await client.get("/timing-failure")
+    assert response.status_code == 500
+    assert "private failure details" not in response.text
+    assert "api;dur=" in response.headers["server-timing"]
+    [record] = [
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    ]
+    timing = json.loads(record.message.removeprefix("api_request "))
+    assert timing["status"] == 500
+    assert timing["route"] == "/timing-failure"
+    assert timing["headers_ms"] > 0

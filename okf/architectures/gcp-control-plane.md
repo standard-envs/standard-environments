@@ -200,8 +200,9 @@ and task configuration determine what an agent receives.
 
 API responses expose `Server-Timing` for time to headers (`api`), driver execution
 (`db`), initial transaction connection setup (`db_connect`), authentication (`auth`)
-and leaderboard admission (`queue`). These intervals can overlap: authentication
-includes its SQL, and connection setup is not a pure pool-wait measurement.
+and leaderboard admission (`queue`), including unhandled 500 responses.
+Timing wraps the full FastAPI middleware stack. These intervals can overlap:
+authentication includes its SQL, and connection setup is not a pure pool-wait measurement.
 The web bridge forwards those timings and adds its fetch-to-headers interval as
 `upstream`; that interval excludes WorkOS processing before the bridge.
 
