@@ -43,6 +43,8 @@ class OrgMember(Base):
     user_id: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
     )
+    # Review note (PR 811): two roles, held by the `role_known` check and the API's
+    # Literal; a shared enum and pg_enum type would add a migration for no new rule.
     role: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="member")
     added_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False

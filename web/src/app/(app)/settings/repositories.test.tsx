@@ -734,4 +734,27 @@ describe("Repositories", () => {
       ).toHaveLength(2),
     );
   });
+
+  it("marks my orgs stale once a GitHub connection arrives, since grants changed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response([])));
+    const client = mount();
+    await screen.findByText("No repositories connected yet.");
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "ge-github-connection",
+            connection: { installations: [] },
+          },
+        }),
+      );
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["orgs", identityStore.getSnapshot().userId],
+    });
+  });
 });

@@ -10,6 +10,7 @@ from datetime import timedelta
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     GithubInstallationGrant,
@@ -90,9 +91,8 @@ async def _is_admin(session: AsyncSession, user_id: str) -> bool:
 
 def _fresh_github_grant() -> sa.ColumnElement[bool]:
     """A recent grant on the org's linked installation, which is on an Organization."""
-    # Review note (PR 811): GitHub lists an installation for outside collaborators too,
-    # so they count as members. The principal accepted that; an owner can unlink, and
-    # verifying true org membership would need a new App permission and GitHub call.
+    # GitHub lists the installation for outside collaborators too, so they count as
+    # members; the principal accepted that (task-orgs.md), and an owner can unlink.
     return sa.and_(
         GithubInstallationGrant.installation_id == Org.github_installation_id,
         GithubInstallationGrant.account_type == "Organization",
@@ -150,13 +150,19 @@ async def _claim(
         # Drafts and forks default to `org = user_id`, so a user's id is theirs alone.
         return f"org {org!r} is another user's id: publish under an org of yours"
     if not admin:
+        forks = aliased(Task)
         others = await session.scalar(
             sa.select(sa.literal(True)).where(
                 sa.or_(
                     sa.exists().where(
                         Task.org == org,
                         Task.contributor_id != user_id,
-                        Task.forked_from_digest.is_(None),
+                        # Only a fork's first version keeps lineage: ask the name.
+                        ~sa.exists().where(
+                            forks.org == Task.org,
+                            forks.name == Task.name,
+                            forks.forked_from_digest.is_not(None),
+                        ),
                     ),
                     sa.exists().where(
                         TaskDraft.org == org,

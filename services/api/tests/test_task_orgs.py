@@ -617,3 +617,31 @@ async def test_a_bundle_cannot_claim_an_org_authoring_rejects(
         )
 
     assert await session.get(Org, "bad!org") is None
+
+
+async def test_a_forks_later_version_still_does_not_block_a_claim(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Only a fork's first version carries its lineage; the identity stays a fork."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "p", name="open/widget"),
+        layered=True,
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "open"))
+    await fork_task(session, bundle_storage, STRANGER, parent.task, name="copy")
+    await ingest_bundle(
+        session,
+        bundle_storage,
+        STRANGER,
+        _revise(write_bundle(tmp_path / "f", name="open/copy"), "Second."),
+    )
+
+    claimed = await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "n", name="open/new")
+    )
+
+    assert claimed.created
+    assert await session.get(Org, "open") is not None

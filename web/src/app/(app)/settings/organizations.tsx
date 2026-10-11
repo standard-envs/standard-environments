@@ -177,6 +177,8 @@ function OrgCard({
           >
             Add member
           </Button>
+          {/* Review note (PR 811): after a GitHub App reinstall (new installation, same
+              login) the owner unlinks and links again; reinstalls are rare. */}
           <label className="grid gap-1">
             <span className="text-[10.5px] text-faint">GitHub organization</span>
             <select
