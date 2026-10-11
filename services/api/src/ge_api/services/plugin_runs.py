@@ -232,7 +232,7 @@ async def launch_plugin_run(
     if active is not None:
         return active
     try:
-        # The admin who owns the credential pays, so their ceiling decides, as for any run.
+        # The credential's owner pays, so their ceiling decides, as for any run.
         await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=0.0)
     except SpendRefused as exc:
         reason = (
