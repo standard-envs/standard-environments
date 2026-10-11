@@ -434,3 +434,18 @@ async def test_a_deeply_nested_task_toml_is_refused_whatever_is_allowed(
     assert refused.status_code == 422, refused.text
     assert "task.toml nests past 64 levels" in refused.json()["detail"]
     assert await _task_count(session) == 0
+
+
+async def test_allow_globs_past_their_matching_budget_refuse_the_upload(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Matching work is charged per finding; past the budget the upload is refused,
+    never left to hold the worker."""
+    monkeypatch.setattr(secret_scan, "_MAX_ALLOW_WORK", 1)
+    (bundle_dir / "environment" / ".env").write_text("A=1\n")
+
+    refused = await _push(client, bundle_dir, "environment/*")
+
+    assert refused.status_code == 422, refused.text
+    assert "allow globs take too long" in refused.json()["detail"]
+    assert await _task_count(session) == 0

@@ -31,6 +31,7 @@ from ge_core.bundle import (
 # `key_prefix` and `refusal_summary` are re-exported for `ge push` and `ge skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import (
+    AllowWorkSpent,
     Findings,
     add_finding,
     allow_limits_refusal,
@@ -156,6 +157,16 @@ def unsafe_reasons(
 ) -> Findings:
     """Symlinks in *task_dir*, then credentials in *bundle* (its packed bytes by
     default), those *allow* names apart: the scan reads exactly what uploads."""
+    try:
+        return _findings(task_dir, bundle, key_prefix, allow)
+    except AllowWorkSpent as exc:
+        raise PushRefused(str(exc)) from exc
+
+
+def _findings(
+    task_dir: Path, bundle: bytes | None, key_prefix: str, allow: Sequence[str]
+) -> Findings:
+    """`unsafe_reasons`, which may run past the allow globs' matching budget."""
     reasons = Findings(allow)
     for root, dirs, files in os.walk(task_dir, followlinks=False):
         for name in sorted([*dirs, *files]):

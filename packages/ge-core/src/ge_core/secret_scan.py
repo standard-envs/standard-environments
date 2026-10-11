@@ -93,6 +93,9 @@ _MAX_TOML_DEPTH = 64
 #: `allow` globs one push may pass, and the length of each; real ones name a path.
 MAX_ALLOW_GLOBS = 64
 MAX_ALLOW_GLOB_CHARS = 512
+#: Matching work one push may spend on its globs: path length times glob length, a
+#: bound on the compiled pattern's steps (fnmatch's patterns do not backtrack).
+_MAX_ALLOW_WORK = 1_000_000_000
 #: Zip member compressions read here; zipfile decodes lzma and bzip2 without an output
 #: bound, so members in them are refused.
 _ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
@@ -459,7 +462,10 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
         # archives, on the author's own files, so a slow one costs only the author.
         return tarfile.open(fileobj=handle, mode="r:gz", tarinfo=_Charged)
     if head[:3] == b"BZh":
-        return tarfile.open(fileobj=handle, mode="r:bz2", tarinfo=_Charged)
+        try:
+            return tarfile.open(fileobj=handle, mode="r:bz2", tarinfo=_Charged)
+        except tarfile.ReadError:
+            handle.seek(0)  # a plain tar whose first name starts "BZh"
     return tarfile.open(fileobj=handle, mode="r:", tarinfo=_Charged)
 
 
@@ -555,19 +561,89 @@ def task_toml_refusal(size: int, data: bytes | None = None) -> str | None:
 
 
 def _toml_too_deep(data: bytes) -> bool:
-    """Whether *data* is past the dotted-key or bracket depth tomllib parses without
-    memory far beyond its size (a long dotted key builds a table per part)."""
-    if any(line.count(b".") > _MAX_TOML_DEPTH for line in data.splitlines()):
-        return True
-    depth = 0
-    for byte in data:
-        if byte in b"[{":
-            depth += 1
-            if depth > _MAX_TOML_DEPTH:
+    """Whether a key or table header in *data* has more than `_MAX_TOML_DEPTH` dots, or
+    arrays and inline tables nest deeper; strings, comments and values never count."""
+    open_ = bytearray()  # "[" or "{" for each open array or inline table
+    dots, in_key, line_start, header = 0, True, True, False
+    at, end = 0, len(data)
+    while at < end:
+        byte = data[at]
+        if byte in b"\"'":
+            at = _toml_string_end(data, at)
+            line_start = False
+            continue
+        if byte == ord("#"):
+            at = data.find(b"\n", at)
+            at = end if at < 0 else at
+            continue
+        if byte == ord("\n"):
+            if not open_ or open_[-1] == ord("{"):
+                dots, in_key = 0, True
+            line_start = True
+        elif byte in b" \t\r":
+            pass
+        elif byte == ord("[") and line_start and not open_:
+            dots, in_key, header = 0, True, True
+            at += 2 if data.startswith(b"[[", at) else 1
+            line_start = False
+            continue
+        elif byte == ord("]") and header and not open_:
+            in_key = header = False
+        elif byte in b"[{":
+            open_.append(byte)
+            if len(open_) > _MAX_TOML_DEPTH:
                 return True
+            if byte == ord("{"):
+                dots, in_key = 0, True
+            else:
+                in_key = False
         elif byte in b"]}":
-            depth = max(depth - 1, 0)
+            if open_:
+                open_.pop()
+            in_key = False
+        elif byte == ord(",") and open_ and open_[-1] == ord("{"):
+            dots, in_key = 0, True
+        elif byte == ord("=") and not header:
+            in_key = False
+        elif byte == ord(".") and in_key:
+            dots += 1
+            if dots > _MAX_TOML_DEPTH:
+                return True
+        if byte not in b" \t\r\n":
+            line_start = False
+        at += 1
     return False
+
+
+def _toml_string_end(data: bytes, at: int) -> int:
+    """Where the TOML string opening at *at* ends: basic or literal, single-line or
+    multiline (closed by up to two more quotes); the data's end if it never does."""
+    quote = data[at : at + 1]
+    triple = quote * 3
+    escapes = quote == b'"'
+    if data.startswith(triple, at):
+        at += 3
+        while at < len(data):
+            if escapes and data[at] == ord("\\"):
+                at += 2
+            elif data.startswith(triple, at):
+                at += 3
+                for _ in range(2):
+                    if data.startswith(quote, at):
+                        at += 1
+                return at
+            else:
+                at += 1
+        return len(data)
+    at += 1
+    while at < len(data) and data[at] != ord("\n"):
+        if escapes and data[at] == ord("\\"):
+            at += 2
+        elif data[at] == quote[0]:
+            return at + 1
+        else:
+            at += 1
+    return at
 
 
 def _undecodable(name: str) -> bool:
@@ -591,16 +667,33 @@ def allow_limits_refusal(patterns: Sequence[str]) -> str | None:
     return None
 
 
+class AllowWorkSpent(Exception):
+    """Matching the `allow` globs against the findings passed `_MAX_ALLOW_WORK`."""
+
+
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
     """Whether a finding's path matches a glob the author passed to `--allow`, compiled
     once; `X!*` (everything in archive X) also allows archive X itself."""
     if not patterns:
         return lambda _path: False
     archives = [pattern[:-2] for pattern in patterns if pattern.endswith("!*")]
-    joined = re.compile(
-        "|".join(fnmatch.translate(pattern) for pattern in [*patterns, *archives])
-    )
-    return lambda path: joined.match(path) is not None
+    every = [*patterns, *archives]
+    joined = re.compile("|".join(fnmatch.translate(pattern) for pattern in every))
+    width = sum(map(len, every))
+    left = _MAX_ALLOW_WORK
+
+    def matches(path: str) -> bool:
+        """Match *path*, charging its work; past the budget the push is refused."""
+        nonlocal left
+        left -= len(path) * width
+        if left < 0:
+            raise AllowWorkSpent(
+                "the allow globs take too long to match against these findings; "
+                "pass fewer or shorter globs"
+            )
+        return joined.match(path) is not None
+
+    return matches
 
 
 #: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.

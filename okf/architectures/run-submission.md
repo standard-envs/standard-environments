@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T05:40:13.542345+00:00"
+timestamp: "2026-10-11T06:00:54.271757+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T06:00:54Z"
+    details: "Round 13: repository imports and round analyses run the credential check with no allow globs; task.toml nesting counts only keys, headers and brackets; allow-glob matching work is budgeted; extended headers stay out of the reported size."
+    method: "Read the credential-check text against repo_imports.import_task, round_analyses.store_round_analysis, secret_scan (_toml_too_deep, _toml_string_end, allow_matcher, AllowWorkSpent) and bundle_stream._consume at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T05:40:13Z"
     details: "Round 12: task.toml nesting refused outright like its size (shared task_toml_refusal, server and ge push); every key normalized, with escapes decoded in one linear pass."
@@ -858,16 +863,19 @@ most 8, a regular file at the archive root, a member name that is not UTF-8, a m
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
-from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`).
+from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`): for
+`POST /bundles` and `POST /skill-overlays`, which take `allow` globs, and for repository imports
+and round analyses, which take none, so any finding refuses an imported folder or a report.
 It finds a credential file name, bytes that look like a credential (each file scanned as it
 streams in; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
 past 256 KiB refuses the upload unread, whatever `allow` says, so it never reaches the parse
-(`ge push` refuses it the same way, before uploading);
-so is one with more than 64 dots on a line or brackets nested past 64 deep, once read. Every
-key is checked for a credential name, its escapes decoded in one linear pass. The upload's own tar reader refuses
-extended headers past 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a
-`GNU.sparse.*` key), and counts every extended header against the unpacked-byte limit.
+(`ge push` refuses it the same way, before uploading); so is one, once read, with more than 64
+dots in a key or table header or arrays and inline tables nested past 64 deep (strings,
+comments and values are skipped). Every key is checked for a credential name, its escapes
+decoded in one linear pass. The upload's own tar reader refuses extended headers past 1 MiB,
+any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key), and
+counts every extended header against the unpacked-byte limit, never in the reported size.
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
@@ -881,7 +889,8 @@ opened by their magic, xz held to 80 MiB; a nested hardlink or symlink is checke
 name. An `allow` glob is matched against a finding's path, kept apart from its diagnostic.
 
 Findings an `allow` glob names (at most 64 globs of at most 512 characters, which `ge push`
-and `ge skills push` check before packing; matched as one compiled pattern) are kept apart.
+and `ge skills push` check before packing; matched as one compiled pattern, whose work past
+a budget refuses the push) are kept apart.
 Each kind is listed up to 1,000 or 1 MiB of text, and the rest are counted in a separate
 field (`omitted`). Any refused finding refuses the upload with a 422 that names the first ten
 and how many more, so nothing is indexed. The byte check uses the scrubber's shapes except its

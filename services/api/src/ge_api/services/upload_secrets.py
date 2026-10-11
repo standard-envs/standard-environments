@@ -10,6 +10,7 @@ from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
+    AllowWorkSpent,
     Findings,
     LeakScan,
     add_finding,
@@ -81,7 +82,12 @@ async def check_upload_secrets(
     patterns = list(allow)
     if refusal := allow_limits_refusal(patterns):
         raise UploadRefused(refusal)
-    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix, patterns)
+    try:
+        reasons = await asyncio.to_thread(
+            _reasons, storage, streamed, key_prefix, patterns
+        )
+    except AllowWorkSpent as exc:
+        raise UploadRefused(str(exc)) from exc
     if reasons:
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "

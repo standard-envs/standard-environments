@@ -8,6 +8,7 @@ import random
 import re
 import tarfile
 import time
+import tomllib
 import zipfile
 
 import pytest
@@ -870,3 +871,68 @@ def test_unescaping_in_one_pass_matches_repeated_passes() -> None:
     for _ in range(20_000):
         key = "".join(rng.choice(pieces) for _ in range(rng.randrange(1, 16)))
         assert scrubber._unescaped(key) == repeated(key), key
+
+
+_VALID_TOML = {
+    "url": b'url = "https://' + b"a." * 100 + b'com"\n',
+    "comment": b"# " + b"x." * 100 + b'\n[task]\nname = "a/b"\n',
+    "versions": b"versions = [" + b", ".join([b'"1.2.3"'] * 40) + b"]\n",
+    "floats": b"floats = [" + b", ".join([b"1.5"] * 100) + b"]\n",
+    "literal": b"lit = '" + b"a." * 100 + b"'\n",
+    "multiline": b'ml = """\n' + b"a." * 100 + b'\n"""\n',
+    "multiline-literal": b"mll = '''" + b"a." * 100 + b"'''\n",
+    "escaped-quote": b'esc = "\\"' + b"a." * 100 + b'"\n',
+    "quoted-key": b'"key' + b".x" * 100 + b'" = 1\n',
+    "tables": b'[a.b.c]\nx = {y.z = 1.5, w = "q.q"}\n[[arr.of.tables]]\nk = 1\n',
+}
+_DEEP_TOML = {
+    "dotted-key": b"a" + b".a" * 100 + b' = "x"\n',
+    "header": b"[" + b"a." * 100 + b"a]\n",
+    "array-header": b"[[" + b"a." * 100 + b"a]]\n",
+    "quoted-parts": b'"x"' + b'."y"' * 100 + b" = 1\n",
+    "arrays": b"x = " + b"[" * 100 + b"]" * 100 + b"\n",
+    "inline-table": b"x = {a = 1, " + b"b." * 100 + b"c = 2}\n",
+    "after-escaped-close": b'm = """a \\""" b"""\n' + b"a" + b".a" * 100 + b" = 1\n",
+}
+
+
+@pytest.mark.parametrize("data", _VALID_TOML.values(), ids=_VALID_TOML.keys())
+def test_dots_in_strings_comments_and_values_are_not_nesting(data: bytes) -> None:
+    """Only key and header dots and open brackets nest, so a valid task.toml with a
+    long URL, prose or a version array is never refused outright."""
+    tomllib.loads(data.decode())
+
+    assert secret_scan.task_toml_refusal(len(data), data) is None
+
+
+@pytest.mark.parametrize("data", _DEEP_TOML.values(), ids=_DEEP_TOML.keys())
+def test_nesting_in_keys_headers_and_brackets_is_refused(data: bytes) -> None:
+    """Each structural form past 64 levels is refused, however its parts are quoted."""
+    assert secret_scan.task_toml_refusal(len(data), data) == (
+        "task.toml nests past 64 levels"
+    )
+
+
+def test_allow_globs_past_their_matching_budget_are_refused() -> None:
+    """Long globs against many long finding paths could hold a worker for minutes;
+    the matching work is charged, and past its budget the push is refused."""
+    globs = ["*" + "a" * 96 + "b"] * secret_scan.MAX_ALLOW_GLOBS
+    out = secret_scan.Findings(globs)
+    started = time.monotonic()
+
+    with pytest.raises(secret_scan.AllowWorkSpent):
+        for index in range(5000):
+            secret_scan.add_finding(out, f"{index}{'x' * 4090}.env", "credential")
+
+    assert time.monotonic() - started < 5
+
+
+def test_a_plain_tar_whose_first_name_starts_bzh_is_read_as_a_tar() -> None:
+    """bzip2's magic, `BZh`, can also start a plain tar's first member name; a failed
+    bzip2 open falls back to reading a plain tar."""
+    data = _tar({"BZhello.txt": b"hi", ".env": b"A=1"})
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar!.env: credential file name"]

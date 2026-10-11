@@ -307,6 +307,31 @@ async def test_per_member_headers_count_toward_the_unpacked_cap(tmp_path) -> Non
         )
 
 
+async def test_header_bytes_are_charged_but_not_reported_as_size(tmp_path) -> None:
+    """The same files report the same size whatever headers their tar carries; the
+    headers count only against the unpacked limit."""
+
+    def build(comment: str):
+        """A task.toml and one file, the file behind a PAX *comment* if any."""
+
+        def add(tar: tarfile.TarFile) -> None:
+            """Write the two members."""
+            _add_bytes(tar, "task.toml", b"")
+            info = tarfile.TarInfo("environment/data.txt")
+            info.size = 5
+            if comment:
+                info.pax_headers = {"comment": comment}
+            tar.addfile(info, io.BytesIO(b"hello"))
+
+        return add
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    plain = await store_streamed_bundle(storage, _chunks(_archive(build(""))))
+    headed = await store_streamed_bundle(storage, _chunks(_archive(build("x" * 4096))))
+
+    assert plain.unpacked_bytes == headed.unpacked_bytes == 5
+
+
 async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> None:
     """Review (Gitar, PR 783): parents of a very long path cost memory with the square
     of its length, so a path past the cap is refused before any parent is built."""

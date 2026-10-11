@@ -73,6 +73,8 @@ class _Collected:
     #: Every member read, a repeated path included: each one costs a storage write.
     members: int = 0
     unpacked: int = 0
+    #: Extended-header bytes read: charged to the limit, never reported as size.
+    headers: int = 0
     #: Every path the written tree will list, its folders included, as members arrive.
     listed: set[str] = field(default_factory=set)
     #: Member paths the caller's member scan flagged, when it passes one.
@@ -199,10 +201,14 @@ def _consume(
 
     collected = _Collected()
 
-    def unpack(size: int) -> None:
-        """Count *size* unpacked bytes, refusing the upload past *max_unpacked*."""
-        collected.unpacked += size
-        if collected.unpacked > max_unpacked:
+    def unpack(size: int, *, header: bool = False) -> None:
+        """Count *size* member bytes, or *header* bytes the reported size leaves out,
+        refusing the upload once both together pass *max_unpacked*."""
+        if header:
+            collected.headers += size
+        else:
+            collected.unpacked += size
+        if collected.unpacked + collected.headers > max_unpacked:
             raise UploadRefused(f"bundle unpacks past {max_unpacked} bytes; refused")
 
     class _Charged(_BoundedTarInfo):
@@ -211,7 +217,7 @@ def _consume(
         @classmethod
         def charge(cls, cost: int) -> None:
             """Count *cost* header bytes against the upload's unpacked limit."""
-            unpack(cost)
+            unpack(cost, header=True)
 
     try:
         with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
@@ -276,11 +282,10 @@ def _bundle_prefix(entries: dict[str, LayerEntry], entry_file: str) -> str:
 
 
 def _rooted(
-    entries: dict[str, LayerEntry], entry_file: str | None
+    entries: dict[str, LayerEntry], entry_file: str | None, prefix: str
 ) -> tuple[LayerEntry, ...]:
-    """Entries under the bundle root, re-rooted, with every parent directory
+    """Entries under the bundle root *prefix*, re-rooted, with every parent directory
     present, as the written tree would list them; no entry file keeps the root."""
-    prefix = "" if entry_file is None else _bundle_prefix(entries, entry_file)
     rooted: dict[str, LayerEntry] = {}
     for path, entry in entries.items():
         if not path.startswith(prefix) or path == prefix.rstrip("/"):
@@ -352,10 +357,10 @@ async def store_streamed_bundle(
     await put(_END)
     collected = await consumer
     try:
-        entries = _rooted(collected.entries, entry_file)
         prefix = (
             "" if entry_file is None else _bundle_prefix(collected.entries, entry_file)
         )
+        entries = _rooted(collected.entries, entry_file, prefix)
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )

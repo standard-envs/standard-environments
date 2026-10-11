@@ -10,7 +10,14 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import CompletedRound, RoundAnalysis, User
-from ge_api.deps import Contributor, CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    Contributor,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    Storage,
+    UploadSlot,
+)
 from ge_api.schemas import (
     CompletedRoundRead,
     RoundAnalysisDetailRead,
@@ -136,6 +143,7 @@ async def publish_round_analysis(
     request: Request,
     round_id: UUID,
     _slot: UploadSlot,
+    services: CoreServices,
     producer: Annotated[str, Query(min_length=1, max_length=200)],
     model: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
@@ -162,6 +170,7 @@ async def publish_round_analysis(
             model=model,
             revision=revision,
             submitted_by=principal.user_id,
+            key_prefix=services.settings.identity.api_key_prefix,
         )
     except _UploadTooLarge as exc:
         raise HTTPException(
