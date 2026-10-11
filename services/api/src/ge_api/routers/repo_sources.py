@@ -10,7 +10,14 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, RepoSource
-from ge_api.deps import Contributor, CurrentUser, DbSession, Github, ImportStarter
+from ge_api.deps import (
+    Contributor,
+    CurrentUser,
+    DbSession,
+    Github,
+    GithubCallback,
+    ImportStarter,
+)
 from ge_api.schemas import (
     GithubConnectRead,
     GithubConnectRequest,
@@ -110,12 +117,14 @@ def _github_failed(exc: httpx.HTTPError) -> HTTPException:
     response_model=GithubStartRead,
     summary="Where to send the caller to connect GitHub",
 )
-async def github_start(principal: CurrentUser, github: Github) -> GithubStartRead:
+async def github_start(
+    principal: CurrentUser, github: Github, callback: GithubCallback = None
+) -> GithubStartRead:
     """GitHub's sign-in (which returns whether or not the App is installed) and the
     install page, both with a `state` only this caller can complete."""
     state = install_state(github.config, principal.user_id)
     return GithubStartRead(
-        authorize_url=authorize_url(github.config, state),
+        authorize_url=authorize_url(github.config, state, callback),
         install_url=install_url(github.config, state),
     )
 

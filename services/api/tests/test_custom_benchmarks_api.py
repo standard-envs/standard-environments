@@ -453,9 +453,8 @@ async def _match(client, tasks: list[Task], user: str = OWNER):
 async def test_match_names_only_a_live_benchmark_of_exactly_those_versions(
     client, session, users
 ) -> None:
-    """Every member and no other, in any order: a superset, a subset, an archived
-    benchmark or another owner's never matches, and versions a caller cannot see
-    read as gone."""
+    """Every member and no other, in any order: a superset, a subset, an archived or
+    another owner's benchmark never matches, and versions unseen read as gone."""
     benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
     archived_id = (await _create(client, {**BODY, "name": "Retired"}))["benchmark_id"]
     archived_forks = _runnable(await _forks(session, OWNER, 2))
