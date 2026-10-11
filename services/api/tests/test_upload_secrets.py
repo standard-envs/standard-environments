@@ -499,3 +499,34 @@ async def test_a_slowly_streamed_clean_upload_is_not_refused(
     )
 
     assert streamed.flagged == frozenset()
+
+
+async def test_a_wrapped_bundle_keeps_only_its_own_folders_flagged_paths(
+    tmp_path: Path,
+) -> None:
+    """Flagged paths are matched on the root folder's whole segment: a hidden sibling
+    whose name starts the same is left out, and the root's own path is re-rooted."""
+    from ge_api.services.bundle_stream import store_streamed_bundle
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    body = _tar_gz(
+        {
+            "task/task.toml": b'version = "1.0"\n',
+            "task/leak.txt": TOKEN.encode(),
+            ".task-extra/leak.txt": TOKEN.encode(),
+            ".task/other.txt": TOKEN.encode(),
+        }
+    )
+
+    async def chunks():
+        """The archive in one chunk."""
+        yield body
+
+    streamed = await store_streamed_bundle(
+        LocalFileStorage(tmp_path / "cas"),
+        chunks(),
+        member_scan=upload_secrets.member_scan("ge-sk-"),
+    )
+
+    assert streamed.flagged == frozenset({"leak.txt"})
+    assert {entry.path for entry in streamed.entries} >= streamed.flagged

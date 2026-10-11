@@ -731,15 +731,17 @@ def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
     return matches
 
 
-def toml_secrets(data: bytes, out: list[str]) -> None:
-    """Literal values under the platform's sensitive key names in a task.toml, added
-    to *out* as it is walked; one `task_toml_refusal` refuses is never parsed."""
-    if task_toml_refusal(len(data), data):
-        return
+def toml_secrets(data: bytes, out: list[str]) -> str | None:
+    """Literal values under the platform's sensitive key names in a task.toml, added to
+    *out*; returns why it is refused unread (too big, too deep, or unparseable)."""
+    if refusal := task_toml_refusal(len(data), data):
+        return refusal
     try:
         document = tomllib.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return  # the structure check refuses a task.toml it cannot parse
+    except UnicodeDecodeError:
+        return "task.toml is not UTF-8, so its keys cannot be checked for credentials"
+    except tomllib.TOMLDecodeError as exc:
+        return f"task.toml is not valid TOML ({exc}), so its keys cannot be checked"
 
     def walk(node: Any, path: str) -> None:
         """Visit every string value, naming it by its dotted key path."""
@@ -758,3 +760,4 @@ def toml_secrets(data: bytes, out: list[str]) -> None:
                 walk(item, path)
 
     walk(document, "")
+    return None

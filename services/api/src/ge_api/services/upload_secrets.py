@@ -83,9 +83,9 @@ def _reasons(
             if refusal := task_toml_refusal(size):
                 raise UploadRefused(refusal)
             data = storage.read_range(entry.digest, 0, size - 1) if size else b""
-            if refusal := task_toml_refusal(size, data):
+            # Refused unreadable: an analysis or overlay never parses it again.
+            if refusal := toml_secrets(data, out):
                 raise UploadRefused(refusal)
-            toml_secrets(data, out)
     return out
 
 

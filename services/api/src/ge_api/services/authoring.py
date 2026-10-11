@@ -1236,6 +1236,8 @@ async def write_draft_file(
     *,
     expected_revision: UUID,
 ) -> AuthoringDraft:
+    """Write one editable file as the draft's next revision; refused (validation error)
+    for a bad path, oversize or ignored file, or a file holding a credential."""
     storage = _require_layered_storage(storage)
     path = _editable_path(raw_path)
     try:
@@ -1472,6 +1474,8 @@ async def compile_draft(
     *,
     persist: bool,
 ) -> AuthoringCompilePreview:
+    """Apply config and file edits to the draft and preview the result; with *persist*,
+    store it as the next revision, refusing any written file that holds a credential."""
     storage = _require_layered_storage(storage)
     current_schema = task_authoring_schema()["schema_digest"]
     if request.schema_digest != current_schema:

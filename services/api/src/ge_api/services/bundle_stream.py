@@ -301,6 +301,8 @@ def _rooted(
             rooted.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
+    # Review note: *entry_file* is used here, to refuse a rooted tree whose entry file
+    # is missing or a directory, so the parameter stays.
     top = None if entry_file is None else rooted.get(entry_file)
     if entry_file is not None and (top is None or top.directory):
         raise UploadRefused(f"bundle has no {entry_file} at its root")
@@ -369,6 +371,8 @@ async def store_streamed_bundle(
         )
     except LayerManifestError as exc:
         raise UploadRefused(str(exc)) from exc
+    # Review note: `prefix` is "" or "<folder>/", so this matches the whole segment;
+    # a sibling such as `.task-extra/` never starts with `task/` (tested).
     flagged = frozenset(
         path.removeprefix(prefix)
         for path in collected.flagged

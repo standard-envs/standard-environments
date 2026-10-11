@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T11:14:47.796381+00:00"
+timestamp: "2026-10-11T11:48:42.861827+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T11:48:42Z"
+    details: "Round 18: a task.toml the credential scan cannot parse (not UTF-8 or not valid TOML) is refused."
+    method: "Read the sentence against secret_scan.toml_secrets and upload_secrets._reasons; test_a_round_analysis_with_an_unparseable_task_toml_is_refused failed before and passes."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T11:14:47Z"
     details: "Round 17: a non-string value under a sensitive task.toml key is a finding; an empty package-config auth value is not."
@@ -904,7 +909,9 @@ secret without holding one; a nonempty default is a literal, used whenever NAME 
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
-(strings, comments and values are skipped). Every key is checked for a credential name, its
+(strings, comments and values are skipped). A `task.toml` that is not UTF-8 or not valid
+TOML is refused too, since a round analysis or skill overlay never parses it again and its
+keys would otherwise go unchecked. Every key is checked for a credential name, its
 escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
 and counts every extended header against the unpacked-byte limit, never in the reported size.

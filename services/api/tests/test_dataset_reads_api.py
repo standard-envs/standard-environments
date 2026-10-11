@@ -2051,6 +2051,29 @@ async def test_a_round_analysis_holding_a_credential_is_refused(
     assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
 
 
+async def test_a_round_analysis_with_an_unparseable_task_toml_is_refused(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Nothing on the analysis path parses a root task.toml again, so one the scan
+    cannot read is refused instead of passing with its keys unchecked."""
+    from ge_api.services.bundles import archive_dir
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    report = tmp_path / "report"
+    _report(report)
+    (report / "task.toml").write_text('api_key = "opaque-value-1"\n[broken\n')
+
+    refused = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=archive_dir(report),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert "task.toml is not valid TOML" in refused.json()["detail"]
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
 async def test_a_round_analysis_goes_stale_when_its_round_changes(
     client, session, two_publications, tmp_path: Path
 ) -> None:

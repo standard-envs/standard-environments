@@ -1048,3 +1048,18 @@ def test_an_empty_package_auth_value_is_not_a_finding(name: str, line: str) -> N
     )
 
     assert out == []
+
+
+def test_a_task_toml_that_cannot_be_parsed_is_refused_not_passed() -> None:
+    """A task.toml the scan cannot read returns why, so the caller refuses it rather
+    than taking it as clean with its keys unchecked."""
+    out = secret_scan.Findings()
+
+    broken = secret_scan.toml_secrets(b'api_key = "opaque-1"\n[broken\n', out)
+    binary = secret_scan.toml_secrets(b"api_key = '\xff'\n", out)
+
+    assert broken is not None and broken.startswith("task.toml is not valid TOML")
+    assert binary == (
+        "task.toml is not UTF-8, so its keys cannot be checked for credentials"
+    )
+    assert secret_scan.toml_secrets(b'name = "x"\n', out) is None
