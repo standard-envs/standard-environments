@@ -101,11 +101,11 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
         </label>
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           agent
-          <input className="input" value={agent} placeholder="claude-code" onChange={(event) => setAgent(event.target.value)} />
+          <input className="input" value={agent} placeholder="e.g. claude-code" onChange={(event) => setAgent(event.target.value)} />
         </label>
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           model
-          <input className="input" value={model} placeholder="claude-sonnet-5-5" onChange={(event) => setModel(event.target.value)} />
+          <input className="input" value={model} placeholder="e.g. claude-sonnet-5-5" onChange={(event) => setModel(event.target.value)} />
         </label>
         <div className="flex items-center gap-3 sm:col-span-2">
           <Button type="submit" variant="primary" disabled={save.isPending}>
