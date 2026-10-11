@@ -138,9 +138,8 @@ def _stamped(engine: sa.Engine) -> list[str]:
 def test_a_schema_another_chain_built_is_rebuilt_when_the_upgrade_trips_on_it(
     migrated_database: str,
 ) -> None:
-    """A stamp this checkout knows can still sit on another chain's schema, as after
-    a re-parented migration: the upgrade fails on an object that exists, the database
-    is rebuilt once and the upgrade runs again."""
+    """A known stamp can sit on another chain's schema, as after a re-parented
+    migration: the upgrade trips on an object, and the database is rebuilt once."""
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
     base = ScriptDirectory.from_config(config).get_base()
