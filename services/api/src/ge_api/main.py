@@ -36,6 +36,7 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
+from ge_api.performance import TimedFastAPI
 from ge_api.routers import (
     agents,
     analyses,
@@ -502,7 +503,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     """Build the API application and its routes."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
-    app = FastAPI(
+    app = TimedFastAPI(
         title=settings.title,
         version=settings.version,
         lifespan=lifespan,

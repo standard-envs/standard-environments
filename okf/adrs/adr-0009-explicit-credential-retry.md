@@ -226,3 +226,11 @@ intent digest unless a card that could compact is switched off, so the two pre-c
 digest emulations in `test_run_groups_api.py` pop it too. Both retry clones copy the
 child job's frozen compaction settings and the route's `compaction` column; credential
 selection and binding are unchanged.
+
+## Run-group read batching (2026-10-11)
+
+Run-group target metadata and frozen launch settings now share one query.
+The join still selects each target's initial child job, preserving the settings
+shown after retries. The replay suite adds a read-query budget and checks that
+full Harbor payloads are not fetched for aggregate summaries; it does not change
+credential selection or retry authority.

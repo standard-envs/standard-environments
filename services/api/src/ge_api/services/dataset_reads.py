@@ -114,7 +114,10 @@ async def list_publications(
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
     filters = filters or PublicationFilters()
-    scored_run_count = _scored_run_count(principal).label("scored_run_count")
+    run_counts = _publication_run_counts(principal)
+    scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
+        "scored_run_count"
+    )
     keys = (
         await session.execute(
             sa.select(
@@ -122,6 +125,10 @@ async def list_publications(
                 scored_run_count,
             )
             .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .outerjoin(
+                run_counts,
+                run_counts.c.dataset_id == CanonicalDatasetPublication.dataset_id,
+            )
             .where(*publication_conditions(principal, filters))
             .order_by(
                 sa.desc("scored_run_count"),
@@ -212,6 +219,39 @@ async def get_publication(
     )
 
 
+def _scored_run_conditions(
+    principal: Principal | None,
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Keep publication list and detail counts on the same eligibility policy."""
+    return (
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        completed_graded_run(),
+        JobSubmission.purged_at.is_(None),
+        job_visible_to(principal),
+    )
+
+
+def _publication_run_counts(principal: Principal | None) -> sa.CTE:
+    """Evaluate run eligibility once, without multiplying repeated membership rows."""
+    jobs = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(*_scored_run_conditions(principal))
+        .cte("catalog_graded_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+    members = (
+        sa.select(CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id)
+        .distinct()
+        .subquery()
+    )
+    return (
+        sa.select(members.c.dataset_id, sa.func.count().label("run_count"))
+        .join(jobs, jobs.c.task_id == members.c.task_id)
+        .group_by(members.c.dataset_id)
+        .cte("catalog_run_counts")
+    )
+
+
 def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     """The same completed-grade eligibility used by benchmark task results."""
     exact_member = (
@@ -228,11 +268,8 @@ def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     return (
         sa.select(sa.func.count(JobSubmission.job_id))
         .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
             exact_member,
-            completed_graded_run(),
-            JobSubmission.purged_at.is_(None),
-            job_visible_to(principal),
+            *_scored_run_conditions(principal),
         )
         .correlate(CanonicalDatasetPublication)
         .scalar_subquery()
