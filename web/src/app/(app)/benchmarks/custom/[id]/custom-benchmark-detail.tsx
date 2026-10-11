@@ -493,19 +493,22 @@ function MemberTable({
     const member = byId.get(id);
     return member ? [{ task: member.task, runCount: member.runCount, index: pageStart + offset }] : [];
   });
-  const allSelected = selected.size === order.length;
   // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
   const runnableIds = order.filter((id) => {
     const row = byId.get(id);
     return !row || isSelectable(row.task);
   });
+  const runnableSet = new Set(runnableIds);
+  // A picked member that became unrunnable stays ticked so it can be unticked, but never reaches the launch.
+  const launchIds = order.filter((id) => selected.has(id) && runnableSet.has(id));
+  const allSelected = launchIds.length === order.length;
   const allRunnableSelected = runnableIds.length > 0 && runnableIds.every((id) => selected.has(id));
   const someRunnableSelected = runnableIds.some((id) => selected.has(id));
   const runnableSetOverCap = runnableIds.length < order.length && runnableIds.length > MAX_SUBSET_TASKS;
   // Over the cap the header cannot select, but once some rows are picked it clears them.
   const headerCannotFit = runnableSetOverCap && !someRunnableSelected;
-  const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
-  const launchable = selected.size > 0 && !dirty && !overLimit;
+  const overLimit = !allSelected && launchIds.length > MAX_SUBSET_TASKS;
+  const launchable = launchIds.length > 0 && !dirty && !overLimit;
   // Mounted on first use and hidden after, so run settings survive order edits.
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
@@ -544,11 +547,11 @@ function MemberTable({
           Save or discard the order before launching.
         </p>
       ) : null}
-      {editable && !allSelected && selected.size >= MAX_SUBSET_TASKS ? (
+      {editable && !allSelected && launchIds.length >= MAX_SUBSET_TASKS ? (
         <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
           {overLimit
             ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: select every task or remove ${
-                selected.size - MAX_SUBSET_TASKS
+                launchIds.length - MAX_SUBSET_TASKS
               }.`
             : `The ${MAX_SUBSET_TASKS}-task subset limit is reached. Remove one to choose another.`}
         </p>
@@ -561,9 +564,9 @@ function MemberTable({
             taskSelection={
               allSelected
                 ? { mode: "all" }
-                : { mode: "subset", taskIds: order.filter((id) => selected.has(id)) }
+                : { mode: "subset", taskIds: launchIds }
             }
-            selectedTaskCount={selected.size}
+            selectedTaskCount={launchIds.length}
             totalTaskCount={order.length}
             onLaunchingChange={setLaunching}
           />

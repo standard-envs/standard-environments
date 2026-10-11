@@ -205,9 +205,13 @@ function BenchmarkDetailForDataset({
     : selectedTaskIds.size;
   /* The header checkbox can only ever emit a subset of rendered IDs (ticket
      172); "Select entire benchmark" is the one control allowed to emit "all". */
+  // A picked task that became unrunnable stays ticked so it can be unticked, but never reaches the launch.
+  const blockedPageIds = new Set((page?.items ?? []).filter((task) => !isSelectable(task)).map((task) => task.id));
+  const launchTaskIds = [...selectedTaskIds].filter((id) => !blockedPageIds.has(id));
+  const launchTaskCount = wholeBenchmarkSelected ? totalTaskCount : launchTaskIds.length;
   const taskSelection = wholeBenchmarkSelected
     ? ({ mode: "all" } as const)
-    : ({ mode: "subset", taskIds: [...selectedTaskIds] } as const);
+    : ({ mode: "subset", taskIds: launchTaskIds } as const);
   // Mounted from the first selection on, so unselecting every task keeps its picks.
   const launcherKey = `${datasetId}:${identity.userId}`;
   const [launcherOpenedFor, setLauncherOpenedFor] = useState<string | null>(null);
@@ -543,12 +547,12 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
-        <div hidden={selectedTaskCount === 0}>
+        <div hidden={launchTaskCount === 0}>
           <BenchmarkRunLauncher
             source={source}
             devUserId={identity.userId}
             taskSelection={taskSelection}
-            selectedTaskCount={selectedTaskCount}
+            selectedTaskCount={launchTaskCount}
             totalTaskCount={totalTaskCount}
             onLaunchingChange={setLaunching}
           />

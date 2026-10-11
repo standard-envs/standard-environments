@@ -126,14 +126,17 @@ function renderDetail(
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(
-    <BenchmarkDetail
-      datasetId={datasetId}
-      initialDomain={initialDomain}
-      initialView={initialView}
-    />,
-    { wrapper: Wrapper },
-  );
+  return {
+    client,
+    ...render(
+      <BenchmarkDetail
+        datasetId={datasetId}
+        initialDomain={initialDomain}
+        initialView={initialView}
+      />,
+      { wrapper: Wrapper },
+    ),
+  };
 }
 
 function corpusPageButton(name: "Next page" | "Previous page") {
@@ -318,6 +321,27 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
     expect(blocked).not.toBeChecked();
     expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+  });
+
+  it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {
+    const blockedNow = {
+      ...task(1),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const page = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)], total: 2, limit: 50, offset: 0,
+    });
+    const { client } = renderDetail(APEX_AGENTS_ID);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+    page.mockResolvedValue({ items: [blockedNow, task(2)], total: 2, limit: 50, offset: 0 });
+    await act(() => client.invalidateQueries());
+
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+    expect(screen.getByTestId("task-selection").textContent).toContain(task(2).id);
+    expect(screen.getByTestId("task-selection").textContent).not.toContain(task(1).id);
   });
 
   it("keeps optional metadata available without crowding the default table", async () => {

@@ -282,6 +282,24 @@ it("refuses a header select-all that would exceed the subset cap when a member i
   expect(header).toBeDisabled();
 });
 
+it("drops a picked member from the launch once a refetch reports it unrunnable", async () => {
+  serve([member(1), member(2), member(3)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2), member(3)]);
+  await act(() => client.invalidateQueries());
+
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toEqual({
+    source: { kind: "custom", id: BENCHMARK_ID },
+    selection: { mode: "subset", taskIds: [member(2).task.id] },
+    count: "1/3",
+  });
+});
+
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
   const user = userEvent.setup();
