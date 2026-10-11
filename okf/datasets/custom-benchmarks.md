@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-11T06:24:40.839732+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T06:24:40Z"
+    details: "Credential check (2026-10-11): a private save checks the files its revision changed. The rest of the note was not re-read."
+    method: "Read the added sentence against private_versions.save_private_version and _changed_files; test_a_save_checks_every_file_its_revision_changed and test_an_inherited_archive_does_not_block_editing_or_saving."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Task orgs: the fork paragraph now says a fork into the caller's own org claims it, read against fork_for_user passing org=user_id and index_prepared_bundle exempting only forks kept in their parent's org; no other passage changes."
@@ -157,7 +162,10 @@ Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 `POST /drafts/{id}/versions` saves it as the task's next version with no gate,
 no submission and no review, because nothing private is published. It is refused
 for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
-and a base the caller does not own or that is not private. The new version lands
+and a base the caller does not own or that is not private. It is also refused (422) when a
+file whose bytes differ from the base version's at that path holds what looks like a
+credential, by the upload credential check with no `allow` globs; files inherited unchanged
+passed their own upload and are not checked again. The new version lands
 as `draft`: docker and gcpbatch run it with no review, while source-image builds,
 which run accepted tasks only, stay closed to edited bytes
 until they are reviewed. One lock order governs every writer here: the
