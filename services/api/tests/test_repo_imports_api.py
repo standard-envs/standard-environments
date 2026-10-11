@@ -259,6 +259,56 @@ async def test_a_reused_folder_drops_the_old_missing_gate_file_reason(
     assert (again["trusted"], again["reason"]) == (False, None)
 
 
+async def test_a_reused_legacy_row_keeps_its_schema_failure_flag(
+    client, session, users, repo
+) -> None:
+    """An old "no gate.json" row whose version fails the schema check stays flagged."""
+    (repo.folders["evals/tasks/beta"] / "instruction.md").unlink()
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert again["reason"] == (
+        "the version failed the server's schema check, so it does not run"
+    )
+
+
+async def test_a_reused_legacy_row_with_a_receipt_since_names_no_old_refusal(
+    client, session, users, repo
+) -> None:
+    """A receipt granted after an old "no gate.json" row reads trusted, plainly."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    trusted = await client.post(
+        f"/tasks/{beta['task_id']}/trust",
+        json={"evidence": GATE},
+        headers=as_user(OWNER),
+    )
+    assert trusted.status_code == 200, trusted.text
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "trusted by an earlier gate result",
+    )
+
+
 async def test_a_receipt_kept_without_a_gate_file_reads_trusted_with_no_refusal(
     client, session, users, repo
 ) -> None:

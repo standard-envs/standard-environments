@@ -140,13 +140,15 @@ async def start_import(
         prior = earlier.get((folder.path, folder.tree_sha))
         trusted, reason = False, None
         if prior is not None and prior.task_id is not None:
+            # Older imports named a missing gate file; versions now run without one.
+            reason = (
+                None if prior.reason == f"no {evidence} in the folder" else prior.reason
+            )
+            reason = reason or await _schema_reason(session, prior.task_id)
             # Not reread, but trust granted or accepted since then still shows.
             trusted, reason = await _standing(
-                session, prior.task_id, prior.trusted, prior.reason
+                session, prior.task_id, prior.trusted, reason
             )
-            if reason == f"no {evidence} in the folder":
-                # Older imports named a missing gate file; versions now run without one.
-                reason = None
         session.add(
             RepoImportTask(
                 import_id=imported.import_id,
@@ -160,6 +162,15 @@ async def start_import(
         )
     await session.flush()
     return imported
+
+
+async def _schema_reason(session: AsyncSession, task_id: UUID) -> str | None:
+    """Why the folder is flagged when its version failed the server's schema check,
+    which keeps it from running even with no gate file."""
+    gate = await session.get(ValidityGateResult, task_id)
+    if gate is not None and not gate.schema_valid:
+        return "the version failed the server's schema check, so it does not run"
+    return None
 
 
 async def _standing(
@@ -308,10 +319,7 @@ async def import_task(
     row.trusted, row.reason = await _trust(
         session, storage, github, token, source, result.task, listing.evidence
     )
-    gate = await session.get(ValidityGateResult, result.task.task_id)
-    if row.reason is None and gate is not None and not gate.schema_valid:
-        # It does not run until fixed, so the folder is flagged even with no gate file.
-        row.reason = "the version failed the server's schema check, so it does not run"
+    row.reason = row.reason or await _schema_reason(session, result.task.task_id)
     row.trusted, row.reason = await _standing(
         session, result.task.task_id, row.trusted, row.reason
     )
