@@ -29,9 +29,10 @@ vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
   BenchmarkRunLauncher: (props: {
     source: { id: string };
     selectedTaskCount?: number;
+    taskSelection?: unknown;
     onLaunchingChange?: (launching: boolean) => void;
   }) => (
-    <div data-testid="run-launcher">
+    <div data-testid="run-launcher" data-selection={JSON.stringify(props.taskSelection)}>
       {props.source.id}:{props.selectedTaskCount}
       <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
         Start the launch
@@ -844,6 +845,11 @@ describe("TasksPage", () => {
       await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
 
       expect(await screen.findByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
+      // The picked versions by id, so a benchmark changed since the match is refused.
+      expect(screen.getByTestId("run-launcher")).toHaveAttribute(
+        "data-selection",
+        JSON.stringify({ mode: "subset", taskIds: [MINE.id, FORK.id] }),
+      );
       expect(screen.getByRole("link", { name: "Held" })).toHaveAttribute(
         "href",
         "/benchmarks/custom/held-benchmark",
@@ -941,6 +947,58 @@ describe("TasksPage", () => {
       expect(screen.getByTestId("run-launcher")).toBeInTheDocument();
     });
 
+    it("keeps a launch in flight through a refetch that drops a pick", async () => {
+      const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
+      let mine = page([MINE, BLOCKED]);
+      mockTaskLists(() => mine, page([FORK]));
+      const user = userEvent.setup();
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Start the launch" }));
+
+      mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }, BLOCKED]);
+      await act(() => client.invalidateQueries());
+
+      await waitFor(() => expect(screen.getAllByText(/not runnable/)).toHaveLength(2));
+      expect(screen.getByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
+    });
+
+    it("keeps an append in flight through a refetch that drops a pick", async () => {
+      const created = customBenchmark({ benchmarkId: "new-benchmark", taskCount: 0 });
+      let finishCreate: (benchmark: CustomBenchmark) => void = () => undefined;
+      vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+        new Promise((resolve) => {
+          finishCreate = resolve;
+        }),
+      );
+      // What the append was sent, and whether its request was already aborted.
+      const sent: { count: number; aborted: boolean | undefined }[] = [];
+      vi.spyOn(customBenchmarksApi, "appendOwnedTasks").mockImplementation(
+        async (_id, versions, signal) => {
+          sent.push({ count: versions.length, aborted: signal?.aborted });
+          return { ...created, taskCount: 2 };
+        },
+      );
+      let mine = page([MINE, BLOCKED]);
+      mockTaskLists(() => mine, page([FORK]));
+      const user = userEvent.setup();
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
+
+      mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }, BLOCKED]);
+      await act(() => client.invalidateQueries());
+      await waitFor(() => expect(screen.getAllByText(/not runnable/)).toHaveLength(2));
+      await act(async () => finishCreate(created));
+
+      await waitFor(() => expect(sent).toEqual([{ count: 2, aborted: false }]));
+    });
+
     it("leaves a pick that turned unrunnable out of the run, ticked to untick", async () => {
       let mine = page([MINE, BLOCKED]);
       mockTaskLists(() => mine, page([FORK]));
@@ -995,7 +1053,42 @@ describe("TasksPage", () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it("keeps a created benchmark whose append failed, and adds the tasks on retry", async () => {
+    it("keeps a created benchmark whose append failed, holding its retry under another create", async () => {
+      const created = customBenchmark({ benchmarkId: "new-benchmark", name: "Fresh", taskCount: 0 });
+      const create = vi
+        .spyOn(customBenchmarksApi, "createCustomBenchmark")
+        .mockResolvedValue(created);
+      const append = vi
+        .spyOn(customBenchmarksApi, "appendOwnedTasks")
+        .mockRejectedValue(new Error("conflict"));
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Created Fresh, but its tasks were not added: conflict",
+      );
+      expect(screen.queryByTestId("run-launcher")).toBeNull();
+      // Another create holds the retry too: its navigation would drop the append.
+      create.mockReturnValue(new Promise(() => undefined));
+      await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+      const form = screen.getByRole("region", { name: "New custom benchmark" });
+      await user.type(within(form).getByRole("textbox", { name: "name" }), "Other");
+      await user.selectOptions(
+        await within(form).findByRole("combobox", { name: "Add domain" }),
+        "software_computing",
+      );
+      await user.selectOptions(
+        within(form).getByRole("combobox", { name: "Add capability" }),
+        "coding_software_maintenance",
+      );
+      await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+      expect(screen.getByRole("button", { name: "Add the tasks" })).toBeDisabled();
+      expect(append).toHaveBeenCalledTimes(1);
+    });
+
+    it("adds the tasks on retry after a failed append", async () => {
       const created = customBenchmark({ benchmarkId: "new-benchmark", name: "Fresh", taskCount: 0 });
       const create = vi
         .spyOn(customBenchmarksApi, "createCustomBenchmark")
@@ -1008,12 +1101,7 @@ describe("TasksPage", () => {
 
       await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
       await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
-
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Created Fresh, but its tasks were not added: conflict",
-      );
-      expect(screen.queryByTestId("run-launcher")).toBeNull();
-      await user.click(screen.getByRole("button", { name: "Add the tasks" }));
+      await user.click(await screen.findByRole("button", { name: "Add the tasks" }));
 
       expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
       expect(create).toHaveBeenCalledTimes(1);

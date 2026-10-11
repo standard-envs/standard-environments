@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T17:32:51.349792+00:00"
+timestamp: "2026-10-11T18:15:00.136281+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T18:15:00Z"
+    details: "Selection runs review round 2 (2026-10-11): the match paragraph rewritten for the runnable check, the 100-candidate bound and the per-candidate probes."
+    method: "Read the paragraph against services/custom_benchmarks.require_runnable and find_exact and routers/custom_benchmarks.match_benchmark; test_custom_benchmarks_api covers the unrunnable and missing refusals and the candidate bound. The rest of the note was not re-read."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T17:32:51Z"
     details: "Exact match on the server (2026-10-11): POST /custom-benchmarks/match and the three-way create lock."
@@ -366,10 +371,15 @@ group's own 404, so a private benchmark's reports stay private.
 
 `POST /custom-benchmarks/match` takes exact task versions (`task_id` and `digest`, each
 once) and names the caller's most recently changed live benchmark whose members are exactly
-those versions, in any order, or null. It is one grouped query over the caller's own
-unarchived benchmarks (`find_exact`, sharing `list_owned`'s filter): a benchmark matches when
-its member count and its count of asked versions both equal the ask, so a superset, a subset,
-an archived benchmark or another owner's never does. The CLI has no selection run, so it
-has no caller.
+those versions, in any order, or null. It first refuses (422) a version the caller cannot
+see, or one that cannot run now, naming it with its readiness reason (`require_runnable`), so
+a pick the browser no longer lists is checked before a run is configured over it. The match
+(`find_exact`, sharing `list_owned`'s filter) compares only the newest 100 of the caller's
+unarchived benchmarks holding the first asked version (`MATCH_CANDIDATES`); past that an
+older exact match is not found and the selection makes a new benchmark. A candidate matches
+when it holds every asked version and no other member, read by index probes and a scan that
+stops at the first other member, so a superset, a subset, an archived benchmark or another
+owner's never does and no benchmark's whole membership is read. The CLI has no selection
+run, so it has no caller.
 
 `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).

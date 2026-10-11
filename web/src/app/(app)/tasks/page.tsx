@@ -104,6 +104,12 @@ function IdentityTasksPage({
   const runnablePicks = [...picked]
     .map(([id, task]) => live.get(id) ?? task)
     .filter(isSelectable);
+  // Frozen while a create, append or launch is in flight: a refetch that changed the
+  // list would remount the run section and drop the request.
+  const [heldPicks, setHeldPicks] = useState<readonly CorpusTask[]>();
+  if (selectionHeld && !heldPicks) setHeldPicks(runnablePicks);
+  if (!selectionHeld && heldPicks) setHeldPicks(undefined);
+  const shownPicks = heldPicks ?? runnablePicks;
 
   /** Checkbox state for one table's page; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
@@ -487,9 +493,9 @@ function IdentityTasksPage({
 
       {picked.size > 0 ? (
         <SelectionRun
-          key={runnablePicks.map((task) => task.id).join()}
+          key={shownPicks.map((task) => task.id).join()}
           devUserId={identity.userId}
-          tasks={runnablePicks}
+          tasks={shownPicks}
           onClear={() => setPicked(new Map())}
           onBusyChange={setSelectionHeld}
           canCreate={capabilities.canWrite}

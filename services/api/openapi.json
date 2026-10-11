@@ -21760,7 +21760,7 @@
     },
     "/custom-benchmarks/match": {
       "post": {
-        "description": "Exact membership in any order, so a selection reuses the benchmark it made.",
+        "description": "Exact membership in any order, so a selection reuses the benchmark it made;\na version that cannot run now is refused with its reason (422).",
         "operationId": "matchBenchmark",
         "requestBody": {
           "content": {

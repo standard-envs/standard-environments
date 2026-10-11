@@ -60,7 +60,8 @@ export function SelectionRun({
   onBusyChange?: (busy: boolean) => void;
   /** False for an identity that cannot write: an exact match still runs, none is made. */
   canCreate: boolean;
-  /** True while another create on the page is in flight; nothing starts until it ends. */
+  /** True while another create on the page is in flight: no find, create or append
+   * retry starts until it ends. */
   locked: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -200,7 +201,7 @@ export function SelectionRun({
         <div className="flex items-center gap-2">
           <Button
             size="sm"
-            disabled={step.busy}
+            disabled={step.busy || locked}
             onClick={() => {
               const signal = nextSignal();
               setError(undefined);
@@ -233,7 +234,8 @@ export function SelectionRun({
           <BenchmarkRunLauncher
             source={customBenchmarkSource(step.benchmark.benchmarkId)}
             devUserId={devUserId}
-            taskSelection={{ mode: "all" }}
+            // By id, never "all": a benchmark changed since the match is refused, not run.
+            taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
             selectedTaskCount={count}
             totalTaskCount={count}
             onLaunchingChange={setLaunching}

@@ -33,6 +33,7 @@ from ge_api.services.custom_benchmarks import (
     list_members,
     list_owned,
     owned_detail,
+    require_runnable,
     set_member_order,
     update_custom_benchmark,
 )
@@ -316,11 +317,12 @@ class MatchedBenchmarkRead(BaseModel):
 async def match_benchmark(
     body: AppendOwnedTasks, principal: CurrentUser, session: DbSession
 ) -> MatchedBenchmarkRead:
-    """Exact membership in any order, so a selection reuses the benchmark it made."""
+    """Exact membership in any order, so a selection reuses the benchmark it made;
+    a version that cannot run now is refused with its reason (422)."""
+    references = [(item.task_id, item.digest) for item in body.tasks]
     try:
-        row = await find_exact(
-            session, principal, [(item.task_id, item.digest) for item in body.tasks]
-        )
+        await require_runnable(session, principal, references)
+        row = await find_exact(session, principal, references)
     except CustomBenchmarkInvalid as exc:
         raise http_error(exc) from exc
     return MatchedBenchmarkRead(
