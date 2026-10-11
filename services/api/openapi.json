@@ -16175,11 +16175,6 @@
           "admission": {
             "$ref": "#/components/schemas/RunAdmission"
           },
-          "can_trust": {
-            "default": false,
-            "title": "Can Trust",
-            "type": "boolean"
-          },
           "reason": {
             "anyOf": [
               {

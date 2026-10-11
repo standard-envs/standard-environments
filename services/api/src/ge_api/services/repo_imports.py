@@ -143,6 +143,9 @@ async def start_import(
             trusted, reason = await _standing(
                 session, prior.task_id, prior.trusted, prior.reason
             )
+            if reason == f"no {evidence} in the folder":
+                # Older imports named a missing gate file; versions now run without one.
+                reason = None
         session.add(
             RepoImportTask(
                 import_id=imported.import_id,
@@ -225,7 +228,7 @@ async def import_task(
     key_prefix: str = DEFAULT_KEY_PREFIX,
 ) -> None:
     """Read one pending folder at its import's commit into the owner's private versions
-    and trust it on its gate result; `TaskImportRefused` when it cannot become one."""
+    and record its gate result when it has one; `TaskImportRefused` when it cannot."""
     row = await session.get(RepoImportTask, (import_id, path), with_for_update=True)
     if row is None or row.state != "pending":
         return
@@ -302,8 +305,6 @@ async def import_task(
     row.trusted, row.reason = await _trust(
         session, storage, github, token, source, result.task, listing.evidence
     )
-    if listing.evidence is None:
-        row.reason = f"no {imported.gate_evidence} in the folder"
     row.trusted, row.reason = await _standing(
         session, result.task.task_id, row.trusted, row.reason
     )

@@ -226,7 +226,8 @@ async def test_an_import_reads_each_folder_and_trusts_on_its_gate_result(
         "done",
         True,
     )
-    assert (beta["trusted"], beta["reason"]) == (False, "no gate.json in the folder")
+    # No gate file: nothing to record, and nothing to flag, since it runs without one.
+    assert (beta["trusted"], beta["reason"]) == (False, None)
     tasks = {
         task.task_id: task
         for task in await session.scalars(
@@ -238,6 +239,24 @@ async def test_an_import_reads_each_folder_and_trusts_on_its_gate_result(
     assert {task.contributor_id for task in tasks.values()} == {OWNER}
     assert {task.visibility.value for task in tasks.values()} == {"private"}
     assert await session.get(TaskOwnerTrust, UUID(alpha["task_id"])) is not None
+
+
+async def test_a_reused_folder_drops_the_old_missing_gate_file_reason(
+    client, session, users, repo
+) -> None:
+    """Imports before gate files became optional named their absence; reuse drops it."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (False, None)
 
 
 async def test_a_new_gate_result_alone_keeps_the_version(

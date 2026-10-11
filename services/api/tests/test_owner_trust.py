@@ -1,4 +1,5 @@
-"""Author trust admits one private version's on-demand builds, nothing wider."""
+"""An author-scoped version builds on demand without a receipt; trust only records
+the local gate's scores, and nothing wider than the author's rungs runs unreviewed."""
 
 from types import SimpleNamespace
 from uuid import UUID
@@ -72,20 +73,12 @@ async def docker_admission(session, bundle_storage, monkeypatch, task):
     )
 
 
-async def test_trusted_private_version_builds_through_the_isolated_builder(
+async def test_a_private_version_builds_through_the_isolated_builder_without_trust(
     client, session, users, bundle_storage, tmp_path, monkeypatch
 ):
-    """Refused before trust; after it the version builds like Skill2Env."""
-    from ge_api.services.jobs import JobSubmissionRefused
-
+    """No receipt needed: the launch checks its bases and builds it like Skill2Env."""
     task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
     task = await session.get(Task, UUID(task_id))
-    with pytest.raises(JobSubmissionRefused, match="accepted task version"):
-        await docker_admission(session, bundle_storage, monkeypatch, task)
-
-    response = await trust(client, task_id)
-    assert response.status_code == 200, response.text
-    assert response.json()["digest"] == task.digest
     environment, kwargs = await docker_admission(
         session, bundle_storage, monkeypatch, task
     )
@@ -93,14 +86,51 @@ async def test_trusted_private_version_builds_through_the_isolated_builder(
     assert kwargs["source_build_images"] == {"python:3.12-slim": PINNED}
 
 
-async def test_trust_binds_the_exact_digest(
+async def test_an_authors_draft_revision_builds_through_the_isolated_builder(
     client, session, users, bundle_storage, tmp_path, monkeypatch
 ):
-    """A receipt never admits other bytes under the same task id."""
+    """A draft is always its submitter's own bytes: it builds like their versions."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import DraftRunSubject
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    task = await session.get(Task, UUID(task_id))
+    for slot in (None, task.task_id):
+        draft = DraftRunSubject(
+            task_id=slot,
+            draft_id=uuid4(),
+            draft_revision_id=uuid4(),
+            archive_digest=task.archive_digest,
+            digest="sha256:" + "d" * 64,
+            org=task.org,
+        )
+        _, kwargs = await docker_admission(session, bundle_storage, monkeypatch, draft)
+        assert kwargs["source_build_images"] == {"python:3.12-slim": PINNED}
+
+
+async def test_a_version_that_failed_the_schema_check_does_not_build(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """The server's schema check still stands between an author's bytes and a build."""
     from ge_api.services.jobs import JobSubmissionRefused
 
     task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
-    assert (await trust(client, task_id)).status_code == 200
+    task = await session.get(Task, UUID(task_id))
+    gate = await session.get(ValidityGateResult, task.task_id)
+    gate.schema_valid = False
+    await session.flush()
+    with pytest.raises(JobSubmissionRefused, match="accepted task version"):
+        await docker_admission(session, bundle_storage, monkeypatch, task)
+
+
+async def test_admission_binds_the_exact_digest(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Other bytes under the same task id are never admitted."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
     task = await session.get(Task, UUID(task_id))
     other = SimpleNamespace(
         task_id=task.task_id,
@@ -168,11 +198,10 @@ async def test_only_the_author_may_trust(client, session, users, tmp_path):
 async def test_a_wider_visibility_stops_admission_until_narrowed_again(
     client, session, users, bundle_storage, tmp_path, monkeypatch
 ):
-    """The receipt admits only while the author keeps the version private or shared."""
+    """A version builds unreviewed only while the author keeps it private or shared."""
     from ge_api.services.jobs import JobSubmissionRefused
 
     task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
-    assert (await trust(client, task_id)).status_code == 200
     task = await session.get(Task, UUID(task_id))
     rfq = Rfq(
         lab_id="dev-lab",

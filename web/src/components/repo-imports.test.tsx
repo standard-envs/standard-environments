@@ -161,11 +161,11 @@ describe("RepoBenchmarkPanel", () => {
       .mockResolvedValue([finished(NEWER, "b")]);
     const moved = mount();
 
-    expect(await screen.findByText("importing · 0 of 1 read · 0 trusted")).toBeInTheDocument();
+    expect(await screen.findByText("importing · 0 of 1 read")).toBeInTheDocument();
     expect(moved).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2_000);
 
-    expect(await screen.findByText("1 of 1 read · 1 trusted")).toBeInTheDocument();
+    expect(await screen.findByText("1 of 1 read")).toBeInTheDocument();
     expect(moved).toHaveBeenCalledTimes(1);
     // A finished import stops the polling.
     const reads = imports.mock.calls.length;
@@ -222,7 +222,7 @@ describe("RepoBenchmarkPanel", () => {
     mount();
 
     expect(
-      await screen.findByText(/0 of 1 read · 0 trusted · 1 of 1 task folders failed/),
+      await screen.findByText(/0 of 1 read · 1 of 1 task folders failed/),
     ).toBeInTheDocument();
     expect(
       screen.getByText("evals/tasks/vo-t01: links and submodules cannot be imported: shortcut"),

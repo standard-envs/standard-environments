@@ -163,9 +163,9 @@ section. Custom collections remain in My tasks; access permissions are unchanged
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Tasks
-uploaded with `ge push` land here as the caller's contributed versions; `POST
-/tasks/{task_id}/trust` (author only, `ge push --trust`) lets a private version build its
-images on demand. The page shows no trust control yet. Task reads carry `run_readiness`
+uploaded with `ge push` land here as the caller's contributed versions; a private
+version that passed the schema check builds its images on demand with no trust step, and `POST
+/tasks/{task_id}/trust` (author only, `ge push --trust`) only records local gate scores. Task reads carry `run_readiness`
 (run-submission.md), which no page renders yet. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run

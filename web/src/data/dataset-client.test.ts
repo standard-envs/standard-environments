@@ -991,7 +991,6 @@ describe("fetchCorpusTaskPage", () => {
       runnable: false,
       admission: "needs_trust",
       reason: "Trust it first.",
-      can_trust: true,
     };
     vi.stubGlobal(
       "fetch",
@@ -1006,7 +1005,6 @@ describe("fetchCorpusTaskPage", () => {
       runnable: false,
       admission: "needs_trust",
       reason: "Trust it first.",
-      canTrust: true,
     });
     expect(page.items[1]).not.toHaveProperty("runReadiness");
   });
