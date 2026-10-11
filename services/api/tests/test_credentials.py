@@ -3804,6 +3804,53 @@ async def test_a_same_provider_judge_does_not_make_the_agent_ambiguous(
     assert str(agent_id) != judge.json()["credential_id"]
 
 
+async def test_a_judge_only_selection_never_picks_an_agent_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """A regrade selects with no agents; an empty agent list read as "all
+    spendless" chose an agent credential, and with no default left it raised."""
+    from ge_api.services.credentials import select_credentials_for_job
+
+    headers = as_user(users["contributor"])
+    judge = await client.post(
+        "/settings/credentials", json=_body(label="judge"), headers=headers
+    )
+    for body in (
+        _body(label="second", secret=FAKE_ANTHROPIC_OAUTH + "-second"),
+        _body(label="key", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
+    ):
+        stored = await client.post("/settings/credentials", json=body, headers=headers)
+        assert stored.status_code == 201, stored.text
+    codex = await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+    judge_id = UUID(judge.json()["credential_id"])
+    designated = await client.put(
+        f"/settings/credentials/{judge_id}/default", headers=headers
+    )
+    assert designated.status_code == 200, designated.text
+
+    selected = await select_credentials_for_job(
+        session, user_id=users["contributor"], agents=(), judge_credential_id=judge_id
+    )
+    assert {role: c.credential_id for role, c in selected.items()} == {
+        CredentialRole.JUDGE: judge_id
+    }
+
+    # One other default would have been returned as a guessed agent credential.
+    other_default = await client.put(
+        f"/settings/credentials/{codex.json()['credential_id']}/default",
+        headers=headers,
+    )
+    assert other_default.status_code == 200, other_default.text
+    selected = await select_credentials_for_job(
+        session, user_id=users["contributor"], agents=(), judge_credential_id=judge_id
+    )
+    assert set(selected) == {CredentialRole.JUDGE}
+
+
 async def test_a_named_credential_without_a_submitter_is_refused(
     session: AsyncSession, users: dict[str, str]
 ) -> None:

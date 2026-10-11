@@ -628,6 +628,8 @@ function jobErrorDetail(payload: unknown, status: number): string {
   return requestErrorDetail(payload, status, "Job");
 }
 
+/** An API refusal as readable text: its `detail` string, a validation
+ * refusal's messages, or "<subject> request failed with HTTP <status>". */
 export function requestErrorDetail(
   payload: unknown,
   status: number,
@@ -641,7 +643,8 @@ export function requestErrorDetail(
     | "Custom benchmark"
     | "Skill2Env"
     | "Skill overlay"
-    | "Repository",
+    | "Repository"
+    | "Grading retry",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

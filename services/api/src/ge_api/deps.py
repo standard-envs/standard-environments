@@ -26,10 +26,11 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Final, cast
+from uuid import UUID
 
 import httpx
 from fastapi import Depends, HTTPException, Request, status
@@ -55,7 +56,7 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.config import IdentityBackend, Settings, get_settings
-from ge_core.github_app import GithubApp, GithubAppConfig
+from ge_core.github_app import GithubApp
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
     build_harness_registry,
@@ -511,19 +512,23 @@ def get_workos_invitations(request: Request) -> WorkOSInvitations:
 Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
 
 
-def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:
-    """The GitHub App from `GE_API_GITHUB_APP_*`, or None when any part is unset."""
-    key, secret = settings.github_app_private_key, settings.github_app_client_secret
-    slug, client_id = settings.github_app_slug, settings.github_app_client_id
-    if not (settings.github_app_id and slug and client_id and key and secret):
-        return None
-    return GithubAppConfig(
-        app_id=settings.github_app_id,
-        slug=slug,
-        private_key=key.get_secret_value(),
-        client_id=client_id,
-        client_secret=secret.get_secret_value(),
-    )
+#: Starts `RepoImportWorkflow` for one import (stage 3 of repository task sources).
+RepoImportStarter = Callable[[UUID], Awaitable[None]]
+
+
+def get_repo_import_starter(request: Request) -> RepoImportStarter:
+    """The import starter on this app; tests put a fake on `app.state` first."""
+    configured = getattr(request.app.state, "repo_import_starter", None)
+    if configured is not None:
+        return cast(RepoImportStarter, configured)
+    from ge_api.services.temporal_control import dataset_workflow_client
+
+    start = dataset_workflow_client(get_settings().job_temporal).start_repo_import
+    request.app.state.repo_import_starter = start
+    return start
+
+
+ImportStarter = Annotated[RepoImportStarter, Depends(get_repo_import_starter)]
 
 
 async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
@@ -532,6 +537,8 @@ async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
     if injected is not None:
         yield cast(GithubApp, injected)
         return
+    from ge_api.services.repo_sources import github_app_config
+
     config = github_app_config(get_api_config(request))
     if config is None:
         raise HTTPException(

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at
 from ge_core.github_app import FULL_NAME_PATTERN
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH
+from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
 
 class GithubInstallationGrant(Base):
@@ -75,3 +75,99 @@ class RepoSource(Base):
         server_default=DEFAULT_MANIFEST_PATH,
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class RepoImport(Base):
+    """One import of a repository's committed eval tasks at its default branch's newest
+    commit, read one task folder at a time by `RepoImportWorkflow`."""
+
+    __tablename__ = "repo_imports"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "state IN ('running', 'done', 'failed')", name="state_known"
+        ),
+        sa.CheckConstraint("commit_sha ~ '^[0-9a-f]{40}$'", name="commit_shape"),
+        sa.Index(
+            "one_running_import_per_source",
+            "source_id",
+            unique=True,
+            postgresql_where=sa.text("state = 'running'"),
+        ),
+        sa.Index("ix_repo_imports_source_created", "source_id", "created_at"),
+    )
+
+    import_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    source_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_sources.source_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The gate result file each task folder carries, from `ge.toml` at that commit.
+    gate_evidence: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
+    )
+    state: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="running", server_default="running"
+    )
+    #: Why the import failed, when it did.
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
+    finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class RepoImportTask(Base):
+    """One task folder of an import: the git tree it was read from and the private
+    version it became, or why it did not."""
+
+    __tablename__ = "repo_import_tasks"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "state IN ('pending', 'done', 'failed')", name="state_known"
+        ),
+        sa.CheckConstraint(
+            "state <> 'done' OR task_id IS NOT NULL", name="done_has_task"
+        ),
+    )
+
+    import_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_imports.import_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    path: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: Git's hash of the folder; an unchanged folder reuses an earlier import's version.
+    tree_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    state: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="pending", server_default="pending"
+    )
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id")
+    )
+    trusted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    #: Why the folder failed, or why its version was not trusted.
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class RepoBenchmark(Base):
+    """A custom benchmark that holds its repository's current import, moved to each
+    newer import as it finishes and back to an older one on request."""
+
+    __tablename__ = "repo_benchmarks"
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    source_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_sources.source_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    import_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("repo_imports.import_id")
+    )

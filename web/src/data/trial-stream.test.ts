@@ -507,6 +507,34 @@ describe("retryTrialGrading", () => {
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.body).toBeUndefined();
   });
+
+  // A bare "Grading retry failed" hid a 500's status and a 422's messages.
+  it("names the status of a refusal that carries no text detail", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Internal Server Error", { status: 500 })),
+    );
+
+    await expect(retryTrialGrading(TRIAL)).rejects.toThrow(
+      "Grading retry request failed with HTTP 500",
+    );
+  });
+
+  it("shows a validation refusal's messages", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { detail: [{ loc: ["body", "env"], msg: "Input should be a valid dictionary" }] },
+          { status: 422 },
+        ),
+      ),
+    );
+
+    await expect(retryTrialGrading(TRIAL)).rejects.toThrow(
+      "Input should be a valid dictionary",
+    );
+  });
 });
 
 describe("trial traces", () => {
