@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
-
-
-class AnalysisTarget(StrEnum):
-    """What an analysis read: one completed round, one run group, or chosen jobs."""
-
-    ROUND = "round"
-    RUN_GROUP = "run_group"
-    JOBS = "jobs"
 
 
 class Analysis(Base):

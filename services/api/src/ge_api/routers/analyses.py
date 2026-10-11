@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Annotated, cast
+from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,7 +14,6 @@ from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
-    AnalysisTargetKind,
     TaskFileRead,
     TaskTreeEntryRead,
 )
@@ -109,7 +108,7 @@ def analysis_read(
     current = facts.current_revisions.get(row.round_id) if row.round_id else None
     return AnalysisRead(
         analysis_id=row.analysis_id,
-        target_kind=cast(AnalysisTargetKind, row.target_kind),
+        target_kind=AnalysisTarget(row.target_kind),
         round_id=row.round_id,
         round_revision=row.round_revision,
         current_revision=current,
@@ -149,6 +148,10 @@ async def publish(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="publishing a round analysis requires the contributor role",
         )
+    # No per-owner retention quota (Codex security, PR 814): bundles and skill overlays,
+    # the other private uploads, carry the same per-upload cap and upload slots and no
+    # quota either; a byte or count budget for user uploads would be one rule for all of
+    # them, a structural change for the principal, not a one-route refusal here.
     target = await _target(session, spec, principal)
     if isinstance(target, CompletedRound):
         if revision is not None and revision > target.revision:

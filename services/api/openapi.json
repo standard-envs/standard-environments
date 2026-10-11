@@ -1089,13 +1089,7 @@
             "type": "boolean"
           },
           "target_kind": {
-            "enum": [
-              "round",
-              "run_group",
-              "jobs"
-            ],
-            "title": "Target Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
             "minimum": 0.0,
@@ -1229,13 +1223,7 @@
             "type": "boolean"
           },
           "target_kind": {
-            "enum": [
-              "round",
-              "run_group",
-              "jobs"
-            ],
-            "title": "Target Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
             "minimum": 0.0,
@@ -1254,6 +1242,16 @@
         ],
         "title": "AnalysisRead",
         "type": "object"
+      },
+      "AnalysisTarget": {
+        "description": "What an analysis read: one completed round, one run group, or chosen jobs.",
+        "enum": [
+          "round",
+          "run_group",
+          "jobs"
+        ],
+        "title": "AnalysisTarget",
+        "type": "string"
       },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",

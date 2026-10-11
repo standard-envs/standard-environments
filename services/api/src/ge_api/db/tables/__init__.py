@@ -11,8 +11,9 @@ is checkable by reading the imports below rather than by argument.
     category C   tasks.py    digest + thin index row; content in object storage
 """
 
+from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
-from ge_api.db.tables.analyses import Analysis, AnalysisJob, AnalysisTarget
+from ge_api.db.tables.analyses import Analysis, AnalysisJob
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftQualityCheckRun,

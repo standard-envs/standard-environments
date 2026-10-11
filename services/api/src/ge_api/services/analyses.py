@@ -285,10 +285,8 @@ async def can_read_analysis(
 async def list_analyses(
     session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
 ) -> list[tuple[Analysis, str | None]]:
-    """The target's newest *limit* analyses, each with its publisher's display name.
-
-    A job lists the `jobs` analyses that read it and name only the caller's jobs
-    (every one, for an admin)."""
+    """The target's newest *limit* analyses with publishers' names; for a job, only
+    `jobs` analyses naming the caller's jobs alone (any, for an admin)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )

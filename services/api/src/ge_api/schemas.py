@@ -45,6 +45,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from ge_api.analysis_targets import AnalysisTarget
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -3606,15 +3607,12 @@ class InvitationCreate(BaseModel):
     email: str = Field(min_length=3, max_length=320)
 
 
-AnalysisTargetKind = Literal["round", "run_group", "jobs"]
-
-
 class AnalysisRead(BaseModel):
     """A published analysis of a round, a run group or chosen jobs; a round analysis
     is `stale` once the round has moved past the revision it read."""
 
     analysis_id: UUID
-    target_kind: AnalysisTargetKind
+    target_kind: AnalysisTarget
     round_id: UUID | None = None
     round_revision: int | None = Field(default=None, ge=1)
     current_revision: int | None = Field(default=None, ge=1)

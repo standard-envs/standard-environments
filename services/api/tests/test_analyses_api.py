@@ -341,3 +341,13 @@ ROUND_OPERATIONS = {
     ("GET", "/round-analyses/{analysis_id}"): "readRoundAnalysis",
     ("GET", "/round-analyses/{analysis_id}/files/content"): "readRoundAnalysisFile",
 }
+
+
+def test_the_target_kinds_are_stated_once() -> None:
+    """Review (PR 814): the table and the wire schema share one target-kind enum."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables import AnalysisTarget as TableTarget
+    from ge_api.schemas import AnalysisRead
+
+    assert TableTarget is AnalysisTarget
+    assert AnalysisRead.model_fields["target_kind"].annotation is AnalysisTarget
