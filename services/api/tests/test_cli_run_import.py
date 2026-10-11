@@ -2361,7 +2361,15 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
         "verifier_result": {"rewards": {"reward": score}},
     }
     assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
+    # No reward at all: the agent ran out of time, so the import is a finished 0.
     payload["verifier_result"] = None
+    assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": "2026-10-07T12:59:00Z"}
     assert cli_run_import._status(payload) == RunStatus.FAILED
 
 

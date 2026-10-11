@@ -26,6 +26,8 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    NOT_SCORED_MARK,
+    TIMEOUT_ZERO_KEY,
 )
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
@@ -1393,39 +1395,94 @@ async def test_timeout_admission_reads_the_sanitised_reward_errors(session, user
     assert trial.exception_type == "AgentTimeoutError"
 
 
-@pytest.mark.parametrize(
-    "reward_errors",
-    [
-        None,
-        {
-            "criterion": {
-                "status": "errored",
-                "error": "judge unavailable",
-                "kind": "judge",
-            }
-        },
-    ],
-)
-async def test_ungraded_agent_timeout_keeps_error(session, users, reward_errors):
-    """A timeout with missing or errored grading cannot become completed."""
+async def test_a_timeout_with_errored_grading_keeps_its_error(session, users):
+    """A judge that errored is a grading failure, not a timeout's 0."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()
-    result = _trial_result(
-        trial_id, usage=412, rewards={} if reward_errors is None else {"reward": 0.0}
-    )
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
     result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    errors = {
+        "criterion": {
+            "status": "errored",
+            "error": "judge unavailable",
+            "kind": "judge",
+        }
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested", reward_errors=errors),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+@pytest.mark.parametrize("verifier_result", [None, {"rewards": {}}])
+async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
+    session, users, verifier_result
+):
+    """PinchBench gh-issue-triage: the agent ran out of time and the grader wrote no
+    reward, so the attempt is finished and scores 0; the raw timeout is kept."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={})
+    timeout = {"exception_type": "AgentTimeoutError", "exception_message": "300.0 s"}
+    result["exception_info"] = timeout
+    result["verifier_result"] = verifier_result
     await ingest_trial_result(
         session,
         result,
         submitted_by="dev-admin",
         _evidence=_TrialEvidence(
-            authority="host_attested",
-            reward_errors=reward_errors,
+            authority="invalid", reason="verifier_isolation_unproven"
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.harbor_payload[TIMEOUT_ZERO_KEY] is True
+    assert trial.harbor_payload["exception_info"] == timeout
+    assert trial.harbor_payload["verifier_result"] == verifier_result
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+async def test_a_timeout_whose_judge_did_not_score_stays_failed(session, users):
+    """A verifier that printed NOT SCORED failed to grade; that is no timeout's 0."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["verifier_result"] = None
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="invalid",
+            reason="verifier_isolation_unproven",
+            verifier_stdout=f"{NOT_SCORED_MARK}: judge exited with code 1",
         ),
     )
     trial = await session.get(Trial, trial_id)
     assert trial.exception_type == "AgentTimeoutError"
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert await _rows(session, trial_id) == []
+
+
+async def test_an_ungraded_timeout_without_model_calls_stays_failed(session, users):
+    """A hung agent that never reached a model earns no 0 either."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["verifier_result"] = None
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
 
 
 async def test_graded_timeout_without_model_calls_remains_failed(session, users):

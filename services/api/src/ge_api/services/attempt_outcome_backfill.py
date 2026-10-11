@@ -33,9 +33,11 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     classify_agent_phase,
     classify_score_reason,
     graded_agent_timeout,
+    ungraded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
@@ -310,7 +312,8 @@ async def _backfill_graded_timeouts(
     trial_ids: list[UUID],
     dry_run: bool,
 ) -> tuple[list[UUID], list[UUID]]:
-    """Clear historical timeout errors only when persisted primary grading succeeded."""
+    """Clear historical timeout errors when persisted primary grading succeeded, and
+    score 0 a timeout the verifier left with no reward at all."""
     query = (
         sa.select(Trial)
         .where(
@@ -357,6 +360,7 @@ async def _backfill_graded_timeouts(
         )
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
+            zero = ungraded_agent_timeout(payload)
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
@@ -364,7 +368,7 @@ async def _backfill_graded_timeouts(
                     payload.get("_ge_evidence_authority"),
                     payload.get("_ge_evidence_reason"),
                 )
-                or not graded_agent_timeout(payload)
+                or not (zero or graded_agent_timeout(payload))
                 or classify_agent_phase(
                     payload,
                     gateway_requests=_gateway_requests(payload),
@@ -379,12 +383,29 @@ async def _backfill_graded_timeouts(
                     sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
                 )
             )
-            if not rewards or any(
-                row.status != RewardStatus.SCORED or row.value is None
-                for row in rewards
+            if zero:
+                if rewards:
+                    continue
+                # As ingestion now records it: a scored 0 beside Harbor's raw timeout.
+                session.add(
+                    TrialReward(
+                        trial_id=trial.trial_id,
+                        dimension=PREFERRED_REWARD_DIMENSION,
+                        value=0.0,
+                        status=RewardStatus.SCORED,
+                    )
+                )
+                payload[TIMEOUT_ZERO_KEY] = True
+            elif (
+                not rewards
+                or any(
+                    row.status != RewardStatus.SCORED or row.value is None
+                    for row in rewards
+                )
+                or not any(
+                    row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards
+                )
             ):
-                continue
-            if not any(row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards):
                 continue
             if trial.exception_type == AGENT_TIMEOUT:
                 trial.exception_type = None

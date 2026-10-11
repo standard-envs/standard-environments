@@ -481,6 +481,69 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
         assert again.repaired_job_ids == []
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_an_ungraded_timeout_backfills_to_a_finished_zero(session, users, dry_run):
+    """PinchBench's timeouts: no reward was ever written, so the backfill records the
+    0 ingestion now scores, and the job flips as a graded timeout's does."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 8, 13, 30, tzinfo=UTC)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+            failure_stage="grader",
+            failure_reason="grader_transport",
+            failure_retryable=False,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": None,
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    trial_id = trial.trial_id
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
+    )
+
+    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.repaired_job_ids == [job_id]
+    trial = await session.get(Trial, trial_id)
+    submission = await session.get(JobSubmission, job_id)
+    if dry_run:
+        assert trial.exception_type == "AgentTimeoutError"
+        assert submission.status == RunStatus.FAILED
+        assert await _reward_rows(session, trial_id) == []
+    else:
+        assert trial.exception_type is None
+        assert trial.harbor_payload[TIMEOUT_ZERO_KEY] is True
+        assert submission.status == RunStatus.SUCCEEDED
+        assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
+
+
 @pytest.mark.parametrize("error", [True, False])
 async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
     session, users, error

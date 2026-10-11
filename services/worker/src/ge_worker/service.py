@@ -145,6 +145,7 @@ from ge_api.services.trial_analysis import (
     prepare_trial_analysis,
     record_trial_analysis,
 )
+from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.factory import Services
@@ -174,6 +175,7 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    TIMEOUT_ZERO_KEY,
     classify_agent_record,
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -3635,6 +3637,7 @@ class JobService:
                 cause=exc,
             )
 
+        current = await self._promote_graded_timeouts(session, job, current)
         before_demotion = current
         current = await self._demote_failed_attempts(session, job, current)
         demoted = current is not before_demotion
@@ -3702,6 +3705,37 @@ class JobService:
                 logger.warning(
                     "could not retain evidence digest for trial %s", trial.trial_id
                 )
+
+    async def _promote_graded_timeouts(
+        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> RunHandle:
+        """Harbor exits non-zero when a timed-out agent left no reward; once ingestion
+        scored every trial (a timeout's 0 too), it finished as graded timeouts do."""
+        if (
+            current.status is not RunStatus.FAILED
+            or current.failure_reason is not None
+            or job.kind != HARBOR_RUN_KIND
+        ):
+            return current
+        # Ingestion's own mark, which a regrade's grader-result trial carries too.
+        timed_out = (
+            sa.exists()
+            .where(
+                Trial.job_id == JobSubmission.job_id,
+                Trial.harbor_payload[TIMEOUT_ZERO_KEY].as_boolean(),
+            )
+            .correlate(JobSubmission)
+        )
+        complete = await session.scalar(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == job.job_id,
+                timed_out,
+                completed_graded_run(status=None),
+            )
+        )
+        if complete is None:
+            return current
+        return current.model_copy(update={"status": RunStatus.SUCCEEDED, "error": None})
 
     async def _demote_failed_attempts(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle

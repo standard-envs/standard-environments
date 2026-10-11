@@ -32,6 +32,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_verifier_phase,
     graded_agent_timeout,
+    timeout_scoring_view,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
@@ -862,7 +863,7 @@ def _newest_non_errored_candidate(
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
         scored_timeout = graded_agent_timeout(
-            candidate.result,
+            _scored_result(candidate),
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
         )
@@ -1236,6 +1237,16 @@ def _inventory_dataset(
     )
 
 
+def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
+    """The candidate as ingestion scores it: an agent timeout with no reward is a 0."""
+    evidence = candidate.evidence
+    return timeout_scoring_view(
+        cast(Mapping[str, Any], candidate.result),
+        agent_record=evidence.agent_record,
+        reward_errors=evidence.reward_errors,
+    )
+
+
 def _completed_grade_attempt_failure(
     candidate: _TrialCandidate, *, graded_timeout: bool
 ) -> AttemptFailure | None:
@@ -1259,9 +1270,9 @@ def _completed_grade_attempt_failure(
 
 def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
-    payload = candidate.result
-    if not isinstance(payload, Mapping):
+    if not isinstance(candidate.result, Mapping):
         raise ValueError("trial failed or has no result")
+    payload = _scored_result(candidate)
     evidence = candidate.evidence
     scored_timeout = graded_agent_timeout(
         payload,

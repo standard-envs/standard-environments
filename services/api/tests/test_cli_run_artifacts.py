@@ -3022,6 +3022,19 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
     assert not _publication_inventory(catalog, jobs).issues
 
 
+def test_publication_analysis_accepts_an_agent_timeout_with_no_reward(tmp_path):
+    """An analyzer that ran out of time before any reward is a finished 0, as ingested."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    paths = list(jobs.glob("**/analysis-0/result.json"))
+    assert paths
+    for path in paths:
+        result = json.loads(path.read_text())
+        result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+        result["verifier_result"] = None
+        path.write_text(json.dumps(result))
+    assert not _publication_inventory(catalog, jobs).issues
+
+
 @pytest.mark.parametrize("sidecar", [False, True])
 @pytest.mark.parametrize("typed_calls", [False, True])
 @pytest.mark.parametrize("protected", [False, True])
