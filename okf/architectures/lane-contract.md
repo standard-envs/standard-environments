@@ -55,7 +55,7 @@ activities may run:
 Production allows only `SHARED` lanes. `test_production_allows_no_lane_that_runs_on_the_control_plane`
 reads production's `GE_RUNNER__ALLOWED_LANES` value from `deployment_switches.py` and fails,
 naming the lane, if one of them is a `HOST` lane. The hosted worker also polls no host
-queue (`GE_WORKER_SERVES=["shared","control"]`), so a host-lane job would never start
+queue (`GE_WORKER_SERVES=["shared","control","imports"]`), so a host-lane job would never start
 there, and the API refuses to store one (`RunnerSettings.lane_refusal`).
 
 ## The contract, and where GCP Batch does each part

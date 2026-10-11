@@ -208,7 +208,7 @@ queue's `<id>` is made once and kept in `<runner_work_dir>/.host-queue-id`, so a
 hostname change never strands a docker job; `GE_TEMPORAL__LOCAL_TASK_QUEUE`
 overrides it.
 `WorkerSettings.serves` picks which queues a process polls. Only a process that serves
-`host` resolves the host queue, so the hosted VM (`["shared","control"]`) writes no id
+`host` resolves the host queue, so the hosted VM (`["shared","control","imports"]`) writes no id
 file; a host-lane row it sees is left unowned with a warning naming the lane
 (`task_queue_for` raises for a host lane with no host queue).
 

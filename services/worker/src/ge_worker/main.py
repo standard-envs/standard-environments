@@ -205,6 +205,7 @@ def served_queues(
         "shared": lambda: temporal.run_task_queue,
         "host": lambda: host_task_queue(temporal, work_dir),
         "control": lambda: temporal.control_task_queue,
+        "imports": lambda: temporal.import_task_queue,
     }
     return {scope: names[scope]() for scope in settings.serves}
 
@@ -232,19 +233,29 @@ def _worker(
     queue: str,
     activities: JobActivities,
     settings: WorkerSettings,
-    extra_control: Sequence[Callable[..., Any]] = (),
+    imports: Sequence[Callable[..., Any]] = (),
 ) -> Worker:
-    """A worker for *scope*'s queue; a control worker also runs *extra_control*, the
-    activities outside `JobActivities` (repository imports)."""
+    """A worker for *scope*'s queue; *imports* are the repository import activities,
+    which the imports worker runs on its own capped slots."""
     job, control = split_activities(activities.all())
     # A stop lets a launch or build in flight finish; a poll loop is cancelled after.
     grace = timedelta(seconds=settings.activity_heartbeat_seconds)
+    if scope == "imports":
+        return Worker(
+            client,
+            task_queue=queue,
+            workflows=[RepoImportWorkflow],
+            activities=list(imports),
+            max_concurrent_activities=settings.max_concurrent_imports,
+            graceful_shutdown_timeout=grace,
+        )
     if scope == "control":
+        # Imports started here before they had their own queue still finish here.
         return Worker(
             client,
             task_queue=queue,
             workflows=[JobDispatcherWorkflow, HousekeepingWorkflow, RepoImportWorkflow],
-            activities=[*control, *extra_control],
+            activities=[*control, *imports],
             graceful_shutdown_timeout=grace,
         )
     return Worker(
