@@ -49,6 +49,7 @@ def _forbidden_surface_match(line: str, toml_section: str) -> re.Match[str] | No
 
 
 def _owned_surfaces() -> list[Path]:
+    """The tracked files the platform owns: code, project files and root config."""
     result = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
         cwd=REPO_ROOT,

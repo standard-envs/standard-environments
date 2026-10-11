@@ -72,8 +72,9 @@ What went with it:
   `GE_RUNNER__ALLOWED_LANES`, which is `["gcpbatch"]` again.
 - The `boto3` pin (with `botocore`, `s3transfer` and `jmespath` in `uv.lock`). No AWS lane
   is left, and the removal guard now forbids the SDK in every project file
-  (`test_storage_removal_guard.py`) except the code-review plugin under
-  `packages/plugins/`, whose skills name `boto3` as a finding in reviewed code. This change edits `ge_core/config.py`, which is in
+  (`test_storage_removal_guard.py`) except the code-review plugin's sources under
+  `packages/plugins/` (its `pyproject.toml` and `uv.lock` are still scanned), whose
+  skills name `boto3` as a finding in reviewed code. This change edits `ge_core/config.py`, which is in
   the runner recipe's import closure, so the runner contract moves and the first launch
   after the deploy starts one demand-driven runner build (`RunnerImageWorkflow`); dropping
   the pin in the same change costs no second build.
