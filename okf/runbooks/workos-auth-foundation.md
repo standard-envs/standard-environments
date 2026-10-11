@@ -7,7 +7,7 @@ timestamp: "2026-10-10T22:55:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   - by: "claude/ge-analyze"
-    at: "2026-10-11T03:00:00Z"
+    at: "2026-10-11T02:58:20Z"
     method: "ge-analyze (2026-10-10): read the upload paragraph against UPLOAD_ROUTES in web/src/lib/api-transport.ts, the proxy matcher and proxy.test.ts."
     details: "ge-analyze (2026-10-10): the bridge and proxy now also skip POST /analyses, the generic analysis upload, so the paragraph names five upload routes."
     status: pass

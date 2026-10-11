@@ -8,7 +8,7 @@ timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
   - by: "claude/ge-analyze"
-    at: "2026-10-11T05:10:00Z"
+    at: "2026-10-11T02:58:20Z"
     details: "ge-analyze (2026-10-10): the skill-overlay paragraph's upload-slot list now says analysis uploads of a round, run group or jobs share the slots (POST /analyses joins POST /rounds/{id}/analyses); the analyses rename and ALEMBIC_HEAD move change nothing else here."
     method: "ge-analyze (2026-10-10): read the upload-slot sentence against deps.upload_slot and publish_analysis in routers/analyses.py; searched the rest of the body for analyses, schema-head and SecretPayload claims, none moved."
     status: pass

@@ -501,3 +501,24 @@ async def test_a_revision_names_only_a_round(
 
     assert refused.status_code == 422, refused.text
     assert "revision" in refused.text
+
+
+async def test_a_non_run_job_is_never_an_analysis_target(
+    client, session, users
+) -> None:
+    """Codex (PR 814): only a harbor run is a jobs target, on reads as on uploads; the
+    finished-status rule alone is what reads relax."""
+    build = JobSubmission(
+        harbor_job_config={},
+        submitted_by=OWNER,
+        kind="image_build",
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add(build)
+    await session.commit()
+
+    listed = await client.get(
+        f"/analyses?job_id={build.job_id}", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 404, listed.text

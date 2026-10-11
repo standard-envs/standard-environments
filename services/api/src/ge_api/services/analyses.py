@@ -130,15 +130,9 @@ async def resolve_target(
         await session.scalars(
             sa.select(JobSubmission).where(
                 JobSubmission.job_id.in_(spec.job_ids),
+                JobSubmission.kind == HARBOR_RUN_KIND,
                 # An upload reads finished runs; a read keeps finding what was recorded.
-                *(
-                    (
-                        JobSubmission.kind == HARBOR_RUN_KIND,
-                        JobSubmission.status.in_(_TERMINAL),
-                    )
-                    if finished_only
-                    else ()
-                ),
+                *((JobSubmission.status.in_(_TERMINAL),) if finished_only else ()),
             )
         )
     )
