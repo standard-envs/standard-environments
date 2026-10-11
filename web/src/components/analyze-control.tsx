@@ -183,10 +183,11 @@ function ResolvingAnalyze({ label, resolve }: { label: string; resolve: () => Pr
       {lookup.data?.note ? (
         <span role="status" className="font-mono text-[11px] text-faint">{lookup.data.note}</span>
       ) : null}
-      {/* The launch stays reachable after its dialog closes; the page holds no list. */}
+      {/* The launch stays reachable after its dialog closes; nothing refreshes it, so it
+          names no running state. */}
       {launched ? (
         <Link href={`/benchmarks/analyses/${launched.analysisId}`} className="font-mono text-[11px] text-accent underline">
-          Analyzing…
+          Launched analysis
         </Link>
       ) : null}
       {open && target ? (

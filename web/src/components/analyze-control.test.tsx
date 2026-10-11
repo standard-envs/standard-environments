@@ -254,7 +254,8 @@ it("keeps a link to a launch made from a looked-up target after its dialog close
   await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
   await user.click(await screen.findByRole("button", { name: "Close" }));
 
-  expect(screen.getByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+  // Nothing refreshes this link, so like the bare button's it names no running state.
+  expect(screen.getByRole("link", { name: "Launched analysis" })).toHaveAttribute(
     "href",
     "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
   );
