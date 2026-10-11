@@ -11,6 +11,7 @@ import tarfile
 import tomllib
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -182,10 +183,10 @@ def _stream_leaks(
 ) -> bool:
     """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
     scan = LeakScan(name, platform)
+    # Read to the end even once found: a tar skips a member's tail by decompressing
+    # it, so every byte is charged here rather than spent unseen.
     for chunk in _chunks(handle, budget):
         scan.feed(chunk)
-        if scan.found:
-            return True
     return scan.close()
 
 
@@ -202,6 +203,8 @@ def scan_file(
     Findings go to *out* as they appear, so a later refusal never hides them."""
     if secret_name(where.rpartition("!")[2]):
         out.append(f"{where}: credential file name")
+        if budget is not None:
+            budget.spend(size=size)  # the archive still decompresses what is skipped
         return
     archive = where.lower().endswith(ARCHIVE_SUFFIXES)
     charge = budget
@@ -210,6 +213,8 @@ def scan_file(
         # memory (the control plane writes no temp files), charged as it is copied.
         if size > (_MAX_INSPECT_BYTES if depth == 0 else _MAX_NESTED_COPY_BYTES):
             out.append(f"{where}: archive too large to inspect")
+            if budget is not None:
+                budget.spend(size=size)
             return
         copy = io.BytesIO()
         for chunk in _chunks(handle, budget):
@@ -275,8 +280,8 @@ def _scan_archive(
                 # In file order, so each member's read moves forward through the file.
                 infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
                 for info in infos:
+                    budget.spend(members=1)
                     if not info.is_dir():
-                        budget.spend(members=1)
                         with archive.open(info) as inner:
                             where = f"{rel}!{info.filename}"
                             scan_file(
@@ -339,8 +344,15 @@ def _zip_records(handle: Any, limit: int) -> int:
 
 def allowed(reason: str, patterns: list[str]) -> bool:
     """Whether a refusal's path matches a glob the author passed to `--allow`."""
-    path = reason.rpartition(": ")[0]
-    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+    return allow_matcher(patterns)(reason)
+
+
+def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
+    """`allowed` for many refusals: the globs compiled once into one pattern."""
+    if not patterns:
+        return lambda _reason: False
+    joined = re.compile("|".join(fnmatch.translate(pattern) for pattern in patterns))
+    return lambda reason: joined.match(reason.rpartition(": ")[0]) is not None
 
 
 #: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.

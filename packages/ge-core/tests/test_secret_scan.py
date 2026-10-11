@@ -183,10 +183,11 @@ def _tar(files: dict[str, bytes], mode: str = "w", **kwargs: object) -> bytes:
 def test_a_large_archive_inside_an_archive_is_refused_before_it_is_copied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A nested archive is copied into memory, so past the copy cap it is a finding
-    and nothing of it is read."""
+    """A nested archive is copied into memory, so past the copy cap it is a finding,
+    charged its size (the tar still decompresses it to skip it) but never copied."""
     monkeypatch.setattr(secret_scan, "_MAX_NESTED_COPY_BYTES", 1000)
-    outer = _tar({"inner.tar": _tar({"a.txt": b"x" * 2000})}, "w:gz")
+    inner = _tar({"a.txt": b"x" * 2000})
+    outer = _tar({"inner.tar": inner}, "w:gz")
     budget = InspectionBudget()
     out: list[str] = []
 
@@ -195,7 +196,7 @@ def test_a_large_archive_inside_an_archive_is_refused_before_it_is_copied(
     )
 
     assert out == ["repo.tar.gz!inner.tar: archive too large to inspect"]
-    assert budget.bytes_left == secret_scan._MAX_INSPECT_BYTES
+    assert budget.bytes_left == secret_scan._MAX_INSPECT_BYTES - len(inner)
 
 
 def test_an_archives_bytes_are_charged_once() -> None:
@@ -286,3 +287,51 @@ def test_an_oversized_tar_header_inside_an_archive_is_not_read() -> None:
 
     assert len(out) == 1
     assert out[0].startswith("repo.tar.gz: unreadable archive (archive's tar headers")
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        (".env", b"x" * 6_000_000),
+        ("notes.txt", TOKEN.encode() + b"\n" + b"x" * 6_000_000),
+    ],
+    ids=["credential-name", "found-early"],
+)
+def test_a_member_left_after_a_finding_is_still_charged(name: str, data: bytes) -> None:
+    """A tar decompresses a skipped member's tail to reach the next one, so a finding
+    does not let the rest of the member pass uncharged."""
+    archive = _tar({name: data}, "w:gz")
+    budget = InspectionBudget(bytes_left=5_000_000)
+
+    with pytest.raises(OverBudget, match="expands past"):
+        scan_archive_file(
+            io.BytesIO(archive), "a.tar.gz", len(archive), 0, PLATFORM, [], budget
+        )
+
+
+def test_zip_folders_count_against_the_member_budget() -> None:
+    """Each zip's folders spend the shared member budget, so many folder-only zips
+    cannot each start from the whole allowance."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index in range(8):
+            archive.writestr(f"d{index}/", b"")
+    data = buffer.getvalue()
+    budget = InspectionBudget(bytes_left=10**9, members_left=10)
+
+    scan_archive_file(io.BytesIO(data), "a.zip", len(data), 0, PLATFORM, [], budget)
+    with pytest.raises(OverBudget, match="too many members"):
+        scan_archive_file(io.BytesIO(data), "b.zip", len(data), 0, PLATFORM, [], budget)
+
+
+def test_the_compiled_allow_matcher_agrees_with_fnmatch() -> None:
+    """One compiled pattern answers as each glob would through fnmatchcase."""
+    import fnmatch
+
+    patterns = ["environment/repo.tar.gz!*", "tests/*.env", "a?c[0-9]"]
+    paths = ["environment/repo.tar.gz!x/y", "tests/a.env", "tests/A.ENV", "abc1", "abc"]
+    allowed = secret_scan.allow_matcher(patterns)
+
+    for path in paths:
+        expected = any(fnmatch.fnmatchcase(path, p) for p in patterns)
+        assert allowed(f"{path}: looks like a credential") is expected

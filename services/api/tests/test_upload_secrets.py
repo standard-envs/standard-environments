@@ -251,3 +251,17 @@ def test_a_task_toml_past_the_parse_cap_is_not_read_for_secrets() -> None:
     )
 
     assert upload_secrets._reasons(_NoReads(), streamed, "ge-sk-") == []  # type: ignore[arg-type]
+
+
+async def test_too_many_allow_globs_are_refused(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """Every finding is matched against every glob, so their number and length are
+    capped before any is matched."""
+    globs = [f"g{index}/*" for index in range(upload_secrets.MAX_ALLOW_GLOBS + 1)]
+
+    refused = await _push(client, bundle_dir, *globs)
+
+    assert refused.status_code == 422, refused.text
+    assert "allow globs" in refused.json()["detail"]
+    assert await _task_count(session) == 0

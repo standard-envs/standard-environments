@@ -15,13 +15,17 @@ from ge_core.secret_scan import (
     InspectionBudget,
     LeakScan,
     OverBudget,
-    allowed,
+    allow_matcher,
     platform_key,
     scan_archive_file,
     secret_name,
     toml_secrets,
 )
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, STREAM_CHUNK_BYTES
+
+#: `allow` globs one upload may pass, and the length of each; real ones name a path.
+MAX_ALLOW_GLOBS = 64
+MAX_ALLOW_GLOB_CHARS = 512
 
 
 class SecretsRefused(UploadRefused):
@@ -114,12 +118,20 @@ async def check_upload_secrets(
 ) -> list[str]:
     """Refuse *streamed* when a finding matches no *allow* glob; returns the findings
     the globs allowed."""
-    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix)
     patterns = list(allow)
-    if refused := [reason for reason in reasons if not allowed(reason, patterns)]:
+    if len(patterns) > MAX_ALLOW_GLOBS or any(
+        len(pattern) > MAX_ALLOW_GLOB_CHARS for pattern in patterns
+    ):
+        raise UploadRefused(
+            f"pass at most {MAX_ALLOW_GLOBS} allow globs of at most "
+            f"{MAX_ALLOW_GLOB_CHARS} characters each"
+        )
+    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix)
+    allowed = allow_matcher(patterns)
+    if refused := [reason for reason in reasons if not allowed(reason)]:
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "
             "with ge push --allow; a ge from before the server check does not send "
             "--allow, so update it): " + "; ".join(refused[:10])
         )
-    return [reason for reason in reasons if allowed(reason, patterns)]
+    return [reason for reason in reasons if allowed(reason)]

@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T02:19:08.992259+00:00"
+timestamp: "2026-10-11T02:33:04.411835+00:00"
 status: stable
 verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:19:08Z"
-    details: "Upload check review fixes (2026-10-11): the upload paragraph adds single charging, the counted zip records and file order, the 64 MiB nested copy, the tar header cap, and the unread oversized task.toml."
-    method: "Read the changed sentences against secret_scan.scan_file, scan_archive_file, _scan_archive and _zip_records, bounded_tar.BoundedTarInfo, and upload_secrets._reasons at this branch's head. Not re-read otherwise."
+    details: "Upload check review fixes (2026-10-11): the upload paragraph adds single charging (a skipped member charged in full), zip folders as members, the 64-glob allow cap, the counted zip records and file order, the 64 MiB nested copy, the tar header cap, and the unread oversized task.toml."
+    method: "Read the changed sentences against secret_scan.scan_file, _stream_leaks, allow_matcher, scan_archive_file, _scan_archive and _zip_records, bounded_tar.BoundedTarInfo, and upload_secrets._reasons and check_upload_secrets at this branch's head. Not re-read otherwise."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T00:10:55Z"
@@ -817,13 +817,15 @@ from the CLI) on what it stored, before anything indexes it (`services/upload_se
 a credential file name, bytes that look like a credential (scanned as they stream, and inside
 `.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole, all of an upload's
 archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, each byte
-inspected charged once, a zip's central-directory records counted before its directory is
-built and its members read in file order, an archive inside an archive copied into memory up
+inspected charged once (a member skipped after a finding still charged in full), a zip's
+central-directory records counted before its directory is built, its folders counted as
+members and its members read in file order, an archive inside an archive copied into memory up
 to 64 MiB and past that a finding, and tar extended headers capped at 1 MiB as the upload's
 own are), a platform key under
 this deployment's prefix, and a literal value under a sensitive `task.toml` key (one past
 the 2 MiB parse cap is not read; the parse refuses it by name). Any finding
-that no repeatable `allow` query glob (`ge push --allow`) names refuses the upload with a 422
+that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512 characters,
+matched as one compiled pattern) names refuses the upload with a 422
 listing the findings, so nothing is indexed. The byte check uses the scrubber's shapes except
 its PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's
 BEGIN line alone is a finding, and a JWT must start a run of token characters. The stored files stay in the CAS unreferenced, as
