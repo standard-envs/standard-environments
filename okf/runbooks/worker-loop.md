@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T20:02:21.091000+00:00"
+timestamp: "2026-10-11T23:41:15.114074+00:00"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/rerun-cleanup"
+    at: "2026-10-11T23:41:15Z"
+    details: "Rerun cleanup (2026-10-11): attestation only. run-submission.md, which this note depends on, gained one clause on the web's rerun key; searched this note for rerun, Run again and idempotency key handling of a rerun, and nothing it describes changed."
+    method: "Searched the note; not otherwise re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."

@@ -1174,6 +1174,7 @@ class RunGroupSubmitRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace."""
         return nonblank_idempotency_key(value)
 
 
@@ -1200,6 +1201,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace."""
         return nonblank_idempotency_key(value)
 
 
@@ -1431,6 +1433,7 @@ class RunGroupOperatorRetryRequest(BaseModel):
     @field_validator("idempotency_key")
     @classmethod
     def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace."""
         return nonblank_idempotency_key(value)
 
     @field_validator("reason_codes")

@@ -2192,6 +2192,54 @@ async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
     assert await _group_count(session) == 4
 
 
+async def test_a_first_comparison_under_a_reruns_keys_is_not_the_rerun(
+    client, session, users, fake_catalogs
+) -> None:
+    """A comparison first launched on purpose under a rerun's stored keys, with the
+    very same launch, is what the submit step replays; Run again answers 409."""
+    from ge_api.services.run_group_reruns import _rerun_key
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    versions = (
+        {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+        {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, "compare-source", *versions),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    bound = _rerun_key(UUID(created.json()["comparison_id"]), "again")
+    twin = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, bound, *versions),
+        headers=as_user(USER),
+    )
+    assert twin.status_code == 202, twin.text
+    for group in (*created.json()["groups"], *twin.json()["groups"]):
+        await _finish(session, group)
+    sibling = created.json()["groups"][1]["group_id"]
+
+    again = await client.post(
+        f"/run-groups/{sibling}/rerun",
+        json={"idempotency_key": "again"},
+        headers=as_user(USER),
+    )
+    genuine = await client.post(
+        f"/run-groups/{sibling}/rerun",
+        json={"idempotency_key": "another"},
+        headers=as_user(USER),
+    )
+
+    assert again.status_code == 409, again.text
+    assert "already used for another launch" in again.json()["detail"]
+    assert genuine.status_code == 202, genuine.text
+    assert await _group_count(session) == 6
+
+
 async def test_run_again_of_a_dataset_subset_runs_the_same_tasks(
     client, session, users, fake_catalogs
 ) -> None:
