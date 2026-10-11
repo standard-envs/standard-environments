@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-10-11T19:05:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T19:05:00Z"
+    details: "PR 827 review (2026-10-11): the 'In-app plugin runs' section adds per-plugin de-dup skipping cancelled runs, the launch's credential-fit, catalog and ceiling checks with the stored estimate, the round revision and plugin version taken at recording, jobs_not_run, and the filed report's credential check."
+    method: "Read the changed sentences against plugin_runs.launch_plugin_run/_active_launch, plugin_inputs.prepare_plugin_run/bind_recorded_round, ra_fetch.build_index and plugin_results.file_plugin_run/_copied, with each fix's test in test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job and test_fetch. Not re-read otherwise."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T17:37:40Z"
     details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
@@ -1913,14 +1918,21 @@ credential to its submitter. The task is the standard scaffold with the plugin's
 the manifest's agent time, and its report folder collected as an artifact, minus the
 downloads the manifest's `exclude` names. Runs still going or awaiting a retry do not hold a
 launch back. A launch reads every job it names; the upload's 200-job cap does not apply.
-A second launch of a target whose run is still going returns that run's analysis.
+A second launch of the same plugin on a target whose run is still going, and not cancelled,
+returns that run's analysis. Before queuing, the launch runs the checks an ordinary run's named
+credential passes: the credential is runnable and fits the agent (`select_credentials_for_job`),
+the model is in its catalog, and the owner's ceiling admits the estimate an ordinary one-trial
+job of that agent and model gets (`estimate_task_job_usd`), which the job stores.
 
 At launch the worker records the target as the launcher (`plugin_inputs.prepare_plugin_run`):
 the run-group, round, job, trial, task and file-listing routes are called as that user and
 their bodies stored by path; each file the plugin would download is staged scrubbed, as the
 download route serves it. Both go inside the published skill folder, whose reference the
 job's agent then names. The plugin replays them (`ra_fetch.py --recorded`), so nothing on the
-lane calls the platform and no key is minted. When the run ends, `plugin_results` files the
-report folder from the trial's stored tree by digest under the upload's limits; a failed,
+lane calls the platform and no key is minted. A round analysis takes the revision and
+membership its inputs recorded, and the analysis and job config name the plugin version
+published then. A jobs target leaves out a job that never ran (`run.json` `jobs_not_run`).
+When the run ends, `plugin_results` files the report folder from the trial's stored tree by
+digest under the upload's limits and its credential check (`check_written_files`); a failed,
 cancelled or never-filed run ends its analysis failed or cancelled. `POST
 /analyses/{id}/cancel` stops the run for its launcher or an admin.
