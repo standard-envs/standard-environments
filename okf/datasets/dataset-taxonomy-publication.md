@@ -83,6 +83,7 @@ covers:
   - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/runbooks/controlled-taxonomy-rollout.md"
+  - "services/api/src/ge_api/services/dataset_leaderboard.py"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 ---
@@ -580,3 +581,18 @@ excluded from the catalog count and filters.
 Owners can add [exact owned versions](custom-benchmarks.md#owned-generated-tasks) to these private benchmarks through the generated append route.
 
 Scored run counts exclude purged jobs explicitly; grade completeness alone does not establish retention. Owner audit history can include purged graded rows when requested.
+
+## Catalog query work (2026-10-11)
+
+The publication list evaluates completed, visible, unpurged run eligibility once
+per request, groups counts by dataset, then applies the existing global ordering
+and page slicing. Duplicate memberships of one task do not multiply its run count.
+The list and detail share the same eligibility predicate; ordering digests and
+filtered totals retain their existing meaning.
+
+Community leaderboards materialize retry ancestry, root ordering and attempt
+counts once per query. These intermediate results live only for the statement;
+they are not a persistent cache. Retry authority, exact task versions, communal
+round numbering, complete-grade eligibility and visibility remain unchanged.
+The one-per-principal and four-per-process admission limits still apply; their
+wait time is now recorded separately from SQL execution.

@@ -14,6 +14,8 @@ there is no partial write here that a route could usefully expose.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
@@ -32,6 +34,7 @@ from ge_api.db.tables import (
     TaskTaxonomyRegistryTerm,
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
+from ge_api.performance import measure_stage
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
@@ -76,6 +79,16 @@ _LEADERBOARD_PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
 )
 _LEADERBOARD_DEADLINE_SECONDS = 10.0
+
+
+@asynccontextmanager
+async def _leaderboard_admission(slot: asyncio.Semaphore) -> AsyncIterator[None]:
+    """Time admission independently of the query, releasing slots on cancellation."""
+    async with AsyncExitStack() as stack:
+        with measure_stage("queue_ms"):
+            await stack.enter_async_context(slot)
+            await stack.enter_async_context(_LEADERBOARD_PROCESS_SLOTS)
+        yield
 
 
 def _summary(row: PublicationRow) -> DatasetRead:
@@ -386,7 +399,7 @@ async def get_dataset_leaderboard(
     try:
         async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):
             # Queue before the first read so waiting requests hold no DB connection.
-            async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
+            async with _leaderboard_admission(principal_slot):
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -447,7 +460,7 @@ async def get_round_completion(
     )
     try:
         async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS * 3):
-            async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
+            async with _leaderboard_admission(principal_slot):
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,

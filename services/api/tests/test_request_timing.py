@@ -1,0 +1,126 @@
+"""Request timing stays isolated and never buffers a streaming response."""
+
+import asyncio
+import json
+import logging
+from types import SimpleNamespace
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.performance import RequestTimingMiddleware, measure_stage
+
+
+async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):
+    """Each log contains only that request's queries and a route template."""
+    caplog.set_level(logging.INFO, logger="ge_api.performance")
+
+    async def app(scope, receive, send):
+        """Interleave independent database requests."""
+        async with AsyncSession(engine) as session:
+            with measure_stage("auth_ms"):
+                await asyncio.sleep(0.001)
+            for _ in range(scope["query_count"]):
+                await session.execute(sa.text("SELECT pg_sleep(0.001)"))
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = RequestTimingMiddleware(app)
+
+    async def request(count):
+        """Capture one request without an HTTP client's own scheduling."""
+        messages = []
+
+        async def receive():
+            """Supply an empty request body."""
+            return {"type": "http.request", "body": b""}
+
+        async def send(message):
+            """Retain the emitted response messages."""
+            messages.append(message)
+
+        await middleware(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/probe/private-identifier",
+                "query_string": b"secret=never-log",
+                "query_count": count,
+                "route": SimpleNamespace(path="/probe/{id}"),
+            },
+            receive,
+            send,
+        )
+        return messages
+
+    responses = await asyncio.gather(request(1), request(3))
+    logs = [
+        json.loads(record.message.removeprefix("api_request "))
+        for record in caplog.records
+        if record.name == "ge_api.performance"
+    ]
+    assert sorted(log["db_queries"] for log in logs) == [1, 3]
+    assert all(log["route"] == "/probe/{id}" and log["db_ms"] > 0 for log in logs)
+    assert all(log["auth_ms"] > 0 and log["db_connect_ms"] > 0 for log in logs)
+    assert "private-identifier" not in caplog.text
+    assert "never-log" not in caplog.text
+    for messages in responses:
+        assert b"server-timing" in dict(messages[0]["headers"])
+
+
+async def test_timing_forwards_stream_chunks_before_completion():
+    """Instrumentation must not wait for the entire SSE body before sending bytes."""
+    messages = []
+
+    async def app(scope, receive, send):
+        """Check delivery while the response is still open."""
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"first", "more_body": True})
+        assert messages[-1]["body"] == b"first"
+        await send({"type": "http.response.body", "body": b"last"})
+
+    async def receive():
+        """Supply an empty request body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Deliver immediately into the recipient's buffer."""
+        messages.append(message)
+
+    await RequestTimingMiddleware(app)({"type": "http", "method": "GET"}, receive, send)
+    assert [message.get("body") for message in messages[1:]] == [b"first", b"last"]
+
+
+async def test_failed_sql_is_counted_and_request_context_is_reset(engine, caplog):
+    """A database error is measured without leaking its SQL or the next operation."""
+    caplog.set_level(logging.INFO, logger="ge_api.performance")
+
+    async def app(scope, receive, send):
+        """Turn a failed database read into a normal error response."""
+        async with AsyncSession(engine) as session:
+            try:
+                await session.execute(sa.text("SELECT 1 / 0"))
+            except sa.exc.DBAPIError:
+                await session.rollback()
+        await send({"type": "http.response.start", "status": 503, "headers": []})
+        await send({"type": "http.response.body", "body": b"unavailable"})
+
+    async def receive():
+        """Supply an empty body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Consume the error response."""
+        pass
+
+    await RequestTimingMiddleware(app)({"type": "http", "method": "GET"}, receive, send)
+    async with engine.connect() as connection:
+        await connection.execute(sa.text("SELECT 1"))
+    [record] = [
+        record for record in caplog.records if record.name == "ge_api.performance"
+    ]
+    timing = json.loads(record.message.removeprefix("api_request "))
+    assert timing["db_queries"] == 1
+    assert timing["db_ms"] > 0
+    assert timing["status"] == 503
+    assert "SELECT" not in record.message

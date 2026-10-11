@@ -2,7 +2,7 @@
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
-const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"];
+const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
 
 /**
  * Forwards a browser request with one server-attached identity header (403);
@@ -84,7 +84,9 @@ async function forwardIdentifiedRequest(
       signal: AbortSignal.any([request.signal, headerDeadline.signal, uploadDeadline.signal]),
     };
     if (sendsBody) { init.body = body; init.duplex = "half"; }
+    const upstreamStarted = performance.now();
     const upstream = await fetcher(url, init);
+    const upstreamMs = performance.now() - upstreamStarted;
     clearTimeout(headerTimer);
     if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
       await upstream.body?.cancel();
@@ -95,6 +97,7 @@ async function forwardIdentifiedRequest(
       const value = upstream.headers.get(name);
       if (value) outgoing.set(name, value);
     }
+    outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");

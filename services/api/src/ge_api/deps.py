@@ -37,6 +37,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
+from ge_api.performance import measure_stage
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.harness_registry_rows import (
     PostgresRegistrySnapshots,
@@ -288,7 +289,8 @@ async def get_current_user(request: Request) -> Principal:
 
     The dev header is read off `request.headers` (403), so it never reaches OpenAPI."""
     services = get_services(request)
-    principal = await services.identity.authenticate(dict(request.headers))
+    with measure_stage("auth_ms"):
+        principal = await services.identity.authenticate(dict(request.headers))
     if principal is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -301,7 +303,8 @@ async def get_current_user(request: Request) -> Principal:
 async def get_optional_user(request: Request) -> Principal | None:
     """The caller, or None for a visitor with no credential; a bad credential is 401."""
     services = get_services(request)
-    principal = await services.identity.authenticate(dict(request.headers))
+    with measure_stage("auth_ms"):
+        principal = await services.identity.authenticate(dict(request.headers))
     presented = ("authorization", services.settings.identity.dev_header.lower())
     if principal is None and any(name.lower() in presented for name in request.headers):
         raise HTTPException(

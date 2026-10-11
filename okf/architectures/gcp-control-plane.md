@@ -21,6 +21,12 @@ sources:
   - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
 covers:
   - "infra/control-plane/**"
+  - "services/api/src/ge_api/performance.py"
+  - "services/api/src/ge_api/main.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/db/tables/tasks.py"
+  - "services/api/migrations/versions/20261011_task_listing_indexes.py"
+  - "web/src/lib/api-transport.ts"
 verified:
   by: "claude/onboarding-docs"
   at: "2026-10-06T23:49:26Z"
@@ -189,3 +195,25 @@ and task configuration determine what an agent receives.
 ## Main VM (2026-09-28)
 
 `main_vm.tf` declares `ge-dev-main`, an e2-standard-2 Debian 12 VM running as the runtime account, gated on `main_vm_enabled` (default false; `dev.auto.tfvars` sets it true since the 2026-09-29 cutover, when the VM was applied). `network_app.tf` puts it on the `ge-dev-app` VPC (10.123.0.0/24); it egresses from one reserved external address (`google_compute_address.main_vm_egress`, output `main_vm_egress_ip`, 2026-10-02; the Cloud NAT is gone), with Private Google Access, two-way peering to the Temporal server's VPC, whose frontend admits the app subnet on 7233 only, and an ingress rule for SSH from the IAP range alone. The VM has a 50 GiB scratch disk with no snapshot policy that no container binds since 2026-10-05 (the control plane's only writable folder is a capped `tmpfs` at `/run/ge`); durable state is in Cloud SQL, GCS and the KMS vault (`vault.tf`). The runtime account reads the two `ge-main-*-env` secrets, the tunnel token, the Temporal CA certificate and the `main-api` and `main-worker` client pairs, never the CA key (the AWS Batch key it read until 2026-10-02 left with that lane). The token-creator grant it held on `ge-registry-puller` left with the EC2 lane on 2026-10-05. It also holds `roles/serviceusage.serviceUsageConsumer` on the project, because the storage adapter bills its calls to the project (`quota_project_id`); the first release failed without it. Instance metadata carries the boot script, the compose file and the release watcher, plus the registry host, the Temporal endpoint and TLS secret prefix, the Cloud SQL instance and the release bucket name. Releases go through `deployer.tf`'s private bucket `<project>-main-vm-release`: `ge-dev-deployer` writes `release.json` (objectUser on that bucket) and reads the VM's guest attributes, and holds no other permission, so it cannot set metadata or reach `startup-script`; the runtime account only reads the bucket, and the operator holds the deployer's two rights for `mise run main-vm:release`. The deployer is trusted through its own workload identity pool by the Deploy workflow on `main` in environment `production`. An alert fires above 300 Cloud SQL connections and emails `alert_email` when it is set. The VM's and the vault's APIs (compute, Secret Manager, Monitoring, Cloud KMS) are rows in `main.tf`'s `required_apis`. See [the main VM runbook](../runbooks/main-vm.md).
+
+## Measuring API read latency (2026-10-11)
+
+API responses expose `Server-Timing` for time to headers (`api`), driver execution
+(`db`), initial transaction connection setup (`db_connect`), authentication (`auth`)
+and leaderboard admission (`queue`). These intervals can overlap: authentication
+includes its SQL, and connection setup is not a pure pool-wait measurement.
+The web bridge forwards those timings and adds its fetch-to-headers interval as
+`upstream`; that interval excludes WorkOS processing before the bridge.
+
+Each completed request logs an `api_request` record with the route template,
+method, status, header and total duration, SQL count and those intervals. SQL
+text, parameters, actual URLs and user identifiers are not included. Streaming
+responses pass through without buffering; header timings exclude later stream
+work, while the completion log includes it. Failed driver executions count too.
+
+Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
+`created_at DESC, task_id DESC`, with a second index led by `contributor_id` for
+My Tasks. Both exclude superseded versions. Builds and drops use PostgreSQL's
+concurrent index operations; rerunning an interrupted build replaces an invalid
+index and retains a completed one. Application pool sizes and process counts
+are unchanged. No shared response cache is introduced.

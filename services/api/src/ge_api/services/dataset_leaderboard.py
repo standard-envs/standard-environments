@@ -255,6 +255,7 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
         )
         .group_by(agent_roots.c.root_trial_id)
         .cte("agent_retry_root_order")
+        .prefix_with("MATERIALIZED")
     )
     agent_attempt_counts = (
         sa.select(
@@ -265,6 +266,7 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
         )
         .group_by(agent_lineage.c.root_trial_id)
         .cte("agent_attempt_counts")
+        .prefix_with("MATERIALIZED")
     )
     regrade_job = sa.orm.aliased(JobSubmission, name="regrade_job")
     attempt_counts = (
@@ -289,6 +291,7 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             agent_attempt_counts.c.agent_attempt_count,
         )
         .cte("regrade_attempt_counts")
+        .prefix_with("MATERIALIZED")
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
     root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
@@ -298,8 +301,8 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
     successor_lineage = agent_lineage.alias("successful_retry_lineage")
     successor_roots = root_jobs.alias("successful_retry_roots")
     successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
-    superseded_by_successful_retry = (
-        sa.select(1)
+    successful_retry_ancestors = (
+        sa.select(successor_lineage.c.lineage_job_id)
         .select_from(successor_lineage)
         .join(
             successor_roots,
@@ -307,10 +310,16 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
         )
         .join(successor_job, successor_job.job_id == successor_roots.c.root_job_id)
         .where(
-            successor_lineage.c.lineage_job_id == root_trial.job_id,
-            successor_job.job_id != root_trial.job_id,
+            successor_job.job_id != successor_lineage.c.lineage_job_id,
             successor_job.status == RunStatus.SUCCEEDED,
         )
+        .distinct()
+        .cte("successful_retry_ancestors")
+        .prefix_with("MATERIALIZED")
+    )
+    superseded_by_successful_retry = (
+        sa.select(1)
+        .where(successful_retry_ancestors.c.lineage_job_id == root_trial.job_id)
         .correlate(root_trial)
         .exists()
     )

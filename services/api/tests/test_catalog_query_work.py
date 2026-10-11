@@ -1,0 +1,206 @@
+"""Query-work regressions for catalog reads on a growing publication list."""
+
+from collections.abc import Iterator
+from typing import Any
+
+import sqlalchemy as sa
+from test_dataset_reads_api import _member, _publication, _scored_run
+
+from ge_api.services.dataset_reads import list_publications
+
+
+def _plan_nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Walk execution nodes, including correlated subplans."""
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _plan_nodes(child)
+
+
+async def test_publication_counts_do_not_rescan_jobs_per_publication(session, users):
+    """Growing the library must not repeat the eligible-job scan for every card."""
+    for index in range(24):
+        seed = f"query-work-{index}"
+        dataset_id = await _publication(session, name=seed, seed=seed, task_count=1)
+        task = await _member(session, dataset_id, ordinal=0, seed=seed)
+        await _scored_run(session, task, seed=seed)
+    await session.execute(
+        sa.text("ANALYZE job_submissions, tasks, canonical_dataset_tasks")
+    )
+    statements = []
+
+    connection = await session.connection()
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many):
+        """Retain the actual service query and its bound parameters."""
+        statements.append((statement, parameters))
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        listing = await list_publications(session, None, limit=10, offset=0)
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    assert listing.total == 24
+    assert [row.scored_run_count for row in listing.rows] == [1] * 10
+    sql, parameters = statements[0]
+    plan = (
+        await connection.exec_driver_sql(
+            "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
+        )
+    ).scalar_one()[0]["Plan"]
+    repeated_scans = [
+        node
+        for node in _plan_nodes(plan)
+        if node.get("Relation Name") == "job_submissions"
+        and node.get("Alias") == "job_submissions"
+        and node["Node Type"] == "Seq Scan"
+        and node["Actual Loops"] > 1
+    ]
+    assert repeated_scans == [], repeated_scans
+
+
+async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, users):
+    """Attempt history work must grow with history, not history times scored trials."""
+    from test_dataset_reads_api import _run, _score
+
+    from ge_api.services.dataset_leaderboard import dataset_leaderboard
+    from ge_core.ports.runner import RunStatus
+
+    dataset_id = await _publication(
+        session, name="query-rounds", seed="query-rounds", task_count=24
+    )
+    for index in range(24):
+        task = await _member(session, dataset_id, ordinal=index, seed="query-rounds")
+        for attempt in range(2):
+            job = await _run(session, task, status=RunStatus.SUCCEEDED)
+            await _score(
+                session, job, task, seed=f"{index}-{attempt}", config_version="1.0.0"
+            )
+    await session.execute(
+        sa.text("ANALYZE job_submissions, trials, canonical_dataset_tasks")
+    )
+    statements = []
+
+    connection = await session.connection()
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many):
+        """Retain the service aggregation and its bound parameters."""
+        statements.append((statement, parameters))
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        result = await dataset_leaderboard(
+            session,
+            None,
+            dataset_id,
+            limit=20,
+            offset=0,
+            incomplete_offset=0,
+            missing_limit=20,
+            missing_offset=0,
+        )
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    assert result.total == 2
+    sql, parameters = statements[-1]
+    plan = (
+        await connection.exec_driver_sql(
+            "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
+        )
+    ).scalar_one()[0]["Plan"]
+    lookups = sum(
+        node["Actual Loops"]
+        for node in _plan_nodes(plan)
+        if node.get("Alias") == "regrade_job"
+    )
+    assert lookups <= 48, lookups
+
+
+async def test_current_task_pages_use_ordered_indexes(session, users):
+    """Both the catalog and My Tasks should seek a page without sorting the corpus."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_core.models.task import TaskVisibility
+
+    await session.execute(
+        sa.insert(Task),
+        [
+            {
+                "org": "performance",
+                "name": f"task-{index}",
+                "version": 1,
+                "digest": f"sha256:{index:064x}",
+                "task_id": uuid4(),
+                "title": f"Task {index}",
+                "contributor_id": "dev-contributor" if index % 2 else "dev-admin",
+                "visibility": TaskVisibility.BENCHMARK,
+            }
+            for index in range(6000)
+        ],
+    )
+    await session.execute(sa.text("ANALYZE tasks"))
+    for owner_filter in ("", "AND contributor_id = 'dev-contributor'"):
+        plan = (
+            await session.execute(
+                sa.text(
+                    "EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM tasks "
+                    "WHERE superseded_by_task_id IS NULL "
+                    + owner_filter
+                    + " ORDER BY created_at DESC, task_id DESC LIMIT 50"
+                )
+            )
+        ).scalar_one()[0]["Plan"]
+        nodes = list(_plan_nodes(plan))
+        assert plan["Actual Rows"] == 50
+        assert not any(node["Node Type"] == "Sort" for node in nodes), nodes
+
+
+async def test_grouped_counts_deduplicate_membership_but_keep_each_publication(
+    session, users
+):
+    """A run counts once per publication even when its task has two ordinals."""
+    from ge_api.db.tables import CanonicalDatasetTask
+    from ge_api.services.dataset_reads import get_publication
+    from ge_core.ports.identity import Principal, Role
+
+    first = await _publication(
+        session, name="duplicate-first", seed="duplicate-first", task_count=2
+    )
+    second = await _publication(
+        session, name="duplicate-second", seed="duplicate-second", task_count=1
+    )
+    task = await _member(session, first, ordinal=0, seed="duplicate-first")
+    await _scored_run(session, task, seed="duplicate-run")
+    member = await session.get(CanonicalDatasetTask, (first, 0))
+    values = {
+        column.name: getattr(member, column.name)
+        for column in CanonicalDatasetTask.__table__.columns
+    }
+    session.add(
+        CanonicalDatasetTask(
+            **{
+                **values,
+                "ordinal": 1,
+                "source_task_id": "second-slot",
+                "harbor_name": "second-slot",
+                "bundle_path": "tasks/second-slot",
+            }
+        )
+    )
+    session.add(CanonicalDatasetTask(**{**values, "dataset_id": second}))
+    await session.flush()
+    for principal in (
+        None,
+        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
+        Principal(user_id="dev-admin", role=Role.ADMIN),
+    ):
+        listing = await list_publications(session, principal, limit=10, offset=0)
+        assert listing.total == 2
+        assert [row.scored_run_count for row in listing.rows] == [1, 1]
+        for row in listing.rows:
+            detail = await get_publication(
+                session, principal, row.publication.dataset_id
+            )
+            assert (
+                detail is not None and detail.scored_run_count == row.scored_run_count
+            )

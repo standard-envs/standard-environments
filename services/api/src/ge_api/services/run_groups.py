@@ -192,13 +192,15 @@ class ExecutionSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RetainedJobProjection:
+    """Only the retained metrics needed by a run-group read."""
+
     group_id: UUID
     task_id: UUID
     job_id: UUID
     cost_usd: float | None
     started_at: datetime | None
     finished_at: datetime | None
-    harbor_payload: object
+    harbor_evals: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -1376,6 +1378,7 @@ async def list_run_groups(
 async def _run_group_reads(
     session: AsyncSession, groups: tuple[RunGroup, ...]
 ) -> list[RunGroupRead]:
+    """Batch the requested groups' current state and retained metrics."""
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
@@ -1484,18 +1487,34 @@ async def _run_group_reads(
         .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
         .subquery()
     )
-    launch_snapshot_rows = await session.execute(
-        sa.select(
-            target_representative_job.c.group_id,
-            target_representative_job.c.target_ordinal,
-            JobSubmission.job_id,
-            JobSubmission.harbor_job_config,
-            JobSubmission.credential_source,
-        ).join(
-            JobSubmission,
-            JobSubmission.job_id == target_representative_job.c.job_id,
+    target_rows = (
+        await session.execute(
+            sa.select(
+                RunGroupTarget.group_id,
+                RunGroupTarget.ordinal.label("target_ordinal"),
+                RunGroupTarget.harness,
+                RunGroupTarget.model_name,
+                RunGroupTarget.harness_version,
+                JobSubmission.job_id,
+                JobSubmission.harbor_job_config,
+                JobSubmission.credential_source,
+            )
+            .outerjoin(
+                target_representative_job,
+                sa.and_(
+                    target_representative_job.c.group_id == RunGroupTarget.group_id,
+                    target_representative_job.c.target_ordinal
+                    == RunGroupTarget.ordinal,
+                ),
+            )
+            .outerjoin(
+                JobSubmission,
+                JobSubmission.job_id == target_representative_job.c.job_id,
+            )
+            .where(RunGroupTarget.group_id.in_(group_ids))
+            .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
         )
-    )
+    ).all()
     launch_snapshot_by_target: dict[
         tuple[UUID, int], tuple[UUID, dict[str, Any], CredentialSource | None]
     ] = {
@@ -1504,7 +1523,8 @@ async def _run_group_reads(
             row.harbor_job_config or {},
             row.credential_source,
         )
-        for row in launch_snapshot_rows
+        for row in target_rows
+        if row.job_id is not None
     }
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
         session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
@@ -1573,17 +1593,6 @@ async def _run_group_reads(
         )
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
-    targets = await session.execute(
-        sa.select(
-            RunGroupTarget.group_id,
-            RunGroupTarget.ordinal,
-            RunGroupTarget.harness,
-            RunGroupTarget.model_name,
-            RunGroupTarget.harness_version,
-        )
-        .where(RunGroupTarget.group_id.in_(group_ids))
-        .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
-    )
     retained_jobs = await session.execute(
         sa.select(
             lineage_jobs.c.group_id,
@@ -1592,7 +1601,7 @@ async def _run_group_reads(
             Job.cost_usd,
             Job.started_at,
             Job.finished_at,
-            Job.harbor_payload,
+            Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
@@ -1752,7 +1761,9 @@ async def _run_group_reads(
             )
         )
     overlay_by_group: dict[UUID, RunSkillOverlayRead | None] = {}
-    for group_id, ordinal, harness, model_name, harness_version in targets:
+    for target in target_rows:
+        group_id, ordinal = target.group_id, target.target_ordinal
+        harness, model_name = target.harness, target.model_name
         job_id, harbor_job_config, credential_source = launch_snapshot_by_target.get(
             (group_id, ordinal), (None, {}, None)
         )
@@ -1762,7 +1773,7 @@ async def _run_group_reads(
             RunGroupTargetRead(
                 harness=harness,
                 model_name=model_name,
-                harness_version=harness_version,
+                harness_version=target.harness_version,
                 reasoning_effort=_target_reasoning_effort(
                     harbor_job_config, ordinal, harness
                 ),
@@ -1779,7 +1790,7 @@ async def _run_group_reads(
             cost_usd=row.cost_usd,
             started_at=row.started_at,
             finished_at=row.finished_at,
-            harbor_payload=row.harbor_payload,
+            harbor_evals=row.harbor_evals,
         )
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
@@ -1896,15 +1907,10 @@ def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
 def _harbor_aggregates(
     jobs: list[RetainedJobProjection],
 ) -> list[RunGroupHarborAggregateRead]:
+    """Decode retained eval summaries without fetching full Harbor payloads."""
     aggregates: list[RunGroupHarborAggregateRead] = []
     for row in jobs:
-        payload = row.harbor_payload
-        if not isinstance(payload, Mapping):
-            continue
-        stats = payload.get("stats")
-        if not isinstance(stats, Mapping):
-            continue
-        evals = stats.get("evals")
+        evals = row.harbor_evals
         if not isinstance(evals, Mapping):
             continue
         for eval_name, retained in evals.items():
