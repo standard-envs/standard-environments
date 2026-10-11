@@ -66,6 +66,13 @@ weight = 2.0
     await session.flush()
     expected_task = TaskRead.model_validate(ingested.task).model_dump(mode="json")
     expected_task["author_run_status"] = "not_run"
+    # The fixture names a published image, so no source build needs admitting.
+    expected_task["run_readiness"] = {
+        "runnable": True,
+        "admission": "image",
+        "reason": None,
+        "can_trust": False,
+    }
     expected_gate = ValidityGateRead.model_validate(ingested.gate).model_dump(
         mode="json"
     )
