@@ -556,6 +556,43 @@ def _operator_retry_reason(
     return reason if isinstance(reason, SystemErrorKind) else None
 
 
+def _pending_retry_clause(group: RunGroup) -> sa.ColumnElement[bool]:
+    """A current failed run the automatic scheduler has yet to decide on; a cancelled
+    group retries nothing, including trials it let finish."""
+    if group.cancel_requested_at is not None:
+        return sa.false()
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        _retained_retryable_clause(),
+        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+    )
+
+
+async def automatic_retries_pending(session: AsyncSession, group: RunGroup) -> bool:
+    """Whether any current run of *group* still awaits an automatic retry decision."""
+    current_join = sa.and_(
+        RunGroupAttemptExecution.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        RunGroupAttemptExecution.attempt_number
+        == RunGroupAttemptCurrentExecution.attempt_number,
+        RunGroupAttemptExecution.job_id == RunGroupAttemptCurrentExecution.job_id,
+    )
+    pending = (
+        sa.select(sa.literal(1))
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(RunGroupAttemptExecution, current_join)
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(
+            RunGroupAttemptExecution.group_id == group.group_id,
+            _pending_retry_clause(group),
+        )
+    )
+    return bool(await session.scalar(sa.select(pending.exists())))
+
+
 async def read_run_group_operator_retry_state(
     session: AsyncSession,
     group_id: UUID,
@@ -575,17 +612,7 @@ async def read_run_group_operator_retry_state(
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
-    # A cancelled group retries nothing, including trials it let finish.
-    uncancelled = (
-        sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
-        if group.cancel_requested_at is None
-        else sa.false()
-    )
-    pending = sa.and_(
-        uncancelled,
-        _retained_retryable_clause(),
-        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
-    )
+    pending = _pending_retry_clause(group)
     retryable = _operator_retry_candidates(group)
     row = (
         await session.execute(

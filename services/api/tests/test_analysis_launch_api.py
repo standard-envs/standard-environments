@@ -788,3 +788,46 @@ async def test_a_terminal_failure_before_publishing_revokes_the_key_and_fails_th
         Analysis, UUID(launched["analysis_id"]), populate_existing=True
     )
     assert row is not None and row.status == "failed"
+
+
+async def test_a_run_group_waiting_on_automatic_retries_is_not_launched(
+    client, api_app, session, users
+) -> None:
+    """Codex (PR 819): a failed run the scheduler will still retry is not final, so the
+    group is not analyzed until that decision lands."""
+    from run_groups_api_support import _benchmark, _request
+
+    from ge_api.db.tables import RunGroupAttemptCurrentExecution, RunGroupAttemptSlot
+    from ge_api.services.run_group_retries import _RETAINED_SYSTEM_FAILURES
+
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key=f"key-{uuid4()}"),
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    reason, stage = next(iter(_RETAINED_SYSTEM_FAILURES))
+    current = sa.select(RunGroupAttemptCurrentExecution.job_id).where(
+        RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        RunGroupAttemptSlot.group_id == group_id,
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id.in_(current))
+        .values(
+            status=RunStatus.FAILED,
+            failure_reason=reason,
+            failure_stage=stage,
+            failure_retryable=True,
+        )
+    )
+    await session.commit()
+
+    refused = await _launch(client, group_id, await _credential(client))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "target_unfinished"

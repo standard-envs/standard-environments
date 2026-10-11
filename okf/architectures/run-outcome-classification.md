@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T12:34:32Z"
+    details: "ge-analyze launch (PR 819 review): a run group with retries still pending is refused like one with a run going."
+    method: "ge-analyze launch: read the sentence against resolve_target, automatic_retries_pending in run_group_retries.py and test_a_run_group_waiting_on_automatic_retries_is_not_launched; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T12:03:13Z"
     details: "ge-analyze launch (PR 817): a second launch returns the first while its job is pending or running, even after it published."
     method: "ge-analyze launch: read the sentence against _active_launch and test_a_filled_launch_still_holds_its_target_until_its_job_ends; the rest was not re-read."
@@ -954,8 +959,10 @@ allows only `gcpbatch`), and the model must pass the credential's catalog, as an
 job's does (409 `model_unknown`). The generated task goes through that lane's sandbox admission
 (`resolve_sandbox`), so a Batch VM gets the image mapping it runs on; a lane that refuses it is
 409 `not_configured`. `GE_WEB_ORIGIN` must be https unless its host is loopback, since the agent
-sends its key there. A run group with a run still going is refused, as an upload
-of it is (409; `target_unfinished` on a launch), so no analysis reads a partial cohort. The
+sends its key there. A run group with a run still going, or a failed run the scheduler has
+yet to decide on retrying (`automatic_retries_pending`, the retry panel's own pending count), is
+refused, as an upload of it is (409; `target_unfinished` on a launch), so no analysis reads a
+partial cohort. The
 launch stores a scaffold task in CAS, with a two-hour agent timeout
 (`ANALYSIS_AGENT_TIMEOUT_SEC`), whose instruction runs the plugin's `analyze-runs`
 skill (the row's skill overlay folder, given to the agent as a `cas:` skill), names the

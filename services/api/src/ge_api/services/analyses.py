@@ -28,6 +28,7 @@ from ge_api.services.bundle_stream import (
     UploadRefused,
     store_streamed_bundle,
 )
+from ge_api.services.run_group_retries import automatic_retries_pending
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -138,6 +139,15 @@ async def resolve_target(
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
         if finished_only and await _group_in_flight(session, spec.group_id):
             raise AnalysisRefused(f"run group {spec.group_id} is still running")
+        # A failed run the scheduler will still retry is not this group's last word.
+        if (
+            finished_only
+            and group is not None
+            and await automatic_retries_pending(session, group)
+        ):
+            raise AnalysisRefused(
+                f"run group {spec.group_id} is still running: retries are pending"
+            )
         return group
     jobs = list(
         await session.scalars(
