@@ -872,3 +872,10 @@ A conversion with a supplied project fetches its exact public GitHub commits ins
 ## Reading the launch form
 
 Agent, Grading and Execution group the existing inline launch inputs for single-task and benchmark runs. Diagnose worker admission from the submitted configuration and job state; the visual groups introduce no worker phase or execution policy.
+
+## Slow run-group pages (2026-10-11)
+
+The API now reports SQL and leaderboard admission timings separately through
+[`Server-Timing`](../architectures/gcp-control-plane.md#measuring-api-read-latency-2026-10-11).
+Use those measurements to distinguish page-query latency from worker dispatch
+latency before changing the worker count.

@@ -407,3 +407,10 @@ Supplied Skill2Env projects add no workflow or queue. The frozen generation requ
 ## Inline submission controls
 
 The web forms group existing inputs under Agent, Grading and Execution. These are presentation groups; the submission payload and workflow admission remain the same for Docker and GCP Batch. See [run submission](run-submission.md#inline-launch-presentation).
+
+## Read latency (2026-10-11)
+
+Run-group page queries now batch target settings and read only retained eval
+summaries ([run-group read cost](run-submission.md#run-group-read-cost-2026-10-11)).
+This changes API projection work; workflow dispatch, queues and worker capacity
+retain their existing configuration.

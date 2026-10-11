@@ -116,6 +116,19 @@ class Task(Base):
         # and array containment without one degrades to a sequential scan.
         sa.Index("ix_tasks_tags", "tags", postgresql_using="gin"),
         sa.Index("ix_tasks_app_slugs", "app_slugs", postgresql_using="gin"),
+        sa.Index(
+            "ix_tasks_current_recent",
+            sa.desc("created_at"),
+            sa.desc("task_id"),
+            postgresql_where=sa.text("superseded_by_task_id IS NULL"),
+        ),
+        sa.Index(
+            "ix_tasks_owner_current_recent",
+            "contributor_id",
+            sa.desc("created_at"),
+            sa.desc("task_id"),
+            postgresql_where=sa.text("superseded_by_task_id IS NULL"),
+        ),
     )
 
     task_id: Mapped[UUID] = mapped_column(
