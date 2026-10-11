@@ -52,12 +52,12 @@ def _reasons(
             continue
         path, size = entry.path, entry.size or 0
         if secret_name(path):
-            add_finding(out, f"{path}: credential file name")
+            add_finding(out, path, "credential file name")
             continue
         if path in streamed.flagged:
-            add_finding(out, f"{path}: looks like a credential")
+            add_finding(out, path, "looks like a credential")
         if path.lower().endswith(ARCHIVE_SUFFIXES):
-            add_finding(out, f"{path}: {NESTED_NOT_SCANNED}")
+            add_finding(out, path, NESTED_NOT_SCANNED)
         # A task.toml past the parse cap is refused by name when it is parsed.
         if path == "task.toml" and 0 < size <= SMALL_OBJECT_BYTES:
             toml_secrets(storage.read_range(entry.digest, 0, size - 1), out)

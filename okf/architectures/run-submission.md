@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T04:41:28.500366+00:00"
+timestamp: "2026-10-11T04:58:58.293460+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T04:58:58Z"
+    details: "Round 10: every sparse form refused by the upload's tar reader; nested links checked by name in ge push; allow globs matched against the finding path."
+    method: "Read the credential-check text against bounded_tar.BoundedTarInfo (_refuse_sparse, _apply_pax_info), bundle_stream's link refusal, and secret_scan (add_finding, allow_matcher, the tar branch of _scan_archive) at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T04:41:28Z"
     details: "Server scope narrowed (2026-10-11): the credential-check text says the server opens no nested archive (one finding each, allowed by X!*), bounds task.toml before parsing, refuses sparse upload members, and leaves nested scanning to ge push."
@@ -849,7 +854,8 @@ streams in; a repeated path is judged by its last copy, the one stored), a platf
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
 past the 2 MiB parse cap is not read (the parse refuses it by name), and one past 256 KiB, or
 with more than 64 dots on a line or brackets nested past 64 deep, is a finding unparsed. The
-upload's own tar reader refuses extended headers past 1 MiB and any sparse member.
+upload's own tar reader refuses extended headers past 1 MiB, any link, and any sparse member
+(old GNU, or a PAX record with a `GNU.sparse.*` key).
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
@@ -859,7 +865,8 @@ before. `ge push` still opens nested archives on the author's machine, under one
 shipped archive (512 MiB, 100,000 members, 3 levels, 120 seconds, with skipped members,
 headers, zip directories and each archive opened charged) and the same parsing bounds: zip
 directories counted and capped at 64 MiB, members only stored or deflate, compressed tars
-opened by their magic, xz held to 80 MiB.
+opened by their magic, xz held to 80 MiB; a nested hardlink or symlink is checked by its own
+name. An `allow` glob is matched against a finding's path, kept apart from its diagnostic.
 
 Findings an `allow` glob names (at most 64 globs of at most 512 characters, which `ge push`
 and `ge skills push` check before packing; matched as one compiled pattern) are kept apart.

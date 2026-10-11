@@ -350,15 +350,26 @@ async def test_a_refusal_names_how_many_findings_it_does_not_list(
     assert refused.json()["detail"].endswith("; and 1 more")
 
 
+@pytest.mark.parametrize(
+    ("kind", "pax"),
+    [
+        (tarfile.GNUTYPE_SPARSE, {}),
+        (tarfile.REGTYPE, {"GNU.sparse.major": "1", "GNU.sparse.minor": "0"}),
+        (tarfile.REGTYPE, {"GNU.sparse.map": "0,1", "GNU.sparse.size": "1"}),
+    ],
+    ids=["old-gnu", "pax-1.0", "pax-0.1"],
+)
 async def test_a_sparse_member_in_an_upload_is_refused(
-    client, session, users, bundle_dir: Path
+    client, session, users, bundle_dir: Path, kind: bytes, pax: dict[str, str]
 ) -> None:
-    """The upload's own tar reader refuses a sparse member before parsing its map."""
+    """The upload's own tar reader refuses every sparse form before parsing its map."""
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+    fmt = tarfile.PAX_FORMAT if pax else tarfile.GNU_FORMAT
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=fmt) as tar:
         tar.add(bundle_dir, arcname=".")
         info = tarfile.TarInfo("./environment/sparse")
-        info.type = tarfile.GNUTYPE_SPARSE
+        info.type = kind
+        info.pax_headers = pax
         tar.addfile(info)
 
     response = await client.post(

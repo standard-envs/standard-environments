@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import tarfile
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, NoReturn
 
 #: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
 MAX_TAR_HEADER_BYTES = 1024 * 1024
@@ -46,12 +46,25 @@ class BoundedTarInfo(tarfile.TarInfo):
     def charge(cls, cost: int) -> None:
         """Count *cost* header bytes against a caller's budget; none by default."""
 
+    def _refuse_sparse(self, *_args: object) -> NoReturn:
+        """tarfile reads a sparse map without bound; no task needs one."""
+        raise self.refusal(f"{self.subject} holds a sparse member; refused")
+
+    # Every way tarfile reads a sparse map: PAX 0.0, 0.1 and 1.0, and old GNU.
+    _proc_gnusparse_00 = _proc_gnusparse_01 = _proc_gnusparse_10 = _refuse_sparse
+    _proc_sparse = _refuse_sparse
+
+    def _apply_pax_info(self, pax_headers: dict[str, str], *args: object) -> None:
+        """Refuse any `GNU.sparse.*` key, then apply the PAX record as tarfile does."""
+        if any(key.startswith("GNU.sparse.") for key in pax_headers):
+            self._refuse_sparse()
+        super()._apply_pax_info(pax_headers, *args)  # type: ignore[misc]
+
     def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
         """Charge an extended header to its budget, then parse as tarfile does."""
         budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
         if self.type == tarfile.GNUTYPE_SPARSE:
-            # tarfile reads a sparse map's extra blocks unbounded; no task needs one.
-            raise self.refusal(f"{self.subject} holds a sparse member; refused")
+            self._refuse_sparse()
         cost = tarfile.BLOCKSIZE + self.size
         if self.type in _EXTENDED_HEADERS:
             self.charge(cost)

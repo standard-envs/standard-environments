@@ -272,10 +272,11 @@ def refusal_summary(findings: FindingList) -> str:
     return "; ".join(findings[:10]) + (f"; and {more} more" if more else "")
 
 
-def add_finding(out: list[str], finding: str) -> None:
-    """Add *finding* to *out* (its `allowed` list if a glob names it) while that list is
+def add_finding(out: list[str], path: str, reason: str) -> None:
+    """Add "*path*: *reason*" to *out* (its `allowed` list if a glob names *path*) while
     under `_MAX_FINDINGS` and `_MAX_FINDING_BYTES`; past either, it is counted only."""
-    if isinstance(out, Findings) and out.matches(finding):
+    finding = f"{path}: {reason}"
+    if isinstance(out, Findings) and out.matches(path):
         out = out.allowed
     if len(out) >= _MAX_FINDINGS or (
         out and sum(map(len, out)) + len(finding) > _MAX_FINDING_BYTES
@@ -298,7 +299,7 @@ def scan_file(
     """One file at *where*: its name, its whole content, its members if an archive.
     Findings go to *out* as they appear, so a later refusal never hides them."""
     if secret_name(where.rpartition("!")[2]):
-        add_finding(out, f"{where}: credential file name")
+        add_finding(out, where, "credential file name")
         if budget is not None:
             budget.spend(size=size)  # the archive still decompresses what is skipped
         return
@@ -308,7 +309,7 @@ def scan_file(
         # A member's seeks re-decompress the archive around it, so copy it once, in
         # memory (the control plane writes no temp files), charged as it is copied.
         if size > (_MAX_INSPECT_BYTES if depth == 0 else _MAX_NESTED_COPY_BYTES):
-            add_finding(out, f"{where}: archive too large to inspect")
+            add_finding(out, where, "archive too large to inspect")
             if budget is not None:
                 budget.spend(size=size)
             return
@@ -318,7 +319,7 @@ def scan_file(
         handle, charge = copy, None
         handle.seek(0)
     if _stream_leaks(where, handle, platform, charge):
-        add_finding(out, f"{where}: looks like a credential")
+        add_finding(out, where, "looks like a credential")
     if archive:
         handle.seek(0)
         scan_archive_file(handle, where, size, depth, platform, out, budget)
@@ -336,7 +337,7 @@ def scan_archive_file(
     """The members of the archive file at *where*, read from *handle*'s start; a
     seekable handle is read in place, any other one is copied into memory first."""
     if size > _MAX_INSPECT_BYTES:
-        add_finding(out, f"{where}: archive too large to inspect")
+        add_finding(out, where, "archive too large to inspect")
         return
     # Each shipped archive gets its own budget, shared by everything inside it.
     own = budget is None
@@ -351,7 +352,7 @@ def scan_archive_file(
     except OverBudget as exc:
         if not own:
             raise
-        add_finding(out, f"{where}: {exc}")
+        add_finding(out, where, str(exc))
 
 
 def _scan_archive(
@@ -365,7 +366,7 @@ def _scan_archive(
     """Every member of the tar or zip at *rel*; one we cannot read through is refused,
     keeping what it already showed."""
     if depth > _MAX_DEPTH:
-        add_finding(out, f"{rel}: archive nested too deep to inspect")
+        add_finding(out, rel, "archive nested too deep to inspect")
         return
     try:
         if rel.lower().endswith(".zip"):
@@ -381,8 +382,8 @@ def _scan_archive(
                     if info.compress_type not in _ZIP_METHODS:
                         add_finding(
                             out,
-                            f"{rel}!{info.filename}: compression method "
-                            f"{info.compress_type} is not inspected",
+                            f"{rel}!{info.filename}",
+                            f"compression method {info.compress_type} is not inspected",
                         )
                     elif not info.is_dir():
                         with archive.open(info) as inner:
@@ -405,9 +406,14 @@ def _scan_archive(
                         # tarfile keeps such bytes as surrogates; no JSON can hold them.
                         raw = member.name.encode("utf-8", "surrogateescape")
                         shown = raw.decode("utf-8", "backslashreplace")
-                        add_finding(out, f"{rel}!{shown}: member name is not UTF-8")
+                        add_finding(out, f"{rel}!{shown}", "member name is not UTF-8")
                         budget.spend(size=member.size)
                     elif entry is None:
+                        # A link reads as its target, so a credential name is its own.
+                        if not member.isdir() and secret_name(member.name):
+                            add_finding(
+                                out, f"{rel}!{member.name}", "credential file name"
+                            )
                         # tarfile skips any other member's data by decompressing it.
                         budget.spend(size=member.size)
                     else:
@@ -427,7 +433,7 @@ def _scan_archive(
         TarHeadersTooLarge,
         lzma.LZMAError,  # past `_XZ_MEMLIMIT`, or a corrupt xz stream
     ) as exc:
-        add_finding(out, f"{rel}: unreadable archive ({exc})")
+        add_finding(out, rel, f"unreadable archive ({exc})")
 
 
 def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
@@ -449,6 +455,8 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
         return tarfile.open(fileobj=stream, mode="r|", tarinfo=_Charged)
     # By magic, never tarfile's guess, whose lzma reader takes any dictionary size.
     if head[:2] == b"\x1f\x8b":
+        # gzip members are not metered one by one: only `ge push` opens nested
+        # archives, on the author's own files, so a slow one costs only the author.
         return tarfile.open(fileobj=handle, mode="r:gz", tarinfo=_Charged)
     if head[:3] == b"BZh":
         return tarfile.open(fileobj=handle, mode="r:bz2", tarinfo=_Charged)
@@ -576,15 +584,15 @@ def allow_limits_refusal(patterns: Sequence[str]) -> str | None:
 
 
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
-    """Whether a refusal's path matches a glob the author passed to `--allow`, compiled
+    """Whether a finding's path matches a glob the author passed to `--allow`, compiled
     once; `X!*` (everything in archive X) also allows archive X itself."""
     if not patterns:
-        return lambda _reason: False
+        return lambda _path: False
     archives = [pattern[:-2] for pattern in patterns if pattern.endswith("!*")]
     joined = re.compile(
         "|".join(fnmatch.translate(pattern) for pattern in [*patterns, *archives])
     )
-    return lambda reason: joined.match(reason.rpartition(": ")[0]) is not None
+    return lambda path: joined.match(path) is not None
 
 
 #: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.
@@ -595,7 +603,7 @@ def toml_secrets(data: bytes, out: list[str]) -> None:
     """Literal values under the platform's sensitive key names in a task.toml, added
     to *out* under the finding caps as the document is walked."""
     if _toml_too_complex(data):
-        add_finding(out, "task.toml: too large or nested too deeply to check")
+        add_finding(out, "task.toml", "too large or nested too deeply to check")
         return
     try:
         document = tomllib.loads(data.decode("utf-8"))
@@ -609,7 +617,7 @@ def toml_secrets(data: bytes, out: list[str]) -> None:
                 where = f"{path}.{key}" if path else str(key)
                 if isinstance(value, str) and is_sensitive_key(str(key)):
                     if value and not _PLACEHOLDER.fullmatch(value):
-                        add_finding(out, f"task.toml: {where} holds a literal secret")
+                        add_finding(out, "task.toml", f"{where} holds a literal secret")
                 else:
                     walk(value, where)
         elif isinstance(node, list):

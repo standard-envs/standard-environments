@@ -337,7 +337,7 @@ def test_the_compiled_allow_matcher_agrees_with_fnmatch() -> None:
 
     for path in paths:
         expected = any(fnmatch.fnmatchcase(path, p) for p in patterns)
-        assert allowed(f"{path}: looks like a credential") is expected
+        assert allowed(path) is expected
 
 
 def test_a_tar_member_of_an_unknown_type_is_charged_its_size() -> None:
@@ -608,9 +608,9 @@ def test_a_path_never_reads_as_the_count_of_omitted_findings() -> None:
     out = secret_scan.Findings()
 
     secret_scan.add_finding(
-        out, "more findings not listed: 5.env: credential file name"
+        out, "more findings not listed: 5.env", "credential file name"
     )
-    secret_scan.add_finding(out, "b.env: credential file name")
+    secret_scan.add_finding(out, "b.env", "credential file name")
 
     assert out == [
         "more findings not listed: 5.env: credential file name",
@@ -653,8 +653,10 @@ def test_a_glob_for_everything_in_an_archive_allows_the_archive_itself() -> None
     nested-archive notice, is allowed by it too."""
     out = secret_scan.Findings(["environment/repo.tar.gz!*"])
 
-    secret_scan.add_finding(out, "environment/repo.tar.gz: nested archive not scanned")
-    secret_scan.add_finding(out, "environment/repo.tar.gz.bak: credential file name")
+    secret_scan.add_finding(
+        out, "environment/repo.tar.gz", "nested archive not scanned"
+    )
+    secret_scan.add_finding(out, "environment/repo.tar.gz.bak", "credential file name")
 
     assert out.allowed == ["environment/repo.tar.gz: nested archive not scanned"]
     assert out == ["environment/repo.tar.gz.bak: credential file name"]
@@ -719,3 +721,91 @@ def test_a_sparse_tar_member_is_refused_before_it_is_parsed() -> None:
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
 
     assert out == ["a.tar: unreadable archive (archive holds a sparse member; refused)"]
+
+
+def _sparse_chain(blocks: int) -> bytes:
+    """An old-GNU sparse member whose map runs on through *blocks* extension blocks."""
+    info = tarfile.TarInfo("sparse")
+    info.type = tarfile.GNUTYPE_SPARSE
+    header = bytearray(info.tobuf(tarfile.GNU_FORMAT))
+    header[482] = 1  # isextended: another map block follows
+    header[148:156] = b" " * 8
+    header[148:155] = b"%06o\0" % sum(header)
+    extension = bytearray(tarfile.BLOCKSIZE)
+    extension[504] = 1
+    return bytes(header) + bytes(extension) * blocks + bytes(2 * tarfile.BLOCKSIZE)
+
+
+@pytest.mark.parametrize(
+    "pax",
+    [
+        {"GNU.sparse.major": "1", "GNU.sparse.minor": "0", "GNU.sparse.realsize": "9"},
+        {"GNU.sparse.map": "0,1", "GNU.sparse.size": "9"},
+        {"GNU.sparse.size": "9", "GNU.sparse.numblocks": "1"},
+        {"GNU.sparse.name": "x"},
+    ],
+    ids=["pax-1.0", "pax-0.1", "pax-0.0", "any-key"],
+)
+def test_every_pax_sparse_form_is_refused_before_its_map_is_read(
+    pax: dict[str, str],
+) -> None:
+    """tarfile reads a PAX sparse map from the member's data blocks, outside every
+    cap; any `GNU.sparse.*` key refuses the member."""
+    info = tarfile.TarInfo("sparse")
+    info.pax_headers = pax
+    info.size = 6
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        tar.addfile(info, io.BytesIO(b"1\n0\n1\n"))
+    data = buffer.getvalue()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar: unreadable archive (archive holds a sparse member; refused)"]
+
+
+def test_an_old_gnu_sparse_map_chain_is_refused_at_its_first_block() -> None:
+    """A map chained through 10,000 blocks is refused before tarfile reads one."""
+    data = _sparse_chain(10_000)
+    out: list[str] = []
+    budget = InspectionBudget()
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out, budget)
+
+    assert out == ["a.tar: unreadable archive (archive holds a sparse member; refused)"]
+
+
+def test_a_hardlink_with_a_credential_name_is_a_finding() -> None:
+    """Extracting a hardlink named `.env` writes its target's bytes there, so the
+    link's own name is checked."""
+    target = tarfile.TarInfo("payload")
+    target.size = 6
+    link = tarfile.TarInfo(".env")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "payload"
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        tar.addfile(target, io.BytesIO(b"opaque"))
+        tar.addfile(link)
+    data = buffer.getvalue()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar!.env: credential file name"]
+
+
+def test_an_allow_glob_matches_a_finding_path_whatever_its_diagnostic_says() -> None:
+    """A diagnostic may itself hold ": ", so the path is matched as given, never cut
+    back out of the finding text."""
+    out = secret_scan.Findings(["environment/bad.tar"])
+
+    secret_scan.add_finding(
+        out, "environment/bad.tar", "unreadable archive (method gz: bad: header)"
+    )
+
+    assert out == []
+    assert out.allowed == [
+        "environment/bad.tar: unreadable archive (method gz: bad: header)"
+    ]

@@ -160,9 +160,7 @@ def unsafe_reasons(
         for name in sorted([*dirs, *files]):
             path = Path(root) / name
             if path.is_symlink():
-                add_finding(
-                    reasons, f"{path.relative_to(task_dir).as_posix()}: symlink"
-                )
+                add_finding(reasons, path.relative_to(task_dir).as_posix(), "symlink")
     platform = platform_key(key_prefix)
     data = pack(task_dir) if bundle is None else bundle
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
