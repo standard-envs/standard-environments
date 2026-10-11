@@ -81,6 +81,9 @@ async def _is_admin(session: AsyncSession, user_id: str) -> bool:
 
 def _fresh_github_grant() -> sa.ColumnElement[bool]:
     """A recent grant on the org's linked installation, which is on an Organization."""
+    # Review note (PR 811): GitHub lists an installation for outside collaborators too,
+    # so they count as members. The principal accepted that; an owner can unlink, and
+    # verifying true org membership would need a new App permission and GitHub call.
     return sa.and_(
         GithubInstallationGrant.installation_id == Org.github_installation_id,
         GithubInstallationGrant.account_type == "Organization",
