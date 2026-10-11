@@ -68,7 +68,6 @@ class ReportSpec(_Strict):
 
     folder: str = Field(pattern=r"^/[^\s]*$")
     exclude: tuple[str, ...] = ()
-    entry: str
     files: tuple[str, ...]
     dirs: tuple[str, ...] = ()
 

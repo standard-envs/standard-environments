@@ -35,7 +35,7 @@ def _write_plugin(
         '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
         'include = ["src/scripts"]\n'
         '[inputs]\nfolder = "in"\nomit_suffixes_from = "src/config/rules.toml"\n'
-        '[report]\nfolder = "/app/out"\nentry = "SUMMARY.md"\nfiles = ["SUMMARY.md"]\n'
+        '[report]\nfolder = "/app/out"\nfiles = ["SUMMARY.md"]\n'
         "dirs = []\n"
         '[instruction]\ntemplate = "src/go.md"\n'
         '[instruction.target]\njobs = "-j {id}"\n'
@@ -52,7 +52,7 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     assert found.skill.name == "analyze-runs"
     assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()
     assert [path.name for path in found.skill_folders] == ["scripts", "config"]
-    assert found.report.entry == "SUMMARY.md"
+    assert "SUMMARY.md" in found.report.files
     assert ".tar.gz" in found.omit_suffixes
 
 
@@ -211,3 +211,18 @@ def test_the_run_task_collects_the_report_folder_without_downloaded_files() -> N
     assert toml["agent"]["timeout_sec"] == found.manifest.agent_timeout_sec
     assert {"source": "/app/analysis", "exclude": ["raw"]} in toml["artifacts"]
     assert {"source": "/app/output.txt"} in toml["artifacts"]
+
+
+def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
+    """Filing always opens SUMMARY.md, so a manifest cannot name another entry file
+    and see it ignored."""
+    folder = _write_plugin(tmp_path, "epsilon")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'folder = "/app/out"\n', 'folder = "/app/out"\nentry = "README.md"\n'
+        )
+    )
+
+    with pytest.raises(PluginManifestError, match="epsilon"):
+        load_plugins(tmp_path)

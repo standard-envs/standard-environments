@@ -27,7 +27,6 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 folder = "/app/analysis"
 # Left in the container: the run files the plugin downloaded into its folder.
 exclude = ["raw"]
-entry = "SUMMARY.md"
 files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json"]
 dirs = ["sections"]
 
