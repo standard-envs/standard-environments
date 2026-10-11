@@ -511,6 +511,25 @@ async def test_a_steps_rubric_is_listed_under_its_step(
     ]
 
 
+def test_a_symlinked_step_folder_is_refused_not_followed(tmp_path: Path) -> None:
+    """A step folder that is a link would lead the criteria scan out of the task tree,
+    so it is refused like a link under tests/."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.task_workspace import _criteria_sources
+
+    outside = tmp_path / "outside" / "tests" / "recall"
+    outside.mkdir(parents=True)
+    (outside / "judge.toml").write_text('[judge]\n[[criterion]]\nname = "x"\n')
+    root = tmp_path / "task"
+    (root / "steps").mkdir(parents=True)
+    (root / "steps" / "escape").symlink_to(
+        tmp_path / "outside", target_is_directory=True
+    )
+
+    with pytest.raises(AuthoringValidationError, match="symbolic link"):
+        _criteria_sources(root)
+
+
 class _TaskSession:
     """The two session reads `read_task_workspace` makes, without a database."""
 

@@ -93,13 +93,14 @@ def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
     (path, text)."""
     roots = [root / "tests"]
     steps = root / "steps"
-    if steps.is_dir() and not steps.is_symlink():
-        roots.extend(
-            sorted(
-                (step / "tests" for step in steps.iterdir() if step.is_dir()),
-                key=lambda tests: tests.as_posix(),
-            )
-        )
+    if steps.is_symlink():
+        raise AuthoringValidationError("task steps contain a symbolic link")
+    if steps.is_dir():
+        folders = sorted(steps.iterdir(), key=lambda step: step.as_posix())
+        # A linked step or step tests/ would lead the scan out of the task tree.
+        if any(step.is_symlink() or (step / "tests").is_symlink() for step in folders):
+            raise AuthoringValidationError("task steps contain a symbolic link")
+        roots.extend(step / "tests" for step in folders if step.is_dir())
     candidates: list[TaskPath] = []
     for tests in roots:
         if not tests.is_dir() or tests.is_symlink():
