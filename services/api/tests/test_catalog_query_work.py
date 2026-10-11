@@ -17,6 +17,22 @@ def _plan_nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
         yield from _plan_nodes(child)
 
 
+def _scan_work(plan: dict[str, Any], alias: str) -> float:
+    """Count examined rows across executions, with one unit for an empty probe."""
+    scans = [node for node in _plan_nodes(plan) if node.get("Alias") == alias]
+    assert scans, (alias, plan)
+    return sum(
+        node["Actual Loops"]
+        * max(
+            1,
+            node["Actual Rows"]
+            + node.get("Rows Removed by Filter", 0)
+            + node.get("Rows Removed by Index Recheck", 0),
+        )
+        for node in scans
+    )
+
+
 async def test_publication_counts_do_not_rescan_jobs_per_publication(session, users):
     """Growing the library must not repeat the eligible-job scan for every card."""
     for index in range(24):
@@ -50,15 +66,8 @@ async def test_publication_counts_do_not_rescan_jobs_per_publication(session, us
             "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
         )
     ).scalar_one()[0]["Plan"]
-    repeated_scans = [
-        node
-        for node in _plan_nodes(plan)
-        if node.get("Relation Name") == "job_submissions"
-        and node.get("Alias") == "job_submissions"
-        and node["Node Type"] == "Seq Scan"
-        and node["Actual Loops"] > 1
-    ]
-    assert repeated_scans == [], repeated_scans
+    work = _scan_work(plan, "job_submissions")
+    assert work <= 24, work
 
 
 async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, users):
@@ -118,16 +127,12 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
             "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
         )
     ).scalar_one()[0]["Plan"]
-    lookups = sum(
-        node["Actual Loops"]
-        for node in _plan_nodes(plan)
-        if node.get("Alias") == "regrade_job"
-    )
-    assert lookups <= task_count * history_length, lookups
+    work = _scan_work(plan, "regrade_job")
+    assert work <= task_count * history_length, work
 
 
 async def test_current_task_pages_use_ordered_indexes(session, users):
-    """Both the catalog and My Tasks should seek a page without sorting the corpus."""
+    """Current-task indexes can seek ordered catalog and owner pages without sorting."""
     from uuid import uuid4
 
     from ge_api.db.tables import Task

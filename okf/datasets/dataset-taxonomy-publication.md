@@ -593,7 +593,8 @@ The publication list evaluates completed, visible, unpurged run eligibility once
 per request, groups counts by dataset, then applies the existing global ordering
 and page slicing. Duplicate memberships of one task do not multiply its run count.
 The list and detail share the same eligibility predicate; ordering digests and
-filtered totals retain their existing meaning.
+filtered totals retain their existing meaning. Query-work tests bound examined
+rows across all scan executions, including filtered rows and empty probes.
 
 Community leaderboards materialize retry ancestry, root ordering and attempt
 counts once per query. These intermediate results live only for the statement;

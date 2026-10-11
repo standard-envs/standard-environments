@@ -1672,7 +1672,8 @@ The single-task execution lane select and boot-disk field stay within their form
 ## Run-group read cost (2026-10-11)
 
 Public-dataset and private-benchmark run-group reads fetch target metadata and
-frozen launch settings together. Retained metric reads select only
+frozen launch settings together; the regression test requires both projections
+in one statement. Retained metric reads select only
 `harbor_payload.stats.evals`, rather than each job's full Harbor document.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
