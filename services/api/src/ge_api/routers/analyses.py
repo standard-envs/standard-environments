@@ -20,11 +20,11 @@ from ge_api.schemas import (
 from ge_api.services.analyses import (
     ENTRY_FILE,
     MAX_ANALYSIS_UNPACKED_BYTES,
+    AnalysisFacts,
     AnalysisRefused,
     AnalysisTargetMissing,
     AnalysisTargetSpec,
-    analysis_job_ids,
-    can_read_analysis,
+    analysis_facts,
     list_analyses,
     read_analysis_file,
     read_analysis_tree,
@@ -101,17 +101,11 @@ async def _author(session: DbSession, row: Analysis) -> str | None:
     )
 
 
-async def analysis_read(
-    session: DbSession, row: Analysis, name: str | None
+def analysis_read(
+    row: Analysis, name: str | None, facts: AnalysisFacts
 ) -> AnalysisRead:
     """The wire form of one analysis, naming its author by `contributor_label`."""
-    current = None
-    if row.round_id is not None:
-        current = await session.scalar(
-            sa.select(CompletedRound.revision).where(
-                CompletedRound.round_id == row.round_id
-            )
-        )
+    current = facts.current_revisions.get(row.round_id) if row.round_id else None
     return AnalysisRead(
         analysis_id=row.analysis_id,
         target_kind=row.target_kind,
@@ -123,7 +117,7 @@ async def analysis_read(
         and row.round_revision < current,
         membership_digest=row.membership_digest,
         group_id=row.group_id,
-        job_ids=await analysis_job_ids(session, row.analysis_id),
+        job_ids=facts.job_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
         producer=row.producer,
@@ -188,7 +182,8 @@ async def publish(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     await session.commit()
-    return await analysis_read(session, row, await _author(session, row))
+    facts = await analysis_facts(session, [row], principal)
+    return analysis_read(row, await _author(session, row), facts)
 
 
 async def readable_analyses(
@@ -196,10 +191,12 @@ async def readable_analyses(
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, newest first."""
     await _target(session, spec, principal)
+    listed = await list_analyses(session, spec, limit=limit)
+    facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
-        await analysis_read(session, row, name)
-        for row, name in await list_analyses(session, spec, limit=limit)
-        if await can_read_analysis(session, row, principal)
+        analysis_read(row, name, facts)
+        for row, name in listed
+        if row.analysis_id in facts.readable
     ]
 
 
@@ -258,15 +255,16 @@ async def list_target_analyses(
 
 async def _analysis(
     session: DbSession, analysis_id: UUID, principal: Principal
-) -> Analysis:
-    """The analysis, or 404 when it is gone or its target is not the caller's."""
+) -> tuple[Analysis, AnalysisFacts]:
+    """The analysis and its facts, or 404 when it is gone or not the caller's."""
     row = await session.get(Analysis, analysis_id)
-    if row is None or not await can_read_analysis(session, row, principal):
+    facts = await analysis_facts(session, [row] if row else [], principal)
+    if row is None or row.analysis_id not in facts.readable:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no analysis {analysis_id}",
         )
-    return row
+    return row, facts
 
 
 @router.get(
@@ -277,20 +275,21 @@ async def _analysis(
 @legacy_router.get(
     "/{analysis_id}",
     response_model=AnalysisDetailRead,
+    name="read_round_analysis",
     summary="One analysis with its file tree (first name of /analyses/{id})",
 )
 async def read_analysis(
     principal: CurrentUser, session: DbSession, storage: Storage, analysis_id: UUID
 ) -> AnalysisDetailRead:
     """The analysis, its target's benchmark and every file it holds."""
-    row = await _analysis(session, analysis_id, principal)
+    row, facts = await _analysis(session, analysis_id, principal)
     try:
         entries = await read_analysis_tree(storage, row)
     except TaskTreeUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    read = await analysis_read(session, row, await _author(session, row))
+    read = analysis_read(row, await _author(session, row), facts)
     found_round = (
         await session.get(CompletedRound, row.round_id) if row.round_id else None
     )
@@ -320,6 +319,7 @@ async def read_analysis(
 @legacy_router.get(
     "/{analysis_id}/files/content",
     response_model=TaskFileRead,
+    name="read_round_analysis_file",
     summary="One text file of an analysis (first name of /analyses/{id}/files/content)",
 )
 async def read_analysis_content(
@@ -330,7 +330,7 @@ async def read_analysis_content(
     path: str,
 ) -> TaskFileRead:
     """One bounded, verified UTF-8 file of the analysis."""
-    row = await _analysis(session, analysis_id, principal)
+    row, _ = await _analysis(session, analysis_id, principal)
     try:
         found = await read_analysis_file(storage, row, path)
     except TaskFileNotFound as exc:

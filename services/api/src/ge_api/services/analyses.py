@@ -45,10 +45,11 @@ MAX_ANALYSIS_JOBS = 200
 __all__ = [
     "ENTRY_FILE",
     "MAX_ANALYSIS_JOBS",
+    "AnalysisFacts",
     "AnalysisRefused",
     "AnalysisTargetMissing",
     "AnalysisTargetSpec",
-    "analysis_job_ids",
+    "analysis_facts",
     "can_read_analysis",
     "list_analyses",
     "read_analysis_file",
@@ -103,10 +104,8 @@ def target_spec(
 async def resolve_target(
     session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
 ) -> CompletedRound | RunGroup | list[JobSubmission]:
-    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read.
-
-    A round is readable by anyone signed in, as its leaderboard is; a run group or
-    job only by its submitter or an admin."""
+    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read:
+    a round by anyone signed in, a run group or job by its submitter or an admin."""
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
         if round_row is None:
@@ -202,33 +201,84 @@ async def store_analysis(
     return row
 
 
-async def analysis_job_ids(session: AsyncSession, analysis_id: UUID) -> list[UUID]:
-    """The jobs a `jobs` analysis read, in a stable order; empty for other targets."""
-    return list(
-        await session.scalars(
-            sa.select(AnalysisJob.job_id)
-            .where(AnalysisJob.analysis_id == analysis_id)
+@dataclass(frozen=True)
+class AnalysisFacts:
+    """What the reads of a page of analyses need, each fetched once for the page."""
+
+    job_ids: dict[UUID, list[UUID]]
+    current_revisions: dict[UUID, int]
+    readable: frozenset[UUID]
+
+
+async def analysis_facts(
+    session: AsyncSession, rows: Sequence[Analysis], principal: Principal
+) -> AnalysisFacts:
+    """Each row's jobs, its round's current revision and whether the caller may read
+    it; reads follow the target, and a round analysis is open to anyone signed in."""
+    ids = [row.analysis_id for row in rows]
+    job_ids: dict[UUID, list[UUID]] = {}
+    if ids:
+        pairs = await session.execute(
+            sa.select(AnalysisJob.analysis_id, AnalysisJob.job_id)
+            .where(AnalysisJob.analysis_id.in_(ids))
             .order_by(AnalysisJob.job_id)
         )
+        for analysis_id, job_id in pairs.all():
+            job_ids.setdefault(analysis_id, []).append(job_id)
+    round_ids = {row.round_id for row in rows if row.round_id is not None}
+    revisions: dict[UUID, int] = {}
+    if round_ids:
+        found = await session.execute(
+            sa.select(CompletedRound.round_id, CompletedRound.revision).where(
+                CompletedRound.round_id.in_(round_ids)
+            )
+        )
+        revisions = {round_id: revision for round_id, revision in found.all()}
+    group_ids = {row.group_id for row in rows if row.group_id is not None}
+    groups = (
+        {
+            group.group_id: group
+            for group in await session.scalars(
+                sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
+            )
+        }
+        if group_ids
+        else {}
+    )
+    every_job = {job_id for named in job_ids.values() for job_id in named}
+    owners: dict[UUID, str | None] = {}
+    if every_job:
+        found_owners = await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
+                JobSubmission.job_id.in_(every_job)
+            )
+        )
+        owners = {job_id: owner for job_id, owner in found_owners.all()}
+
+    def readable(row: Analysis) -> bool:
+        """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if row.target_kind == AnalysisTarget.ROUND:
+            return True
+        if row.target_kind == AnalysisTarget.RUN_GROUP:
+            return can_read_run_group(groups.get(row.group_id), principal)
+        named = job_ids.get(row.analysis_id, [])
+        if principal.is_admin:
+            return True
+        return bool(named) and all(owners.get(j) == principal.user_id for j in named)
+
+    return AnalysisFacts(
+        job_ids=job_ids,
+        current_revisions=revisions,
+        readable=frozenset(row.analysis_id for row in rows if readable(row)),
     )
 
 
 async def can_read_analysis(
     session: AsyncSession, row: Analysis, principal: Principal
 ) -> bool:
-    """Reads follow the target: a round analysis is open to anyone signed in; a
-    run-group or jobs analysis to whoever may read every run it names."""
-    if row.target_kind == AnalysisTarget.ROUND:
-        return True
-    if row.target_kind == AnalysisTarget.RUN_GROUP:
-        return can_read_run_group(await session.get(RunGroup, row.group_id), principal)
-    job_ids = await analysis_job_ids(session, row.analysis_id)
-    if not job_ids:
-        return principal.is_admin
-    jobs = await session.scalars(
-        sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
-    )
-    return all(viewer_owns(job, principal) for job in jobs)
+    """Whether the caller may read one analysis; reads follow its target."""
+    facts = await analysis_facts(session, [row], principal)
+    return row.analysis_id in facts.readable
 
 
 async def list_analyses(

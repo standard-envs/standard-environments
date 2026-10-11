@@ -396,6 +396,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # A completed round's members are filtered by `job_visible_to` (PR 782).
         or path.startswith("/rounds/")
         or path.startswith("/round-analyses/")
+        # A run-group or jobs analysis is its runs' submitter's alone (ge-analyze).
+        or path == "/analyses"
+        or path.startswith("/analyses/")
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
         # get different bodies from one URL -- exactly R0's shared-cache
         # hazard. The publication routes carry no principal-scoped body, but

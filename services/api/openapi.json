@@ -26280,7 +26280,7 @@
     "/round-analyses/{analysis_id}": {
       "get": {
         "description": "The analysis, its target's benchmark and every file it holds.",
-        "operationId": "readAnalysis",
+        "operationId": "readRoundAnalysis",
         "parameters": [
           {
             "in": "path",
@@ -26324,7 +26324,7 @@
     "/round-analyses/{analysis_id}/files/content": {
       "get": {
         "description": "One bounded, verified UTF-8 file of the analysis.",
-        "operationId": "readAnalysisContent",
+        "operationId": "readRoundAnalysisFile",
         "parameters": [
           {
             "in": "path",

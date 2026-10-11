@@ -215,3 +215,76 @@ async def test_the_database_refuses_a_target_that_does_not_match_its_kind(
             continue
         await savepoint.rollback()
         raise AssertionError(f"accepted {values}")
+
+
+async def test_analysis_reads_are_private_to_shared_caches(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (ge-analyze layer 1): one URL answers each user differently, so every
+    /analyses read is marked private like /round-analyses."""
+    group = await _custom_run_group(session, OWNER)
+    published = await client.post(
+        f"/analyses?group_id={group.group_id}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    url = f"/analyses/{published.json()['analysis_id']}"
+
+    for path in (
+        url,
+        f"{url}/files/content?path=SUMMARY.md",
+        f"/analyses?group_id={group.group_id}",
+    ):
+        response = await client.get(path, headers=as_user(OWNER))
+        assert "private" in response.headers.get("cache-control", ""), path
+
+
+def test_every_operation_has_its_own_id(api_app) -> None:
+    """Review (ge-analyze layer 1): the /round-analyses aliases share handlers with
+    /analyses, and a duplicate operationId breaks generated clients."""
+    ids = [
+        operation["operationId"]
+        for path in api_app.openapi()["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(ids) == len(set(ids))
+
+
+async def test_listing_analyses_takes_a_fixed_number_of_queries(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (ge-analyze layer 1): the list read each row's jobs, round and access one
+    query at a time; five analyses must cost what one does."""
+    from sqlalchemy import event
+
+    jobs = [(await _job(session, OWNER)).job_id for _ in range(5)]
+    for number, job_id in enumerate(jobs):
+        await client.post(
+            f"/analyses?job_id={job_id}&job_id={jobs[0]}&producer=p",
+            content=_report(tmp_path / f"r{number}"),
+            headers={**as_user(OWNER), **GZIP},
+        )
+    connection = (await session.connection()).sync_connection
+
+    async def statements_for(job_id) -> tuple[int, int]:  # noqa: ANN001
+        """(analyses listed, statements issued) for one job's list."""
+        seen: list[str] = []
+
+        def count(conn, cursor, statement, *args) -> None:  # noqa: ANN001
+            """Record each statement the list issues."""
+            seen.append(statement)
+
+        event.listen(connection, "before_cursor_execute", count)
+        try:
+            listed = await client.get(
+                f"/analyses?job_id={job_id}", headers=as_user(OWNER)
+            )
+        finally:
+            event.remove(connection, "before_cursor_execute", count)
+        return len(listed.json()), len(seen)
+
+    five, one = await statements_for(jobs[0]), await statements_for(jobs[1])
+
+    assert (five[0], one[0]) == (5, 1)
+    assert five[1] == one[1]

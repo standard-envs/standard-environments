@@ -139,7 +139,7 @@ export function presentedApiKey(request: Request): string | null {
 
 /** Routes whose POST streams a large body: task bundles, skill overlays and round analyses
  *  (into one of the API's eight `store_streamed_bundle` readers), and Skill2Env sources. */
-const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^skill2env\/sources\/upload$/];
+const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;

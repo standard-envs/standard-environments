@@ -883,7 +883,10 @@ analysis is readable, listable and publishable only by the run group's or every 
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
-that read it. The detail read names the run group's dataset or custom benchmark. The web
+that read it. The detail read names the run group's dataset or custom benchmark. Every
+`/analyses` read sits behind the private cache boundary (`Cache-Control: private`), since one
+URL answers each user differently, and a page of analyses costs the same few queries
+however many rows it holds. The web
 page still opens round analyses only; the Analyze buttons and run-group pages follow in the
 ge-analyze plan's later layers.
 

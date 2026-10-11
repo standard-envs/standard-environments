@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-10T22:55:00Z"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T03:00:00Z"
+    method: "ge-analyze (2026-10-10): read the upload paragraph against UPLOAD_ROUTES in web/src/lib/api-transport.ts, the proxy matcher and proxy.test.ts."
+    details: "ge-analyze (2026-10-10): the bridge and proxy now also skip POST /analyses, the generic analysis upload, so the paragraph names five upload routes."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: openapi.json gained the /orgs routes; sign-in and token handling are unchanged. Adding an org member matches the stored email this runbook describes, case-insensitively."
@@ -190,15 +195,15 @@ SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insen
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
-(`POST /bundles`, `/skill-overlays` and `/rounds/{id}/analyses`, every `store_streamed_bundle`
-route, and `POST /skill2env/sources/upload`), and six in all, so two of the API's eight readers
-stay free (429 past either). The proxy skips exactly those four paths: Next buffers the body of a
+(`POST /bundles`, `/skill-overlays`, `/rounds/{id}/analyses` and `/analyses`, every
+`store_streamed_bundle` route, and `POST /skill2env/sources/upload`), and six in all, so two of the
+API's eight readers stay free (429 past either). The proxy skips exactly those five paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
 every other route its body is capped at 1 MiB (413). The API repeats the per-user limit after
-sign-in (`deps.upload_slot`): two uploads at once per user id on those four routes, whichever keys
+sign-in (`deps.upload_slot`): two uploads at once per user id on those five routes, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. Requests have a 128 MiB body limit. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused
