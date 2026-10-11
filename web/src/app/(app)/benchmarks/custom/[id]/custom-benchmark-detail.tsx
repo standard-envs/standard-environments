@@ -582,6 +582,7 @@ function MemberTable({
             editable
               ? {
                   isSelected: (id) => selected.has(id),
+                  // At the cap an unpicked row is disabled unless it would complete the whole set, which a blocked member rules out.
                   isDisabled: (id) =>
                     !selected.has(id) &&
                     launchIds.length >= MAX_SUBSET_TASKS &&
