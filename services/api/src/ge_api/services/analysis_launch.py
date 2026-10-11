@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     SkillOverlay,
 )
 from ge_api.services.analyses import (
+    AnalysisRefused,
     AnalysisTargetSpec,
     add_analysis,
     list_analyses,
@@ -136,7 +137,10 @@ async def launch_analysis(
         raise AnalysisLaunchRefused(
             "analyzing a round requires the contributor role", code="forbidden"
         )
-    target = await resolve_target(session, spec, principal, finished_only=True)
+    try:
+        target = await resolve_target(session, spec, principal, finished_only=True)
+    except AnalysisRefused as exc:
+        raise AnalysisLaunchRefused(str(exc), code="target_unfinished") from exc
     try:
         resolved = await resolve_agent_credential(
             session, agent=agent, credential_id=credential_id, user_id=principal.user_id
@@ -165,8 +169,7 @@ async def launch_analysis(
     assert plugin is not None
     overlay = await session.get(SkillOverlay, plugin.skill_overlay_id)
     assert overlay is not None
-    ready = await list_analyses(session, spec, principal, limit=1, ready_only=True)
-    previous = ready[0][0] if ready else None
+    previous = await _previous(session, spec, principal)
     analysis_id = uuid4()
     task_digest = await _store_task(
         storage, spec, analysis_id=analysis_id, previous=previous
@@ -212,6 +215,9 @@ async def _active_launch(
     clicks cannot both start one; a second click returns it."""
     named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
     key = f"{spec.kind}:{named}"
+    # Review (CI, PR 817), shown untestable here: test sessions share one connection,
+    # where this lock re-enters; it is the credentials.py lock pattern, and
+    # test_a_second_click_returns_the_running_launch covers the lookup it guards.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"ge-analyze:{principal.user_id}:{key}"},
@@ -230,6 +236,25 @@ async def _active_launch(
         .order_by(Analysis.created_at.desc())
     )
     for row in candidates:
+        if set(await named_jobs(session, row.analysis_id)) == set(spec.job_ids):
+            return row
+    return None
+
+
+#: Ready analyses read when looking for one naming exactly a jobs target's set.
+PREVIOUS_SCAN = 50
+
+
+async def _previous(
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+) -> Analysis | None:
+    """The target's newest ready analysis; for jobs, only one naming exactly these
+    jobs, since a list by job also returns analyses that read other runs."""
+    limit = PREVIOUS_SCAN if spec.kind is AnalysisTarget.JOBS else 1
+    ready = await list_analyses(session, spec, principal, limit=limit, ready_only=True)
+    for row, _ in ready:
+        if spec.kind is not AnalysisTarget.JOBS:
+            return row
         if set(await named_jobs(session, row.analysis_id)) == set(spec.job_ids):
             return row
     return None
@@ -277,19 +302,20 @@ async def _store_task(
     scaffold = build_task_scaffold(
         org="ge-analyze", name=f"analysis-{analysis_id}", description="In-app analysis"
     )
-    files = tuple(
-        ScaffoldFile(
-            file.path,
-            file.data + instruction(spec, previous=previous).encode(),
-            file.mode,
-        )
-        if file.path == "instruction.md"
-        else ScaffoldFile(file.path, _analysis_timeout(file.data), file.mode)
-        if file.path == "task.toml"
-        else file
-        for file in scaffold.files
+    files: list[ScaffoldFile] = []
+    for file in scaffold.files:
+        if file.path == "instruction.md":
+            text = file.data + instruction(spec, previous=previous).encode()
+            files.append(ScaffoldFile(file.path, text, file.mode))
+        elif file.path == "task.toml":
+            files.append(
+                ScaffoldFile(file.path, _analysis_timeout(file.data), file.mode)
+            )
+        else:
+            files.append(file)
+    stored, _ = await store_task_scaffold(
+        storage, replace(scaffold, files=tuple(files))
     )
-    stored, _ = await store_task_scaffold(storage, replace(scaffold, files=files))
     return stored.digest
 
 

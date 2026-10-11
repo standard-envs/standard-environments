@@ -18,6 +18,8 @@ from ge_api.db.tables import (
     CompletedRound,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
     User,
 )
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
@@ -120,7 +122,7 @@ async def resolve_target(
     finished_only: bool = False,
 ) -> CompletedRound | RunGroup | list[JobSubmission]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
-    upload passes *finished_only*, so its jobs must be finished runs."""
+    upload passes *finished_only*: its runs must have ended, else `AnalysisRefused`."""
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
         if round_row is None:
@@ -130,6 +132,8 @@ async def resolve_target(
         group = await session.get(RunGroup, spec.group_id)
         if not can_read_run_group(group, principal):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
+        if finished_only and await _group_in_flight(session, spec.group_id):
+            raise AnalysisRefused(f"run group {spec.group_id} is still running")
         return group
     jobs = list(
         await session.scalars(
@@ -146,6 +150,21 @@ async def resolve_target(
     if missing is not None:
         raise AnalysisTargetMissing(f"no job {missing}")
     return [found[job_id] for job_id in spec.job_ids]
+
+
+async def _group_in_flight(session: AsyncSession, group_id: UUID | None) -> bool:
+    """Whether any current run of *group_id* has not ended yet."""
+    found = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                RunGroupAttemptSlot.group_id == group_id,
+                RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                JobSubmission.status.not_in(_TERMINAL),
+            )
+        )
+    )
+    return bool(found)
 
 
 async def store_analysis(
@@ -377,6 +396,9 @@ async def analysis_facts(
         for row in rows
         if row.status == AnalysisStatus.QUEUED and row.job_id is not None
     }
+    # Review (Codex, PR 817), shown invalid: a key is minted just before launch, and
+    # every terminal path after it (ack, fail_pending, fail_unstarted_launch, a spent
+    # nack) revokes it in store._job_ended; the two that skip it end a job pre-launch.
     ended: dict[UUID, str | None] = {}
     if launched:
         finished = await session.execute(

@@ -38,6 +38,9 @@ from ge_api.db.tables import (
     RunGroupPlacementDecision,
     Task,
 )
+
+# Review (CI, PR 817), an architecture suggestion held for the principal: the store
+# already calls API services (job_env, zone_stockouts) for job-kind specifics.
 from ge_api.services.analysis_launch import GE_ANALYZE_KIND, record_launch_end
 from ge_api.services.job_env import build_job_env
 from ge_api.services.zone_stockouts import (

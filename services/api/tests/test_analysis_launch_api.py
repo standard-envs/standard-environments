@@ -7,11 +7,11 @@ import tomllib
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _report
+from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _job, _report
 
 from ge_api.db.tables import Analysis, JobSubmission, SkillOverlay
 from ge_api.db.tables.identity import ApiKey
@@ -491,3 +491,93 @@ async def test_a_model_the_credential_cannot_run_is_refused_before_a_job(
     assert refused.json()["detail"]["code"] == "model_unknown"
     assert "claude-no-such-model" in refused.json()["detail"]["message"]
     assert (await _launch(client, group_id, credential_id)).status_code == 202
+
+
+async def test_a_run_group_with_runs_in_flight_is_not_launched(
+    client, api_app, session, users
+) -> None:
+    """Codex (PR 817): a group's runs must all have ended, as a jobs target's must, so
+    the analysis never publishes a partial cohort as the group's."""
+    from run_groups_api_support import _benchmark, _request
+
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key=f"key-{uuid4()}"),
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+
+    refused = await _launch(
+        client, UUID(created.json()["group_id"]), await _credential(client)
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "still running" in refused.text
+
+
+async def test_a_jobs_launch_grades_only_an_analysis_of_the_same_jobs(
+    client, api_app, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 817): an analysis of A+C names A but read other runs, so a launch on
+    A+B starts fresh instead of grading A+C's suggestions."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    a, b, c = [(await _job(session, OWNER)).job_id for _ in range(3)]
+    other = await client.post(
+        f"/analyses?job_id={a}&job_id={c}&producer=p",
+        content=_report(tmp_path / "ac"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert other.status_code == 201, other.text
+
+    launched = await client.post(
+        "/analyses/launch",
+        json={
+            "job_ids": [str(a), str(b)],
+            "agent": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "credential_id": await _credential(client),
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert launched.status_code == 202, launched.text
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    assert job is not None
+    text = await _instruction(api_app, job)
+    assert other.json()["analysis_id"] not in text
+    assert "no earlier analysis" in text
+
+
+async def test_the_minted_key_signs_in_as_the_launcher_until_the_job_ends(
+    client, api_app, session, users
+) -> None:
+    """CI review (PR 817): the agent's key passes the real key check as its launcher
+    while the job runs, which the upload needs, and stops passing once the job ends."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.api_keys import ApiKeyRepository
+    from ge_api.services.identity import DatabasePrincipalRepository
+
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
+    job_id = UUID(launched["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    secrets = await launch_secrets(session, job, api_app.state.services.settings)
+    await session.commit()
+    sessions = async_sessionmaker(session.bind, expire_on_commit=False)
+    keys = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+
+    running = await keys.authenticate(secrets[KEY_ENV])
+    await record_launch_end(session, job_id, run_error=None)
+    await session.commit()
+    ended = await keys.authenticate(secrets[KEY_ENV])
+
+    assert running is not None and running.user_id == OWNER
+    assert ended is None

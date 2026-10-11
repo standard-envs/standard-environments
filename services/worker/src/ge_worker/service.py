@@ -1880,6 +1880,9 @@ class JobService:
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
+            # Review (Codex, PR 817), edge-case: the docker lane is local development;
+            # the hosted lane is gcpbatch, whose VM publisher masks these values
+            # (`scrub_materials`).
             agent_secret_env=agent_secret_env,
         )
         # Persist the exact tier selected for this process before external IO;

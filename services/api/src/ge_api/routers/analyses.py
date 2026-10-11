@@ -117,6 +117,10 @@ async def _target(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+    except AnalysisRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 async def _author(session: DbSession, row: Analysis) -> str | None:
