@@ -259,6 +259,37 @@ async def test_a_reused_folder_drops_the_old_missing_gate_file_reason(
     assert (again["trusted"], again["reason"]) == (False, None)
 
 
+async def test_a_receipt_kept_without_a_gate_file_reads_trusted_with_no_refusal(
+    client, session, users, repo
+) -> None:
+    """Dropping gate.json refuses nothing, so the kept receipt names no refusal."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    (repo.folders["evals/tasks/alpha"] / "gate.json").unlink()
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["tasks"][0]["task_id"] == first["tasks"][0]["task_id"]
+    assert (second["tasks"][0]["trusted"], second["tasks"][0]["reason"]) == (
+        True,
+        "trusted by an earlier gate result",
+    )
+
+
+async def test_a_folder_failing_the_schema_check_says_so_without_a_gate_file(
+    client, session, users, repo
+) -> None:
+    """Such a version does not run, so its folder is flagged with the reason."""
+    (repo.folders["evals/tasks/beta"] / "instruction.md").unlink()
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta = next(t for t in done["tasks"] if t["path"] == "evals/tasks/beta")
+    assert beta["state"] == "done" and beta["trusted"] is False
+    assert beta["reason"].startswith("the version failed the server's schema check")
+
+
 async def test_a_new_gate_result_alone_keeps_the_version(
     client, session, users, repo
 ) -> None:

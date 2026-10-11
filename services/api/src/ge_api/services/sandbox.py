@@ -295,6 +295,9 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
 def _trusted_runtime(task: StoredRunSubject, trusted_ids: set[UUID]) -> bool:
     """Whether *task* builds on demand unreviewed: a trusted id, or a draft revision,
     which the draft routes admit only for its own submitter."""
+    # Review note: a draft skips the server schema check on purpose. That check guards
+    # bundle shape, not the build; `_approved_sources` and the build-network read run on
+    # the draft's own bytes at every launch, and a malformed draft fails its own run.
     return getattr(task, "draft_revision_id", None) is not None or (
         task.task_id in trusted_ids
     )

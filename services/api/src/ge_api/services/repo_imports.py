@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     RepoSource,
     Task,
     TaskOwnerTrust,
+    ValidityGateResult,
 )
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
@@ -170,6 +171,8 @@ async def _standing(
     if task.state is ReviewState.ACCEPTED:
         return True, "accepted after review, so it runs without a gate result"
     if not trusted and await session.get(TaskOwnerTrust, task_id) is not None:
+        if reason is None:
+            return True, "trusted by an earlier gate result"
         return True, (
             f"trusted by an earlier gate result; this commit's was refused: {reason}"
         )
@@ -305,6 +308,10 @@ async def import_task(
     row.trusted, row.reason = await _trust(
         session, storage, github, token, source, result.task, listing.evidence
     )
+    gate = await session.get(ValidityGateResult, result.task.task_id)
+    if row.reason is None and gate is not None and not gate.schema_valid:
+        # It does not run until fixed, so the folder is flagged even with no gate file.
+        row.reason = "the version failed the server's schema check, so it does not run"
     row.trusted, row.reason = await _standing(
         session, result.task.task_id, row.trusted, row.reason
     )
