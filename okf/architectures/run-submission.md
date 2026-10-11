@@ -7,6 +7,9 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
+  - - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    method: "Attestation only (ge-analyze, 2026-10-10): schema_revision.py moves ALEMBIC_HEAD to e4b7c2a91d35, db/tables/__init__.py exports Analysis, AnalysisJob and AnalysisTarget in place of RoundAnalysis, and schemas.py renames the analysis reads; searched the body for Alembic, analysis, round and table-export claims and none names what changed."
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
@@ -14,7 +17,6 @@ verified:
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Regrade route, symlinks, messages (2026-10-10): an unchanged judge keeps only its own route (_regrade_source_judge_route; no route for a self-hosted agent with a non-gateway judge, a hosted route still cloned), and bounded_tree_digest admits in-tree symlinks by link text while a link leaving the trial refuses."
-    method: "Regrade route, symlinks, messages (2026-10-10): read the retry-grading and evidence-digest paragraphs against _regrade_source_judge_route and bounded_tree_digest in services/api/src/ge_api/services/jobs.py and tree_entries in packages/ge-core/src/ge_core/layer_manifest.py; test_a_regrade_keeping_its_judge_carries_no_agent_model, test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model and test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks fail before and pass after. The rest of the note was not re-read."
     status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"

@@ -34,6 +34,10 @@ verified:
     at: "2026-10-11T03:10:00Z"
     method: "Attestation only: TM-29 in the threat model now records repository imports on their own queue (import_task_queue, the worker's imports scope). Searched this note for the control queue, repository imports and TM-29; its import wording is Skill2Env output import, which runs as a job kind on the run queue, so no claim here changed."
     status: pass
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    method: "ge-analyze (2026-10-10): the upload-slot sentence names analysis uploads, which now take a round, run group or jobs (routers/analyses.py holds the slot); searched the body for Alembic, analysis and router claims, and main.py's router list, schema_revision.py and the table exports move nothing else here."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Task orgs: the generated-task paragraph now says the first mint claims the per-owner org, read against mint_task_from_revision calling org_refusal on its new-task branch; no other passage changes."
@@ -41,7 +45,6 @@ verified:
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): jobs.py's regrade route and bounded_tree_digest changed; nothing this note describes changed."
-    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route, no longer served and CATALOG_FRESH; no claim rests on the changed code. Not re-read otherwise."
     status: pass
   - by: claude/security-gaps
     at: '2026-10-10T23:33:14Z'
@@ -529,7 +532,7 @@ invalid URLs and Git blob identity mismatches fail before persistence.
 A source may expose at most 32 skills. Compressed ZIP input is limited to 32 MiB;
 expanded source snapshots are limited to 128 MiB and 10,000 file/directory entries.
 While streaming, an upload holds one of its owner's two upload slots, shared with
-bundle, round-analysis and skill-overlay uploads. A third concurrent upload is
+bundle, analysis and skill-overlay uploads. A third concurrent upload is
 refused with HTTP 429.
 Copied snapshots count independently against the staging budget. Intake rejects
 traversal, encryption, duplicate/colliding paths, links, special files and unsupported

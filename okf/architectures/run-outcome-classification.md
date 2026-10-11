@@ -27,11 +27,17 @@ sources:
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "services/api/src/ge_api/services/analyses.py"
+  - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    details: "ge-analyze targets (2026-10-10): the analyses section names the renamed `analyses` table, the run-group and jobs targets, their read rule and the `/analyses` routes, keeping `/round-analyses` for reads."
+    method: "ge-analyze targets (2026-10-10): read the analyses section against routers/analyses.py, services/analyses.py, the migration e4b7c2a91d35 and tests/test_analyses_api.py; the rest of the note was not re-read."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
@@ -844,7 +850,7 @@ An unknown round is a 404; a revision the round never had, or a round removed wh
 streamed, is a 409. These rules apply to every
 round's analyses, whichever lane ran the round's trials. The route
 streams the body file by file into CAS through `store_streamed_bundle` without holding a database
-connection, and records a `round_analyses` row: the round revision it read (the one current
+connection, and records an `analyses` row with target `round`: the round revision it read (the one current
 when the upload started, unless it names an earlier revision), the round's membership digest when that
 revision is current (null otherwise; the client never supplies it, and it is not a store
 root), its manifest digest (a CAS root the sweep keeps), file count, producer, model and
@@ -852,8 +858,8 @@ publisher. Nothing is written to the host's disk.
 Publishing needs the contributor role (or admin), as `POST /bundles` does, so a `lab` or
 `dev` member gets 403. Any signed-in member reads every analysis, as they read the leaderboard;
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists a page of them (50 by default, at most 200) newest first with `stale`
-once the round's revision has moved on, `GET /round-analyses/{id}` adds the file tree, and
-`GET /round-analyses/{id}/files/content` returns one bounded UTF-8 file through the task
+once the round's revision has moved on, `GET /analyses/{id}` adds the file tree, and
+`GET /analyses/{id}/files/content` returns one bounded UTF-8 file through the task
 tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
 the newest upload, and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
@@ -863,6 +869,23 @@ and the results table mounts 500 rows at a time and offers a filter only for a c
 most 100 distinct values. A publisher whose account is later deleted reads as "Contributor",
 since only contributors publish. The plugin itself stays
 on the analyst's machine: only its report is uploaded, never the run files it read.
+Both reads still answer at their first paths, `/round-analyses/{id}` and its `/files/content`.
+
+An analysis can also target a run group or a chosen set of jobs (ge-analyze, 2026-10-10), so
+My tasks, a custom benchmark's runs and a single task's run get reports too. `POST /analyses`
+names exactly one of `round_id`, `group_id` or repeated `job_id` (at most 200 jobs; none or
+several kinds is a 422) and takes the same body and limits; `POST /rounds/{round_id}/analyses`
+is that route for a round. The `analyses` table keeps the target kind, `round_id` and
+`round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
+jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the
+target: a round analysis stays open to every signed-in member, while a run-group or jobs
+analysis is readable, listable and publishable only by the run group's or every job's
+submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
+for one job of a selection that is not theirs, and nothing is recorded. `GET
+/analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
+that read it. The detail read names the run group's dataset or custom benchmark. The web
+page still opens round analyses only; the Analyze buttons and run-group pages follow in the
+ge-analyze plan's later layers.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

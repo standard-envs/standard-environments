@@ -919,6 +919,342 @@
         "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
+      "AnalysisDetailRead": {
+        "description": "One analysis with its target's benchmark and every file in its tree.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "author": {
+            "description": "`contributor_label` of the publisher, never an id",
+            "title": "Author",
+            "type": "string"
+          },
+          "config_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Digest"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "entry_file": {
+            "title": "Entry File",
+            "type": "string"
+          },
+          "file_count": {
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTreeEntryRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "membership_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless a round analysis read its current revision.",
+            "title": "Membership Digest"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "producer": {
+            "title": "Producer",
+            "type": "string"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          },
+          "round_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Number"
+          },
+          "round_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Revision"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "target_kind": {
+            "enum": [
+              "round",
+              "run_group",
+              "jobs"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "unpacked_bytes": {
+            "minimum": 0.0,
+            "title": "Unpacked Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "target_kind",
+          "file_count",
+          "unpacked_bytes",
+          "producer",
+          "author",
+          "created_at",
+          "entry_file",
+          "files"
+        ],
+        "title": "AnalysisDetailRead",
+        "type": "object"
+      },
+      "AnalysisRead": {
+        "description": "A published analysis of a round, a run group or chosen jobs; a round analysis\nis `stale` once the round has moved past the revision it read.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "author": {
+            "description": "`contributor_label` of the publisher, never an id",
+            "title": "Author",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "file_count": {
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "membership_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless a round analysis read its current revision.",
+            "title": "Membership Digest"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "producer": {
+            "title": "Producer",
+            "type": "string"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          },
+          "round_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Revision"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "target_kind": {
+            "enum": [
+              "round",
+              "run_group",
+              "jobs"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "unpacked_bytes": {
+            "minimum": 0.0,
+            "title": "Unpacked Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "target_kind",
+          "file_count",
+          "unpacked_bytes",
+          "producer",
+          "author",
+          "created_at"
+        ],
+        "title": "AnalysisRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -12017,216 +12353,6 @@
         "title": "Role",
         "type": "string"
       },
-      "RoundAnalysisDetailRead": {
-        "description": "One analysis with its round's position and every file in its tree.",
-        "properties": {
-          "analysis_id": {
-            "format": "uuid",
-            "title": "Analysis Id",
-            "type": "string"
-          },
-          "author": {
-            "description": "`contributor_label` of the publisher, never an id",
-            "title": "Author",
-            "type": "string"
-          },
-          "config_digest": {
-            "title": "Config Digest",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "current_revision": {
-            "minimum": 1.0,
-            "title": "Current Revision",
-            "type": "integer"
-          },
-          "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
-          },
-          "entry_file": {
-            "title": "Entry File",
-            "type": "string"
-          },
-          "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/components/schemas/TaskTreeEntryRead"
-            },
-            "title": "Files",
-            "type": "array"
-          },
-          "membership_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Null when the analysis read an earlier revision.",
-            "title": "Membership Digest"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "producer": {
-            "title": "Producer",
-            "type": "string"
-          },
-          "round_id": {
-            "format": "uuid",
-            "title": "Round Id",
-            "type": "string"
-          },
-          "round_number": {
-            "minimum": 1.0,
-            "title": "Round Number",
-            "type": "integer"
-          },
-          "round_revision": {
-            "minimum": 1.0,
-            "title": "Round Revision",
-            "type": "integer"
-          },
-          "stale": {
-            "title": "Stale",
-            "type": "boolean"
-          },
-          "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "analysis_id",
-          "round_id",
-          "round_revision",
-          "current_revision",
-          "stale",
-          "file_count",
-          "unpacked_bytes",
-          "producer",
-          "author",
-          "created_at",
-          "dataset_id",
-          "config_digest",
-          "round_number",
-          "entry_file",
-          "files"
-        ],
-        "title": "RoundAnalysisDetailRead",
-        "type": "object"
-      },
-      "RoundAnalysisRead": {
-        "description": "A published analysis of a completed round; `stale` once the round has moved\npast the revision it read.",
-        "properties": {
-          "analysis_id": {
-            "format": "uuid",
-            "title": "Analysis Id",
-            "type": "string"
-          },
-          "author": {
-            "description": "`contributor_label` of the publisher, never an id",
-            "title": "Author",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "current_revision": {
-            "minimum": 1.0,
-            "title": "Current Revision",
-            "type": "integer"
-          },
-          "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
-          },
-          "membership_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Null when the analysis read an earlier revision.",
-            "title": "Membership Digest"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "producer": {
-            "title": "Producer",
-            "type": "string"
-          },
-          "round_id": {
-            "format": "uuid",
-            "title": "Round Id",
-            "type": "string"
-          },
-          "round_revision": {
-            "minimum": 1.0,
-            "title": "Round Revision",
-            "type": "integer"
-          },
-          "stale": {
-            "title": "Stale",
-            "type": "boolean"
-          },
-          "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "analysis_id",
-          "round_id",
-          "round_revision",
-          "current_revision",
-          "stale",
-          "file_count",
-          "unpacked_bytes",
-          "producer",
-          "author",
-          "created_at"
-        ],
-        "title": "RoundAnalysisRead",
-        "type": "object"
-      },
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
@@ -20475,6 +20601,362 @@
         ]
       }
     },
+    "/analyses": {
+      "get": {
+        "description": "The newest *limit* analyses of one target; for jobs, every analysis that read\nany of them, and only those the caller may read.",
+        "operationId": "listTargetAnalyses",
+        "parameters": [
+          {
+            "description": "A completed round",
+            "in": "query",
+            "name": "round_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A completed round",
+              "title": "Round Id"
+            }
+          },
+          {
+            "description": "A run group",
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A run group",
+              "title": "Group Id"
+            }
+          },
+          {
+            "description": "Jobs",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Jobs",
+              "title": "Job Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnalysisRead"
+                  },
+                  "title": "Response Listtargetanalyses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A target's published analyses, newest first",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root.\nName exactly one target; a run group or job must be one the caller may read.",
+        "operationId": "publishAnalysis",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "producer",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Producer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A completed round",
+            "in": "query",
+            "name": "round_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A completed round",
+              "title": "Round Id"
+            }
+          },
+          {
+            "description": "A run group",
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A run group",
+              "title": "Group Id"
+            }
+          },
+          {
+            "description": "Jobs",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Jobs",
+              "title": "Job Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish an analysis of a round, a run group or chosen jobs",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}": {
+      "get": {
+        "description": "The analysis, its target's benchmark and every file it holds.",
+        "operationId": "readAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One analysis with its file tree",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/files/content": {
+      "get": {
+        "description": "One bounded, verified UTF-8 file of the analysis.",
+        "operationId": "readAnalysisContent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One text file of an analysis",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/app-catalog/base-images": {
       "get": {
         "operationId": "listAppSelectionBaseImages",
@@ -25797,8 +26279,8 @@
     },
     "/round-analyses/{analysis_id}": {
       "get": {
-        "description": "The analysis, its round's position and every file it holds.",
-        "operationId": "readRoundAnalysis",
+        "description": "The analysis, its target's benchmark and every file it holds.",
+        "operationId": "readAnalysis",
         "parameters": [
           {
             "in": "path",
@@ -25816,7 +26298,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundAnalysisDetailRead"
+                  "$ref": "#/components/schemas/AnalysisDetailRead"
                 }
               }
             },
@@ -25833,7 +26315,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "One round analysis with its file tree",
+        "summary": "One analysis with its file tree (first name of /analyses/{id})",
         "tags": [
           "datasets"
         ]
@@ -25842,7 +26324,7 @@
     "/round-analyses/{analysis_id}/files/content": {
       "get": {
         "description": "One bounded, verified UTF-8 file of the analysis.",
-        "operationId": "readRoundAnalysisFile",
+        "operationId": "readAnalysisContent",
         "parameters": [
           {
             "in": "path",
@@ -25886,7 +26368,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "One text file of a round analysis",
+        "summary": "One text file of an analysis (first name of /analyses/{id}/files/content)",
         "tags": [
           "datasets"
         ]
@@ -25938,8 +26420,8 @@
     },
     "/rounds/{round_id}/analyses": {
       "get": {
-        "description": "The newest *limit* analyses; every signed-in member reads every analysis, as\nthey read the leaderboard.",
-        "operationId": "listAnalyses",
+        "description": "Every signed-in member reads every round analysis, as the leaderboard.",
+        "operationId": "listRoundAnalyses",
         "parameters": [
           {
             "in": "path",
@@ -25970,9 +26452,9 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/RoundAnalysisRead"
+                    "$ref": "#/components/schemas/AnalysisRead"
                   },
-                  "title": "Response Listanalyses",
+                  "title": "Response Listroundanalyses",
                   "type": "array"
                 }
               }
@@ -25996,7 +26478,7 @@
         ]
       },
       "post": {
-        "description": "The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root;\nit is stored file by file in CAS as it arrives.",
+        "description": "`POST /analyses?round_id=` under the round's own path.",
         "operationId": "publishRoundAnalysis",
         "parameters": [
           {
@@ -26072,7 +26554,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundAnalysisRead"
+                  "$ref": "#/components/schemas/AnalysisRead"
                 }
               }
             },

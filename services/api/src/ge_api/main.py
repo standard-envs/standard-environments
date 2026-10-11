@@ -38,6 +38,7 @@ from ge_api.db.session import (
 )
 from ge_api.routers import (
     agents,
+    analyses,
     authoring,
     bundles,
     catalog,
@@ -553,7 +554,8 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(orgs.router)
     app.include_router(repo_sources.router)
     app.include_router(rounds.router)
-    app.include_router(rounds.analyses_router)
+    app.include_router(analyses.router)
+    app.include_router(analyses.legacy_router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(owned_run_deletion.router)

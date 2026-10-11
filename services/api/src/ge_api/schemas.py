@@ -3606,18 +3606,22 @@ class InvitationCreate(BaseModel):
     email: str = Field(min_length=3, max_length=320)
 
 
-class RoundAnalysisRead(BaseModel):
-    """A published analysis of a completed round; `stale` once the round has moved
-    past the revision it read."""
+class AnalysisRead(BaseModel):
+    """A published analysis of a round, a run group or chosen jobs; a round analysis
+    is `stale` once the round has moved past the revision it read."""
 
     analysis_id: UUID
-    round_id: UUID
-    round_revision: int = Field(ge=1)
-    current_revision: int = Field(ge=1)
-    stale: bool
+    target_kind: Literal["round", "run_group", "jobs"]
+    round_id: UUID | None = None
+    round_revision: int | None = Field(default=None, ge=1)
+    current_revision: int | None = Field(default=None, ge=1)
+    stale: bool = False
     membership_digest: str | None = Field(
-        default=None, description="Null when the analysis read an earlier revision."
+        default=None,
+        description="Null unless a round analysis read its current revision.",
     )
+    group_id: UUID | None = None
+    job_ids: list[UUID] = Field(default_factory=list)
     file_count: int = Field(ge=1)
     unpacked_bytes: int = Field(ge=0)
     producer: str
@@ -3626,11 +3630,12 @@ class RoundAnalysisRead(BaseModel):
     created_at: datetime
 
 
-class RoundAnalysisDetailRead(RoundAnalysisRead):
-    """One analysis with its round's position and every file in its tree."""
+class AnalysisDetailRead(AnalysisRead):
+    """One analysis with its target's benchmark and every file in its tree."""
 
-    dataset_id: UUID
-    config_digest: str
-    round_number: int = Field(ge=1)
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+    config_digest: str | None = None
+    round_number: int | None = Field(default=None, ge=1)
     entry_file: str
     files: list[TaskTreeEntryRead]

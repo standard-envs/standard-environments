@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-08T18:54:43Z"
 tags: [workos, identity, security, migrations]
 verified:
+  - by: "claude/ge-analyze"
+    at: "2026-10-11T02:00:00Z"
+    details: "Attestation only (ge-analyze, 2026-10-10): db/schema_revision.py moves ALEMBIC_HEAD to e4b7c2a91d35 for the analyses targets; nothing this note describes changed."
+    method: "ge-analyze (2026-10-10): searched the body for the schema head and analyses; its heads are historical apply steps, not the current head."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: the schema head moved to the orgs migration, which adds orgs and org_members referencing users; user rows and their lifecycle are unchanged."
