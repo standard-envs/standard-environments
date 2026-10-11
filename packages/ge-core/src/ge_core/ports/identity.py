@@ -52,6 +52,10 @@ class Capability(StrEnum):
     CAN_CURATE_BENCHMARK = "can_curate_benchmark"  # suite composer, SPEC 8.3
 
 
+#: The operator roles: the owner, or a dev the owner granted it to.
+ADMIN_ROLES = (Role.ADMIN, Role.DEV)
+
+
 class Principal(BaseModel):
     """The authenticated caller.
 
@@ -68,7 +72,7 @@ class Principal(BaseModel):
     @property
     def is_admin(self) -> bool:
         """The operator boundary: the owner, or a dev the owner granted it to."""
-        return self.role in (Role.ADMIN, Role.DEV)
+        return self.role in ADMIN_ROLES
 
     @property
     def is_owner(self) -> bool:

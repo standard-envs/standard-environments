@@ -22,6 +22,8 @@ class GithubInstallationGrant(Base):
         sa.CheckConstraint(
             "account_type IN ('User', 'Organization')", name="account_type_known"
         ),
+        # A linked org lists its GitHub members by installation.
+        sa.Index("ix_github_installation_grants_installation", "installation_id"),
     )
 
     user_id: Mapped[str] = mapped_column(

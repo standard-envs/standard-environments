@@ -7,6 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Regrade route, symlinks, messages (2026-10-10): an unchanged judge keeps only its own route (_regrade_source_judge_route; no route for a self-hosted agent with a non-gateway judge, a hosted route still cloned), and bounded_tree_digest admits in-tree symlinks by link text while a link leaving the trial refuses."
