@@ -231,7 +231,9 @@ async def test_the_job_gets_its_own_key_and_loses_it_when_it_ends(
     assert first[KEY_ENV].startswith(settings.identity.api_key_prefix)
     keys = (
         await session.scalars(
-            sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
+            sa.select(ApiKey).where(
+                ApiKey.label == f"ge-analyze {launched['analysis_id']}"
+            )
         )
     ).all()
     assert len(keys) == 2 and all(key.revoked_at is not None for key in keys)
@@ -239,9 +241,15 @@ async def test_the_job_gets_its_own_key_and_loses_it_when_it_ends(
         secret[KEY_ENV].removeprefix(settings.identity.api_key_prefix).split(".")[0]
         for secret in (first, retried)
     }
-    row = await session.get(Analysis, UUID(launched["analysis_id"]), populate_existing=True)
+    row = await session.get(
+        Analysis, UUID(launched["analysis_id"]), populate_existing=True
+    )
     assert row is not None
-    assert (row.status, row.error, row.key_prefix) == ("failed", "agent timed out", None)
+    assert (row.status, row.error, row.key_prefix) == (
+        "failed",
+        "agent timed out",
+        None,
+    )
 
 
 async def test_every_worker_path_that_ends_the_job_revokes_its_key(

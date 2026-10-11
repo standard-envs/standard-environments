@@ -11,6 +11,11 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."
+    method: "Attestation only (ge-analyze launch, 2026-10-10): searched the body for SecretPayload, secret payload, scrubber, JobSpec, agent channel, web origin, API key, schema head and analyses; every hit describes a mechanism this branch extends without changing, so no claim moved."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-11T00:00:00Z"
     method: "Written with the code. Each rule below has a test in test_task_orgs.py or test_orgs_api.py that failed before the guard was wired and passes after; the import refusal is covered in test_repo_imports_api.py."

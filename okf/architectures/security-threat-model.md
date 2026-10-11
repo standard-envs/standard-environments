@@ -82,6 +82,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-05T17:41:55Z"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): a new section states the in-app analysis key: a full, unscoped user key in the agent's secret channel only, scrubbed, never given to a grader, a day's expiry, revoked on every job end, and readable by a prompt-injected agent for the job's life."
+    method: "ge-analyze launch (2026-10-10): read the section against JobSpec.agent_secret_env, scrub_materials, store._job_ended and the two launch tests; the rest of the note was not re-read."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:10Z"
     details: "Threat register: TM-28 moves from Partial to Implemented, the org guard in services/orgs.py, with its residual accepted."
@@ -715,6 +720,16 @@ Only exact provider terminal proof frees an abandoned slot; unknown acceptance
 remains charged. Enabled ceilings bound submitted runtime resources, not exact
 billing. Each build still has a finite timeout. Offline signature, generation-race
 and terminal-recovery tests cover these boundaries; cloud provisioning and deployment remain unvalidated.
+
+## In-app analysis key (ge-analyze, 2026-10-10)
+
+A `ge_analyze` agent holds a full API key of the user who launched it
+(`RUN_ANALYSIS_API_KEY`), because the plugin reads that user's private run files and posts
+the report as them. Scopes were left out by the principal's decision. The key exists only in
+the agent's secret channel (`JobSpec.agent_secret_env` and the Batch secret payload, never
+the job config), every scrubber masks it, a grader phase never gets it, and it expires in a
+day and is revoked by every path that ends the job. The agent reads run transcripts, which
+can carry prompt injection, so for that job's life it can do whatever the user's key can.
 
 ## Skill2Env conversion boundary
 

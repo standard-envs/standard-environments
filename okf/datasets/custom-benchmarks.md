@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): the Runs paragraph adds that the owner can run an analysis in the app under the same owner-only rule."
+    method: "ge-analyze launch (2026-10-10): read the sentence against launch_analysis's resolve_target call and test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "ge-analyze (2026-10-10): the Runs section says a custom-benchmark run's analyses are owner-only; schemas.py renames the analysis reads."
@@ -198,7 +203,8 @@ share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private.
+group's own 404, so a private benchmark's reports stay private. The owner can also run one in
+the app (`POST /analyses/launch`), under the same rule.
 
 ## Where it shows
 

@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): the secret transport paragraph adds SecretPayload.agent_secret_env, put in the agent channel and every scrubber and dropped on the grader phase."
+    method: "ge-analyze launch (2026-10-10): read against gcp_batch_runner.py's payload, gcp_batch/runner.py _build_spec and test_a_jobs_own_agent_secrets_reach_only_the_agent_phase; the rest was not re-read."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): batch_evidence.strict_tree_digest gains an opt-in internal_symlinks flag; the Batch regrade reads a CAS tree and never sets it; nothing this note describes changed."
@@ -220,6 +225,9 @@ The trusted runner fetches the role payload after startup; Batch receives no
 resolved secret environment value to print in its Docker command log. Agent,
 grader and regrade launches share this transport. Older payload environment
 input remains accepted during rollout. Skill2Env generation uses the same reader.
+The payload's `agent_secret_env` carries secrets a job holds for itself, such as a
+`ge_analyze` job's API key: the agent phase's runner puts them in the agent channel and
+every scrubber, and the grader phase drops them with the agent credential.
 
 
 1. **Strict Credential Segregation**: The Agent VM is architecturally denied access to verifier tokens, rubric definitions, and gold solutions.

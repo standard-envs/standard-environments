@@ -60,7 +60,9 @@ async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
     )
     session.add(source)
     runner = FakeRunner(job_result([]))
-    service = make_service(session, runner, data_dir=tmp_path / "data", storage=bundle_storage)
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
     settings = service._services.settings.model_copy(update={"web_origin": ORIGIN})
     service._services = replace(service._services, settings=settings)
     credential = await register_credential(
@@ -93,7 +95,10 @@ async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
     assert len(runner.submissions) == 1
     secrets = runner.submissions[0].agent_secret_env
     assert set(secrets) == {KEY_ENV, URL_ENV, LAUNCH_ENV}
-    assert (secrets[URL_ENV], secrets[LAUNCH_ENV]) == (f"{ORIGIN}/api/ge", str(analysis_id))
+    assert (secrets[URL_ENV], secrets[LAUNCH_ENV]) == (
+        f"{ORIGIN}/api/ge",
+        str(analysis_id),
+    )
     job = await session.get(JobSubmission, job_id, populate_existing=True)
     assert job is not None and secrets[KEY_ENV] not in str(job.harbor_job_config)
     key = await session.scalar(

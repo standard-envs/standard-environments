@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."
+    method: "Attestation only (ge-analyze launch, 2026-10-10): searched the body for SecretPayload, secret payload, scrubber, JobSpec, agent channel, web origin, API key, schema head and analyses; every hit describes a mechanism this branch extends without changing, so no claim moved."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:20Z"
     details: "ge-analyze (2026-10-10): the skill-overlay paragraph's upload-slot list now says analysis uploads of a round, run group or jobs share the slots (POST /analyses joins POST /rounds/{id}/analyses); the analyses rename and ALEMBIC_HEAD move change nothing else here."

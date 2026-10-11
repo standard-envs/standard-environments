@@ -21,6 +21,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): decision 7 records the job's own key: platform-issued for the submitter outside the cap and rate, a day's expiry, revoked on every job end, operator audit rows."
+    method: "ge-analyze launch (2026-10-10): read decision 7 against issue_job_key, _allocate and revoke_job_key in services/api_keys.py and test_the_job_gets_its_own_key_and_loses_it_when_it_ends."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     method: "ge-analyze (2026-10-10): read the upload-slot sentence against routers/analyses.py and test_upload_slots.py."
@@ -90,6 +95,10 @@ made too freely is the easiest way into an account. Three facts bound the design
    whatever key or session the user presents. The web bridge keeps its own per-bearer and
    total counts in front of it. The count lives in the API process, as the readers it protects
    do; that is service-wide only while the API runs as one process.
+7. **A job's own key (ge-analyze, 2026-10-10).** An in-app analysis is the one place the
+   platform issues a user a key itself: `issue_job_key` mints it for the job's submitter just
+   before launch, outside the ten-key cap and the hourly rate, expiring in a day; every path
+   that ends the job revokes it (`revoke_job_key`), and both audit rows name the `operator`.
 
 ## Alternatives considered
 

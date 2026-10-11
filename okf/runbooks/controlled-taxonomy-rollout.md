@@ -16,10 +16,10 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  method: "Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
-  details: "Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
+  by: "claude/ge-analyze-launch"
+  at: "2026-10-11T04:00:00Z"
+  details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed. Earlier: Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
+  method: "Attestation only (ge-analyze launch, 2026-10-10): searched the body for SecretPayload, secret payload, scrubber, JobSpec, agent channel, web origin, API key, schema head and analyses; every hit describes a mechanism this branch extends without changing, so no claim moved. Earlier: Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:

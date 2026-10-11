@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."
+    method: "Attestation only (ge-analyze launch, 2026-10-10): searched the body for SecretPayload, secret payload, scrubber, JobSpec, agent channel, web origin, API key, schema head and analyses; every hit describes a mechanism this branch extends without changing, so no claim moved."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "Attestation only (ge-analyze, 2026-10-10): schemas.py renames RoundAnalysisRead to AnalysisRead with optional round fields; nothing this note describes changed."

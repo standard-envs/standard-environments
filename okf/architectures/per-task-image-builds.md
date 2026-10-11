@@ -16,6 +16,11 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."
+    method: "Attestation only (ge-analyze launch, 2026-10-10): searched the body for SecretPayload, secret payload, scrubber, JobSpec, agent channel, web origin, API key, schema head and analyses; every hit describes a mechanism this branch extends without changing, so no claim moved."
+    status: pass
   - by: "claude/allowlist-build-registry"
     at: "2026-10-10T23:56:32Z"
     method: "Read the offline/allowlist sentence against TaskImageBuilder.__init__ (daemon and RUN policies) and BuildNetwork; the real split-port test and its control pass. The rest of the note was not re-read."

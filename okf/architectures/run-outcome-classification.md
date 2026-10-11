@@ -35,6 +35,11 @@ verified:
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): a new paragraph says how POST /analyses/launch runs the plugin in the app: its refusals, the generated CAS task with the plugin's cas: skill, the queued row, the launch= upload that fills it, and failed on a job that ended unfilled."
+    method: "ge-analyze launch (2026-10-10): read the paragraph against services/analysis_launch.py, routers/analyses.py and tests/test_analysis_launch_api.py; the rest of the note was not re-read."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:34Z"
     details: "ge-analyze (Codex, PR 814): a jobs read also requires harbor_run jobs; only the finished-status rule is upload-only."
@@ -906,7 +911,21 @@ that read it. The detail read names the run group's dataset or custom benchmark.
 URL answers each user differently, and a page of analyses costs the same few queries
 however many rows it holds. The web
 page still opens round analyses only; the Analyze buttons and run-group pages follow in the
-ge-analyze plan's later layers.
+ge-analyze plan's third layer.
+
+An analysis can also run in the app (ge-analyze, 2026-10-10). `POST /analyses/launch` names
+one target, a harness, a model and the caller's credential (`resolve_agent_credential`, the
+same rule and blocked codes as trial analysis). It refuses a harness the `analysis_plugins`
+row does not list (only `claude-code` until another passes a live run), a round for anyone
+but a contributor or admin, and every launch while no plugin is registered, `GE_WEB_ORIGIN`
+is unset or the default lane is refused; `GET /analyses/launch-options` says which. The
+launch stores a scaffold task in CAS whose instruction runs the plugin's `analyze-runs`
+skill (the row's skill overlay folder, given to the agent as a `cas:` skill), names the
+target's newest `ready` analysis so the agent grades its suggestions, and writes a `queued`
+analysis beside a `ge_analyze` job on the default lane. The agent's upload names
+`launch=<analysis id>` and fills that row (`ready`), only for its launcher and only once; an
+analysis whose job ended without filling it reads `failed` with the job's error. Operators
+point the row at a pushed overlay with `ge_api.cli analysis-plugin set`.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

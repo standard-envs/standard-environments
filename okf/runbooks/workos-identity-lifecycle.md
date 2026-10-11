@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-08T18:54:43Z"
 tags: [workos, identity, security, migrations]
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T04:00:00Z"
+    details: "ge-analyze launch (2026-10-10): the API key audit paragraph names a ge_analyze job's own key as an operator-actor source."
+    method: "ge-analyze launch (2026-10-10): read against issue_job_key and revoke_job_key in services/api_keys.py; searched the rest for schema-head and API-key claims, none moved."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "Attestation only (ge-analyze, 2026-10-10): db/schema_revision.py moves ALEMBIC_HEAD to e4b7c2a91d35 for the analyses targets; nothing this note describes changed."
@@ -226,7 +231,8 @@ The schema readiness head advances to `b95e8a0c7d21`. Revision `c81a9e20f601` ad
 ## API key audit (2026-10-08)
 
 Migration `5b8e2c71d4a9` adds `api_key_events`, one row per key create or revoke with the
-actor (`owner` from Settings, `operator` from `ge-ingest users api-key`). Rows cascade with
+actor (`owner` from Settings, `operator` from `ge-ingest users api-key` and from a
+`ge_analyze` job's own key). Rows cascade with
 their user; a revoked key's row stays. Apply it before the API revision that serves Settings → API keys.
 
 ## Skill2Env integration (2026-10-01)
