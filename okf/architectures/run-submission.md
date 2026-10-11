@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T06:00:54.271757+00:00"
+timestamp: "2026-10-11T06:22:53.517763+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T06:22:53Z"
+    details: "Round 14: the credential-check passage rewritten as the current contract, adding the draft editor's per-write check and the private save's check of changed files."
+    method: "Read the passage against upload_secrets (check_upload_secrets, check_written_files, _reasons, _flagged), authoring.write_draft_file, private_versions.save_private_version/_changed_files, repo_imports.import_task, round_analyses.store_round_analysis and secret_scan at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:00:54Z"
     details: "Round 13: repository imports and round analyses run the credential check with no allow globs; task.toml nesting counts only keys, headers and brackets; allow-glob matching work is budgeted; extended headers stay out of the reported size."
@@ -862,41 +867,45 @@ most 8, a regular file at the archive root, a member name that is not UTF-8, a m
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
-Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
-from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`): for
-`POST /bundles` and `POST /skill-overlays`, which take `allow` globs, and for repository imports
-and round analyses, which take none, so any finding refuses an imported folder or a report.
-It finds a credential file name, bytes that look like a credential (each file scanned as it
-streams in; a repeated path is judged by its last copy, the one stored), a platform key under
-this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
-past 256 KiB refuses the upload unread, whatever `allow` says, so it never reaches the parse
-(`ge push` refuses it the same way, before uploading); so is one, once read, with more than 64
-dots in a key or table header or arrays and inline tables nested past 64 deep (strings,
-comments and values are skipped). Every key is checked for a credential name, its escapes
-decoded in one linear pass. The upload's own tar reader refuses extended headers past 1 MiB,
-any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key), and
-counts every extended header against the unpacked-byte limit, never in the reported size.
+The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
+what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
+and `POST /skill-overlays` take `allow` globs; repository imports and round analyses take
+none, so any finding refuses an imported folder or a report. The draft editor checks each
+file it writes, and a private save checks every file whose bytes differ from the base
+version's at that path; neither takes globs, so a finding refuses the write or the save,
+while files inherited unchanged are not checked again, having passed their own upload.
+
+The check finds a credential file name, bytes that look like a credential (each file scanned
+as it streams in; a repeated path is judged by its last copy, the one stored), a platform key
+under this deployment's prefix, and a literal value under a sensitive `task.toml` key. A
+`task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
+parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
+than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
+(strings, comments and values are skipped). Every key is checked for a credential name, its
+escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
+1 MiB, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
+and counts every extended header against the unpacked-byte limit, never in the reported size.
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
 with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
-holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'` as
-before. `ge push` still opens nested archives on the author's machine, under one budget per
-shipped archive (512 MiB, 100,000 members, 3 levels, 120 seconds, with skipped members,
-headers, zip directories and each archive opened charged) and the same parsing bounds: zip
-directories counted and capped at 64 MiB, members only stored or deflate, compressed tars
-opened by their magic, xz held to 80 MiB; a nested hardlink or symlink is checked by its own
-name. An `allow` glob is matched against a finding's path, kept apart from its diagnostic.
+holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. `ge push`
+opens nested archives on the author's machine, under one budget per shipped archive (512 MiB,
+100,000 members, 3 levels, 120 seconds, with skipped members, headers, zip directories and
+each archive opened charged) and parsing bounds: zip directories counted and capped at 64 MiB,
+members only stored or deflate, compressed tars opened by their magic, xz held to 80 MiB; a
+nested hardlink or symlink is checked by its own name.
 
-Findings an `allow` glob names (at most 64 globs of at most 512 characters, which `ge push`
-and `ge skills push` check before packing; matched as one compiled pattern, whose work past
-a budget refuses the push) are kept apart.
-Each kind is listed up to 1,000 or 1 MiB of text, and the rest are counted in a separate
-field (`omitted`). Any refused finding refuses the upload with a 422 that names the first ten
-and how many more, so nothing is indexed. The byte check uses the scrubber's shapes except its
-PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's
-BEGIN line alone is a finding, and a JWT is found at each word boundary by a linear search.
-The stored files stay in the CAS unreferenced, as after any other refusal. Forks and drafts derive a new
+An `allow` glob is matched against a finding's path, kept apart from its diagnostic. At most
+64 globs of at most 512 characters are accepted (`ge push` and `ge skills push` check that
+before packing), matched as one compiled pattern whose work past a budget refuses the push.
+Findings a glob names are kept apart from refused ones. Each kind is listed up to 1,000 or
+1 MiB of text, and the rest are counted in a separate field (`omitted`). Any refused finding
+refuses the upload with a 422 that names the first ten and how many more, so nothing is
+indexed. The byte check uses the scrubber's shapes except its PEM and JWT forms, whose search
+time grows with the square of a hostile input: a PEM key's BEGIN line alone is a finding, and
+a JWT is found at each word boundary by a linear search. The stored files stay in the CAS
+unreferenced, as after any other refusal. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static

@@ -211,9 +211,8 @@ async def test_a_wrapped_bundle_names_findings_by_their_path_in_the_task(
 def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
     """Such a task.toml is refused before any byte is read, so a near-2 GiB one
     costs the API no memory."""
-    from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
+    from ge_api.services.bundle_stream import UploadRefused
     from ge_core.layer_manifest import LayerEntry
-    from ge_core.ports.storage import StoredObject
 
     class _NoReads:
         """Storage that fails the test on any read."""
@@ -222,15 +221,10 @@ def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
             """Refuse the read."""
             raise AssertionError("task.toml was read")
 
-    size = SMALL_OBJECT_BYTES + 1
-    streamed = StreamedBundle(
-        StoredObject(digest="sha256:" + "0" * 64, size_bytes=1),
-        (LayerEntry("task.toml", "sha256:" + "1" * 64, size),),
-        size,
-    )
+    entries = (LayerEntry("task.toml", "sha256:" + "1" * 64, SMALL_OBJECT_BYTES + 1),)
 
     with pytest.raises(UploadRefused, match="task.toml is past"):
-        upload_secrets._reasons(_NoReads(), streamed, "ge-sk-")  # type: ignore[arg-type]
+        upload_secrets._reasons(_NoReads(), entries, set())  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("padding", [300 * 1024, SMALL_OBJECT_BYTES + 1])

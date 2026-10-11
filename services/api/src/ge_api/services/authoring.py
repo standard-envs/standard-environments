@@ -465,11 +465,16 @@ async def _manifest_entries(
     storage: ObjectStorage, revision: DraftRevision
 ) -> tuple[LayerEntry, ...]:
     """The entries of a draft revision's manifest, checked and decoded."""
-    raw = await storage.get_prefix(revision.manifest_digest, MAX_MANIFEST_BYTES + 1)
+    return await manifest_entries_at(storage, revision.manifest_digest)
 
-    return await asyncio.to_thread(
-        _decode_manifest_entries, raw, revision.manifest_digest
-    )
+
+async def manifest_entries_at(
+    storage: ObjectStorage, manifest_digest: str
+) -> tuple[LayerEntry, ...]:
+    """The entries of the stored manifest at *manifest_digest*, checked and decoded."""
+    raw = await storage.get_prefix(manifest_digest, MAX_MANIFEST_BYTES + 1)
+
+    return await asyncio.to_thread(_decode_manifest_entries, raw, manifest_digest)
 
 
 def _decode_manifest_entries(
@@ -1262,6 +1267,14 @@ async def write_draft_file(
     stored = await storage.put_bytes(data)
     if stored.digest != digest:
         raise AuthoringValidationError("object storage returned the wrong file digest")
+    # Imported here: the upload modules import this one for its tree limit.
+    from ge_api.services.bundle_stream import UploadRefused
+    from ge_api.services.upload_secrets import check_written_files
+
+    try:
+        await check_written_files(storage, [LayerEntry(path, digest, len(data))])
+    except UploadRefused as exc:
+        raise AuthoringValidationError(str(exc)) from exc
 
     updated = [entry for entry in entries if entry.path != path]
     for parent in PurePosixPath(path).parents:

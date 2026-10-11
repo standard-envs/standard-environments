@@ -20,14 +20,20 @@ BENCHMARK = {
 }
 
 
-async def _fork(session, client, storage, tmp_path: Path, *, into: int = 0) -> dict:
-    """An accepted benchmark task forked by the owner, optionally into benchmarks."""
+async def _fork(
+    session, client, storage, tmp_path: Path, *, into: int = 0, archive: bool = False
+) -> dict:
+    """An accepted benchmark task forked by the owner, optionally into benchmarks,
+    and holding `environment/repo.tar.gz` when *archive*."""
+    bundle = write_bundle(tmp_path / "parent")
+    if archive:
+        (bundle / "environment" / "repo.tar.gz").write_bytes(b"\x1f\x8b-fixture")
     parent = (
         await ingest_bundle(
             session,
             storage,
             Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-            write_bundle(tmp_path / "parent"),
+            bundle,
             layered=True,
         )
     ).task
@@ -388,3 +394,72 @@ async def test_a_saved_revision_cannot_then_be_submitted_for_review(
     )
     assert submitted.status_code == 409, submitted.text
     assert "already saved as a version" in submitted.text
+
+
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
+
+
+async def _write(client, draft: dict, path: str, content: str):
+    """PUT *content* at *path* in *draft*'s current revision."""
+    return await client.put(
+        f"/drafts/{draft['draft_id']}/files/{path}",
+        json={
+            "content": content,
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+
+
+async def test_a_written_file_holding_a_credential_is_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The editor runs the upload credential check on each file it writes; it has
+    no `allow` globs, so a finding refuses the write with the reason."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
+
+    named = await _write(client, draft, "tests/.env", "A=1\n")
+    shaped = await _write(client, draft, "tests/notes.txt", f"key {TOKEN}\n")
+
+    assert named.status_code == 422, named.text
+    assert "tests/.env: credential file name" in named.json()["detail"]
+    assert shaped.status_code == 422, shaped.text
+    assert "tests/notes.txt: looks like a credential" in (shaped.json()["detail"])
+
+
+async def test_an_inherited_archive_does_not_block_editing_or_saving(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A file the base version already holds passed its own upload's check, so a
+    nested archive it carries never refuses an edit elsewhere or the save."""
+    forked = await _fork(session, client, bundle_storage, tmp_path, archive=True)
+    draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
+
+    saved = await _save(client, draft)
+
+    assert saved.status_code == 201, saved.text
+
+
+async def test_a_save_checks_every_file_its_revision_changed(
+    session, client, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """Files that reached the draft by any other way than a checked write are
+    checked at the save, against the base version's bytes."""
+    from ge_api.services import upload_secrets
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
+
+    async def unchecked(*_args: object) -> None:
+        """A write path that runs no check of its own."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(upload_secrets, "check_written_files", unchecked)
+        written = await _write(client, draft, "tests/notes.txt", TOKEN)
+    assert written.status_code == 200, written.text
+
+    refused = await _save(client, written.json())
+
+    assert refused.status_code == 422, refused.text
+    assert "tests/notes.txt: looks like a credential" in (refused.json()["detail"])

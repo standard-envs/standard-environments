@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
+from ge_core.config import get_settings
+from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
@@ -21,6 +24,7 @@ from ge_core.secret_scan import (
     task_toml_refusal,
     toml_secrets,
 )
+from ge_core.storage_stream import STREAM_CHUNK_BYTES
 
 
 class SecretsRefused(UploadRefused):
@@ -41,21 +45,21 @@ def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
 
 def _reasons(
     storage: ObjectStorage,
-    streamed: StreamedBundle,
-    key_prefix: str,
+    entries: Sequence[LayerEntry],
+    flagged: AbstractSet[str],
     allow: Sequence[str] = (),
 ) -> Findings:
-    """Every finding for the stored files as `ge push` words them, sorted by *allow*;
-    it runs on a worker thread and opens no archive the task holds."""
+    """Every finding for the stored *entries* as `ge push` words them, *flagged* ones
+    holding credential-shaped bytes, sorted by *allow*; blocking, opening no archive."""
     out = Findings(allow)
-    for entry in streamed.entries:
+    for entry in entries:
         if entry.directory or entry.digest is None:
             continue
         path, size = entry.path, entry.size or 0
         if secret_name(path):
             add_finding(out, path, "credential file name")
             continue
-        if path in streamed.flagged:
+        if path in flagged:
             add_finding(out, path, "looks like a credential")
         if path.lower().endswith(ARCHIVE_SUFFIXES):
             add_finding(out, path, NESTED_NOT_SCANNED)
@@ -84,7 +88,7 @@ async def check_upload_secrets(
         raise UploadRefused(refusal)
     try:
         reasons = await asyncio.to_thread(
-            _reasons, storage, streamed, key_prefix, patterns
+            _reasons, storage, streamed.entries, streamed.flagged, patterns
         )
     except AllowWorkSpent as exc:
         raise UploadRefused(str(exc)) from exc
@@ -95,3 +99,36 @@ async def check_upload_secrets(
             "--allow, so update it): " + refusal_summary(reasons)
         )
     return reasons.allowed
+
+
+def _flagged(storage: ObjectStorage, entries: Sequence[LayerEntry]) -> set[str]:
+    """Paths among *entries* whose stored bytes look like a credential; blocking."""
+    platform = platform_key(get_settings().identity.api_key_prefix)
+    found = set()
+    for entry in entries:
+        if entry.directory or entry.digest is None:
+            continue
+        scan = LeakScan(entry.path, platform)
+        size = entry.size or 0
+        with storage.open_reader(entry.digest, expected_size=size) as reader:
+            while chunk := reader.read(STREAM_CHUNK_BYTES):
+                scan.feed(chunk)
+        if scan.close():
+            found.add(entry.path)
+    return found
+
+
+async def check_written_files(
+    storage: ObjectStorage, entries: Sequence[LayerEntry]
+) -> None:
+    """Refuse stored files an author wrote outside an upload, such as in the editor,
+    on any finding: there is no `allow` glob to name it."""
+
+    def reasons() -> Findings:
+        """The findings for *entries*, their bytes read from *storage*."""
+        return _reasons(storage, entries, _flagged(storage, entries))
+
+    if found := await asyncio.to_thread(reasons):
+        raise SecretsRefused(
+            "the file looks like it holds a credential: " + refusal_summary(found)
+        )

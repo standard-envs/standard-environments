@@ -936,3 +936,22 @@ def test_a_plain_tar_whose_first_name_starts_bzh_is_read_as_a_tar() -> None:
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
 
     assert out == ["a.tar!.env: credential file name"]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda n: b"a" + b".a" * n + b" = 1\n",
+        lambda n: b"[a" + b".a" * n + b"]\n",
+        lambda n: b"x = " + b"[" * n + b"]" * n + b"\n",
+    ],
+    ids=["dotted-key", "header", "arrays"],
+)
+def test_the_toml_depth_bound_is_inclusive(shape) -> None:
+    """Exactly 64 levels is checked as usual; 65 is refused."""
+    at, past = shape(64), shape(65)
+
+    assert secret_scan.task_toml_refusal(len(at), at) is None
+    assert secret_scan.task_toml_refusal(len(past), past) == (
+        "task.toml nests past 64 levels"
+    )
