@@ -403,3 +403,41 @@ async def test_an_org_member_cannot_supersede_a_strangers_fork_in_the_org(
         )
 
     assert (await _current(session, "acme", "copy")).task_id == fork.task.task_id
+
+
+async def test_a_fork_does_not_make_its_author_a_claimant_of_the_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Forking an author's task into their unclaimed org earns no claim on it."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "a", name="acme/a"),
+        layered=True,
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "acme"))
+    await fork_task(session, bundle_storage, STRANGER, parent.task, name="a-copy")
+
+    with pytest.raises(TaskIdentityInAuthoring, match="other authors' tasks"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            STRANGER,
+            write_bundle(tmp_path / "b", name="acme/b"),
+        )
+
+
+async def test_another_users_id_is_never_claimable_as_an_org(
+    session, users, bundle_storage
+) -> None:
+    """Every draft and fork defaults to `org = user_id`, so a user's id is theirs."""
+    with pytest.raises(AuthoringConflict, match="another user"):
+        await create_or_resume_new_draft(
+            session, bundle_storage, STRANGER, org=AUTHOR.user_id, name="squat"
+        )
+    await create_or_resume_new_draft(
+        session, bundle_storage, AUTHOR, org=AUTHOR.user_id, name="mine"
+    )
+
+    assert (await session.get(Org, AUTHOR.user_id)).created_by == AUTHOR.user_id

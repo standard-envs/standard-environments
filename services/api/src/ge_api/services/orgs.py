@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GithubInstallationGrant, Org, OrgMember, Task, User
-from ge_core.models.user import Role
+from ge_core.ports.identity import ADMIN_ROLES
 
 __all__ = [
     "OrgMemberView",
@@ -30,8 +30,6 @@ __all__ = [
     "remove_member",
 ]
 
-#: The roles `Principal.is_admin` treats as operators.
-ADMIN_ROLES = (Role.ADMIN, Role.DEV)
 
 #: How long a GitHub grant proves org membership; reconnecting GitHub refreshes it.
 GITHUB_MEMBERSHIP_LIFETIME = timedelta(days=30)
@@ -124,6 +122,9 @@ async def _claim(
     other author's task blocks it; forks never supersede, so they do not.
     """
     if not admin:
+        if org != user_id and await session.get(User, org) is not None:
+            # Drafts and forks default to `org = user_id`, so a user's id is theirs.
+            return f"org {org!r} is another user's id: publish under an org of yours"
         others = await session.scalar(
             sa.select(sa.literal(True)).where(
                 sa.exists().where(

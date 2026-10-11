@@ -10,7 +10,12 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Create `orgs` and `org_members`."""
+    """Create `orgs` and `org_members`.
+
+    Review note (task orgs): no backfill, by the principal's decision. An org another
+    author already uses is unclaimable by anyone but an admin (`orgs._claim`), so a
+    multi-author org is never won by whoever pushes first.
+    """
     op.create_table(
         "orgs",
         sa.Column("name", sa.Text(), primary_key=True),
