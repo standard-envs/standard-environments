@@ -46,3 +46,12 @@ def test_scrub_materials_collects_every_credential_shaped_value() -> None:
 def test_scrub_materials_is_empty_for_a_credential_less_phase() -> None:
     assert scrub_materials(SecretPayload()) == []
     assert scrub_materials(SecretPayload(litellm_key="short")) == []
+
+
+def test_scrub_materials_collects_a_jobs_own_agent_secrets() -> None:
+    """ge-analyze: a job's minted key rides `agent_secret_env` and is masked."""
+    key = "ge-sk-0123456789ab.abcdefghijklmnopqrstuvwxyz012345"
+    payload = SecretPayload(agent_secret_env={"RUN_ANALYSIS_API_KEY": key})
+
+    assert scrub_materials(payload) == [key]
+    assert key not in repr(payload)

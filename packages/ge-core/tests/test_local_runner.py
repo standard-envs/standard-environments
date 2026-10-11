@@ -4416,3 +4416,28 @@ def test_a_frozen_compaction_setting_of_the_wrong_shape_refuses_the_launch(
 
     with pytest.raises(UnsafeModelRoute, match="gateway compaction"):
         runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+
+def test_a_jobs_own_agent_secrets_reach_the_agent_and_never_the_verifier(
+    tmp_path: Path,
+) -> None:
+    """ge-analyze: `agent_secret_env` lands last in the agent channel, over a BYO
+    credential, and the verifier channel never carries it."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.API_KEY,
+            "sk-proj-" + "Lb4Rt8v" * 7,
+        ),
+        agent_secret_env={"RUN_ANALYSIS_API_KEY": "ge-sk-0123456789ab.secret"},
+    )
+
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    assert agent_env.env["RUN_ANALYSIS_API_KEY"] == "ge-sk-0123456789ab.secret"
+    assert agent_env.env["OPENAI_API_KEY"].startswith("sk-proj-")
+    assert "RUN_ANALYSIS_API_KEY" not in verifier_env.env
+    assert "ge-sk-0123456789ab" not in repr(spec)

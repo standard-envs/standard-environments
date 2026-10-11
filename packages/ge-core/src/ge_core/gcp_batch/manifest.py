@@ -109,13 +109,16 @@ class SecretPayload(BaseModel):
     judge_credential: CredentialMaterial | None = None
     litellm_key: str | None = None
     gateway_runtime: GatewayRuntime | None = None
+    #: `JobSpec.agent_secret_env`: agent-phase secrets such as a ge-analyze key.
+    agent_secret_env: dict[str, str] = Field(default_factory=dict)
 
     def __repr__(self) -> str:
         return (
             f"SecretPayload(credential={self.credential!r}, "
             f"judge_credential={self.judge_credential!r}, "
             f"litellm_key={'set' if self.litellm_key else 'unset'}, "
-            f"gateway_runtime={'set' if self.gateway_runtime else 'unset'})"
+            f"gateway_runtime={'set' if self.gateway_runtime else 'unset'}, "
+            f"agent_secret_env={sorted(self.agent_secret_env)})"
         )
 
     __str__ = __repr__

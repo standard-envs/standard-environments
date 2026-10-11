@@ -924,6 +924,8 @@ class LocalHarborRunner:
                 {} if spec.gateway_runtime else verifier_env
             )
             verifier_unset = spec.judge_credential.unset
+        # Last, so no platform or credential layer can replace the job's own secrets.
+        agent_env.update(spec.agent_secret_env)
         return (
             RoleCredentialChannel(
                 env=agent_env,

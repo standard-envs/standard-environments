@@ -567,6 +567,9 @@ def scrub_materials(spec: Any) -> list[str]:
     litellm_key = getattr(spec, "litellm_key", None)
     if isinstance(litellm_key, str) and has_credential_shape(litellm_key):
         materials.append(litellm_key)
+    secret_env = getattr(spec, "agent_secret_env", None)
+    if isinstance(secret_env, dict):
+        materials.extend(v for v in secret_env.values() if has_credential_shape(v))
     return materials
 
 

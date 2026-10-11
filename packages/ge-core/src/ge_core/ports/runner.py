@@ -128,6 +128,9 @@ class JobSpec(BaseModel):
     #: Provider secrets remain in ``credential``; this carries only exact typed
     #: endpoint/model/price materialization instructions.
     model_route: ModelRoute | None = None
+    #: Secret values for the agent phase alone, such as a ge-analyze job's own platform
+    #: key: delivered through the agent channel and registered with every scrubber.
+    agent_secret_env: dict[str, str] = Field(default_factory=dict, repr=False)
 
     @property
     def credential_source(self) -> CredentialSource:

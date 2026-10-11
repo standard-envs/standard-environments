@@ -841,3 +841,26 @@ def test_runner_fetches_role_payload_from_version_reference(monkeypatch):
     assert env == {"PATH": "/bin"}
     read.assert_called_once_with(name=version)
     close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+def test_a_jobs_own_agent_secrets_reach_only_the_agent_phase(phase) -> None:
+    """ge-analyze: the VM rebuilds `agent_secret_env` for the agent phase, and a grader
+    phase drops it with the agent credential, so a regrade never holds the job's key."""
+    from ge_core.gcp_batch.runner import _build_spec
+
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=phase,
+        harbor_job_config={},
+        task_archive_digests=[],
+        task_cas=CasLocation(bucket="task-cas", project="p"),
+    )
+    secret = SecretPayload(agent_secret_env={"RUN_ANALYSIS_API_KEY": "ge-sk-abc.def"})
+
+    spec = _build_spec(manifest, {}, secret)
+
+    expected = (
+        {"RUN_ANALYSIS_API_KEY": "ge-sk-abc.def"} if phase is BatchPhase.AGENT else {}
+    )
+    assert spec.agent_secret_env == expected
