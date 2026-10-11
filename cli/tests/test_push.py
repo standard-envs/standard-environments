@@ -1422,3 +1422,40 @@ def test_a_dropped_offset_query_is_asked_again_within_the_same_budget(
         "bytes 0-3/8",
     ]
     assert len(spans) == 5 + _push._UPLOAD_ATTEMPTS
+
+
+@pytest.mark.parametrize("packed_route", [False, True])
+def test_the_upload_is_bound_to_the_bundle_that_was_checked(
+    tmp_path, monkeypatch, packed_route
+):
+    """A file edited after the scan and the gate is not what the push names: the list
+    holds the checked bytes' digests, and the packed route sends the checked bundle."""
+    import hashlib
+
+    task = make_task(tmp_path / "t")
+    checked = (task / "instruction.md").read_bytes()
+    bundle = _push.pack(task)
+    (task / "instruction.md").write_bytes(b"edited after the gate\n")
+    if packed_route:
+        monkeypatch.setattr(_push, "_LIST_BYTES", 64)
+    seen = Seen()
+
+    def platform(request: httpx.Request) -> httpx.Response:
+        """An upload session, or the packed route, answering as indexed."""
+        if (answer := _upload_session(seen, request)) is not None:
+            return answer
+        seen.append(request)
+        return httpx.Response(201, json={"created": True})
+
+    with httpx.Client(transport=httpx.MockTransport(platform)) as client:
+        _push.upload(_push.Login(url=URL, key=KEY), client, task, bundle=bundle)
+
+    if packed_route:
+        (packed,) = [r for r in seen if r.url.path.endswith("/bundles")]
+        assert bundle in packed.read()
+        return
+    listed = {file["path"]: file for file in seen.opens[0]["files"]}
+    assert listed["instruction.md"]["digest"] == (
+        "sha256:" + hashlib.sha256(checked).hexdigest()
+    )
+    assert listed["instruction.md"]["size"] == len(checked)

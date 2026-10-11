@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T22:43:00.014507+00:00"
+timestamp: "2026-10-11T23:11:35.645726+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:11:35Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says the CLI's file list is read from the bundle it scanned and gated, and the packed route sends that bundle."
+    method: "Read against cli _push.bundle_files, upload and _upload_packed and main._push_one; test_the_upload_is_bound_to_the_bundle_that_was_checked covers both routes. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T22:43:00Z"
     details: "Upload sessions third review (2026-10-11): the session passage says how finalize groups its read-back, that every refusal ends the session, that a NUL in a path is refused, and that the CLI asks the session again after a dropped request."
@@ -1006,7 +1011,10 @@ a dropped request, asks the session its offset and carries on; the platform key 
 to storage. A signed start URL lasts 15 minutes, so a file reached more than ten minutes
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
 sends the file its own list holds at the target's ordinal and refuses a target naming
-another path or size, so the platform never chooses which local file is sent. After a failed
+another path or size, so the platform never chooses which local file is sent. That list is
+read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
+so a file edited since fails finalize's digest check, and the packed route sends that same
+bundle. After a failed
 request it asks the session what it holds before sending again, and four failed requests in
 a row, chunks or questions, end the push.
 `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,

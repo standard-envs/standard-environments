@@ -344,29 +344,26 @@ def upload_skills(
     return response.json()
 
 
-def file_list(task_dir: Path) -> list[dict[str, Any]]:
-    """Each file `pack` ships, as the upload session lists it: path, sha256, size and
-    whether it is executable; refused past the server's caps before hashing."""
-    root = task_dir.resolve()
-    files = publishable_files(root)
-    if len(files) > MAX_BUNDLE_ENTRIES:
-        raise PushRefused(f"{len(files)} files: more files than the server accepts")
-    if sum(path.stat().st_size for path in files) > MAX_BUNDLE_DECOMPRESSED_BYTES:
-        raise PushRefused("the task unpacks past what the server accepts")
+def bundle_files(bundle: bytes) -> list[dict[str, Any]]:
+    """The files of a packed *bundle* as an upload session lists them: path, sha256,
+    size and whether it is executable, so the list is of the bytes that were checked."""
     listed = []
-    for path in files:
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            while chunk := handle.read(UPLOAD_CHUNK_BYTES):
+    with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
+        for member in archive:
+            body = archive.extractfile(member) if member.isfile() else None
+            if body is None:
+                continue
+            digest = hashlib.sha256()
+            while chunk := body.read(UPLOAD_CHUNK_BYTES):
                 digest.update(chunk)
-        listed.append(
-            {
-                "path": path.relative_to(root).as_posix(),
-                "digest": f"sha256:{digest.hexdigest()}",
-                "size": path.stat().st_size,
-                "executable": bool(path.stat().st_mode & 0o111),
-            }
-        )
+            listed.append(
+                {
+                    "path": member.name,
+                    "digest": f"sha256:{digest.hexdigest()}",
+                    "size": member.size,
+                    "executable": bool(member.mode & 0o111),
+                }
+            )
     return listed
 
 
@@ -410,16 +407,19 @@ def upload(
     client: httpx.Client,
     task_dir: Path,
     allow: list[str] | None = None,
+    bundle: bytes | None = None,
 ) -> dict[str, Any]:
-    """Upload *task_dir* through an upload session: list its files, send the ones the
-    server lacks straight to storage, then finalize; returns the finalize response."""
-    files = file_list(task_dir)
+    """Upload *task_dir* through an upload session: list the files of *bundle*, the pack
+    that was checked, send those the server lacks to storage, then finalize."""
+    bundle = pack(task_dir) if bundle is None else bundle
+    # The list is the checked pack's, so finalize refuses a file changed on disk since.
+    files = bundle_files(bundle)
     listing = json.dumps(
         {"task": _task_name(task_dir), "files": files, "allow": allow or []}
     ).encode()
     if len(listing) > _LIST_BYTES:
         # A list the bridge would refuse goes as one packed upload instead.
-        return _upload_packed(login, client, task_dir, allow)
+        return _upload_packed(login, client, task_dir, allow, bundle)
     opened = client.post(
         f"{login.url}/uploads",
         headers={**login.headers, "Content-Type": "application/json"},
@@ -455,17 +455,19 @@ def upload(
 
 
 def _upload_packed(
-    login: Login, client: httpx.Client, task_dir: Path, allow: list[str] | None
+    login: Login,
+    client: httpx.Client,
+    task_dir: Path,
+    allow: list[str] | None,
+    bundle: bytes,
 ) -> dict[str, Any]:
-    """POST the task as one packed bundle to `/bundles`, which a task with too many
-    files for a session's list still uses; its bytes pass through the web tier."""
+    """POST the checked *bundle* to `/bundles`, which a task with too many files for
+    a session's list still uses; its bytes pass through the web tier."""
     response = client.post(
         f"{login.url}/bundles",
         headers=login.headers,
         params={"allow": allow or []},
-        files={
-            "bundle": (f"{task_dir.name}.tar.gz", pack(task_dir), "application/gzip")
-        },
+        files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
     )
     if response.status_code not in (200, 201):
         raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")

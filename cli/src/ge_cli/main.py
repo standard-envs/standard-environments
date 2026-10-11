@@ -708,7 +708,7 @@ def _push_one(
             raise _push.PushRefused(
                 "task files changed while the gate ran; nothing uploaded"
             )
-    body = _push.upload(login, http, task_dir, allow)
+    body = _push.upload(login, http, task_dir, allow, bundle)
     task = body["task"]
     if task.get("contributor_id") != user:
         raise _push.PushRefused(
