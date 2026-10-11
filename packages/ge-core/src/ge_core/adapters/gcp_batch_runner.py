@@ -383,8 +383,7 @@ class GcpBatchRunner:
             "gcp_launch_runner_image", default=None
         )
         self._prepared_runner_image: str | None = None
-        # Stack layer 6 configures this verifier in JobService's constructor.
-        # Layer 4 supplies the adapter capability without activating worker policy.
+        # API startup and worker construction bind publication trust.
         self._publication_verifier: PublicationVerifier | None = None
 
     @property
