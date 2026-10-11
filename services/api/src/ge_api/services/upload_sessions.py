@@ -38,6 +38,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
+from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
@@ -324,12 +325,12 @@ async def finalize(
             .order_by(UploadSessionFile.ordinal)
         )
     )
-    scans = member_scan(key_prefix)
+    scans = member_scan(key_prefix, row.allow)
     flagged: set[str] = set()
     for file in files:
         name = staged_name(row.session_id, file.ordinal)
         md5, scanned = await asyncio.to_thread(
-            _read_back, storage, file, name, scans(file.path)
+            _read_back, storage, file, name, scans(file.path, file.size)
         )
         if scanned:
             flagged.add(file.path)
@@ -343,13 +344,14 @@ async def finalize(
     )
     unpacked = sum(file.size for file in files)
     streamed = StreamedBundle(manifest, entries, unpacked, frozenset(flagged))
-    await check_upload_secrets(
-        storage, streamed, key_prefix=key_prefix, allow=row.allow
-    )
+    await check_upload_secrets(storage, streamed, allow=row.allow)
     prepared = await prepare_stored_bundle(
         storage, manifest.digest, unpacked_bytes=unpacked
     )
     result = await index_prepared_bundle(session, principal, prepared)
+    if result.created:
+        # As `POST /bundles` does: the pusher's benchmarks follow the new version.
+        await follow_pushed_version(session, principal, result.task)
     row.task_id = result.task.task_id
     row.finalized_at = datetime.now(UTC)
     await session.commit()

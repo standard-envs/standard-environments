@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T11:57:12.600006+00:00"
+timestamp: "2026-10-11T17:58:09.444652+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
+    method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T22:10:00Z"
     details: "Attestation only (server credential check, 2026-10-10): run-submission.md, which this note depends on, gained sentences on the API's credential check for bundle and skill-overlay uploads; nothing this note describes changed."

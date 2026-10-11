@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T17:19:03.027962+00:00"
+timestamp: "2026-10-11T17:58:09.240324+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Upload sessions rebuilt on main (2026-10-11): the upload-session passage read again after #810 merged; finalize runs the same credential check, with each file's size and the allow limits, and a session re-push repoints the pusher's benchmarks."
+    method: "Read the passage against services/upload_sessions.finalize (member_scan, check_upload_secrets, follow_pushed_version) and routers/uploads.py; test_upload_sessions passes, with the re-push test failing without the follow."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T12:25:09Z"
     details: "Upload sessions (2026-10-11): a section says how ge push uploads through POST /uploads, signed staging targets and finalize; schema head 9b4d2f6a8c15."

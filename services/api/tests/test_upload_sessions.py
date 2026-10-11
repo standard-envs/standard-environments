@@ -264,3 +264,40 @@ async def test_sessions_are_capped_owned_and_listed_files_checked(
         )
         == 0
     )
+
+
+async def test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version(
+    client, session, users, tmp_path: Path
+) -> None:
+    """As `POST /bundles` does: a re-push through a session repoints the pusher's live
+    benchmark holding the old version."""
+    root = write_bundle(tmp_path / "bundle")
+    first = (await _push(client, root)).json()["task"]
+    created = await client.post(
+        "/custom-benchmarks",
+        json={
+            "name": "follows",
+            "domain_keys": ["software_computing"],
+            "capability_keys": ["coding_software_maintenance"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 201, created.text
+    benchmark = created.json()["benchmark_id"]
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark}/tasks/append",
+        json={"tasks": [{"task_id": first["task_id"], "digest": first["digest"]}]},
+        headers=as_user(OWNER),
+    )
+    assert appended.status_code == 200, appended.text
+    (root / "instruction.md").write_text("Do the thing, carefully.\n")
+
+    second = (await _push(client, root)).json()["task"]
+
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark}/tasks", headers=as_user(OWNER)
+    )
+    assert second["version"] == first["version"] + 1
+    assert [item["task"]["task_id"] for item in page.json()["items"]] == [
+        second["task_id"]
+    ]
