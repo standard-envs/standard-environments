@@ -45,6 +45,11 @@ verified:
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
+  - by: "claude/ge-analyze-web"
+    at: "2026-10-11T06:40:00Z"
+    details: "ge-analyze web (2026-10-11): the analysis page reads every target kind and shows queued and failed launches; Analyze sits on the leaderboard, run groups, the task page, My tasks and My benchmarks, and the task page shows the newest suggestions."
+    method: "ge-analyze web (2026-10-11): read the new paragraph against analysis-view.tsx, analyze-control.tsx, task-suggestions.tsx and the pages that mount them; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:31:07Z"
     details: "ge-analyze launch (PR 817 round 3): the generated task passes the lane's sandbox admission, and GE_WEB_ORIGIN must be https off loopback."
@@ -977,6 +982,18 @@ error is shown to its launcher and admins, and everyone else reads "the analysis
 launch of the same target by the same user while the first one's job is pending or running
 returns the first, even once that job has published its report. Operators
 point the row at a pushed overlay with `ge_api.cli analysis-plugin set`.
+
+In the web, `/benchmarks/analyses/{id}` opens an analysis of any target kind: its header links
+back to the round's benchmark, the run group's benchmark, or My tasks, and a `queued` analysis
+says which harness is running it and re-reads every five seconds until it is `ready` or `failed`
+(the error shown). Analyze (`components/analyze-control.tsx`) appears on a completed leaderboard
+row for contributors and admins, on an expanded run group whose runs have all ended, on a task
+page beside a finished run, on My tasks for the selected tasks (each task's newest finished run
+of the caller's, from `GET /runs?task_id=&submitted_by=`; a task with none is named and left
+out), and on each My benchmarks card (the benchmark's newest run group with no run still
+active). The task page folds the newest `ready` analysis of its run above the task definition,
+opening the plugin's report for that task (`sections/*/tasks/<slug>.md`) or the summary when
+there is none.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

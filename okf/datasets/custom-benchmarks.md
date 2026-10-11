@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/ge-analyze-web"
+    at: "2026-10-11T06:40:00Z"
+    details: "ge-analyze web (2026-10-11): each My benchmarks card launches an analysis of the newest finished run group."
+    method: "ge-analyze web (2026-10-11): read the sentence against custom-benchmark-cards.tsx and AnalyzeBenchmark; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): the Runs paragraph adds that the owner can run an analysis in the app under the same owner-only rule."
@@ -204,7 +209,8 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private. The owner can also run one in
-the app (`POST /analyses/launch`), under the same rule.
+the app (`POST /analyses/launch`), under the same rule. Each My benchmarks card has "Analyze latest run", which
+launches one on the benchmark's newest run group whose runs have all ended.
 
 ## Where it shows
 
