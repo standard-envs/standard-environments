@@ -505,10 +505,9 @@ function MemberTable({
   const launchIds = order.filter((id) => selected.has(id) && runnableSet.has(id));
   const allSelected = launchIds.length === order.length;
   const allRunnableSelected = runnableIds.length > 0 && runnableIds.every((id) => selected.has(id));
-  const someRunnableSelected = runnableIds.some((id) => selected.has(id));
   const runnableSetOverCap = runnableIds.length < order.length && runnableIds.length > MAX_SUBSET_TASKS;
-  // Over the cap the header cannot select, but once some rows are picked it clears them.
-  const headerCannotFit = runnableSetOverCap && !someRunnableSelected;
+  // Over the cap the header cannot select, but once any row is picked, blocked ones too, it clears them.
+  const headerCannotFit = runnableSetOverCap && selected.size === 0;
   const overLimit = !allSelected && launchIds.length > MAX_SUBSET_TASKS;
   const liveSelection = allSelected
     ? ({ mode: "all" } as const)
@@ -598,8 +597,8 @@ function MemberTable({
                   header: {
                     label: "Select every task",
                     checked: allRunnableSelected,
-                    indeterminate: someRunnableSelected && !allRunnableSelected,
-                    disabled: runnableIds.length === 0 || headerCannotFit,
+                    indeterminate: selected.size > 0 && !allRunnableSelected,
+                    disabled: (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
                     title: headerCannotFit
                       ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
                       : undefined,

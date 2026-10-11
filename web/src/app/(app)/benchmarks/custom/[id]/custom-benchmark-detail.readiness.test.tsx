@@ -282,3 +282,20 @@ it("keeps a held launch's result shown when a refresh takes the live picks past 
   expect(screen.getByRole("region", { name: "Launch benchmark" })).toBeVisible();
   expect(screen.getByTestId("result-key").textContent).toBe(JSON.stringify({ mode: "all" }));
 }, 60000);
+
+it("lets the header clear a selection whose only pick turned unrunnable past the cap", async () => {
+  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
+  serve(members);
+  const user = userEvent.setup();
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  serve([{ ...members[0], task: { ...members[0].task, runReadiness: blockedReadiness } }, ...members.slice(1)]);
+  await act(() => client.invalidateQueries());
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+
+  const header = screen.getByRole("checkbox", { name: "Select every task" });
+  expect(header).toBeEnabled();
+  await user.click(header);
+
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+}, 60000);
