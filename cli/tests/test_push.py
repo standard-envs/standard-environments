@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from ge_cli import _push
 from ge_cli.main import app
+from ge_core import secret_scan
 
 runner = CliRunner()
 URL = "https://ge.test/api/ge"
@@ -537,6 +538,11 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
     assert both.exit_code == 0, both.output
     assert "allowed: environment/fixture.py: looks like a credential" in both.output
     assert len(seen) == 1
+    # The server runs the same check, so the globs travel with the upload.
+    assert seen[0].url.params.get_list("allow") == [
+        "environment/fixture.py",
+        "*/real.txt",
+    ]
 
 
 def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
@@ -770,7 +776,7 @@ def test_archive_inspection_has_a_decompressed_budget(tmp_path, monkeypatch):
     (task / "environment" / "bomb.tar.gz").write_bytes(
         _tar_bytes({"zeros.bin": b"\0" * (4 * 1024 * 1024)})
     )
-    monkeypatch.setattr(_push, "_MAX_INSPECT_BYTES", 1024 * 1024)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_BYTES", 1024 * 1024)
     reasons = _push.unsafe_reasons(task)
     assert reasons == [
         "environment/bomb.tar.gz: archive expands past the inspection limit"
@@ -783,7 +789,7 @@ def test_archive_inspection_has_a_member_budget(tmp_path, monkeypatch):
     (task / "environment" / "many.tar.gz").write_bytes(
         _tar_bytes({f"f{i}.txt": b"x" for i in range(20)})
     )
-    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_MEMBERS", 10)
     reasons = _push.unsafe_reasons(task)
     assert reasons == [
         "environment/many.tar.gz: archive has too many members to inspect"
@@ -870,7 +876,7 @@ def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkey
     task = make_task(tmp_path / "t")
     members = {"repo/.env": b"A=1\n", **{f"f{i}.txt": b"x" for i in range(20)}}
     (task / "environment" / "big.tar.gz").write_bytes(_tar_bytes(members))
-    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_MEMBERS", 10)
     assert _push.unsafe_reasons(task) == [
         "environment/big.tar.gz!repo/.env: credential file name",
         "environment/big.tar.gz: archive has too many members to inspect",
@@ -932,3 +938,113 @@ def test_push_trust_passes_the_judge_effort_to_the_ladder(tmp_path, monkeypatch,
         "gemini-3.6-flash",
         "low",
     )
+
+
+def test_allow_globs_past_the_servers_limits_are_refused_before_upload(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The server refuses more than its glob count or length, so the CLI says so
+    first and sends nothing."""
+    task = make_task(tmp_path / "task")
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+    globs = [arg for index in range(65) for arg in ("--allow", f"g{index}/*")]
+
+    many = runner.invoke(app, ["push", *globs, str(task)])
+    long = runner.invoke(app, ["push", "--allow", "g" * 513, str(task)])
+
+    for result in (many, long):
+        assert result.exit_code == 2, result.output
+        assert "allow globs" in result.output
+    assert seen == []
+
+
+def test_a_task_toml_past_the_toml_bound_is_refused_whatever_is_allowed(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The API refuses a task.toml past 256 KiB outright, so `ge push` does too, with
+    the same words, before any upload; no `--allow` glob changes that."""
+    task = make_task(tmp_path / "task")
+    toml = task / "task.toml"
+    toml.write_text("#" + "x" * (300 * 1024) + "\n" + toml.read_text())
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+
+    result = runner.invoke(
+        app, ["push", "--allow", "task.toml", "--allow", "*", str(task)]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert f"task.toml is past {secret_scan.MAX_TASK_TOML_BYTES} bytes" in result.output
+    assert seen == []
+
+
+def _toml_of_size(task, size: int) -> None:
+    """Pad *task*'s task.toml with a leading comment to exactly *size* bytes."""
+    toml = task / "task.toml"
+    body = toml.read_bytes()
+    toml.write_bytes(b"#" + b"x" * (size - len(body) - 2) + b"\n" + body)
+
+
+def test_a_task_toml_at_the_toml_bound_passes_and_one_byte_more_is_refused(
+    tmp_path,
+) -> None:
+    """The bound is inclusive: exactly `MAX_TASK_TOML_BYTES` is checked as usual."""
+    task = make_task(tmp_path / "t")
+    bound = secret_scan.MAX_TASK_TOML_BYTES
+
+    _toml_of_size(task, bound)
+    assert _push.unsafe_reasons(task) == []
+    _toml_of_size(task, bound + 1)
+    with pytest.raises(_push.PushRefused, match=f"task.toml is past {bound} bytes"):
+        _push.unsafe_reasons(task, allow=["task.toml", "*"])
+
+
+def test_a_deeply_nested_task_toml_is_refused_whatever_is_allowed(tmp_path) -> None:
+    """Nesting tomllib cannot parse in bounded memory is refused as the API does."""
+    task = make_task(tmp_path / "t")
+    toml = task / "task.toml"
+    toml.write_text(toml.read_text() + "a" + ".a" * 100 + ' = "x"\n')
+
+    with pytest.raises(_push.PushRefused, match="task.toml nests past 64 levels"):
+        _push.unsafe_reasons(task, allow=["task.toml", "*"])
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        (
+            b'[task]\nname = "acme/widget"\napi_key = "opaque"\n[broken\n',
+            "not valid TOML",
+        ),
+        (b"[task]\nname = '\xff'\n", "not UTF-8"),
+    ],
+)
+def test_an_unreadable_task_toml_is_refused_before_any_upload(
+    tmp_path, monkeypatch, login, body, words
+) -> None:
+    """A task.toml the scan cannot read is refused locally, with the API's words,
+    instead of being uploaded for the server to refuse."""
+    task = make_task(tmp_path / "t")
+    (task / "task.toml").write_bytes(body)
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+
+    result = runner.invoke(app, ["push", "--allow", "*", str(task)])
+
+    assert result.exit_code == 1, result.output
+    assert f"task.toml is {words}" in result.output
+    assert seen == []
+
+
+def test_a_pypirc_password_is_found_whatever_its_case(tmp_path) -> None:
+    """Twine reads .pypirc option names case-insensitively, so the scan does too."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / ".pypirc").write_text(
+        "[pypi]\nPassword = vendor-secret-with-no-known-prefix\n"
+    )
+
+    assert _push.unsafe_reasons(task) == [
+        "environment/.pypirc: looks like a credential"
+    ]

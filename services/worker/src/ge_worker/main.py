@@ -121,7 +121,10 @@ async def run() -> None:
             ),
         )
         imports = RepoImportActivities(
-            sessionmaker, services.storage, github_app_config(get_api_settings())
+            sessionmaker,
+            services.storage,
+            github_app_config(get_api_settings()),
+            services.settings.identity.api_key_prefix,
         )
         workers = [
             _worker(client, scope, queue, activities, settings, imports.all())

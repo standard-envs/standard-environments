@@ -11,6 +11,11 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T06:24:40Z"
+    details: "Credential check (2026-10-11): draft file writes run the upload credential check. The rest of the note was not re-read."
+    method: "Read the added sentence against authoring.write_draft_file (check_written_files); test_a_written_file_holding_a_credential_is_refused."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-11T00:00:00Z"
     method: "Written with the code. Each rule below has a test in test_task_orgs.py or test_orgs_api.py that failed before the guard was wired and passes after; the import refusal is covered in test_repo_imports_api.py."
@@ -59,7 +64,7 @@ For a new name:
 - In an org with no `orgs` row, the writer claims it and becomes its owner. Every claim path, `POST /orgs` and an automatic claim alike, applies one name rule (`org_name_problem`): a task identifier without `..`, so every claimed org can hold new-task and fork drafts. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. A name is a fork when any of its versions carries `forked_from_digest`, since a fork's later pushes do not repeat it. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
 - In a claimed org, an admin or a member may publish.
 
-Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
+Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Every file an edit writes goes through the upload credential check, with no `allow` globs, so a finding refuses the write. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
 
 ## Members
 
