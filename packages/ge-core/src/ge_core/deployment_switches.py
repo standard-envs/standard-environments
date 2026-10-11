@@ -132,9 +132,9 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "serves",
         "the task queues this worker polls",
         SwitchIntent.PROD_ONLY,
-        reason="dev leaves it unset so one process serves all three; the VM serves "
+        reason="dev leaves it unset so one process serves all four; the VM serves "
         "no host queue, whose marker, locks and run trees sit on the worker's disk",
-        prod_value='["shared","control"]',
+        prod_value='["shared","control","imports"]',
         on=None,
     ),
     DeploymentSwitch(

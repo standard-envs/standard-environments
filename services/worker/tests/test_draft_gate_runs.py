@@ -2099,7 +2099,8 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                 setup,
                 bundle_storage,
                 principal,
-                org="race",
+                # Its own org: committed rows outlive the test; an org has one owner.
+                org=user_id,
                 name=uuid4().hex,
             )
             draft_id = draft.draft_id
@@ -2210,6 +2211,10 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                         "REFERENCES draft_revisions(draft_id, revision_id) "
                         "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
                     )
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM orgs WHERE name = :user_id"),
+                    {"user_id": user_id},
                 )
                 await cleanup.execute(
                     sa.text("DELETE FROM users WHERE user_id = :user_id"),
