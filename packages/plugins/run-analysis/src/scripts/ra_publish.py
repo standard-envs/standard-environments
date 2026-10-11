@@ -31,7 +31,6 @@ from ra_common import (
     emit,
     load_index,
     plugin_version,
-    write_json,
 )
 from ra_fetch import TIMEOUT_SECONDS, credentials
 
@@ -39,8 +38,6 @@ from ra_fetch import TIMEOUT_SECONDS, credentials
 REPORT_FILES = ("SUMMARY.md", "results.csv", "ledger.tsv", INDEX_NAME, RECOMMENDATIONS_NAME)
 REPORT_DIRS = ("sections",)
 PACK_NAME = "report.tar.gz"
-#: Written once the platform accepted the report; an app job's grader checks it.
-PUBLISHED_NAME = "published.json"
 
 
 def version() -> str:
@@ -102,14 +99,7 @@ def publish(out: Path, model: str | None) -> dict[str, Any]:
     """Stream the packed report to the platform against the target `run.json` names."""
     route, where = target(load_index(out))
     base, key = credentials()
-    # An app job names the queued analysis this report fills; a laptop run names none.
-    launch = os.environ.get("RUN_ANALYSIS_LAUNCH")
-    params = [
-        ("producer", f"run-analysis@{version()}"),
-        *where,
-        *([("model", model)] if model else []),
-        *([("launch", launch)] if launch else []),
-    ]
+    params = [("producer", f"run-analysis@{version()}"), *where, *([("model", model)] if model else [])]
     url = f"{base.rstrip('/')}{route}?{urllib.parse.urlencode(params)}"
     packed = pack(out)
     with packed.open("rb") as body:
@@ -148,7 +138,6 @@ def main(argv: list[str] | None = None) -> int:
         "files": published["file_count"],
         "url": f"/benchmarks/analyses/{published['analysis_id']}",
     }
-    write_json(args.out / PUBLISHED_NAME, summary)
     emit(summary, args.json, [f"{name}: {value}" for name, value in summary.items()])
     return EXIT_OK
 

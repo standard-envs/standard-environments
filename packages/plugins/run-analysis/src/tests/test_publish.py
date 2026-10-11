@@ -185,54 +185,37 @@ def test_a_linked_directory_or_hard_link_in_the_report_is_never_packed(tmp_path)
     assert names == [*sorted(ra_publish.REPORT_FILES), "sections/g/analysis.md"]
 
 
-def test_an_app_job_names_its_queued_analysis_and_records_the_publish(api, out, capsys, monkeypatch):
-    """ge-analyze (2026-10-10): in an app job the platform sets RUN_ANALYSIS_LAUNCH, so the
-    upload fills the queued analysis, and published.json tells the job's grader it landed."""
+def test_a_publish_names_no_launch_and_leaves_no_receipt(api, out, capsys, monkeypatch):
+    """In-app runs never publish (the app files the report), so a stray RUN_ANALYSIS_LAUNCH
+    is not sent and nothing is written for a grader to read."""
     first = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2"
     assert ra_fetch.main(["--job", first, "--out", str(out), "--json"]) == 0
     capsys.readouterr()
     _report(out)
-    launch = "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"
-    monkeypatch.setenv("RUN_ANALYSIS_LAUNCH", launch)
-    params = [("job_id", first), ("launch", launch), ("producer", f"run-analysis@{ra_publish.version()}")]
-    api.world[request_key("/analyses", params)] = {"analysis_id": launch, "target_kind": "jobs", "file_count": 4}
+    monkeypatch.setenv("RUN_ANALYSIS_LAUNCH", "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10")
+    params = [("job_id", first), ("producer", f"run-analysis@{ra_publish.version()}")]
+    api.world[request_key("/analyses", params)] = {"analysis_id": first, "target_kind": "jobs", "file_count": 4}
 
     code = ra_publish.main(["--out", str(out), "--json"])
 
     assert code == 0, capsys.readouterr().err
-    assert json.loads((out / "published.json").read_text())["analysis_id"] == launch
+    assert api.requests[-1][:2] == ("POST", request_key("/analyses", params))
+    assert not (out / "published.json").exists()
 
 
-def test_the_key_may_come_from_the_environment_in_an_app_job(api, out, capsys, monkeypatch):
-    """An app job has no key file: RUN_ANALYSIS_API_KEY carries the job's own key."""
+def test_a_key_in_the_environment_alone_is_refused(api, out, capsys, monkeypatch):
+    """The key comes from the file RUN_ANALYSIS_API_KEY_FILE names; no run hands the
+    plugin a key in its environment."""
     monkeypatch.delenv("RUN_ANALYSIS_API_KEY_FILE")
     monkeypatch.setenv("RUN_ANALYSIS_API_KEY", "ge-sk-test-user")
 
-    assert ra_fetch.main(["--group", EARLY, "--out", str(out), "--json"]) == 0
-    assert api.requests[0][2] == "Bearer ge-sk-test-user"
+    with pytest.raises(Fatal, match="RUN_ANALYSIS_API_KEY_FILE"):
+        ra_fetch.credentials()
 
 
-def test_the_packed_skill_folder_runs_without_a_plugin_root(tmp_path):
-    """The folder an app job installs holds SKILL.md beside scripts/ and config/, no
-    compiled files, and a VERSION the publish reads in place of the plugin manifest."""
-    import subprocess
-    import sys
-
-    assert ra_publish.main is not None
+def test_the_plugin_ships_no_skill_folder_packer():
+    """The app publishes the skill folder from plugin.toml (ge_core.run_plugins), so no
+    script packs one for upload."""
     import ra_common
 
-    script = ra_common.PLUGIN_ROOT / "scripts" / "ra_skill_folder.py"
-    subprocess.run([sys.executable, str(script), "--dest", str(tmp_path / "pack")], check=True, capture_output=True)
-    folder = tmp_path / "pack" / "analyze-runs"
-    files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
-
-    assert {"SKILL.md", "VERSION", "scripts/ra_fetch.py", "config/error-types.toml"} <= files
-    assert not any("__pycache__" in f or f.endswith(".pyc") for f in files)
-    version = subprocess.run(
-        [sys.executable, "-c", "import ra_publish; print(ra_publish.version())"],
-        cwd=folder / "scripts",
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert version.stdout.strip() == ra_publish.version()
+    assert not (ra_common.PLUGIN_ROOT / "scripts" / "ra_skill_folder.py").exists()

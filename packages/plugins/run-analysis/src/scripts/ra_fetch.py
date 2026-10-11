@@ -135,20 +135,15 @@ class RecordedApi:
 
 
 def credentials() -> tuple[str, str]:
-    """The platform URL and the API key: from the key file, or, in an app job, from
-    RUN_ANALYSIS_API_KEY, which the platform sets for the job alone."""
+    """The platform URL and the API key read from the file RUN_ANALYSIS_API_KEY_FILE names."""
     base, key_file = os.environ.get("RUN_ANALYSIS_API_URL"), os.environ.get("RUN_ANALYSIS_API_KEY_FILE")
-    given = os.environ.get("RUN_ANALYSIS_API_KEY")
-    if not base or not (key_file or given):
+    if not base or not key_file:
         raise Fatal("set RUN_ANALYSIS_API_URL and RUN_ANALYSIS_API_KEY_FILE (a file holding the API key)")
-    if key_file:
-        try:
-            key = Path(key_file).read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            reason = exc.strerror if isinstance(exc, OSError) else "it is not UTF-8 text"
-            raise Fatal(f"cannot read the key file named by RUN_ANALYSIS_API_KEY_FILE: {reason}") from None
-    else:
-        key = (given or "").strip()
+    try:
+        key = Path(key_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else "it is not UTF-8 text"
+        raise Fatal(f"cannot read the key file named by RUN_ANALYSIS_API_KEY_FILE: {reason}") from None
     if not key or any(char.isspace() or not char.isprintable() for char in key):
         raise Fatal("the API key must be one line and nothing else")
     return base, key
