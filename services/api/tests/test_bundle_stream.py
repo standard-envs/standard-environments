@@ -399,3 +399,24 @@ async def test_without_an_entry_file_the_tree_is_kept_as_uploaded(tmp_path) -> N
         "review-security/references",
         "review-security/references/owasp.md",
     ]
+
+
+def test_the_upload_stream_does_not_load_authoring() -> None:
+    """Authoring calls the upload credential check, so the stream it rests on must not
+    depend back on authoring; a fresh interpreter shows what importing it loads."""
+    import subprocess
+    import sys
+
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, ge_api.services.upload_secrets; "
+            "print('ge_api.services.authoring' in sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert loaded.stdout.strip() == "False", loaded.stderr

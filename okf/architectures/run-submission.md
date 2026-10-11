@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T06:22:53.517763+00:00"
+timestamp: "2026-10-11T06:52:31.908540+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T06:52:31Z"
+    details: "Round 15: the server's byte scan runs under one 120 s deadline per upload."
+    method: "Read the sentence against upload_secrets.member_scan/_UploadScan and secret_scan.LeakScan/scan_deadline; test_an_upload_whose_scan_runs_past_its_deadline_is_refused fails on the prior source."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:22:53Z"
     details: "Round 14: the credential-check passage rewritten as the current contract, adding the draft editor's per-write check and the private save's check of changed files."
@@ -876,7 +881,8 @@ version's at that path; neither takes globs, so a finding refuses the write or t
 while files inherited unchanged are not checked again, having passed their own upload.
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
-as it streams in; a repeated path is judged by its last copy, the one stored), a platform key
+as it streams in, every file of one upload sharing one 120-second deadline past which the
+upload is refused; a repeated path is judged by its last copy, the one stored), a platform key
 under this deployment's prefix, and a literal value under a sensitive `task.toml` key. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more

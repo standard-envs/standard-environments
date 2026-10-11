@@ -14,9 +14,12 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, Any, Protocol, TypeVar
 
-from ge_api.services.authoring import MAX_TREE_ENTRIES
 from ge_core.bounded_tar import BoundedTarInfo
-from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES, MAX_BUNDLE_ENTRIES
+from ge_core.bundle import (
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_BUNDLE_ENTRIES,
+    MAX_TREE_ENTRIES,
+)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,

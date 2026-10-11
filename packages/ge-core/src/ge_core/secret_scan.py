@@ -161,14 +161,23 @@ _SCAN_BYTES = 4 * 1024 * 1024
 _OVERLAP = 64 * 1024
 
 
+def scan_deadline() -> float:
+    """When scanning that starts now passes its time budget, as `LeakScan` reads it."""
+    return time.monotonic() + _MAX_INSPECT_SECONDS
+
+
 class LeakScan:
     """One file's bytes checked as they pass, in any chunk sizes; `found` is the
     answer once the last chunk is fed."""
 
-    def __init__(self, name: str, platform: re.Pattern[str]) -> None:
-        """Check the file called *name* against the shapes and *platform*'s keys."""
+    def __init__(
+        self, name: str, platform: re.Pattern[str], deadline: float | None = None
+    ) -> None:
+        """Check the file called *name* against the shapes and *platform*'s keys,
+        raising `OverBudget` once a window is due past *deadline*, if any."""
         self._name = name
         self._platform = platform
+        self._deadline = deadline
         self._tail = b""
         self._pending: list[bytes] = []
         self._pending_bytes = 0
@@ -191,6 +200,10 @@ class LeakScan:
 
     def _check(self) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap."""
+        if self._deadline is not None and time.monotonic() > self._deadline:
+            raise OverBudget(
+                f"scanning for credentials took longer than {_MAX_INSPECT_SECONDS} s"
+            )
         window = self._tail + b"".join(self._pending)
         self.found = _leaks(self._name, window, self._platform)
         self._tail = window[-_OVERLAP:]

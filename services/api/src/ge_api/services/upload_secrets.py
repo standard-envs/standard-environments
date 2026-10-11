@@ -16,10 +16,12 @@ from ge_core.secret_scan import (
     AllowWorkSpent,
     Findings,
     LeakScan,
+    OverBudget,
     add_finding,
     allow_limits_refusal,
     platform_key,
     refusal_summary,
+    scan_deadline,
     secret_name,
     task_toml_refusal,
     toml_secrets,
@@ -37,10 +39,23 @@ NESTED_NOT_SCANNED = (
 )
 
 
+class _UploadScan(LeakScan):
+    """A file's scan under its whole upload's deadline, refused once past it."""
+
+    def _check(self) -> None:
+        """Scan the window, or refuse the upload once the deadline has passed."""
+        try:
+            super()._check()
+        except OverBudget as exc:
+            raise UploadRefused(str(exc)) from exc
+
+
 def member_scan(key_prefix: str) -> Callable[[str], LeakScan]:
-    """The byte check `store_streamed_bundle` runs on each file as it streams in."""
+    """The byte check `store_streamed_bundle` runs on each file as it streams in, all
+    of one upload's files sharing one deadline."""
     platform = platform_key(key_prefix)
-    return lambda path: LeakScan(path, platform)
+    deadline = scan_deadline()
+    return lambda path: _UploadScan(path, platform, deadline)
 
 
 def _reasons(
@@ -104,11 +119,12 @@ async def check_upload_secrets(
 def _flagged(storage: ObjectStorage, entries: Sequence[LayerEntry]) -> set[str]:
     """Paths among *entries* whose stored bytes look like a credential; blocking."""
     platform = platform_key(get_settings().identity.api_key_prefix)
+    deadline = scan_deadline()
     found = set()
     for entry in entries:
         if entry.directory or entry.digest is None:
             continue
-        scan = LeakScan(entry.path, platform)
+        scan = _UploadScan(entry.path, platform, deadline)
         size = entry.size or 0
         with storage.open_reader(entry.digest, expected_size=size) as reader:
             while chunk := reader.read(STREAM_CHUNK_BYTES):

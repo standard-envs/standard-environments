@@ -446,7 +446,7 @@ async def test_a_save_checks_every_file_its_revision_changed(
 ) -> None:
     """Files that reached the draft by any other way than a checked write are
     checked at the save, against the base version's bytes."""
-    from ge_api.services import upload_secrets
+    from ge_api.services import authoring
 
     forked = await _fork(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
@@ -455,7 +455,7 @@ async def test_a_save_checks_every_file_its_revision_changed(
         """A write path that runs no check of its own."""
 
     with monkeypatch.context() as patched:
-        patched.setattr(upload_secrets, "check_written_files", unchecked)
+        patched.setattr(authoring, "check_written_files", unchecked)
         written = await _write(client, draft, "tests/notes.txt", TOKEN)
     assert written.status_code == 200, written.text
 
@@ -463,3 +463,28 @@ async def test_a_save_checks_every_file_its_revision_changed(
 
     assert refused.status_code == 422, refused.text
     assert "tests/notes.txt: looks like a credential" in (refused.json()["detail"])
+
+
+async def test_a_save_checks_a_replaced_file_at_an_inherited_path(
+    session, client, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """New bytes at a path the base holds count as changed, so a credential written
+    over an inherited file is refused at the save."""
+    from ge_api.services import authoring
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Edited.\n")
+    inherited = "tests/test.sh"
+
+    async def unchecked(*_args: object) -> None:
+        """A write path that runs no check of its own."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(authoring, "check_written_files", unchecked)
+        written = await _write(client, draft, inherited, f"echo {TOKEN}\n")
+    assert written.status_code == 200, written.text
+
+    refused = await _save(client, written.json())
+
+    assert refused.status_code == 422, refused.text
+    assert f"{inherited}: looks like a credential" in refused.json()["detail"]

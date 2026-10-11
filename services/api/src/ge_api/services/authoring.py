@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
+from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
@@ -47,9 +48,11 @@ from ge_api.services.bundles import (
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
+from ge_api.services.upload_secrets import check_written_files
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
     DIGEST_FILES,
+    MAX_TREE_ENTRIES,
     CorruptBundleObject,
     LegacyTarballBundle,
     derive_bundle,
@@ -87,7 +90,6 @@ from ge_core.task_tree import ManifestTree
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-MAX_TREE_ENTRIES = 100_000
 MAX_AUTHORING_READ_CONCURRENCY = 8
 MAX_PATH_BYTES = 1024
 MAX_PATH_COMPONENT_BYTES = 255
@@ -1267,10 +1269,6 @@ async def write_draft_file(
     stored = await storage.put_bytes(data)
     if stored.digest != digest:
         raise AuthoringValidationError("object storage returned the wrong file digest")
-    # Imported here: the upload modules import this one for its tree limit.
-    from ge_api.services.bundle_stream import UploadRefused
-    from ge_api.services.upload_secrets import check_written_files
-
     try:
         await check_written_files(storage, [LayerEntry(path, digest, len(data))])
     except UploadRefused as exc:

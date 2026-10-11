@@ -443,3 +443,29 @@ async def test_allow_globs_past_their_matching_budget_refuse_the_upload(
     assert refused.status_code == 422, refused.text
     assert "allow globs take too long" in refused.json()["detail"]
     assert await _task_count(session) == 0
+
+
+async def test_an_upload_whose_scan_runs_past_its_deadline_is_refused(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every file of one upload shares one scan deadline; once a window is due past
+    it, the upload is refused with the budget's reason and nothing is indexed."""
+    clock = iter([0.0])
+
+    class _Clock:
+        """Time that stands at 0 for the deadline, then jumps far past it."""
+
+        @staticmethod
+        def monotonic() -> float:
+            """0 once, then an hour later forever."""
+            return next(clock, 3600.0)
+
+    monkeypatch.setattr(secret_scan, "time", _Clock)
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    assert (
+        "scanning for credentials took longer than 120 s" in (refused.json()["detail"])
+    )
+    assert await _task_count(session) == 0
