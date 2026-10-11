@@ -11,7 +11,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base, created_at, digest_check
 
-
 _TARGET_KINDS = ", ".join(repr(kind.value) for kind in AnalysisTarget)
 
 
