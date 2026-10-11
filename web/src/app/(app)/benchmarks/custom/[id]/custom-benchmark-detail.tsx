@@ -517,7 +517,8 @@ function MemberTable({
   const picksKey = JSON.stringify([...selected]);
   const nextHeld = heldLaunch(held, liveKey, picksKey, launching);
   if (nextHeld !== held) setHeld(nextHeld);
-  const launchable = (nextHeld !== null || launchIds.length > 0) && !dirty && !overLimit;
+  // A held result stays shown over the cap; the launcher itself refuses an over-cap launch.
+  const launchable = !dirty && (nextHeld !== null || (launchIds.length > 0 && !overLimit));
   // Mounted on first use and hidden after, so run settings survive order edits.
   if (launchable && !launcherShown) setLauncherShown(true);
   return (

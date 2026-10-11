@@ -297,7 +297,15 @@ function BenchmarkRunLauncherIntent({
   const credentialSnapshot = judge.vaultCredentials;
   // A comparison's caps are its total; the server splits them across versions.
   const comparedVersions = siblingRunGroups(targets).length;
+  // A pick that turns runnable again can take a page's subset past the cap.
+  const overCap =
+    taskSelection?.mode === "subset" && taskSelection.taskIds.length > MAX_SUBSET_TASKS
+      ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: remove ${
+          taskSelection.taskIds.length - MAX_SUBSET_TASKS
+        } to launch.`
+      : null;
   const refusal =
+    overCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
     (targets.length === 0 ? [targets] : siblingRunGroups(targets))

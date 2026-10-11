@@ -17,7 +17,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
 
-import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
 
 const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
@@ -2669,6 +2669,42 @@ describe("BenchmarkRunLauncher", () => {
     await act(async () => rejectSecond(new Error("old selection failed")));
     expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("refuses a subset a page handed it past the subset cap", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 600,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const ids = Array.from({ length: MAX_SUBSET_TASKS + 1 }, (_, index) => `t-${index}`);
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          source={datasetSource(DATASET_ID)}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: ids }}
+          selectedTaskCount={ids.length}
+          totalTaskCount={600}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+
+    expect(
+      screen.getByText(`Over the ${MAX_SUBSET_TASKS}-task subset limit: remove 1 to launch.`),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("keeps Launch disabled while a launch from an earlier selection is in flight", async () => {

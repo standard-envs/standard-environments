@@ -1,21 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  CorpusQuery,
-  CorpusTask,
-  CorpusTaskPage,
-  TaxonomyFacets,
-} from "@/data/dataset-client";
+import type { CorpusQuery, CorpusTaskPage } from "@/data/dataset-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 import * as datasetApi from "@/data/dataset-client";
 import { qualifiedTaskName } from "@/data/dataset-client";
-import type { RunGroupPage } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import type { Run, RunPage } from "@/data/runs-client";
+import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -93,179 +85,23 @@ vi.mock("@/components/fork-dialog", async () => {
   };
 });
 
-const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
-const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
-
-const APEX_SECTORS: TaxonomyFacets = {
-  items: [
-    { value: "Investment Banking", taskCount: 37 },
-    { value: "Management Consulting", taskCount: 29 },
-  ],
-  total: 480,
-  derived: false,
-  truncated: false,
-};
-
-const AGENCY_SECTORS: TaxonomyFacets = {
-  items: [{ value: "Legal", taskCount: 14 }],
-  total: 14,
-  derived: true,
-  truncated: false,
-};
-
-const CATEGORIES: TaxonomyFacets = {
-  items: [{ value: "Research", taskCount: 12 }],
-  total: 480,
-  derived: false,
-  truncated: false,
-};
-
-function renderDetail(
-  datasetId = datasetApi.DERIVED_CORPUS_ID,
-  initialDomain = "",
-  initialView: "tasks" | "runs" = "tasks",
-) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return {
-    client,
-    ...render(
-      <BenchmarkDetail
-        datasetId={datasetId}
-        initialDomain={initialDomain}
-        initialView={initialView}
-      />,
-      { wrapper: Wrapper },
-    ),
-  };
-}
-
-function corpusPageButton(name: "Next page" | "Previous page") {
-  return within(
-    screen.getByRole("navigation", { name: "Corpus pages" }),
-  ).getByRole("button", { name });
-}
-
-// Selection controls have no named container; narrow by native button text
-// before checking semantics, avoiding accessible names for every row action.
-function selectionButton(name: string) {
-  const button = screen.getByText(name, { selector: "button" });
-  expect(button).toHaveRole("button");
-  expect(button).toHaveAccessibleName(name);
-  expect(button).toBeVisible();
-  return button;
-}
-
-/** Scope runs by dataset identity; task org can differ from publication org. */
-function task(index: number, org = "apex-agents"): CorpusTask {
-  return {
-    id: `0000000${index}-ccea-4887-b7f7-d8e53cd0d2f3`,
-    org,
-    name: `apex-${index}`,
-    title: `Task ${index}`,
-    domain: "finance",
-    category: null,
-    difficulty: "hard",
-    state: "accepted",
-    version: 1,
-    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
-    tags: ["ledger"],
-    appSlugs: ["sheets"],
-    createdAt: "2026-08-21T12:00:00Z",
-    provenance: "benchmark_reference",
-  };
-}
-
-function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage {
-  return { items: [task(index)], total, limit: 50, offset };
-}
-
-/** A page of `count` sequential tasks starting at `offset + 1` (ticket 172:
- * proves the header checkbox never reaches past the rendered page). */
-function manyTasksPage(
-  offset: number,
-  count: number,
-  total: number,
-  limit = 50,
-): CorpusTaskPage {
-  const items = Array.from({ length: count }, (_unused, i) => task(offset + i + 1));
-  return { items, total, limit, offset };
-}
-
-const EMPTY_RUN_PAGE: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
-const EMPTY_GROUP_PAGE: RunGroupPage = {
-  items: [],
-  total: 0,
-  limit: 50,
-  offset: 0,
-};
-
-function run(overrides: Partial<Run> = {}): Run {
-  return {
-    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
-    taskName: "apex-1",
-    org: "apex-agents",
-    dataset: "apex-agents/apex-agents",
-    agent: "codex",
-    model: "gpt-5.4",
-    status: "succeeded",
-    cancelRequestedAt: null,
-    reward: 1,
-    costUsd: 0.36,
-    lastError: null,
-    failureStage: null,
-    failureReason: null,
-    failureRetryable: null,
-    retryOfJobId: null,
-    retryOfTrialId: null,
-    replacedByJobId: null,
-    replacedByJobStatus: null,
-    submittedAt: "2026-08-27T02:15:00Z",
-    startedAt: "2026-08-27T02:15:04Z",
-    finishedAt: "2026-08-27T02:17:41Z",
-    submittedBy: "dev-contributor",
-    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
-    ...overrides,
-  };
-}
-
-function datasetDetail(
-  id: string,
-  org: string,
-  name: string,
-): datasetApi.DatasetDetail {
-  return {
-    id,
-    org,
-    name,
-    version: "1.0.0",
-    taskCount: 14,
-    scoredRunCount: 0,
-    licenseExpression: "UNKNOWN",
-    sourceRevision: "a45098c",
-    description: `${name} benchmark.`,
-    sourcePublishedAt: "2026-06-18T21:09:53Z",
-    derived: false,
-    provenance: {
-      sourceUpstream: `urn:ge:harbor-dataset:${name}`,
-      sourceRevisionKind: "sha256",
-      sourceRevisionValue: "a45098c",
-      sourceDigest: null,
-      converterName: "ge-harbor-dataset-curate",
-      converterVersion: "1.0.0",
-      harborVersion: "0.21.0",
-      licenseExpression: "UNKNOWN",
-      licenseSource: null,
-      notices: [],
-      createdAt: "2026-08-26T18:54:31.968066Z",
-    },
-  };
-}
+import {
+  AGENCY_BENCH_ID,
+  AGENCY_SECTORS,
+  APEX_AGENTS_ID,
+  APEX_SECTORS,
+  CATEGORIES,
+  corpusPage,
+  corpusPageButton,
+  datasetDetail,
+  EMPTY_GROUP_PAGE,
+  EMPTY_RUN_PAGE,
+  manyTasksPage,
+  renderDetail,
+  run,
+  selectionButton,
+  task,
+} from "./benchmark-detail.test-support";
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -297,215 +133,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+
 describe("BenchmarkDetail", () => {
-  it("blocks selecting a task the API reports as unrunnable, with its reason", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [
-        {
-          ...task(1),
-          runReadiness: {
-            runnable: false,
-            admission: "needs_trust",
-            reason: "Needs a trust receipt.",
-            canTrust: true,
-          },
-        },
-        task(2),
-      ],
-      total: 2,
-      limit: 50,
-      offset: 0,
-    });
-    renderDetail(APEX_AGENTS_ID);
-    const blocked = await screen.findByRole("checkbox", { name: "Select Task 1" });
-    expect(blocked).toBeDisabled();
-    expect(blocked).toHaveAttribute("title", "Needs a trust receipt.");
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("checkbox", { name: "Select all tasks on this page" }));
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
-    expect(blocked).not.toBeChecked();
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    const page = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1), task(2)], total: 2, limit: 50, offset: 0,
-    });
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    page.mockResolvedValue({ items: [blockedNow, task(2)], total: 2, limit: 50, offset: 0 });
-    await act(() => client.invalidateQueries());
-
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
-    expect(screen.getByTestId("task-selection").textContent).toContain(task(2).id);
-    expect(screen.getByTestId("task-selection").textContent).not.toContain(task(1).id);
-  });
-
-  it("keeps a blocked pick out of the launch after paging away from its row", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    let firstPage = [task(1), task(2)];
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items: (query?.offset ?? 0) === 0 ? firstPage : [task(51)],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    firstPage = [blockedNow, task(2)];
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Next page"));
-    await screen.findByRole("checkbox", { name: "Select Task 51" });
-
-    const launch = screen.getByTestId("task-selection").textContent ?? "";
-    expect(launch).toContain(task(2).id);
-    expect(launch).not.toContain(task(1).id);
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("ends an all-mode selection when a visited page turns out to hold a blocked task", async () => {
-    const blocked = {
-      ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items: (query?.offset ?? 0) === 0 ? [task(1)] : [blocked],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: /Select entire benchmark/ }));
-    expect(screen.getByTestId("task-selection").textContent).toContain("all");
-    await user.click(corpusPageButton("Next page"));
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-
-    expect(screen.getByTestId("task-selection").textContent).not.toContain("all");
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("forgets blocked tasks seen for another identity", async () => {
-    const blocked = {
-      ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items:
-        (query?.offset ?? 0) === 0
-          ? [task(1)]
-          : [identityStore.getSnapshot().userId === identityStore.PRESETS.contributor.userId ? blocked : task(51)],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    renderDetail(APEX_AGENTS_ID);
-    await screen.findByRole("checkbox", { name: "Select Task 1" });
-    await user.click(corpusPageButton("Next page"));
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Previous page"));
-    await screen.findByRole("checkbox", { name: "Select Task 1" });
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-
-    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
-
-    expect(await screen.findByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
-  });
-
-  it("drops the previous identity's blocked tasks still shown while the new page loads", async () => {
-    const blocked = {
-      ...task(2),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
-      items:
-        identityStore.getSnapshot().userId === identityStore.PRESETS.contributor.userId
-          ? [task(1), blocked]
-          : [task(1), task(3)],
-      total: 120, limit: 50, offset: 0,
-    }));
-    renderDetail(APEX_AGENTS_ID);
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-
-    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
-
-    await screen.findByRole("checkbox", { name: "Select Task 3" });
-    expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
-  });
-
-  it("keeps a launch's result key through a readiness refresh, while a relaunch submits runnable picks", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    let rows = [task(1), task(2), task(3)];
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
-      items: rows, total: 3, limit: 50, offset: 0,
-    }));
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    const selection = () => JSON.parse(screen.getByTestId("task-selection").textContent ?? "{}");
-    const resultKey = () => screen.getByTestId("result-key").textContent;
-    const launched = JSON.stringify({ mode: "subset", taskIds: [task(1).id, task(2).id] });
-    expect(resultKey()).toBe(launched);
-
-    await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
-    rows = [blockedNow, task(2), task(3)];
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
-    // The result stays under the launched key; the next launch would send only Task 2.
-    expect(resultKey()).toBe(launched);
-    expect(selection()).toEqual({ mode: "subset", taskIds: [task(2).id] });
-
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
-    const picked = { mode: "subset", taskIds: [task(2).id, task(3).id] };
-    expect(selection()).toEqual(picked);
-    expect(resultKey()).toBe(JSON.stringify(picked));
-  });
-
-  it("returns a pick to the launch once a refetch reports it runnable again", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    let rows = [task(1), task(2)];
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
-      items: rows, total: 2, limit: 50, offset: 0,
-    }));
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    rows = [blockedNow, task(2)];
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(screen.queryByText(/outside this page/)).toBeNull();
-    rows = [task(1), task(2)];
-    await act(() => client.invalidateQueries());
-
-    await waitFor(() => expect(screen.queryByText(/not runnable/)).toBeNull());
-    expect(screen.getByTestId("task-selection").textContent).toContain(task(1).id);
-  });
-
   it("keeps optional metadata available without crowding the default table", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -1141,38 +770,6 @@ describe("BenchmarkDetail", () => {
     );
     // No partial add: the selection is still exactly the 460 from page one.
     expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
-  }, 60000);
-
-  it("frees a subset slot when a picked task at the 500-task cap turns unrunnable", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
-    };
-    let first = manyTasksPage(0, 500, 600, 500);
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
-      items: [], total: 600, derived: false, truncated: false,
-    });
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
-      (query?.offset ?? 0) === 0 ? first : manyTasksPage(500, 100, 600, 500),
-    );
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.selectOptions(await screen.findByLabelText("per page"), "500");
-    await user.click(await screen.findByRole("checkbox", { name: "Select all tasks on this page" }));
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
-    first = { ...first, items: [blockedNow, ...first.items.slice(1)] };
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Next page"));
-
-    const freed = await screen.findByRole("checkbox", { name: "Select Task 501" });
-    expect(freed).toBeEnabled();
-    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
-    expect(screen.queryByText(/subset limit is reached/)).toBeNull();
-    await user.click(freed);
-    expect(freed).toBeChecked();
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
   }, 60000);
 
   it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
