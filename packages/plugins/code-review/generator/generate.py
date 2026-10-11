@@ -39,7 +39,7 @@ from review_core.contracts.models import REVIEWERS  # noqa: E402
 
 CASES = HERE / "cases"
 OUT = PACKAGE / "evals" / "team-tasks"
-# Throwaway build folders: outside the repository, never under /tmp.
+# Throwaway build folders: outside the repository and the OS temp folder.
 WORK = Path.home() / ".cache" / "ge-code-review-evals"
 # What an intent may not give away: it says what the change is for, never what is wrong with it.
 _INTENT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -169,14 +169,14 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && npm install -g @anthropic-ai/claude-code@{i["claude"]} @openai/codex@{i["codex"]} \\
  && claude --version && codex --version
-COPY vendor/{i["rewardkit_wheel"]} /tmp/
+COPY vendor/{i["rewardkit_wheel"]} /opt/grader/
 RUN pip install --no-cache-dir uv \\
  && uv pip install --system --no-cache --exclude-newer {i["exclude_newer"]} \\
-      '/tmp/{i["rewardkit_wheel"]}[all]' \\
+      '/opt/grader/{i["rewardkit_wheel"]}[all]' \\
  && python3 -c "from rewardkit.agents import known_agents; assert {{'agy', 'claude-code', 'codex'}} <= known_agents()"
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=1
-COPY vendor/install_agy.py /tmp/
-RUN python3 /tmp/install_agy.py
+COPY vendor/install_agy.py /opt/grader/
+RUN python3 /opt/grader/install_agy.py
 RUN chmod 755 /usr/local/bin/agy && agy --version
 COPY . /tests/
 RUN chmod +x /tests/test.sh
