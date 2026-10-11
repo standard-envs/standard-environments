@@ -34,6 +34,7 @@ verified:
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:34Z"
     details: "ge-analyze (Codex, PR 814): a jobs read also requires harbor_run jobs; only the finished-status rule is upload-only."
