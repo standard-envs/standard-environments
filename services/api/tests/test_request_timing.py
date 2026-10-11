@@ -3,17 +3,56 @@
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.performance import RequestTimingMiddleware, measure_stage
+from ge_api.testing import as_user
+
+
+def test_timing_logs_are_emitted_with_default_uvicorn_configuration():
+    """The deployment's default server logging must retain timing records."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import uvicorn; from ge_api.performance import logger; "
+            "uvicorn.Config('ge_api.main:app'); logger.info('api_request probe')",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "api_request probe" in result.stderr
+
+
+async def test_real_app_reports_route_template_and_timings(client, users, caplog):
+    """The registered middleware must measure routed errors without exposing IDs."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    task_id = "00000000-0000-0000-0000-000000000001"
+    response = await client.get(f"/tasks/{task_id}", headers=as_user("dev-admin"))
+    assert response.status_code == 404
+    for stage in ("api", "db", "db_connect", "auth", "queue"):
+        assert f"{stage};dur=" in response.headers["server-timing"]
+    [record] = [
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    ]
+    timing = json.loads(record.message.removeprefix("api_request "))
+    assert timing["route"] == "/tasks/{task_id}"
+    assert timing["status"] == 404
+    assert timing["db_queries"] > 0
+    assert task_id not in record.message
 
 
 async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):
     """Each log contains only that request's queries and a route template."""
-    caplog.set_level(logging.INFO, logger="ge_api.performance")
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
 
     async def app(scope, receive, send):
         """Interleave independent database requests."""
@@ -57,7 +96,7 @@ async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):
     logs = [
         json.loads(record.message.removeprefix("api_request "))
         for record in caplog.records
-        if record.name == "ge_api.performance"
+        if record.name == "uvicorn.error.ge_api.performance"
     ]
     assert sorted(log["db_queries"] for log in logs) == [1, 3]
     assert all(log["route"] == "/probe/{id}" and log["db_ms"] > 0 for log in logs)
@@ -93,7 +132,7 @@ async def test_timing_forwards_stream_chunks_before_completion():
 
 async def test_failed_sql_is_counted_and_request_context_is_reset(engine, caplog):
     """A database error is measured without leaking its SQL or the next operation."""
-    caplog.set_level(logging.INFO, logger="ge_api.performance")
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
 
     async def app(scope, receive, send):
         """Turn a failed database read into a normal error response."""
@@ -117,7 +156,9 @@ async def test_failed_sql_is_counted_and_request_context_is_reset(engine, caplog
     async with engine.connect() as connection:
         await connection.execute(sa.text("SELECT 1"))
     [record] = [
-        record for record in caplog.records if record.name == "ge_api.performance"
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
     ]
     timing = json.loads(record.message.removeprefix("api_request "))
     assert timing["db_queries"] == 1

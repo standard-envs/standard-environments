@@ -205,7 +205,8 @@ includes its SQL, and connection setup is not a pure pool-wait measurement.
 The web bridge forwards those timings and adds its fetch-to-headers interval as
 `upstream`; that interval excludes WorkOS processing before the bridge.
 
-Each completed request logs an `api_request` record with the route template,
+Each completed request logs an `api_request` record through Uvicorn's configured
+error logger at INFO level, with the route template,
 method, status, header and total duration, SQL count and those intervals. SQL
 text, parameters, actual URLs and user identifiers are not included. Streaming
 responses pass through without buffering; header timings exclude later stream

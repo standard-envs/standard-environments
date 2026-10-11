@@ -6,6 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from test_dataset_reads_api import _member, _publication, _scored_run
 
+from ge_api.db.tables import CanonicalDatasetTask
 from ge_api.services.dataset_reads import list_publications
 
 
@@ -23,6 +24,8 @@ async def test_publication_counts_do_not_rescan_jobs_per_publication(session, us
         dataset_id = await _publication(session, name=seed, seed=seed, task_count=1)
         task = await _member(session, dataset_id, ordinal=0, seed=seed)
         await _scored_run(session, task, seed=seed)
+    await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(
         sa.text("ANALYZE job_submissions, tasks, canonical_dataset_tasks")
     )
@@ -69,12 +72,16 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
         session, name="query-rounds", seed="query-rounds", task_count=24
     )
     for index in range(24):
-        task = await _member(session, dataset_id, ordinal=index, seed="query-rounds")
+        task = await _member(
+            session, dataset_id, ordinal=index, seed=f"query-rounds-{index}"
+        )
         for attempt in range(2):
             job = await _run(session, task, status=RunStatus.SUCCEEDED)
             await _score(
                 session, job, task, seed=f"{index}-{attempt}", config_version="1.0.0"
             )
+    await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(
         sa.text("ANALYZE job_submissions, trials, canonical_dataset_tasks")
     )
@@ -159,7 +166,6 @@ async def test_grouped_counts_deduplicate_membership_but_keep_each_publication(
     session, users
 ):
     """A run counts once per publication even when its task has two ordinals."""
-    from ge_api.db.tables import CanonicalDatasetTask
     from ge_api.services.dataset_reads import get_publication
     from ge_core.ports.identity import Principal, Role
 
@@ -189,6 +195,8 @@ async def test_grouped_counts_deduplicate_membership_but_keep_each_publication(
     )
     session.add(CanonicalDatasetTask(**{**values, "dataset_id": second}))
     await session.flush()
+    await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     for principal in (
         None,
         Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),

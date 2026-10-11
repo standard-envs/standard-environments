@@ -9,14 +9,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.ge_api.performance")
 
 
 @dataclass
@@ -36,7 +36,7 @@ _timings: ContextVar[RequestTimings | None] = ContextVar(
 
 
 @contextmanager
-def measure_stage(name: str) -> Iterator[None]:
+def measure_stage(name: Literal["auth_ms", "queue_ms"]) -> Iterator[None]:
     """Measure authentication or admission wait within the current request."""
     timings = _timings.get()
     started = perf_counter()
