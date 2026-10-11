@@ -549,6 +549,7 @@ async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
         """The preflight with the live probe on, as production runs it."""
 
         def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
             kwargs["enabled"] = True
             super().__init__(*args, **kwargs)
 
@@ -563,7 +564,10 @@ async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
     )
 
     assert launched.status_code == 409, launched.text
-    assert launched.json()["detail"]["code"] == "credential_unusable"
+    assert launched.json()["detail"] == {
+        "code": "credential_unusable",
+        "message": "the analysis credential is not usable; an admin must replace it",
+    }
     assert queued == 0
 
 
@@ -586,6 +590,7 @@ async def test_a_repeat_launch_returns_the_running_one_without_probing_again(
         """The preflight with the live probe on, as production runs it."""
 
         def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
             kwargs["enabled"] = True
             super().__init__(*args, **kwargs)
 
@@ -600,3 +605,90 @@ async def test_a_repeat_launch_returns_the_running_one_without_probing_again(
     assert first.status_code == 201, first.text
     assert again.json()["analysis_id"] == first.json()["analysis_id"]
     assert len(probed) == 1
+
+
+async def test_simultaneous_launches_of_one_target_queue_one_run(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Two clicks racing in separate transactions: the launch lock lets the first
+    queue, and the second returns that analysis instead of a second job."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings, User
+    from ge_api.services.analyses import target_spec
+    from ge_api.services.credentials import register_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                User(user_id=ADMIN, role=Role.ADMIN, is_active=True),
+                User(user_id=OWNER, role=Role.CONTRIBUTOR, is_active=True),
+            ]
+        )
+    async with sessions() as session, session.begin():
+        credential = await register_credential(
+            session,
+            services.secrets,
+            user_id=ADMIN,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            label="analysis",
+            secret="sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3,
+            salt="plugin-race",
+        )
+        session.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.EVERYONE,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                credential_id=credential.credential_id,
+            )
+        )
+        source = JobSubmission(
+            harbor_job_config={}, submitted_by=OWNER, status=RunStatus.SUCCEEDED
+        )
+        session.add(source)
+    real_ceiling = plugin_runs.enforce_ceiling
+
+    async def slow_ceiling(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Hold the launch's transaction so the other click overlaps it."""
+        await asyncio.sleep(0.3)
+        return await real_ceiling(*args, **kwargs)
+
+    monkeypatch.setattr(plugin_runs, "enforce_ceiling", slow_ceiling)
+
+    async def click():  # noqa: ANN202
+        """One launch in its own transaction, as one request runs it."""
+        async with sessions() as session, session.begin():
+            analysis = await plugin_runs.launch_plugin_run(
+                session,
+                services.storage,
+                services.settings,
+                target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                "run-analysis",
+                meter=services.meter,
+                tokens_per_trial=100_000,
+                usd_per_million_tokens=15.0,
+                catalogs=None,
+                secrets=services.secrets,
+                live_probe=False,
+            )
+            return analysis.analysis_id
+
+    first, second = await asyncio.gather(click(), click())
+    async with sessions() as session:
+        jobs = await session.scalar(
+            sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
+        )
+
+    assert first == second
+    assert jobs == 1

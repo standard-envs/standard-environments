@@ -3,6 +3,7 @@ an analysis and the `plugin_run` job that writes it."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -111,6 +112,11 @@ def _refusal(row: PluginSettings | None, principal: Principal) -> str | None:
         return "not_set_up"
     return None
 
+
+logger = logging.getLogger(__name__)
+
+#: What a launcher hears about an unusable analysis credential they do not own.
+_UNUSABLE = "the analysis credential is not usable; an admin must replace it"
 
 _REFUSALS = {
     "off": "an admin has switched this plugin off",
@@ -224,10 +230,7 @@ async def launch_plugin_run(
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
     if credential_health(credential) not in RUNNABLE_HEALTH:
-        raise PluginRunRefused(
-            "the analysis credential is not usable; an admin must replace it",
-            code="credential_unusable",
-        )
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
     try:
         # The provider and kind the pinned agent needs, as an ordinary run's named key.
         await select_credentials_for_job(
@@ -292,7 +295,9 @@ async def launch_plugin_run(
             session, secrets, user_id=credential.user_id, enabled=live_probe
         )([credential.credential_id])
     except CredentialUnusable as exc:
-        raise PluginRunRefused(str(exc), code="credential_unusable") from exc
+        # The launcher does not own the credential: a fixed message, the detail logged.
+        logger.warning("plugin run credential preflight refused: %s", exc)
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
     # Review (Codex security, PR 827), the principal's call: the agent holds the admin's
     # credential while reading launcher-written artifacts; on this internal platform
     # that is accepted with the settings-page warning, launch open to everyone.
