@@ -19,6 +19,7 @@ from ge_api.services.analyses import (
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
 from ge_api.services.run_outputs import LaneOutputStorage, StoredTree
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, resolve_job_trial
+from ge_api.services.upload_secrets import SecretsRefused, check_written_files
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
@@ -58,8 +59,10 @@ async def file_plugin_run(
             entries = await _report_entries(
                 session, storage, job, plugins_root, lane_output_storage
             )
+            # The byte check an uploaded report passes (store_analysis).
+            await check_written_files(storage, entries)
             await _record(storage, analysis, entries)
-        except ReportRefused as exc:
+        except (ReportRefused, SecretsRefused) as exc:
             analysis.status = AnalysisStatus.FAILED
             analysis.error = str(exc)
     await session.flush()

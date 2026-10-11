@@ -185,3 +185,20 @@ async def test_a_redelivered_end_leaves_the_first_record(
     await _file(session, api_app, job, lane_outputs)
 
     assert (analysis.status, analysis.manifest_digest) == (AnalysisStatus.READY, digest)
+
+
+async def test_a_report_holding_a_credential_fails_unpublished(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A filed report passes the byte check an uploaded one does, so a key the agent
+    echoed into it never reaches the analysis's readers."""
+    leaked = b"ANTHROPIC_API_KEY=sk-ant-api03-" + b"A9x_Kd3Qw8Ex2mZ" * 6 + b"\n"
+    job, analysis, lanes = await _finished_run(
+        session, tmp_path, report={**REPORT, "SUMMARY.md": b"# Summary\n\n" + leaked}
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.manifest_digest is None
+    assert analysis.error is not None and "SUMMARY.md" in analysis.error
