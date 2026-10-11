@@ -1839,6 +1839,9 @@ class JobService:
             return job
         agent_secret_env: dict[str, str] = {}
         if job.kind == GE_ANALYZE_KIND:
+            # Review (Codex, PR 817), shown harmless: a deferred launch never sends this
+            # key anywhere, and the next attempt's launch_secrets revokes it before
+            # minting another; it also expires within a day.
             try:
                 agent_secret_env = await launch_secrets(
                     session, job, self._services.settings

@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     JobSubmission,
     SkillOverlay,
 )
+from ge_api.schemas import SandboxSelection
 from ge_api.services.analyses import (
     AnalysisRefused,
     AnalysisTargetSpec,
@@ -34,8 +35,10 @@ from ge_api.services.authoring import store_task_scaffold
 from ge_api.services.credentials import read_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    sandbox_columns,
     validate_models_for_selected_credential,
 )
+from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     resolve_agent_credential,
@@ -46,6 +49,7 @@ from ge_core.bundle import skill_reference, task_reference
 from ge_core.config import RunnerSettings, Settings
 from ge_core.harbor.scaffold import ScaffoldFile, build_task_scaffold
 from ge_core.models.credential import CredentialRole
+from ge_core.models.task import ReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -174,6 +178,17 @@ async def launch_analysis(
     task_digest = await _store_task(
         storage, spec, analysis_id=analysis_id, previous=previous
     )
+    try:
+        # The lane's own admission, as an ordinary job's: a Batch VM needs its images.
+        environment, sandbox = await resolve_sandbox(
+            SandboxSelection(provider=environment),
+            settings=settings,
+            storage=storage,
+            task=_ScaffoldSubject(archive_digest=task_digest),
+            session=session,
+        )
+    except JobSubmissionRefused as exc:
+        raise AnalysisLaunchRefused(str(exc), code="not_configured") from exc
     job = JobSubmission(
         job_id=uuid4(),
         credentials=[JobCredential(role=CredentialRole.AGENT, credential_id=resolved)],
@@ -181,6 +196,7 @@ async def launch_analysis(
         submitted_by=principal.user_id,
         status=RunStatus.PENDING,
         environment=environment,
+        **sandbox_columns(sandbox),
         harbor_job_config={
             "n_attempts": 1,
             "agents": [
@@ -273,7 +289,7 @@ def instruction(spec: AnalysisTargetSpec, *, previous: Analysis | None) -> str:
         f"2. Read last time's suggestions: `python3 $S/ra_previous.py --analysis "
         f"{previous.analysis_id} --out {WORK_DIR}`, so each one gets a verdict.\n"
         if previous is not None
-        else "2. There is no earlier analysis of this target; skip `--previous`.\n"
+        else "2. There is no earlier analysis of this target; skip this step.\n"
     )
     return (
         f"# Analyze {what}\n\n"
@@ -288,6 +304,16 @@ def instruction(spec: AnalysisTargetSpec, *, previous: Analysis | None) -> str:
         "analysis on the platform.\n"
         f"5. Last: `cp {WORK_DIR}/published.json /app/output.txt`.\n"
     )
+
+
+@dataclass(frozen=True)
+class _ScaffoldSubject:
+    """The generated task as the sandbox admission reads it: stored, never published."""
+
+    archive_digest: str
+    org: str = "ge-analyze"
+    task_id: UUID | None = None
+    state: ReviewState = ReviewState.DRAFT
 
 
 async def _store_task(

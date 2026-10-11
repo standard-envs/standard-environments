@@ -36,6 +36,11 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T11:31:07Z"
+    details: "ge-analyze launch (PR 817 round 3): the generated task passes the lane's sandbox admission, and GE_WEB_ORIGIN must be https off loopback."
+    method: "ge-analyze launch: read the two sentences against launch_analysis's resolve_sandbox call, validate_web_origin and their tests; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (PR 817 round 2): a run group with a run still going is refused for launch and upload, and a jobs launch grades only an analysis of the same job set."
     method: "ge-analyze launch (2026-10-11): read the two sentences against resolve_target's _group_in_flight check, _previous in analysis_launch.py and their tests; the rest was not re-read."
@@ -941,7 +946,10 @@ but a contributor or admin, and every launch while no plugin is registered, `GE_
 is unset or no allowed lane is left; `GET /analyses/launch-options` says which. The lane is
 the default one when the deployment allows it, else its first allowed lane (the hosted VM
 allows only `gcpbatch`), and the model must pass the credential's catalog, as an ordinary
-job's does (409 `model_unknown`). A run group with a run still going is refused, as an upload
+job's does (409 `model_unknown`). The generated task goes through that lane's sandbox admission
+(`resolve_sandbox`), so a Batch VM gets the image mapping it runs on; a lane that refuses it is
+409 `not_configured`. `GE_WEB_ORIGIN` must be https unless its host is loopback, since the agent
+sends its key there. A run group with a run still going is refused, as an upload
 of it is (409; `target_unfinished` on a launch), so no analysis reads a partial cohort. The
 launch stores a scaffold task in CAS, with a two-hour agent timeout
 (`ANALYSIS_AGENT_TIMEOUT_SEC`), whose instruction runs the plugin's `analyze-runs`

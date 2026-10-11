@@ -13,7 +13,7 @@ import pytest
 import sqlalchemy as sa
 from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _job, _report
 
-from ge_api.db.tables import Analysis, JobSubmission, SkillOverlay
+from ge_api.db.tables import Analysis, JobSandboxImage, JobSubmission, SkillOverlay
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.analysis_launch import (
     ANALYSIS_AGENT_TIMEOUT_SEC,
@@ -39,6 +39,7 @@ def _catalog_admits_the_model(monkeypatch) -> None:  # noqa: ANN001
     """The credential's live catalog is the jobs suites' concern; here it admits all."""
 
     async def admit(session, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, admitting the model."""
         return {}
 
     monkeypatch.setattr(
@@ -408,10 +409,17 @@ async def test_a_launch_names_finished_runs_only(
 
 
 async def test_a_hosted_deployment_launches_on_its_allowed_lane(
-    client, api_app, session, users
+    client, api_app, session, users, monkeypatch
 ) -> None:
     """Codex (PR 817): the hosted VM allows only gcpbatch and leaves the default lane
     at docker, so a launch takes the allowed lane instead of being refused."""
+    from ge_api.services import analysis_launch
+
+    async def sandbox(selection, **_):  # noqa: ANN001, ANN202
+        """The configured Batch lane's admission, which this test app lacks."""
+        return selection.provider, {"project_id": "ge-test", "region": "us-central1"}
+
+    monkeypatch.setattr(analysis_launch, "resolve_sandbox", sandbox)
     _with_web_origin(api_app, ORIGIN)
     allow_only_lanes(api_app, "gcpbatch")
     await _plugin(session)
@@ -581,3 +589,49 @@ async def test_the_minted_key_signs_in_as_the_launcher_until_the_job_ends(
 
     assert running is not None and running.user_id == OWNER
     assert ended is None
+
+
+async def test_a_launch_carries_the_lane_sandbox_its_task_resolves_to(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """Devin (PR 817): the scaffold task goes through the lane's sandbox resolution, as
+    an ordinary job does, so a Batch VM gets the image mapping its agent runs on."""
+    from ge_api.services import analysis_launch
+
+    resolved = {
+        "project_id": "ge-test",
+        "region": "us-central1",
+        "images": {
+            "python:3.12-slim": "us-docker.pkg.dev/ge-test/base/python:3.12-slim"
+        },
+    }
+
+    async def sandbox(selection, *, task, **_):  # noqa: ANN001, ANN202
+        """The gcpbatch lane's admission for the stored scaffold."""
+        assert selection.provider == "gcpbatch" and task.archive_digest
+        return "gcpbatch", resolved
+
+    monkeypatch.setattr(analysis_launch, "resolve_sandbox", sandbox)
+    _with_web_origin(api_app, ORIGIN)
+    allow_only_lanes(api_app, "gcpbatch")
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    launched = await _launch(client, group_id, await _credential(client))
+
+    assert launched.status_code == 202, launched.text
+    job_id = UUID(launched.json()["job_id"])
+    project = await session.scalar(
+        sa.select(JobSubmission.sandbox_project_id).where(
+            JobSubmission.job_id == job_id
+        )
+    )
+    images = (
+        await session.execute(
+            sa.select(
+                JobSandboxImage.reference, JobSandboxImage.registry_reference
+            ).where(JobSandboxImage.job_id == job_id)
+        )
+    ).all()
+    assert project == "ge-test"
+    assert dict(images) == resolved["images"]

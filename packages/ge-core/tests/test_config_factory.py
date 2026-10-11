@@ -402,3 +402,25 @@ async def test_a_default_settings_vault_file_lands_under_tmp_not_the_checkout() 
 
     assert written.is_file()
     assert (Path.cwd() / ".ge-data").resolve() not in written.resolve().parents
+
+
+@pytest.mark.parametrize(
+    ("origin", "accepted"),
+    [
+        ("https://dev.general-environments.ai", True),
+        ("http://localhost:3000", True),
+        ("http://127.0.0.1:3077/", True),
+        ("http://dev.general-environments.ai", False),
+        ("http://10.0.0.5:3000", False),
+    ],
+)
+def test_the_web_origin_is_https_off_loopback(
+    tmp_path: Path, origin: str, accepted: bool
+) -> None:
+    """Devin (PR 817): an analysis agent sends its key to this origin, so anything
+    but a loopback host must be https."""
+    if accepted:
+        assert Settings(data_dir=tmp_path, web_origin=origin).web_origin
+    else:
+        with pytest.raises(ValueError, match="https"):
+            Settings(data_dir=tmp_path, web_origin=origin)

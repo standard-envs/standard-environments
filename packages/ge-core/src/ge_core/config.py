@@ -935,6 +935,10 @@ class Skill2EnvSettings(BaseModel):
         return missing
 
 
+#: Hosts a plaintext GE_WEB_ORIGIN may name: a developer's own machine.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -997,7 +1001,8 @@ class Settings(BaseSettings):
     @field_validator("web_origin")
     @classmethod
     def validate_web_origin(cls, value: str | None) -> str | None:
-        """An http(s) origin with no path, query or credentials, without its slash."""
+        """An origin with no path, query or credentials, without its slash; https
+        unless the host is loopback."""
         if value is None or not value.strip():
             return None
         parsed = urlsplit(value.strip())
@@ -1011,6 +1016,9 @@ class Settings(BaseSettings):
             or parsed.fragment
         ):
             raise ValueError("GE_WEB_ORIGIN must be an origin such as https://host")
+        # An analysis agent sends its key here, so only loopback may be plaintext.
+        if parsed.scheme == "http" and parsed.hostname not in _LOOPBACK_HOSTS:
+            raise ValueError("GE_WEB_ORIGIN must use https off a loopback host")
         return f"{parsed.scheme}://{parsed.netloc}"
 
     @field_validator("openrouter_base_url")

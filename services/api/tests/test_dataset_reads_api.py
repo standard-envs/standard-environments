@@ -4755,6 +4755,7 @@ async def test_a_failed_round_launch_shows_its_error_only_to_its_launcher(
     await session.commit()
 
     def errors(response):  # noqa: ANN001, ANN202
+        """Each listed analysis's error, in list order."""
         return [row["error"] for row in response.json()]
 
     url = f"/analyses?round_id={stored.round_id}"

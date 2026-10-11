@@ -34,12 +34,19 @@ async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
     holds none; a job ending unpublished fails its analysis and revokes its key."""
 
     async def admit(session, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, admitting the model."""
         return {}
 
-    # The credential's live model catalog belongs to the API's jobs suites.
+    async def sandbox(selection, **_):  # noqa: ANN001, ANN202
+        """The docker lane's admission, whose published base images this test lacks."""
+        return selection.provider, {}
+
+    # The credential's live model catalog and the lane's image admission belong to the
+    # API's jobs and sandbox suites.
     monkeypatch.setattr(
         "ge_api.services.analysis_launch.validate_models_for_selected_credential", admit
     )
+    monkeypatch.setattr("ge_api.services.analysis_launch.resolve_sandbox", sandbox)
     folder = tmp_path / "overlay" / "analyze-runs"
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text("---\nname: analyze-runs\n---\n# Analyze runs\n")
