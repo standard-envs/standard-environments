@@ -45,6 +45,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
+from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
@@ -664,6 +665,11 @@ async def create_or_resume_new_draft(
     )
     if task_exists:
         raise AuthoringConflict("task identity is unavailable for new-task authoring")
+    # Review note (PR 811): the org lock is held through the scaffold write below. Draft
+    # creation is rare and the lock covers one org, so other orgs never wait on it.
+    refusal = await org_refusal(session, principal.user_id, scaffold.org, scaffold.name)
+    if refusal is not None:
+        raise AuthoringConflict(refusal)
 
     existing = await session.scalar(
         sa.select(TaskDraft).where(
@@ -812,7 +818,11 @@ async def create_or_resume_fork_draft(
     parent_digest = parent.digest
     parent_archive_digest = parent.archive_digest
     try:
-        resolved_org, resolved_name = fork_identity(parent, name=name, org=org)
+        resolved_org, resolved_name = fork_identity(
+            parent,
+            name=name,
+            org=org or await fork_org(session, principal.user_id, parent.org),
+        )
     except ForkRefused as exc:
         raise AuthoringValidationError(str(exc)) from exc
 
@@ -869,6 +879,15 @@ async def create_or_resume_fork_draft(
         )
     ):
         raise AuthoringConflict("task identity is unavailable for fork authoring")
+    refusal = await org_refusal(
+        session,
+        principal.user_id,
+        resolved_org,
+        resolved_name,
+        fork=parent.org == resolved_org,
+    )
+    if refusal is not None:
+        raise AuthoringConflict(refusal)
     existing = await session.scalar(existing_query)
     if existing is not None:
         if existing.forked_from_digest != parent_digest:

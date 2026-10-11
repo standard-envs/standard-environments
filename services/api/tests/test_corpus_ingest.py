@@ -409,6 +409,32 @@ async def test_open_authoring_identity_is_not_reported_as_unparseable(
     ) in capsys.readouterr().out
 
 
+async def test_an_org_refusal_reaches_the_ingest_report(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A non-admin `--as-user` ingest into another user's org reports the org reason."""
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR),
+        org="apex-agents",
+        name="first",
+    )
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    report = await ingest_dataset(
+        session,
+        bundle_storage,
+        Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+        root,
+    )
+
+    assert report.outcomes[0].status == "identity_conflict"
+    assert "not a member" in (report.outcomes[0].detail or "")
+
+
 async def test_resume_after_interruption_completes_the_rest(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

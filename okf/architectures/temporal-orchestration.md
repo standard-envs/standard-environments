@@ -23,6 +23,10 @@ verified:
     details: "Timeout scores zero (2026-10-10): the agent-time-limit paragraph now says a rewardless timeout scores 0 and the worker promotes its Harbor-failed job to succeeded once every trial is graded."
     method: "Timeout scores zero (2026-10-10): read that paragraph against _promote_graded_timeouts and its call before _demote_failed_attempts in ge_worker/service.py, and the worker test; the rest of the note was not re-read."
     status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:45:35Z"
+    method: "Attestation only: run-submission.md gained a verification stamp for the orgs migration; no run-submission claim this note relies on changed, and task orgs add no workflow, queue or worker activity."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): run-submission.md, which this note depends on, now says an unchanged-judge regrade keeps only its judge's route and that bounded_tree_digest admits in-tree symlinks; nothing this note describes changed."

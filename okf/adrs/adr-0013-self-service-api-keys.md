@@ -21,11 +21,15 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
-  by: "claude/self-service-api-keys"
-  at: "2026-10-09T21:30:00Z"
-  method: "Written with PR 791: each decision read against the code that enforces it (ApiKeyCreate, create_api_key with durable_keys_accepted and Contributor, issue_own_key's advisory lock and caps, list_own_keys, deps.upload_slot, the bridge's isUpload and body cap) and the tests that pin it in test_api_keys_self_service.py, test_api_keys.py, test_upload_slots.py, api-keys.test.tsx and api-transport.test.ts."
-  details: "New ADR recording the self-service key decisions previously carried in code comments."
-  status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Attestation only: schemas.py gained OrgRead and its request bodies, and openapi.json the /orgs routes; this ADR describes API key schemas and routes, which are unchanged."
+    status: pass
+  - by: "claude/self-service-api-keys"
+    at: "2026-10-09T21:30:00Z"
+    method: "Written with PR 791: each decision read against the code that enforces it (ApiKeyCreate, create_api_key with durable_keys_accepted and Contributor, issue_own_key's advisory lock and caps, list_own_keys, deps.upload_slot, the bridge's isUpload and body cap) and the tests that pin it in test_api_keys_self_service.py, test_api_keys.py, test_upload_slots.py, api-keys.test.tsx and api-transport.test.ts."
+    details: "New ADR recording the self-service key decisions previously carried in code comments."
+    status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/runbooks/workos-identity-lifecycle.md"

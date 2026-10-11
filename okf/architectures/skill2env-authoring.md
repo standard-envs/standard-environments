@@ -30,6 +30,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Task orgs: the generated-task paragraph now says the first mint claims the per-owner org, read against mint_task_from_revision calling org_refusal on its new-task branch; no other passage changes."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): jobs.py's regrade route and bounded_tree_digest changed; nothing this note describes changed."
@@ -308,7 +312,9 @@ records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. The task remains private and draft; execution does not approve
-sharing. Edited versions require revalidation.
+sharing. Edited versions require revalidation. A generated task's org is
+`skill2env-` plus a hash of its owner, and its first mint claims that org for the
+owner (`task-orgs.md`).
 
 ## Inputs and pinned projects
 
