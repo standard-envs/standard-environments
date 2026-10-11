@@ -392,7 +392,9 @@ async def test_a_commit_is_written_blob_tree_commit_branch_then_pull() -> None:
     assert sent["encoding"] == "base64"
     assert base64.b64decode(sent["content"]) == text
 
-    tree = await app.create_tree("t", REPO, "b" * 40, {"ge-probe/README.md": blob})
+    tree = await app.create_tree(
+        "t", REPO, "b" * 40, {"ge-probe/README.md": (blob, "100644")}
+    )
     assert tree == probed("git_tree_created")["sha"]
     assert json.loads(seen[1].content) == {
         "base_tree": "b" * 40,
@@ -483,4 +485,4 @@ async def test_an_existing_branch_and_a_refused_write_are_named() -> None:
     ):
         await app.create_blob("t", REPO, _chunks(b"x"))
     with pytest.raises(GithubWriteRefused):
-        await app.create_tree("t", REPO, "b" * 40, {"a.md": "e" * 40})
+        await app.create_tree("t", REPO, "b" * 40, {"a.md": ("e" * 40, "100644")})

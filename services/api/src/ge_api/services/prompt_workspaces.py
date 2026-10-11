@@ -15,12 +15,13 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import aclosing, contextmanager
+from contextlib import aclosing, contextmanager, suppress
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import partial
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -398,6 +399,7 @@ def _file_read(
         size=edit.size_bytes if edit else entry.size,
         edited=edit is not None,
         changed_upstream=edit is not None and edit.base_blob_sha != entry.sha,
+        digest=edit.digest if edit else None,
     )
 
 
@@ -1087,9 +1089,8 @@ async def push_pull_request(
     github: GithubApp,
     code: str,
 ) -> PromptPullRequestRead:
-    """Commit the workspace's edits under the owner's GitHub account and open its pull
-    request, or add the commit to the one still open; the user token GitHub issues for
-    *code* is revoked before this returns."""
+    """Commit the edits as the owner and open the pull request, or add to the open one;
+    the user token for *code* is revoked before this returns (okf prompt-workspaces)."""
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
     workspace = await _synced(session, storage, principal, base)
@@ -1149,8 +1150,8 @@ async def push_pull_request(
                 if pull.state == "open":
                     tip = await github.branch_head(user.token, full_name, open_branch)
                     current = (pull, tip, open_branch) if tip is not None else None
-            start = (workspace.pr_base_commit or head) if current else head
-            blobs: dict[str, str] = {}
+            modes = {entry.path: entry.mode for entry in repo.tree}
+            files: dict[str, tuple[str | None, str]] = {}
             for path in pending:
                 stored = edits.get(path)
                 chunks = (
@@ -1158,12 +1159,28 @@ async def push_pull_request(
                     if stored is not None
                     else _once(texts[path])
                 )
-                blobs[path] = await github.create_blob(user.token, full_name, chunks)
+                sha = await github.create_blob(user.token, full_name, chunks)
+                files[path] = (sha, modes.get(path, "100644"))
+            # An update builds on the branch tip, keeping commits others pushed there;
+            # a path the last push wrote that is no longer edited goes back to the base.
+            reverted = sorted(set(workspace.pr_paths or []) - set(pending))
+            if current is not None and reverted and workspace.pr_base_commit:
+                at_base = {
+                    e.path: e
+                    for e in await github.tree(
+                        repo.token, full_name, workspace.pr_base_commit
+                    )
+                }
+                for path in reverted:
+                    entry = at_base.get(path)
+                    files[path] = (entry.sha, entry.mode) if entry else (None, "100644")
             tree = await github.create_tree(
                 user.token,
                 full_name,
-                await github.commit_tree(user.token, full_name, start),
-                blobs,
+                await github.commit_tree(
+                    user.token, full_name, current[1] if current else head
+                ),
+                files,
             )
             message = f"Edit prompts from {base.benchmark.name}"
             if current is not None:
@@ -1178,15 +1195,22 @@ async def push_pull_request(
                 )
                 pull_branch = f"ge/prompts/{str(benchmark_id)[:8]}-{commit[:7]}"
                 await github.create_branch(user.token, full_name, pull_branch, commit)
-                pull = await github.open_pull(
-                    user.token,
-                    full_name,
-                    pull_branch,
-                    default,
-                    f"Prompt edits from {base.benchmark.name}",
-                    "Edited on general-environments:\n\n"
-                    + "\n".join(f"- `{path}`" for path in pending),
-                )
+                try:
+                    pull = await github.open_pull(
+                        user.token,
+                        full_name,
+                        pull_branch,
+                        default,
+                        f"Prompt edits from {base.benchmark.name}",
+                        "Edited on general-environments:\n\n"
+                        + "\n".join(f"- `{path}`" for path in pending),
+                    )
+                except BaseException:
+                    # No pull points at the branch, so it goes too; a retry makes a
+                    # new one rather than leaving one behind per attempt.
+                    with suppress(httpx.HTTPError, GithubWriteRefused):
+                        await github.delete_branch(user.token, full_name, pull_branch)
+                    raise
                 workspace.pr_base_commit = head
     except (GithubWriteRefused, GithubBranchExists) as exc:
         raise WorkspaceRefused(str(exc)) from exc
@@ -1195,7 +1219,7 @@ async def push_pull_request(
             "the pull request's branch moved on GitHub; push again to build on it"
         ) from exc
     workspace.pr_number, workspace.pr_url = pull.number, pull.url
-    workspace.pr_branch = pull_branch
+    workspace.pr_branch, workspace.pr_paths = pull_branch, pending
     return PromptPullRequestRead(
         number=pull.number,
         url=pull.url,

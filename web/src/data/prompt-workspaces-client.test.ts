@@ -43,6 +43,7 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
     size: 120,
     edited: true,
     changedUpstream: false,
+    digest: `sha256:${"c".repeat(64)}`,
   });
   expect(listing.tasks[0]).toMatchObject({
     taskId: TASK,

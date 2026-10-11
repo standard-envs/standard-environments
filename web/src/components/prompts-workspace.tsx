@@ -56,8 +56,10 @@ export function PromptsWorkspace({
     );
   }
   const data = listing.data;
+  /** Opens or closes an editor for *path*. */
   const toggleOpen = (path: string) =>
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
+  /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) =>
     setSelected((ids) => {
       const next = new Set(ids);
@@ -138,6 +140,7 @@ function isEdited(listing: PromptListing, path: string): boolean {
   );
 }
 
+/** The skill, template and instruction files, each ticked to open its editor. */
 function PromptTree({
   listing,
   open,
@@ -198,6 +201,7 @@ function PromptTree({
   );
 }
 
+/** One file's tick box, marked when edited or changed upstream. */
 function FileRow({
   file,
   ticked,
@@ -217,6 +221,7 @@ function FileRow({
   );
 }
 
+/** One file's editor: save, discard or close, warning when it changed underneath. */
 function PromptEditor({
   benchmarkId,
   devUserId,
@@ -233,6 +238,9 @@ function PromptEditor({
   const queryClient = useQueryClient();
   const file = usePromptFile(devUserId, benchmarkId, path);
   const [draft, setDraft] = useState<string | null>(null);
+  // The text the draft started from, to tell when the file changed under it.
+  const [draftBase, setDraftBase] = useState<string | null>(null);
+  /** Refetches the listing and this file after a save or discard. */
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
@@ -253,6 +261,7 @@ function PromptEditor({
     },
   });
   const text = draft ?? file.data ?? "";
+  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
   const busy = save.isPending || discard.isPending;
   const error = file.error ?? save.error ?? discard.error;
   return (
@@ -289,17 +298,27 @@ function PromptEditor({
           {error.message}
         </p>
       ) : null}
+      {changedUnderDraft ? (
+        <p role="status" className="px-3 py-2 text-warn">
+          This file changed since you started editing; Discard to see it, or Save to
+          overwrite it.
+        </p>
+      ) : null}
       <textarea
         aria-label={`Edit ${path}`}
         className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
         value={text}
         disabled={file.isPending || busy}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          if (draft === null) setDraftBase(file.data ?? "");
+          setDraft(event.target.value);
+        }}
       />
     </section>
   );
 }
 
+/** Replaces one passage in every selected task's instruction at once. */
 function BulkInstructionBar({
   benchmarkId,
   devUserId,
@@ -363,6 +382,7 @@ function BulkInstructionBar({
   );
 }
 
+/** What the last bulk edit did: the tasks edited and those left alone, with why. */
 function BulkOutcome({
   outcomes,
   names,
@@ -374,6 +394,7 @@ function BulkOutcome({
 }) {
   const edited = outcomes.filter((item) => item.reason === null);
   const left = outcomes.filter((item) => item.reason !== null);
+  /** One task's line in the outcome. */
   const row = (item: InstructionOutcome) => (
     <li key={item.taskId} className="flex gap-2">
       <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => onOpen(item.path)}>
@@ -396,6 +417,7 @@ function BulkOutcome({
   );
 }
 
+/** Picks the tasks and launches committed against edited prompts as one comparison. */
 function RunEdits({
   benchmarkId,
   devUserId,
@@ -412,8 +434,18 @@ function RunEdits({
   const drafted = included.filter((task) => task.draftId && task.revisionId);
   const skillsEdited = listing.skills.some((skill) => skill.files.some((file) => file.edited));
   const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
-  const overlays = useMutation({ mutationFn: () => buildPromptOverlays(benchmarkId) });
-  const arms: PromptArms | null = overlays.data
+  // What the built arms ran from: an edit made after building makes them stale.
+  const editsKey = JSON.stringify([
+    listing.skills.flatMap((skill) => skill.files.map((file) => [file.path, file.digest])),
+    drafted.map((task) => [task.taskId, task.revisionId]),
+  ]);
+  const [builtKey, setBuiltKey] = useState<string | null>(null);
+  const overlays = useMutation({
+    mutationFn: () => buildPromptOverlays(benchmarkId),
+    onSuccess: () => setBuiltKey(editsKey),
+  });
+  const stale = overlays.data !== undefined && builtKey !== editsKey;
+  const arms: PromptArms | null = overlays.data && !stale
     ? {
         committedOverlayId: overlays.data.committedOverlayId,
         editedOverlayId: overlays.data.editedOverlayId,
@@ -481,6 +513,11 @@ function RunEdits({
           ))}
         </ul>
       ) : null}
+      {stale ? (
+        <p role="status" className="mt-2 text-warn">
+          Edits changed since the arms were built; press Run again to launch them.
+        </p>
+      ) : null}
       {arms ? (
         <div className="mt-3">
           <BenchmarkRunLauncher
@@ -514,6 +551,7 @@ function ancestorsOf(path: string): string[] {
   return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
+/** The repository tree, to pick the skill folders and files this benchmark edits. */
 function PromptPicker({
   benchmarkId,
   devUserId,
@@ -531,6 +569,7 @@ function PromptPicker({
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(current));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(current.flatMap(ancestorsOf)));
   const [filter, setFilter] = useState("");
+  /** Refetches the listing after the picks change. */
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) });
   const kinds = new Map((tree.data?.entries ?? []).map((entry) => [entry.path, entry.kind]));
@@ -559,6 +598,7 @@ function PromptPicker({
   const shown = needle
     ? entries.filter((entry) => entry.path.toLowerCase().includes(needle)).slice(0, 300)
     : entries.filter((entry) => ancestorsOf(entry.path).every((folder) => open.has(folder)));
+  /** *set* with *path* added, or removed when present. */
   const toggle = (set: ReadonlySet<string>, path: string) => {
     const next = new Set(set);
     if (!next.delete(path)) next.add(path);

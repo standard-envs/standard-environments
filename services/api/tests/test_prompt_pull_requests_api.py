@@ -47,6 +47,8 @@ class FakeWrites:
         self.parents: dict[str, str] = {}
         self.pulls: dict[int, str] = {}
         self.refuse: str | None = None
+        self.revoke_status = 204
+        self.pull_status = 201
         self.github_user = recorded("user")
 
     def install(self, api_app) -> None:
@@ -69,6 +71,11 @@ class FakeWrites:
         path, method = request.url.path, request.method
         if method == "GET" and path == "/user":
             return httpx.Response(200, json=self.github_user)
+        if method == "DELETE" and path.endswith("/token"):
+            return httpx.Response(self.revoke_status, json={})
+        if method == "DELETE" and path.startswith(f"{GIT}/refs/heads/"):
+            self.refs.pop(path.removeprefix(f"{GIT}/refs/heads/"), None)
+            return httpx.Response(204)
         if self.refuse and path.endswith(self.refuse) and method == "POST":
             return httpx.Response(403, json={"message": "Resource not accessible"})
         if method == "GET" and path.startswith(f"{GIT}/ref/heads/"):
@@ -111,6 +118,10 @@ class FakeWrites:
             self.refs[branch] = sha
             return httpx.Response(200, json=probed("git_ref_updated"))
         if method == "POST" and path == f"{REPO}/pulls":
+            if self.pull_status != 201:
+                return httpx.Response(
+                    self.pull_status, json={"message": "Server Error"}
+                )
             number = len(self.pulls) + 7
             self.pulls[number] = "open"
             return httpx.Response(201, json=self._pull(number))
@@ -404,3 +415,86 @@ async def test_every_edit_already_on_main_is_refused_with_nothing_to_push(
     assert refused.status_code == 409, refused.text
     assert "already on main" in refused.json()["detail"]
     assert len(writes.sent("POST", "/git/blobs")) == blobs_before
+
+
+async def test_a_failed_revoke_after_the_push_keeps_the_pull_on_record(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """GitHub refusing the revoke must not lose the pull just opened: the token expires
+    on its own, and losing the record would open a duplicate pull next time."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    writes.revoke_status = 500
+    pushed = await _push(client, benchmark_id)
+    assert pushed.status_code == 200, pushed.text
+    listed = (await _listing(client, benchmark_id)).json()
+    assert listed["pull_request"]["number"] == pushed.json()["number"]
+
+
+async def test_an_executable_file_keeps_its_mode(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """An edited 100755 file is committed as 100755, not as a plain file."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    handler = api_app.state.github_app._client._transport.handler
+    tree_path = f"{GIT}/trees/{COMMIT}"
+
+    def executable(request):
+        """The imported tree with the orchestrator's SKILL.md marked executable."""
+        response = handler(request)
+        if request.url.path != tree_path:
+            return response
+        body = json.loads(response.content)
+        for entry in body["tree"]:
+            if entry["path"] == ORCHESTRATOR:
+                entry["mode"] = "100755"
+        return httpx.Response(200, json=body)
+
+    api_app.state.github_app._client._transport.handler = executable
+    assert (await _push(client, benchmark_id)).status_code == 200
+    [tree] = writes.sent("POST", "/git/trees")
+    modes = {e["path"]: e["mode"] for e in json.loads(tree.content)["tree"]}
+    assert modes == {ORCHESTRATOR: "100755", ALPHA: "100644"}
+
+
+async def test_a_re_push_keeps_others_commits_and_reverts_a_discarded_edit(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """The update builds on the branch tip, so a commit someone else pushed to the pull
+    stays; a path the last push wrote but the workspace no longer edits goes back to
+    the pull's base."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    first = (await _push(client, benchmark_id)).json()
+    foreign = "d" * 40
+    writes.parents[foreign] = first["commit"]
+    writes.refs[first["branch"]] = foreign
+    discarded = await client.delete(
+        f"/custom-benchmarks/{benchmark_id}/prompts/files/{ORCHESTRATOR}",
+        headers=as_user(OWNER),
+    )
+    assert discarded.status_code == 204, discarded.text
+
+    second = await _push(client, benchmark_id)
+    assert second.status_code == 200, second.text
+    tree = json.loads(writes.sent("POST", "/git/trees")[-1].content)
+    assert tree["base_tree"] == f"tree-{foreign}"[:40]
+    imported = (
+        await api_app.state.github_app._client.get(
+            f"https://api.github.com{GIT}/trees/{COMMIT}"
+        )
+    ).json()
+    base_sha = next(e["sha"] for e in imported["tree"] if e["path"] == ORCHESTRATOR)
+    entries = {e["path"]: e["sha"] for e in tree["tree"]}
+    assert entries[ORCHESTRATOR] == base_sha
+    assert writes.parents[second.json()["commit"]] == foreign
+
+
+async def test_a_pull_that_fails_to_open_leaves_no_branch(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """When GitHub refuses the pull after the branch exists, the branch is deleted so a
+    retry does not leave one behind per attempt."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    writes.pull_status = 500
+    failed = await _push(client, benchmark_id)
+    assert failed.status_code == 502, failed.text
+    assert [b for b in writes.refs if b != "main"] == []

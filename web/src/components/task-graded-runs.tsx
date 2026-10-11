@@ -24,6 +24,7 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
 
+  /** Opens every graded task's runs in one batch, or closes them all. */
   function toggleAll() {
     setExpansion((current) => {
       const next = new Map(current);
@@ -35,6 +36,7 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
     });
   }
 
+  /** Opens or closes one task's graded runs. */
   function toggleTask(taskId: string) {
     setExpansion((current) => {
       const next = new Map(current);

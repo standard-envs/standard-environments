@@ -75,11 +75,8 @@ async def _require_custom_benchmark_scope(
     dataset: UUID | None,
     custom_benchmark: UUID | None,
 ) -> None:
-    """Refuse a custom-benchmark filter the caller may not use: 422, 401 or 404.
-
-    One task source per request; a benchmark is never public, so a visitor is
-    refused and a non-owner gets the same 404 as every other benchmark read.
-    """
+    """Refuse a custom-benchmark filter the caller may not use: 422 with a second task
+    source, 401 for a visitor, and a non-owner's 404 like every benchmark read."""
     if custom_benchmark is None:
         return
     if dataset is not None:

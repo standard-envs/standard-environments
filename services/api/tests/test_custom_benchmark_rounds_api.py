@@ -19,13 +19,13 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
+    Analysis,
     CompletedRound,
     CustomBenchmark,
     CustomBenchmarkTask,
     DraftRevision,
     Job,
     JobSubmission,
-    RoundAnalysis,
     RunGroup,
     RunGroupJob,
     RunGroupTask,
@@ -556,7 +556,7 @@ async def test_reading_rounds_writes_no_round_registry_rows(
 
     assert (await _rounds(client, benchmark)).status_code == 200
 
-    for table in (CompletedRound, RoundAnalysis):
+    for table in (CompletedRound, Analysis):
         assert await session.scalar(sa.select(sa.func.count()).select_from(table)) == 0
 
 

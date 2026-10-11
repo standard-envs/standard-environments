@@ -24,11 +24,14 @@ export function listingWire(overrides: Record<string, unknown> = {}) {
             size: 120,
             edited: true,
             changed_upstream: false,
+            digest: `sha256:${"c".repeat(64)}`,
           },
         ],
       },
     ],
-    files: [{ path: "src/review_core/launcher/prompt.md", size: 80, edited: false, changed_upstream: false }],
+    files: [
+      { path: "src/review_core/launcher/prompt.md", size: 80, edited: false, changed_upstream: false, digest: null },
+    ],
     tasks: [
       {
         task_id: TASK,

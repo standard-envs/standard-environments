@@ -11,7 +11,7 @@ sources:
 verified:
   - by: "claude/benchmark-prompts-workspace"
     at: "2026-10-11T22:00:00Z"
-    method: "Pull requests (2026-10-11): the Pull requests section read against push_pull_request and _pull_link in services/prompt_workspaces.py, the start and push routes, GithubApp.user_session and the git write methods in ge_core/github_app.py, and the callback page; test_prompt_pull_requests_api.py (10 tests, two for edits already on main) and the write tests in test_github_app.py pass against bodies recorded from code_review_private that day. Pick prompts and task exclusion (2026-10-11): the picks paragraph and the Run section's exclusion read against set_picks, clear_picks, prompt_tree and open_repo in services/prompt_workspaces.py, the routes, the 20261011_prompt_picks migration and prompts-workspace.tsx; the three picker API tests and two component tests pass. Earlier: written with the code from services/prompt_workspaces.py, routers/prompt_workspaces.py, prompt_workspace_schemas.py, db/tables/prompt_workspaces.py, the 20261011_prompt_workspaces migration, ge_core/repo_manifest.py and the web files listed; test_prompt_workspaces_api.py (35 tests), test_repo_manifest.py, prompts-workspace.test.tsx and prompt-workspaces-client.test.ts pass. Not yet walked in a browser: the walk needs a repository connected to a local stack."
+    method: "Pull requests (2026-10-11): the Pull requests section read against push_pull_request and _pull_link in services/prompt_workspaces.py, the start and push routes, GithubApp.user_session and the git write methods in ge_core/github_app.py, and the callback page; test_prompt_pull_requests_api.py (14 tests: edits already on main, a refused revoke, file modes, others' commits and discarded edits, a pull GitHub refuses) and the write tests in test_github_app.py pass against bodies recorded from code_review_private that day. Pick prompts and task exclusion (2026-10-11): the picks paragraph and the Run section's exclusion read against set_picks, clear_picks, prompt_tree and open_repo in services/prompt_workspaces.py, the routes, the 20261011_prompt_picks migration and prompts-workspace.tsx; the three picker API tests and two component tests pass. Earlier: written with the code from services/prompt_workspaces.py, routers/prompt_workspaces.py, prompt_workspace_schemas.py, db/tables/prompt_workspaces.py, the 20261011_prompt_workspaces migration, ge_core/repo_manifest.py and the web files listed; test_prompt_workspaces_api.py (35 tests), test_repo_manifest.py, prompts-workspace.test.tsx and prompt-workspaces-client.test.ts pass. Not yet walked in a browser: the walk needs a repository connected to a local stack."
     status: pass
 stale_after: "2027-04-01"
 related:
@@ -101,7 +101,10 @@ when the manifest declares no skills. Run in the tab builds them, then opens the
 launcher with `promptArms`: each launched version runs twice, as Committed prompts
 (the committed overlay) and Edited prompts (the edited overlay plus `task_drafts`, the
 drafts that run in their members' slots; see `okf/datasets/custom-benchmarks.md`).
-The Run section lists every task, all included; an excluded task leaves both arms (the
+The listing carries each edit's content digest; arms built before an edit or discard are
+dropped with "Edits changed since the arms were built", so a launch never runs stale
+prompts. An editor holding an unsaved draft says so when its file changes underneath
+(a bulk edit, say). The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;
 template edits are not run, since no generator runs on the platform. The arm summary
@@ -117,7 +120,9 @@ only that caller can complete it for that benchmark. GitHub returns to `/github/
 which sees the `pr.` state and posts the code to `POST .../prompts/pull-request`.
 
 That route exchanges the code for a user token with `GithubApp.user_session`, which
-revokes the token when the push ends, however it ends; nothing stores it. The token
+revokes the token when the push ends, however it ends; nothing stores it. A refused
+revoke is logged rather than raised, since the work is already on GitHub and the token
+expires within 8 hours. The token
 writes as the owner, so GitHub allows only what both the App (contents and pull
 requests: write) and the owner may do. The push refuses a GitHub account other than the
 one that connected the repository, and refuses with the paths when `main`'s copy of an
@@ -126,9 +131,12 @@ has landed: it is neither a conflict nor pushed again, and when every edit has l
 the push answers that there is nothing left to commit. It then creates a blob per
 edited skill or template file (streamed from the CAS) and per edited instruction (at
 `<task folder>/instruction.md`), one tree on the commit the branch started from, and one
-commit. The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and
-opens the pull request; while that pull is open, later pushes fast-forward its branch, so
-a discarded edit reverts there. Once the pull is closed or merged, the next push starts a
+commit; each file keeps its mode from the imported tree, so an executable stays one.
+The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
+pull request, deleting the branch again if GitHub refuses the pull. While that pull is
+open, a later push commits onto the branch tip, so commits others pushed there stay, and
+a path the last push wrote (`pr_paths`) that is no longer edited goes back to its
+content at the pull's base. Once the pull is closed or merged, the next push starts a
 new branch and pull. The workspace keeps the pull's number, link, branch and base commit
 (`pr_*` columns). A 403 or 404 on a write answers 409 "the GitHub App or your account
 cannot write to …", and nothing points at the objects already written.

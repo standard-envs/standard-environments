@@ -50,6 +50,8 @@ class PromptWorkspace(Base):
     pr_branch: Mapped[str | None] = mapped_column(sa.Text)
     #: The default-branch commit `pr_branch` was cut from: each push's tree base.
     pr_base_commit: Mapped[str | None] = mapped_column(sa.Text)
+    #: The paths the last push wrote, so a later push can put a discarded one back.
+    pr_paths: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
     created_at: Mapped[datetime] = created_at()
 
 

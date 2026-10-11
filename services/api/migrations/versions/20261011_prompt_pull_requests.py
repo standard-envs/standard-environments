@@ -13,6 +13,7 @@ COLUMNS = {
     "pr_url": sa.Text(),
     "pr_branch": sa.Text(),
     "pr_base_commit": sa.Text(),
+    "pr_paths": sa.ARRAY(sa.Text()),
 }
 
 

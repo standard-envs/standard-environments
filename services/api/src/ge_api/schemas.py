@@ -3330,6 +3330,8 @@ class CustomBenchmarkUnattributedFailuresRead(BaseModel):
 
 
 class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
+    """A page of a custom benchmark's rounds, with its failures no round claims."""
+
     benchmark_id: UUID
     unattributed_failures: list[CustomBenchmarkUnattributedFailuresRead] = Field(
         default_factory=list

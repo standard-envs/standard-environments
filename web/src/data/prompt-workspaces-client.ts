@@ -10,6 +10,7 @@ const fileWireSchema = z.object({
   size: z.number().int().nonnegative(),
   edited: z.boolean(),
   changed_upstream: z.boolean(),
+  digest: z.string().nullable(),
 });
 
 const pullLinkWireSchema = z.object({ number: z.number().int(), url: z.string(), branch: z.string() });
@@ -59,6 +60,8 @@ export interface PromptFile {
   readonly edited: boolean;
   /** Edited from content the imported commit no longer has. */
   readonly changedUpstream: boolean;
+  /** The edit's content digest; null when unedited. */
+  readonly digest: string | null;
 }
 
 /** One imported task's instruction, and the draft that holds its edit. */
@@ -130,15 +133,18 @@ export interface PromptOverlays {
   readonly editedOverlayId: string | null;
 }
 
+/** A listing file from its wire shape. */
 function fileFromWire(wire: z.infer<typeof fileWireSchema>): PromptFile {
   return {
     path: wire.path,
     size: wire.size,
     edited: wire.edited,
     changedUpstream: wire.changed_upstream,
+    digest: wire.digest,
   };
 }
 
+/** The benchmark's prompt workspace route prefix. */
 const prompts = (benchmarkId: string) => `/custom-benchmarks/${benchmarkId}/prompts`;
 
 /** A repository path with each folder name encoded, so the route reads it whole. */

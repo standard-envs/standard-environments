@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ import httpx
 import jwt
 
 API = "https://api.github.com"
+logger = logging.getLogger(__name__)
 OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
 HEADERS = {
     "Accept": "application/vnd.github+json",
@@ -331,7 +333,12 @@ class GithubApp:
             me.raise_for_status()
             yield UserToken(token=access, user_id=int(me.json()["id"]))
         finally:
-            await self._revoke(access)
+            # A refused revoke must not undo work already done on GitHub; the token
+            # expires on its own (8 hours for this App), so it is logged instead.
+            try:
+                await self._revoke(access)
+            except httpx.HTTPError as exc:
+                logger.warning("GitHub refused to revoke a user token: %s", exc)
 
     async def _revoke(self, user_token: str) -> None:
         """Revoke the user's token; nothing keeps it past the installation check, so a
@@ -507,12 +514,17 @@ class GithubApp:
         return str(response.json()["sha"])
 
     async def create_tree(
-        self, token: str, full_name: str, base_tree: str, files: dict[str, str]
+        self,
+        token: str,
+        full_name: str,
+        base_tree: str,
+        files: dict[str, tuple[str | None, str]],
     ) -> str:
-        """The sha of *base_tree* with each path in *files* set to its blob sha."""
+        """The sha of *base_tree* with each path in *files* set to its (blob sha, mode);
+        a None sha removes the path."""
         entries = [
-            {"path": path, "mode": "100644", "type": "blob", "sha": sha}
-            for path, sha in files.items()
+            {"path": path, "mode": mode, "type": "blob", "sha": sha}
+            for path, (sha, mode) in files.items()
         ]
         response = await self._write(
             "POST",
@@ -552,6 +564,14 @@ class GithubApp:
         if response.status_code == 422:
             raise GithubBranchExists(f"branch {branch} already exists in {full_name}")
         response.raise_for_status()
+
+    async def delete_branch(self, token: str, full_name: str, branch: str) -> None:
+        """Delete *branch*; one already gone is fine."""
+        response = await self._write(
+            "DELETE", token, full_name, f"git/refs/heads/{quote(branch)}"
+        )
+        if response.status_code not in (204, 422):
+            response.raise_for_status()
 
     async def move_branch(
         self, token: str, full_name: str, branch: str, sha: str

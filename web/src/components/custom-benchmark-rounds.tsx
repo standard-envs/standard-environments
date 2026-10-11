@@ -137,6 +137,7 @@ export function CustomBenchmarkRounds({
   );
 }
 
+/** One round's row: its harness, model, score and when it ran. */
 function RoundRow({
   benchmarkId,
   round,

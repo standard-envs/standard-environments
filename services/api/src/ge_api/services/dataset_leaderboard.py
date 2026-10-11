@@ -168,11 +168,8 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
 
 @dataclass(frozen=True, slots=True)
 class RoundScope:
-    """Which trials may form rounds and the key that pools them into one round.
-
-    `restrict_lineage` narrows the trials a regrade lineage is built from;
-    `restrict_rounds` joins the root agent job and keeps the trials of this scope.
-    """
+    """Which trials may form rounds (`restrict_lineage` for regrade lineages,
+    `restrict_rounds` on the root agent job) and the key pooling them into a round."""
 
     restrict_lineage: Callable[[sa.Select[Any]], sa.Select[Any]]
     restrict_rounds: Callable[[sa.Select[Any], Any], sa.Select[Any]]
@@ -183,6 +180,7 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     """The public scope: the dataset's exact public tasks, in one communal pool."""
 
     def members(statement: sa.Select[Any]) -> sa.Select[Any]:
+        """*statement* kept to trials of the dataset's exact public task revisions."""
         return statement.join(
             CanonicalDatasetTask,
             sa.and_(
@@ -195,6 +193,7 @@ def community_scope(dataset_id: UUID) -> RoundScope:
         )
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
+        """*statement*'s member trials that are public."""
         return members(statement).where(public_task_trial_clause())
 
     return RoundScope(
@@ -207,9 +206,8 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 
 
 def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CTE:
-    """Every trial counting toward a round of `scope`, numbered into its round; the
-    leaderboard, the round registry and a private benchmark's run scores read this.
-    `ungraded` instead returns the scope's errored trials, which hold no position."""
+    """Every trial counting toward a round of `scope`, numbered into its round, or with
+    `ungraded` the scope's errored trials, which hold no position."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(

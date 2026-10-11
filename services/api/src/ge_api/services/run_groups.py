@@ -693,10 +693,8 @@ def _folded(path: str) -> str:
 def _admission_changes(
     base: Sequence[LayerEntry], draft: Sequence[LayerEntry]
 ) -> list[str]:
-    """Changed paths that could change what images run, judged by names alone so no
-    parser can read a build file differently from Docker. With a Compose file or a
-    top-level build file, a build may read any folder, so only instructions change.
-    Paths compare folded, as a case-insensitive filesystem would place them."""
+    """Changed paths that could change what images run, judged by folded names alone so
+    no parser differs from Docker (rules in okf/datasets/custom-benchmarks.md)."""
     before = {entry.path: entry for entry in base}
     after = {entry.path: entry for entry in draft}
     paths = before.keys() | after.keys()
@@ -730,10 +728,8 @@ async def with_task_drafts(
     run: RunGroupLaunchRequest,
     prepared: PreparedRunGroup,
 ) -> PreparedRunGroup:
-    """`prepared` with each mapped member carrying the caller's current draft revision.
-
-    A draft inherits its member's admission only while nothing that decides its
-    images changed (`_admission_changes`); others are refused before a job exists."""
+    """`prepared` with each mapped member carrying the caller's current draft revision;
+    a draft that changes what decides its images is refused before a job exists."""
     selected = {row.task.task_id: row.task for row in prepared.tasks}
     subjects: dict[UUID, DraftRunSubject] = {}
     for task_id, pick in run.task_drafts.items():

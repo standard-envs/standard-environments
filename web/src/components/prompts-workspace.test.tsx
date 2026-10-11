@@ -34,7 +34,7 @@ const twoTasks = (edited = true) =>
       {
         folder: "review-orchestrator",
         path: "src/plugin/skills/review-orchestrator",
-        files: [{ path: SKILL, size: 120, edited: false, changed_upstream: false }],
+        files: [{ path: SKILL, size: 120, edited: false, changed_upstream: false, digest: null }],
       },
     ],
     tasks: [
@@ -53,12 +53,14 @@ const twoTasks = (edited = true) =>
   });
 
 let listing: unknown;
+let fileText = "# Orchestrator\n";
 const calls: { method: string; url: string; body?: unknown }[] = [];
 
 beforeEach(() => {
   launched.length = 0;
   calls.length = 0;
   listing = twoTasks();
+  fileText = "# Orchestrator\n";
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -66,7 +68,7 @@ beforeEach(() => {
       const method = init?.method ?? "GET";
       calls.push({ method, url, body: init?.body });
       if (url.endsWith("/prompts") && method === "GET") return Response.json(listing);
-      if (url.includes("/prompts/files/") && method === "GET") return new Response("# Orchestrator\n");
+      if (url.includes("/prompts/files/") && method === "GET") return new Response(fileText);
       if (url.includes("/prompts/files/") && method === "PUT") {
         return Response.json({ path: SKILL, edited: true, size: 4, draft_id: null });
       }
@@ -255,4 +257,40 @@ it("sends the owner to GitHub to open the pull request, or names the open one", 
   renderWorkspace();
   expect(await screen.findByRole("button", { name: "Push edits to GitHub" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "#7" })).toHaveAttribute("href", "https://github.com/o/r/pull/7");
+});
+
+it("warns when the file changed under an unsaved draft", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "mine");
+  fileText = "# Changed by a bulk edit\n";
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "a");
+  await user.click(screen.getByRole("button", { name: "Apply to 1 task" }));
+
+  expect(await screen.findByText(/changed since you started editing/)).toBeInTheDocument();
+});
+
+it("drops built arms once an edit changes, so a launch never runs stale prompts", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Run edited against committed" }));
+  await screen.findByText("launcher for two arms");
+
+  const changed = twoTasks() as { skills: { files: { edited: boolean; digest: string | null }[] }[] };
+  changed.skills[0]!.files[0]!.edited = true;
+  changed.skills[0]!.files[0]!.digest = `sha256:${"b".repeat(64)}`;
+  listing = changed;
+  await user.click(screen.getByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await user.type(editor, "x");
+  await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
+
+  await waitFor(() => expect(screen.queryByText("launcher for two arms")).not.toBeInTheDocument());
+  expect(screen.getByText(/edits changed since/i)).toBeInTheDocument();
 });
