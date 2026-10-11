@@ -35,7 +35,7 @@ def _write_plugin(
         '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
         'include = ["src/scripts"]\n'
         '[inputs]\nfolder = "in"\nomit_suffixes_from = "src/config/rules.toml"\n'
-        '[report]\nfolder = "/app/out"\nfiles = ["SUMMARY.md"]\n'
+        '[report]\nfolder = "out"\nfiles = ["SUMMARY.md"]\n'
         "dirs = []\n"
         '[instruction]\ntemplate = "src/go.md"\n'
         '[instruction.target]\njobs = "-j {id}"\n'
@@ -160,11 +160,13 @@ def test_the_instruction_names_the_target_model_and_folders() -> None:
     """The launch fills the template: each id in the kind's form, and the paths."""
     found = plugin("run-analysis", REPO_PLUGINS)
 
-    text = found.instruction("jobs", ["a1", "b2"], model="claude-sonnet-5-5")
+    text = found.instruction(
+        "jobs", ["a1", "b2"], model="claude-sonnet-5-5", skill_dir="/h/s", out="/h/out"
+    )
 
     assert (
-        "--job a1 --job b2 --recorded <analyze-runs folder>/inputs --out /app/analysis"
-        in text
+        "python3 /h/s/scripts/ra_fetch.py --job a1 --job b2 --recorded /h/s/inputs "
+        "--out /h/out" in text
     )
     assert "--model claude-sonnet-5-5" in text
     assert "{" not in text
@@ -209,24 +211,6 @@ async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -
     )
 
 
-def test_the_run_task_collects_the_report_folder_without_downloaded_files() -> None:
-    """The scaffold task with the plugin's instruction, its agent time, and its report
-    folder collected as an artifact, leaving the plugin's raw/ downloads behind."""
-    import tomllib
-
-    from ge_core.run_plugins import run_task
-
-    found = plugin("run-analysis", REPO_PLUGINS)
-    scaffold = run_task(found, "analysis-1", "Do the analysis.\n")
-    files = {file.path: file.data for file in scaffold.files}
-    toml = tomllib.loads(files["task.toml"].decode())
-
-    assert files["instruction.md"].decode().endswith("Do the analysis.\n")
-    assert toml["agent"]["timeout_sec"] == found.manifest.agent_timeout_sec
-    assert {"source": "/app/analysis", "exclude": ["raw"]} in toml["artifacts"]
-    assert {"source": "/app/output.txt"} in toml["artifacts"]
-
-
 def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
     """Filing always opens SUMMARY.md, so a manifest cannot name another entry file
     and see it ignored."""
@@ -234,7 +218,7 @@ def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
     manifest = folder / "plugin.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'folder = "/app/out"\n', 'folder = "/app/out"\nentry = "README.md"\n'
+            'folder = "out"\n', 'folder = "out"\nentry = "README.md"\n'
         )
     )
 
@@ -242,11 +226,22 @@ def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
         load_plugins(tmp_path)
 
 
-def test_the_shipped_instruction_marks_success_only_after_finish_passes() -> None:
-    """The verifier passes on `/app/output.txt`, so the agent writes it only when
-    `ra_report.py finish` exits 0; a report that check rejects is never filed ready."""
+def test_the_shipped_instruction_keeps_every_write_in_the_report_folder() -> None:
+    """The agent writes only its report folder; no Harbor marker file is asked for."""
     text = plugin("run-analysis", REPO_PLUGINS).instruction(
-        "jobs", ["a1"], model="claude-sonnet-5-5"
+        "jobs", ["a1"], model="claude-sonnet-5-5", skill_dir="/h/s", out="/h/out"
     )
 
-    assert "only if `ra_report.py finish` exited 0" in text
+    assert "Write nothing outside `/h/out`." in text
+    assert "output.txt" not in text
+
+
+def test_the_report_is_the_listed_files_and_dirs_without_drafts() -> None:
+    """One rule picks the report's files, for the container that stores them."""
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    assert found.records("SUMMARY.md")
+    assert found.records("sections/task-a.md")
+    assert not found.records("sections/draft-task-a.md")
+    assert not found.records("raw/trial.json")
+    assert not found.records("sections")

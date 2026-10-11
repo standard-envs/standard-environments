@@ -22,9 +22,9 @@ folder = "inputs"
 omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
-# Where the plugin writes in the container, and which of those files the app records as the
-# report; the downloaded run files beside them are never recorded.
-folder = "/app/analysis"
+# The folder the plugin writes in the run's HOME, and which of its files the app records as
+# the report; the downloaded run files beside them are never recorded.
+folder = "analysis"
 # Left in the container: the run files the plugin downloaded into its folder.
 exclude = ["raw"]
 files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json"]
@@ -33,7 +33,8 @@ dirs = ["sections"]
 omit_prefixes = ["draft-"]
 
 [instruction]
-# What the agent is told; {skill}, {inputs}, {out}, {model} and {target} are filled in at launch.
+# What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are
+# filled in when the run starts.
 template = "src/app/instruction.md"
 
 [instruction.target]

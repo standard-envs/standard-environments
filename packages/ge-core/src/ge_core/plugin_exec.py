@@ -1,0 +1,242 @@
+"""Run one in-app plugin once inside the `ge-plugin-run` container: a pinned CLI with
+the plugin's skill installed, no Harbor; the outcome lands at `result_name(id)`."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import shutil
+import sys
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from ge_core.bundle import skill_reference_parts
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+)
+from ge_core.pinned_clis import child_env, make_home, pinned_cli
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import Plugin, plugin, plugins_root
+
+logger = logging.getLogger(__name__)
+
+#: The container's one input: a `PluginOrder` as JSON.
+ORDER_ENV = "GE_PLUGIN_ORDER"
+#: How much of the CLI's stderr a failed run keeps.
+ERROR_TAIL_BYTES = 4096
+_STDOUT = ".plugin-stdout.jsonl"
+_STDERR = ".plugin-stderr.txt"
+
+
+class CredentialKind(StrEnum):
+    """How the admin's credential reaches the CLI."""
+
+    SIGNIN = "signin"
+    API_KEY = "api_key"
+
+
+class PluginOrder(BaseModel):
+    """What one run does: the worker writes it, the container reads it; no secrets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    analysis_id: UUID
+    plugin: str
+    target: str
+    target_ids: tuple[str, ...]
+    #: The staged skill overlay, `cas:<digest>/<folder>`.
+    skill: str
+    cli: str
+    model: str
+    effort: str | None = None
+    credential: CredentialKind
+    #: The Secret Manager version holding the sign-in file or API key.
+    secret_version: str
+    cas_bucket: str
+    cas_project: str
+
+
+class PluginResult(BaseModel):
+    """The container's report back: exit code, report layer, usage, error tail."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    exit_code: int
+    #: The report's layer manifest digest; None when the CLI failed.
+    report: str | None = None
+    usage: dict[str, int] | None = None
+    error: str | None = None
+
+
+def result_name(analysis_id: UUID) -> str:
+    """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
+    return f"plugin-runs/{analysis_id}/result.json"
+
+
+def parse_usage(events: Path) -> dict[str, int] | None:
+    """Token counts summed over the `turn.completed` events of a JSONL stream, read
+    line by line; None when the CLI reported none."""
+    totals: dict[str, int] = {}
+    with events.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue  # banners and warnings are plain text
+            usage = event.get("usage") if isinstance(event, dict) else None
+            if event.get("type") != "turn.completed" or not isinstance(usage, dict):
+                continue
+            for key, value in usage.items():
+                if isinstance(value, int) and not isinstance(value, bool):
+                    totals[key] = totals.get(key, 0) + value
+    return totals or None
+
+
+def _tail(path: Path) -> str:
+    """The last `ERROR_TAIL_BYTES` of *path*, read from the end."""
+    with path.open("rb") as handle:
+        handle.seek(max(0, path.stat().st_size - ERROR_TAIL_BYTES))
+        return handle.read().decode("utf-8", errors="replace").strip()
+
+
+async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
+    """The files *found* records from *out*, stored as one layer; None when none."""
+    files = [
+        entry
+        for entry in tree_entries(out)
+        if not entry.directory and found.records(entry.path)
+    ]
+    if not files:
+        return None
+    for entry in files:
+        assert entry.digest is not None
+        await storage.put_file(out / entry.path, expected_digest=entry.digest)
+    folders = {
+        str(parent)
+        for entry in files
+        for parent in PurePosixPath(entry.path).parents
+        if str(parent) != "."
+    }
+    entries = [
+        *(
+            LayerEntry(entry.path, entry.digest, entry.size, mode=REGULAR_MODE)
+            for entry in files
+        ),
+        *(LayerEntry(folder, directory=True) for folder in folders),
+    ]
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
+        content_type=CONTENT_TYPE,
+    )
+    return manifest.digest
+
+
+async def run_plugin(
+    order: PluginOrder,
+    *,
+    found: Plugin,
+    storage: ObjectStorage,
+    secret: str,
+    work: Path,
+    binary: Path,
+) -> PluginResult:
+    """Install the skill in a fresh HOME, run the CLI once and store its report."""
+    row = pinned_cli(order.cli)
+    if row is None or row.run is None:
+        raise ValueError(f"{order.cli} cannot run plugins")
+    skill = skill_reference_parts(order.skill)
+    if skill is None:
+        raise ValueError(f"not a skill reference: {order.skill!r}")
+    signin = secret if order.credential is CredentialKind.SIGNIN else None
+    home = make_home(work, row, signin)
+    try:
+        skills = home / row.run.skills_dir
+        await storage.materialise_dir(skill[0], skills)
+        out = home / found.report.folder
+        out.mkdir()
+        env = child_env(row, home)
+        if order.credential is CredentialKind.API_KEY:
+            if row.run.api_key_env is None:
+                raise ValueError(f"{order.cli} takes no API key")
+            env[row.run.api_key_env] = secret
+        prompt = found.instruction(
+            order.target,
+            list(order.target_ids),
+            model=order.model,
+            skill_dir=str(skills / skill[1]),
+            out=str(out),
+        )
+        argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
+        with (
+            (home / _STDOUT).open("wb") as stdout,
+            (home / _STDERR).open("wb") as stderr,
+        ):
+            process = await asyncio.create_subprocess_exec(
+                str(binary), *argv, cwd=home, env=env, stdout=stdout, stderr=stderr
+            )
+            exit_code = await process.wait()
+        usage = parse_usage(home / _STDOUT)
+        if exit_code != 0:
+            return PluginResult(
+                exit_code=exit_code, usage=usage, error=_tail(home / _STDERR)
+            )
+        report = await store_report(found, out, storage)
+        return PluginResult(exit_code=0, report=report, usage=usage)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m ge_core.plugin_exec`: read the order, run it, write the result."""
+    parser = argparse.ArgumentParser(prog="ge-plugin-run")
+    parser.add_argument("--work", type=Path, default=Path.home() / "plugin-run")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.gcp_batch.client import read_secret_version
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    order = PluginOrder.model_validate_json(os.environ.pop(ORDER_ENV))
+    root = plugins_root()
+    if root is None:
+        raise SystemExit("this image carries no plugins")
+    binary = shutil.which(order.cli)
+    if binary is None:
+        raise SystemExit(f"this image carries no {order.cli}")
+    found = plugin(order.plugin, root)
+    storage = GcsStorage(order.cas_bucket, project=order.cas_project)
+    named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
+
+    async def _run() -> PluginResult:
+        """Run the order and write its result, whatever the CLI did."""
+        result = await run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=read_secret_version(order.secret_version),
+            work=args.work,
+            binary=Path(binary),
+        )
+        await named.write(
+            result_name(order.analysis_id), result.model_dump_json().encode()
+        )
+        return result
+
+    result = asyncio.run(_run())
+    logger.info("plugin run %s exited %s", order.analysis_id, result.exit_code)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

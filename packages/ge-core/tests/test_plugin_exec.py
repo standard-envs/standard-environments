@@ -1,0 +1,226 @@
+"""The plugin container's entrypoint against a fake codex: the skill installed in its
+HOME, one CLI run, the report stored as a layer, usage parsed from its JSON events."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
+from ge_core.plugin_exec import (
+    CredentialKind,
+    PluginOrder,
+    PluginResult,
+    parse_usage,
+    run_plugin,
+)
+from ge_core.run_plugins import Plugin, plugin, plugins_root, publish_skill
+
+#: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
+CODEX_EVENTS = [
+    {"type": "thread.started", "thread_id": "t1"},
+    {"type": "turn.started"},
+    {
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 1200,
+            "cached_input_tokens": 800,
+            "output_tokens": 90,
+        },
+    },
+]
+
+
+def _fake_codex(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
+    """A `codex` that records what it saw in `seen.json`, writes a report into the
+    folder its prompt names, prints codex's JSON events and exits *exit_code*."""
+    seen = tmp_path / "seen.json"
+    binary = tmp_path / "bin" / "codex"
+    binary.parent.mkdir()
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, stat, sys\n"
+        "from pathlib import Path\n"
+        "home = Path(os.environ['HOME'])\n"
+        "skill = home / '.agents/skills/analyze-runs'\n"
+        "auth = home / '.codex/auth.json'\n"
+        "out = home / 'analysis'\n"
+        f"Path({str(seen)!r}).write_text(json.dumps({{\n"
+        "    'argv': sys.argv[1:],\n"
+        "    'skill': sorted(p.name for p in skill.iterdir()),\n"
+        "    'input': (skill / 'inputs/recorded/round.json').read_text(),\n"
+        "    'auth': auth.read_text() if auth.exists() else None,\n"
+        "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
+        "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
+        "    'cwd': os.getcwd(), 'home': str(home),\n"
+        "}))\n"
+        "(out / 'sections').mkdir()\n"
+        "(out / 'raw').mkdir()\n"
+        "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
+        "(out / 'sections' / 'task-a.md').write_text('# Task a\\n')\n"
+        "(out / 'sections' / 'draft-task-b.md').write_text('unfinished\\n')\n"
+        "(out / 'raw' / 'trial.json').write_text('{}')\n"
+        f"for event in {CODEX_EVENTS!r}:\n"
+        "    print(json.dumps(event))\n"
+        "print('stderr says why', file=sys.stderr)\n"
+        f"sys.exit({exit_code})\n"
+    )
+    binary.chmod(0o755)
+    return binary, seen
+
+
+async def _staged(storage: LocalFileStorage) -> tuple[Plugin, str]:
+    """run-analysis with one recorded input, staged as `publish_skill` stages it."""
+    root = plugins_root()
+    assert root is not None
+    found = plugin("run-analysis", root)
+    body = b'{"round": "r1"}'
+    stored = await storage.put_bytes(body)
+    entry = LayerEntry(
+        "recorded/round.json", stored.digest, len(body), mode=REGULAR_MODE
+    )
+    return found, await publish_skill(found, storage, [entry])
+
+
+def _order(skill: str, credential: CredentialKind) -> PluginOrder:
+    """An order as the worker writes one for a round."""
+    return PluginOrder(
+        analysis_id=uuid4(),
+        plugin="run-analysis",
+        target="round",
+        target_ids=("r1",),
+        skill=skill,
+        cli="codex",
+        model="gpt-6-luna",
+        effort="high",
+        credential=credential,
+        secret_version="projects/p/secrets/ge-plugin-x/versions/latest",
+        cas_bucket="cas",
+        cas_project="p",
+    )
+
+
+async def _run(
+    tmp_path: Path, credential: CredentialKind, *, exit_code: int = 0
+) -> tuple[PluginResult, dict, LocalFileStorage]:
+    """One run against the fake codex; its result, what it saw, and the store."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    binary, seen = _fake_codex(tmp_path, exit_code=exit_code)
+    result = await run_plugin(
+        _order(skill, credential),
+        found=found,
+        storage=storage,
+        secret='{"tokens": "signed-in"}'
+        if credential is CredentialKind.SIGNIN
+        else "sk-x",
+        work=tmp_path / "work",
+        binary=binary,
+    )
+    return result, json.loads(seen.read_text()), storage
+
+
+async def test_a_finished_run_stores_only_the_report_files(tmp_path: Path) -> None:
+    """Exit 0 stores a layer of the listed files; drafts and raw files stay out."""
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert [entry.path for entry in entries if not entry.directory] == [
+        "SUMMARY.md",
+        "sections/task-a.md",
+    ]
+
+
+async def test_a_failed_run_keeps_the_stderr_tail_and_no_report(tmp_path: Path) -> None:
+    """Exit 2 is reported as exit 2 with the CLI's own words, and nothing is stored."""
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, exit_code=2)
+
+    assert (result.exit_code, result.report) == (2, None)
+    assert result.error == "stderr says why"
+
+
+async def test_the_skill_and_its_inputs_land_where_the_row_says(tmp_path: Path) -> None:
+    """SKILL.md, scripts and the staged inputs sit together in codex's skills dir, and
+    codex runs once from HOME with the rendered prompt after `--`."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert {"SKILL.md", "scripts", "inputs"} <= set(seen["skill"])
+    assert seen["input"] == '{"round": "r1"}'
+    assert seen["cwd"] == seen["home"]
+    argv = seen["argv"]
+    assert argv[:7] == [
+        "exec",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--skip-git-repo-check",
+        "--json",
+        "--model",
+        "gpt-6-luna",
+        "-c",
+    ]
+    assert (
+        argv[argv.index("--") + 1].count(f"{seen['home']}/.agents/skills/analyze-runs")
+        > 0
+    )
+    assert f"--out {seen['home']}/analysis" in argv[-1]
+
+
+async def test_a_signin_is_a_private_file_in_home_and_never_in_the_report(
+    tmp_path: Path,
+) -> None:
+    """The sign-in is 0600 at the row's file, no API key is set, and HOME is gone."""
+    result, seen, storage = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (seen["auth"], seen["auth_mode"], seen["api_key"]) == (
+        '{"tokens": "signed-in"}',
+        0o600,
+        None,
+    )
+    assert result.report is not None
+    paths = [
+        e.path for e in decode_layer_manifest(await storage.get_bytes(result.report))
+    ]
+    assert not any("auth" in path for path in paths)
+    assert not Path(seen["home"]).exists()
+
+
+async def test_an_api_key_goes_in_the_row_env_and_writes_no_file(
+    tmp_path: Path,
+) -> None:
+    """An API-key run sets OPENAI_API_KEY and leaves no sign-in file."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.API_KEY)
+
+    assert (seen["api_key"], seen["auth"]) == ("sk-x", None)
+
+
+async def test_codex_token_counts_are_parsed_into_usage(tmp_path: Path) -> None:
+    """Usage is the turn's token counts; plain text and other events are skipped."""
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert result.usage == {
+        "input_tokens": 1200,
+        "cached_input_tokens": 800,
+        "output_tokens": 90,
+    }
+
+
+def test_a_stream_without_usage_records_none(tmp_path: Path) -> None:
+    """A CLI that printed no `turn.completed` usage leaves usage unset."""
+    events = tmp_path / "events.jsonl"
+    events.write_text("codex banner\n" + json.dumps({"type": "turn.started"}) + "\n")
+
+    assert parse_usage(events) is None
+
+
+def test_an_order_carries_no_secret_value() -> None:
+    """The order names the secret's version only; an extra field is refused."""
+    with pytest.raises(ValueError):
+        PluginOrder.model_validate(
+            {**_order("cas:x/y", CredentialKind.SIGNIN).model_dump(), "secret": "x"}
+        )

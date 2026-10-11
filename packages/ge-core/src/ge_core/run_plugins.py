@@ -79,9 +79,9 @@ class InputSpec(_Strict):
 
 
 class ReportSpec(_Strict):
-    """Where the plugin writes in the container, and which files the app records."""
+    """The folder the plugin writes in the run's HOME, and which files the app records."""
 
-    folder: str = Field(pattern=r"^/[^\s]*$")
+    folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     exclude: tuple[str, ...] = ()
     files: tuple[str, ...]
     dirs: tuple[str, ...] = ()
@@ -152,8 +152,20 @@ class Plugin:
         """The report spec."""
         return self.manifest.report
 
-    def instruction(self, kind: str, ids: list[str], *, model: str) -> str:
-        """The agent's instruction for a *kind* target over *ids*."""
+    def records(self, inside: str) -> bool:
+        """Whether *inside* (a path in the report folder) is part of the report."""
+        report = self.report
+        top = inside.split("/", 1)[0]
+        listed = inside in report.files or ("/" in inside and top in report.dirs)
+        return listed and not PurePosixPath(inside).name.startswith(
+            report.omit_prefixes
+        )
+
+    def instruction(
+        self, kind: str, ids: list[str], *, model: str, skill_dir: str, out: str
+    ) -> str:
+        """The agent's instruction for a *kind* target over *ids*, with the skill
+        installed at *skill_dir* and the report written to *out*."""
         forms = cast("Mapping[str, str]", self.manifest.instruction.target)
         form = forms[kind]
         target = " ".join(form.format(id=item) for item in ids)
@@ -161,8 +173,9 @@ class Plugin:
             skill=self.skill.name,
             target=target,
             model=model,
-            inputs=self.inputs.folder,
-            out=self.report.folder,
+            skill_dir=skill_dir,
+            inputs=f"{skill_dir}/{self.inputs.folder}",
+            out=out,
         )
 
 
