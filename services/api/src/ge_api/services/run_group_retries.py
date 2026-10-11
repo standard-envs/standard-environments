@@ -1343,6 +1343,7 @@ async def _create_run_group_attempt_replacement(
     image_liveness: ImageLiveness | None = None,
     regrade: GradingRegrade | None = None,
 ) -> AttemptReplacementResult:
+    """Create the replacement job for a failed attempt slot under the retry policy."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if not isinstance(policy, AttemptRetryPolicy):

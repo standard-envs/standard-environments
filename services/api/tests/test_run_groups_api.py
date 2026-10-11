@@ -1058,6 +1058,8 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
 async def test_default_retry_authority_accepts_a_legacy_request_digest(
     client, session, users
 ) -> None:
+    """A group stored under the pre-change request digest still replays its retry
+    authority."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="legacy-default-retry-digest")
     body = RunGroupSubmitRequest.model_validate(request)

@@ -838,13 +838,20 @@ async def _build_overlay(
     owner_id: str,
     label: str,
     members: list[ArchiveMember],
+    key_prefix: str,
 ) -> SkillOverlay:
-    """Store *members* as an overlay of *owner_id*'s and commit it."""
+    """Store *members* as an overlay of *owner_id*'s and commit it; *key_prefix* lets
+    the store refuse a file that looks like one of the platform's API keys."""
     # The overlay store rolls back before it streams, so what is pending lands first.
     await session.commit()
     try:
         row = await store_skill_overlay(
-            session, storage, overlay_archive(members), owner_id=owner_id, label=label
+            session,
+            storage,
+            overlay_archive(members),
+            owner_id=owner_id,
+            label=label,
+            key_prefix=key_prefix,
         )
     except (UploadRefused, TooLarge) as exc:
         raise WorkspaceInvalid(str(exc)) from exc
@@ -858,6 +865,8 @@ async def build_overlays(
     principal: Principal,
     github: GithubApp,
     benchmark_id: UUID,
+    *,
+    key_prefix: str,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
@@ -883,7 +892,12 @@ async def build_overlays(
     if committed_id is None:
         members = _skill_members(github, repo, storage, full_name, folders, {})
         row = await _build_overlay(
-            session, storage, owner_id, f"committed prompts of {name}"[:200], members
+            session,
+            storage,
+            owner_id,
+            f"committed prompts of {name}"[:200],
+            members,
+            key_prefix,
         )
         committed_id = row.overlay_id
         workspace = await session.get_one(PromptWorkspace, workspace_id)
@@ -896,7 +910,12 @@ async def build_overlays(
     if edits:
         members = _skill_members(github, repo, storage, full_name, folders, edits)
         row = await _build_overlay(
-            session, storage, owner_id, f"edited prompts of {name}"[:200], members
+            session,
+            storage,
+            owner_id,
+            f"edited prompts of {name}"[:200],
+            members,
+            key_prefix,
         )
         edited_id = row.overlay_id
     return PromptOverlaysRead(
@@ -1121,9 +1140,10 @@ async def push_pull_request(
             head = await github.branch_head(repo.token, full_name, default)
             if head is None:
                 raise WorkspaceRefused(f"{full_name} has no branch {default}")
-            upstream = {
-                e.path: e.sha for e in await github.tree(repo.token, full_name, head)
+            at_head = {
+                e.path: e for e in await github.tree(repo.token, full_name, head)
             }
+            upstream = {path: entry.sha for path, entry in at_head.items()}
             expected: dict[str, str | None] = {
                 path: edit.base_blob_sha for path, edit in edits.items()
             }
@@ -1162,17 +1182,10 @@ async def push_pull_request(
                 sha = await github.create_blob(user.token, full_name, chunks)
                 files[path] = (sha, modes.get(path, "100644"))
             # An update builds on the branch tip, keeping commits others pushed there;
-            # a path the last push wrote that is no longer edited goes back to the base.
-            reverted = sorted(set(workspace.pr_paths or []) - set(pending))
-            if current is not None and reverted and workspace.pr_base_commit:
-                at_base = {
-                    e.path: e
-                    for e in await github.tree(
-                        repo.token, full_name, workspace.pr_base_commit
-                    )
-                }
-                for path in reverted:
-                    entry = at_base.get(path)
+            # a path the last push wrote that is no longer edited takes main's copy.
+            if current is not None:
+                for path in sorted(set(workspace.pr_paths or []) - set(pending)):
+                    entry = at_head.get(path)
                     files[path] = (entry.sha, entry.mode) if entry else (None, "100644")
             tree = await github.create_tree(
                 user.token,

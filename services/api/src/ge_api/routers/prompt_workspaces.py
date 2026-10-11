@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from ge_api.deps import (
     Contributor,
+    CoreServices,
     CurrentUser,
     DbSession,
     Github,
@@ -219,13 +220,19 @@ async def post_overlays(
     session: DbSession,
     storage: Storage,
     github: Github,
+    services: CoreServices,
     _slot: UploadSlot,
 ) -> PromptOverlaysRead:
     """Whole skill folders for both arms of a comparison, each overlay the benchmark
     owner's; the edited arm is the committed overlay when no skill file is edited."""
     try:
         overlays = await build_overlays(
-            session, storage, principal, github, benchmark_id
+            session,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            key_prefix=services.settings.identity.api_key_prefix,
         )
     except _WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc

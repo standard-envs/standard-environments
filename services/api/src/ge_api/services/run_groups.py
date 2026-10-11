@@ -152,6 +152,8 @@ class RunGroupCohortIneligible(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class SelectedTask:
+    """One member slot of a launch: ordinal, task, and any draft run in its place."""
+
     ordinal: int
     task: Task
     #: The caller's draft revision that runs in this member's slot, if any.
@@ -361,6 +363,8 @@ def _group_comparison_fingerprint(
     task_images: Sequence[CanonicalValue],
     dataset_images: Sequence[CanonicalValue],
 ) -> ComparisonFingerprint:
+    """The fingerprint siblings of one comparison share: task set, targets and
+    providers."""
     if prepared.source_digest is None:
         raise RunGroupRefused("comparison fingerprint requires a frozen task source")
     targets = [

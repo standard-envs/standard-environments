@@ -299,6 +299,7 @@ async def _rounds(client, benchmark: CustomBenchmark, user: str = OWNER, **param
 async def test_one_row_per_target_with_mean_best_and_full_marks(
     client, session, users
 ) -> None:
+    """Each target is one row with its mean score, best grade and full-marks tasks."""
     benchmark, tasks = await _benchmark(session)
     group = await _group(session, benchmark, tasks, targets=2)
     for task, reward in zip(tasks, (1.0, 0.5, 0.0), strict=True):
@@ -323,6 +324,7 @@ async def test_one_row_per_target_with_mean_best_and_full_marks(
 async def test_a_retry_job_outside_the_group_still_scores_its_task(
     client, session, users
 ) -> None:
+    """A retry job launched outside the group still scores its task in the round."""
     benchmark, tasks = await _benchmark(session, count=2)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -379,6 +381,7 @@ async def test_a_draft_trial_never_joins_a_group_that_did_not_run_it(
 
 
 async def test_two_launches_of_one_target_stay_two_rows(client, session, users) -> None:
+    """Two launches of one target are two rows; a group filter keeps only its own."""
     benchmark, tasks = await _benchmark(session, count=2)
     first = await _group(session, benchmark, tasks)
     second = await _group(session, benchmark, tasks)
@@ -401,6 +404,7 @@ async def test_two_launches_of_one_target_stay_two_rows(client, session, users) 
 async def test_attempts_of_one_target_are_numbered_rounds(
     client, session, users
 ) -> None:
+    """Repeated attempts of one target are numbered as successive rounds."""
     benchmark, tasks = await _benchmark(session, count=2)
     group = await _group(session, benchmark, tasks, attempts=2)
     for attempt, reward in enumerate((1.0, 0.0)):
@@ -424,6 +428,8 @@ async def test_attempts_of_one_target_are_numbered_rounds(
 async def test_a_round_still_running_is_flagged_incomplete_and_ranked_last(
     client, session, users
 ) -> None:
+    """A round with tasks still running is marked incomplete and ranked after complete
+    ones."""
     benchmark, tasks = await _benchmark(session)
     group = await _group(session, benchmark, tasks, targets=2)
     for task in tasks:
@@ -445,6 +451,7 @@ async def test_a_round_still_running_is_flagged_incomplete_and_ranked_last(
 async def test_tokens_cost_and_runtime_sum_only_what_was_reported(
     client, session, users
 ) -> None:
+    """Tokens, cost and runtime add up only the trials that reported them."""
     benchmark, tasks = await _benchmark(session)
     group = await _group(session, benchmark, tasks)
     reported = [
@@ -469,6 +476,7 @@ async def test_tokens_cost_and_runtime_sum_only_what_was_reported(
 
 
 async def test_nothing_reported_stays_null_not_zero(client, session, users) -> None:
+    """With nothing reported, token and cost fields stay null rather than zero."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=0.5)
@@ -484,6 +492,7 @@ async def test_nothing_reported_stays_null_not_zero(client, session, users) -> N
 async def test_cost_per_full_marks_task_divides_all_cost_by_full_marks(
     client, session, users
 ) -> None:
+    """Cost per full-marks task divides the round's cost by its full-marks tasks."""
     benchmark, tasks = await _benchmark(session)
     group = await _group(session, benchmark, tasks)
     for task, reward in zip(tasks, (1.0, 1.0, 0.2), strict=True):
@@ -498,6 +507,8 @@ async def test_cost_per_full_marks_task_divides_all_cost_by_full_marks(
 async def test_retry_and_timeout_rates_come_from_attempts_and_the_payload_flag(
     client, session, users
 ) -> None:
+    """The retry rate comes from attempt counts and the timeout rate from the payload
+    flag."""
     benchmark, tasks = await _benchmark(session, count=2)
     group = await _group(session, benchmark, tasks)
     failed, _ = await _trial(session, group, tasks[0], failed=True)
@@ -513,6 +524,7 @@ async def test_retry_and_timeout_rates_come_from_attempts_and_the_payload_flag(
 async def test_error_rate_counts_failed_trials_and_reports_unattributed_ones(
     client, session, users
 ) -> None:
+    """Failed trials count toward the error rate; unclaimed ones are listed apart."""
     benchmark, tasks = await _benchmark(session, count=3)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -533,6 +545,7 @@ async def test_error_rate_counts_failed_trials_and_reports_unattributed_ones(
 async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
     client, session, users
 ) -> None:
+    """Only the owner or an admin reads rounds; another user's runs never count."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -550,6 +563,7 @@ async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
 async def test_reading_rounds_writes_no_round_registry_rows(
     client, session, users
 ) -> None:
+    """Reading rounds writes no completed-round or analysis rows."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -563,6 +577,7 @@ async def test_reading_rounds_writes_no_round_registry_rows(
 async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
     session, users
 ) -> None:
+    """A private benchmark's trial counts in its own scope, never the public one."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -579,6 +594,7 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
 
 
 async def test_the_community_scope_keeps_the_public_task_clause(session) -> None:
+    """The community scope still joins public dataset tasks and pools into one round."""
     sql = str(eligible_round_trials(community_scope(UUID(int=1))).compile())
 
     assert "canonical_dataset_tasks" in sql

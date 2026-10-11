@@ -459,9 +459,8 @@ async def test_an_executable_file_keeps_its_mode(
 async def test_a_re_push_keeps_others_commits_and_reverts_a_discarded_edit(
     client, session, users, api_app, repo, writes
 ) -> None:
-    """The update builds on the branch tip, so a commit someone else pushed to the pull
-    stays; a path the last push wrote but the workspace no longer edits goes back to
-    the pull's base."""
+    """An update builds on the branch tip, keeping others' commits; a path the last push
+    wrote and the workspace no longer edits takes main's copy."""
     benchmark_id = await _ready(client, api_app, repo, writes)
     first = (await _push(client, benchmark_id)).json()
     foreign = "d" * 40
@@ -498,3 +497,40 @@ async def test_a_pull_that_fails_to_open_leaves_no_branch(
     failed = await _push(client, benchmark_id)
     assert failed.status_code == 502, failed.text
     assert [b for b in writes.refs if b != "main"] == []
+
+
+async def test_a_discarded_edit_goes_back_to_mains_current_content(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """When main changed a file after the pull opened, discarding the edit restores
+    main's copy on the branch, so the pull never proposes reverting main."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    first = (await _push(client, benchmark_id)).json()
+    gh = api_app.state.github_app._client
+    imported = (await gh.get(f"https://api.github.com{GIT}/trees/{COMMIT}")).json()
+    newer = "a" * 40
+    head = "c" * 40
+    tree = [
+        {**entry, "sha": newer} if entry["path"] == ORCHESTRATOR else entry
+        for entry in imported["tree"]
+    ]
+    writes.refs["main"] = head
+    handler = gh._transport.handler
+    moved = httpx.Response(200, json={"sha": head, "tree": tree, "truncated": False})
+    gh._transport.handler = lambda request: (
+        moved if request.url.path == f"{GIT}/trees/{head}" else handler(request)
+    )
+    discarded = await client.delete(
+        f"/custom-benchmarks/{benchmark_id}/prompts/files/{ORCHESTRATOR}",
+        headers=as_user(OWNER),
+    )
+    assert discarded.status_code == 204, discarded.text
+    assert (
+        await _put(client, benchmark_id, ALPHA, b"Review it again.\n")
+    ).status_code == 200
+
+    second = await _push(client, benchmark_id)
+    assert second.status_code == 200, second.text
+    assert second.json()["number"] == first["number"]
+    sent = json.loads(writes.sent("POST", "/git/trees")[-1].content)
+    assert {e["path"]: e["sha"] for e in sent["tree"]}[ORCHESTRATOR] == newer
