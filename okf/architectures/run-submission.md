@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T11:48:42.861827+00:00"
+timestamp: "2026-10-11T12:28:17.024139+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T12:28:17Z"
+    details: "Round 19: package-config auth keys match in any case; ge push refuses a task.toml it cannot parse, with the API's words."
+    method: "Read the sentence against secret_scan._CONFIG_AUTH (re.IGNORECASE) and cli/_push._findings (toml_secrets' refusal raised); test_a_pypirc_password_is_found_whatever_its_case and test_an_unreadable_task_toml_is_refused_before_any_upload failed before and pass."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T11:48:42Z"
     details: "Round 18: a task.toml the credential scan cannot parse (not UTF-8 or not valid TOML) is refused."
@@ -903,7 +908,7 @@ as it streams in, every file of one upload sharing 120 seconds of scanning, char
 window so time waiting on the network or storage never counts, past which the upload is
 refused; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
-`${NAME}`, and a literal string, or any list, table or other non-string value, under a
+`${NAME}` (its key matched in any case, as Twine reads `.pypirc`), and a literal string, or any list, table or other non-string value, under a
 sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
 secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the

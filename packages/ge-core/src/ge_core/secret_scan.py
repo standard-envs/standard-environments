@@ -64,7 +64,8 @@ _UPLOAD_SHAPES = (
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
 _CONFIG_AUTH = re.compile(
     rb"^[ \t]*(?:(?:\S*:)?_(?:authToken|auth|password)[ \t]*=|password[ \t]*[=:])(.*)$",
-    re.MULTILINE,
+    # .pypirc option names are case-insensitive (RawConfigParser lowercases them).
+    re.MULTILINE | re.IGNORECASE,
 )
 
 

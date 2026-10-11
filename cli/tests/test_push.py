@@ -1010,3 +1010,41 @@ def test_a_deeply_nested_task_toml_is_refused_whatever_is_allowed(tmp_path) -> N
 
     with pytest.raises(_push.PushRefused, match="task.toml nests past 64 levels"):
         _push.unsafe_reasons(task, allow=["task.toml", "*"])
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        (
+            b'[task]\nname = "acme/widget"\napi_key = "opaque"\n[broken\n',
+            "not valid TOML",
+        ),
+        (b"[task]\nname = '\xff'\n", "not UTF-8"),
+    ],
+)
+def test_an_unreadable_task_toml_is_refused_before_any_upload(
+    tmp_path, monkeypatch, login, body, words
+) -> None:
+    """A task.toml the scan cannot read is refused locally, with the API's words,
+    instead of being uploaded for the server to refuse."""
+    task = make_task(tmp_path / "t")
+    (task / "task.toml").write_bytes(body)
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json={}))
+
+    result = runner.invoke(app, ["push", "--allow", "*", str(task)])
+
+    assert result.exit_code == 1, result.output
+    assert f"task.toml is {words}" in result.output
+    assert seen == []
+
+
+def test_a_pypirc_password_is_found_whatever_its_case(tmp_path) -> None:
+    """Twine reads .pypirc option names case-insensitively, so the scan does too."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / ".pypirc").write_text(
+        "[pypi]\nPassword = vendor-secret-with-no-known-prefix\n"
+    )
+
+    assert _push.unsafe_reasons(task) == [
+        "environment/.pypirc: looks like a credential"
+    ]

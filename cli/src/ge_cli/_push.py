@@ -186,10 +186,9 @@ def _findings(
                 scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
-                    data = handle.read()
-                    if refusal := task_toml_refusal(member.size, data):
+                    # Too deep, not UTF-8 or not TOML: refused as the API does.
+                    if refusal := toml_secrets(handle.read(), reasons):
                         raise PushRefused(refusal)
-                    toml_secrets(data, reasons)
     return reasons
 
 
