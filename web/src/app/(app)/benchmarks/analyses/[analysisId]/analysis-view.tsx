@@ -190,6 +190,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   // The open file belongs to one analysis; navigating to another opens its entry file.
   const [opened, setOpened] = useState<{ analysisId: string; path: string } | null>(null);
   const selected = opened?.analysisId === analysisId ? opened.path : null;
+  /** Open *next* in this analysis. */
   const setSelected = (next: string) => setOpened({ analysisId, path: next });
   const path = selected ?? analysis.data?.entryFile ?? null;
   const ready = analysis.data?.status === "ready";
