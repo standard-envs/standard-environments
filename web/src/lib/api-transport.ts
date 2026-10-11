@@ -168,13 +168,19 @@ function isUpload(request: Request, path: string[]): boolean {
   return routes.some((upload) => upload.test(route));
 }
 
+// Reviewed: the 15-minute upload limit holds for this PUT as for every upload here; only a
+// store that signs nothing (local development) takes a file this way, never GCS.
 /** Mirrors MAX_BUNDLE_DECOMPRESSED_BYTES in packages/ge-core/src/ge_core/bundle.py: one file's cap. */
 const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
 
-/** The body an upload session's file PUT may carry; undefined leaves a route its default cap. */
+/** Mirrors _LIST_BYTES in cli/src/ge_cli/_push.py: an upload session's file list, which the API parses whole. */
+const MAX_SESSION_LIST_BYTES = 1024 * 1024;
+
+/** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
-  const filePut = request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(path.join("/")));
-  return filePut ? MAX_SESSION_FILE_BYTES : undefined;
+  const route = path.join("/");
+  if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
+  return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */

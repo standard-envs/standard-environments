@@ -115,6 +115,7 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReas
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
+from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
 LaunchOptionValue = str | int | bool
@@ -1698,7 +1699,9 @@ class UploadSessionCreate(BaseModel):
     task: str | None = Field(default=None, max_length=512)
     files: list[UploadFileRef] = Field(min_length=1, max_length=100_000)
     #: `ge push --allow` globs, applied by the credential check at finalize.
-    allow: list[str] = Field(default_factory=list)
+    allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
+        Field(default_factory=list, max_length=MAX_ALLOW_GLOBS)
+    )
 
 
 class UploadSessionRead(BaseModel):

@@ -1225,9 +1225,11 @@ def test_an_odd_upload_target_is_refused_before_anything_is_sent(tmp_path, targe
 class _Platform:
     """A fake platform and signed store for `_push.upload`, with a clock tests move."""
 
-    def __init__(self, monkeypatch, *, tamper=None, tick: float = 0.0, drops: int = 0):
-        """Answer one upload session: *tamper* edits each target served, a look at
-        the clock moves it *tick* seconds, and storage drops its first *drops* PUTs."""
+    def __init__(
+        self, monkeypatch, *, tamper=None, tick: float = 0.0, drops: int = 0, busy=()
+    ):
+        """One session: *tamper* edits each target, a clock look adds *tick* seconds,
+        storage drops *drops* PUTs, then answers one with each status in *busy*."""
         self.now = 0.0
         self.calls: list[tuple[str, str, dict]] = []
         self.files: list[dict] = []
@@ -1235,6 +1237,7 @@ class _Platform:
         self._tamper = tamper or (lambda target: target)
         self._tick = tick
         self._drops = drops
+        self._busy = list(busy)
         monkeypatch.setattr(_push.time, "monotonic", self._clock)
 
     def _clock(self) -> float:
@@ -1251,6 +1254,8 @@ class _Platform:
             if self._drops:
                 self._drops -= 1
                 raise httpx.ReadError("connection reset")
+            if self._busy:
+                return httpx.Response(self._busy.pop(0))
             self.stored.append(body)
             return httpx.Response(200)
         self.calls.append((request.method, path, params))
@@ -1371,6 +1376,26 @@ def test_a_dropped_upload_is_sent_again_and_four_in_a_row_end_the_push(
         down.upload(task)
     assert down.puts() == ["/signed-1/0"] * _push._UPLOAD_ATTEMPTS
     assert len(down.seen("DELETE", "/uploads/s1")) == 1
+
+
+@pytest.mark.parametrize("status", [408, 429, 503])
+def test_a_put_storage_asks_to_be_sent_again_is_sent_again(
+    tmp_path, monkeypatch, status
+):
+    """Storage answers a timed-out or rate-limited PUT 408 or 429, which it lists as
+    retryable with its 5xx: the file goes again. Any other refusal ends the push."""
+    task = make_task(tmp_path / "t")
+    busy = _Platform(monkeypatch, busy=[status, status])
+
+    busy.upload(task)
+
+    assert busy.puts()[:3] == ["/signed-1/0"] * 3
+    assert len(busy.stored) == len(busy.files)
+    denied = _Platform(monkeypatch, busy=[403])
+    with pytest.raises(_push.PushRefused, match="storage refused the upload"):
+        denied.upload(task)
+    assert denied.puts() == ["/signed-1/0"]
+    assert len(denied.seen("DELETE", "/uploads/s1")) == 1
 
 
 def test_a_file_list_too_long_for_the_bridge_goes_as_one_packed_upload(

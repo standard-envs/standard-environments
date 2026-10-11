@@ -753,6 +753,17 @@ class LocalFileStorage:
 
         await asyncio.to_thread(drop)
 
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete the staged files named from *prefix*."""
+        first = self._staged_path(prefix)
+
+        def clear() -> None:
+            """Unlink each staged file whose name starts with the prefix."""
+            for staged in first.parent.glob(f"{first.name}*"):
+                staged.unlink(missing_ok=True)
+
+        await asyncio.to_thread(clear)
+
 
 # --- layers: per-file content addressing (SPEC 12, D23, ticket 005) --------
 #

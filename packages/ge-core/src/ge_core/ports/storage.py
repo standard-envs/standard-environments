@@ -192,6 +192,11 @@ class ObjectStorage(Protocol):
         """Delete *version* of staging object *name*; one already gone is left."""
         ...
 
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete every staging object whose name starts with *prefix*, at every
+        version; one the store refuses to list or delete is left to the sweep."""
+        ...
+
     async def extract_dir(self, digest: str, target: Path) -> None:
         """Unpack a stored archive into `target`."""
         ...

@@ -377,6 +377,53 @@ async def test_a_staged_read_started_before_a_rewrite_never_mixes_the_two(
                 stream.read()
 
 
+async def test_clearing_a_staging_prefix_deletes_only_the_files_named_from_it(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """An upload that ends unfinished takes its staged files with it, and no other
+    upload's: a prefix that only begins another name the same way is not that name."""
+    storage, _ = _storage(storage_case, tmp_path)
+    for name in ("s1-0", "s1-1", "s10-0"):
+        await storage.put_staged(name, io.BytesIO(b"bytes"), size=5)
+
+    await storage.clear_staged("s1-")
+    await storage.clear_staged("s1-")
+
+    for name in ("s1-0", "s1-1"):
+        with pytest.raises(FileNotFoundError):
+            storage.open_staged(name)
+    with storage.open_staged("s10-0").stream as stream:
+        assert stream.read() == b"bytes"
+    with pytest.raises(ValueError, match="letters, digits and dashes"):
+        await storage.clear_staged("../sha256/")
+
+
+async def test_a_refused_staging_listing_or_delete_leaves_the_files_for_the_sweep(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that may not list or delete staging (403) fails no caller: the
+    refusal is logged and the staged file stays where the sweep finds it."""
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    await storage.put_staged("s1-0", io.BytesIO(b"bytes"), size=5)
+    before = len(bucket.remote_calls)
+
+    bucket.list_page_failures[None] = [google_exception("Forbidden", "no list")]
+    await storage.clear_staged("s1-")
+    bucket.failures["delete"] = [google_exception("Forbidden", "no delete")]
+    await storage.clear_staged("s1-")
+
+    assert "staging/uploads/s1-0" in bucket.objects
+    assert "listing refused" in caplog.text and "delete refused" in caplog.text
+    # Each delete names the listed generation, so a versioned bucket keeps no copy.
+    deletes = [
+        kwargs
+        for operation, kwargs in bucket.remote_calls[before:]
+        if operation == "delete"
+    ]
+    assert deletes and all(kwargs.get("generation") for kwargs in deletes)
+
+
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
     """Local sweep staging removes stale temp files."""
     from datetime import timedelta

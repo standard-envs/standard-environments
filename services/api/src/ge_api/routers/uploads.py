@@ -37,7 +37,8 @@ router = APIRouter(prefix="/uploads", tags=["bundles"])
 _REFUSALS = {
     404: "No open upload of the caller's has this id",
     409: "The task's org or its open draft refuses the push",
-    429: "Too many uploads open or in flight; retry after the stated seconds",
+    429: "Too many uploads open, in flight or opened this hour; retry after the "
+    "stated seconds",
 }
 
 
@@ -60,7 +61,7 @@ def _refusals(*codes: int) -> dict[int | str, dict[str, Any]]:
 
 @contextmanager
 def _session_errors() -> Iterator[None]:
-    """A missing or replaced session as 404, and the open-session cap as 429."""
+    """A missing or replaced session as 404, and a cap on opening one as 429."""
     try:
         yield
     except UploadSessionNotFound as exc:
@@ -69,7 +70,7 @@ def _session_errors() -> Iterator[None]:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             str(exc),
-            headers={"Retry-After": "60"},
+            headers={"Retry-After": str(exc.retry_after)},
         ) from exc
 
 
@@ -85,6 +86,7 @@ async def create_upload(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    _slot: UploadSlot,
 ) -> UploadSessionRead:
     """Check the list against the bundle caps and record which files must be sent:
     every one the caller's own versions of the task do not already hold."""
@@ -182,10 +184,10 @@ async def finalize_upload(
     responses=_refusals(404),
 )
 async def cancel_upload(
-    session_id: UUID, principal: Contributor, session: DbSession
+    session_id: UUID, principal: Contributor, session: DbSession, storage: Storage
 ) -> Response:
-    """End the caller's open session, which `ge push` does when a push fails; a
-    finalized or unknown one reads as not found."""
+    """End the caller's open session and delete its staged files, which `ge push`
+    does when a push fails; a finalized or unknown one reads as not found."""
     with _session_errors():
-        await close_session(session, principal, session_id)
+        await close_session(session, storage, principal, session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

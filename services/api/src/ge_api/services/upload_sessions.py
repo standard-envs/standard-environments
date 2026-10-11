@@ -62,7 +62,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.secret_scan import allow_limits_refusal, task_toml_refusal
+from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,
@@ -81,6 +81,9 @@ MAX_OPEN_SESSIONS = 2
 IDLE_AFTER = timedelta(minutes=10)
 #: A file arriving through the API refreshes its session's activity this often.
 ACTIVITY_REFRESH = timedelta(minutes=2)
+#: A finalized session, with its file list, is kept this long to answer a repeated
+#: finalize; the owner's next open after that deletes it.
+FINALIZED_KEPT = timedelta(minutes=10)
 #: Upload targets one page signs.
 TARGET_PAGE = 100
 #: Staged copies deleted at once after a finalize.
@@ -91,6 +94,13 @@ _SMALL_FILE_BYTES = STREAM_CHUNK_BYTES
 _READ_TOGETHER = 8
 #: The caller's newest versions of the pushed task whose files are skipped.
 SKIP_VERSIONS = 5
+#: Uploads with a file to send that one user may open in an hour. `ge push` opens one
+#: for each task, so a folder of tasks counts each; a push that sends nothing is free.
+MAX_OPENS_PER_HOUR = 1000
+_OPEN_WINDOW_SECONDS = 3600.0
+#: When each user's hour began and the opens counted in it. Per process by design, as
+#: `deps.upload_slot` is (ADR-0013: the API is one process); a restart forgets it.
+_opens: dict[str, tuple[float, int]] = {}
 
 
 class UploadSessionNotFound(LookupError):
@@ -98,7 +108,13 @@ class UploadSessionNotFound(LookupError):
 
 
 class UploadSessionLimit(RuntimeError):
-    """The caller holds `MAX_OPEN_SESSIONS` open sessions, none of them idle."""
+    """The caller is at a cap: `MAX_OPEN_SESSIONS` open with none idle, or
+    `MAX_OPENS_PER_HOUR` opened this hour; `retry_after` is the seconds to wait."""
+
+    def __init__(self, reason: str, retry_after: int = 60) -> None:
+        """The refusal *reason*, and how long until an open may succeed."""
+        super().__init__(reason)
+        self.retry_after = retry_after
 
 
 class UploadNotSent(UploadRefused):
@@ -118,8 +134,6 @@ async def open_session(
 ) -> UploadSessionRead:
     """Check the file list, then record it with the files the caller must send."""
     _check_files(body)
-    if refusal := allow_limits_refusal(body.allow):
-        raise UploadRefused(refusal)
     now = datetime.now(UTC)
     owned = await _owned_digests(session, storage, principal, body.task)
     # One caller's opens run one at a time, in every API process, so the cap holds.
@@ -134,7 +148,10 @@ async def open_session(
     await session.execute(
         sa.delete(UploadSession).where(
             UploadSession.owner_id == principal.user_id,
-            UploadSession.expires_at <= now,
+            sa.or_(
+                UploadSession.expires_at <= now,
+                UploadSession.finalized_at <= now - FINALIZED_KEPT,
+            ),
         )
     )
     unfinalized = sa.and_(
@@ -161,9 +178,12 @@ async def open_session(
             f"active in the last {IDLE_AFTER // timedelta(minutes=1)} minutes; finish "
             "or cancel one first"
         )
-    if over > 0:
+    if any(ref.digest not in owned for ref in body.files):
+        _count_open(principal.user_id)
+    replaced = idle[: max(over, 0)]
+    if replaced:
         await session.execute(
-            sa.delete(UploadSession).where(UploadSession.session_id.in_(idle[:over]))
+            sa.delete(UploadSession).where(UploadSession.session_id.in_(replaced))
         )
     row = UploadSession(
         owner_id=principal.user_id,
@@ -189,6 +209,7 @@ async def open_session(
     ]
     session.add_all(files)
     await session.commit()
+    await _clear_staged(storage, replaced)
     needed = [file for file in files if file.needed]
     return UploadSessionRead(
         session_id=row.session_id,
@@ -197,6 +218,34 @@ async def open_session(
         needed_count=len(needed),
         needed_bytes=sum(file.size for file in needed),
     )
+
+
+def _count_open(user_id: str) -> None:
+    """Count one open that has a file to send in the caller's hour, which starts at
+    its first counted open; past the cap an open waits for that hour to end."""
+    now = time.monotonic()
+    started, count = _opens.get(user_id, (now, 0))
+    if now - started >= _OPEN_WINDOW_SECONDS:
+        started, count = now, 0
+    if count >= MAX_OPENS_PER_HOUR:
+        wait = int(_OPEN_WINDOW_SECONDS - (now - started)) + 1
+        raise UploadSessionLimit(
+            f"at most {MAX_OPENS_PER_HOUR} uploads an hour; push again in "
+            f"{-(-wait // 60)} minutes",
+            retry_after=wait,
+        )
+    _opens[user_id] = (started, count + 1)
+
+
+async def _clear_staged(storage: ObjectStorage, session_ids: Sequence[UUID]) -> None:
+    """Delete the staged files of sessions that ended unfinished, at once; a store
+    that fails leaves them to the staging sweep."""
+    outcomes = await asyncio.gather(
+        *(storage.clear_staged(f"{session_id.hex}-") for session_id in session_ids),
+        return_exceptions=True,
+    )
+    if failed := sum(isinstance(outcome, Exception) for outcome in outcomes):
+        logger.warning("left %d ended uploads' files for the staging sweep", failed)
 
 
 def _check_files(body: UploadSessionCreate) -> None:
@@ -405,14 +454,18 @@ async def finalize(
             )
         )
         await session.commit()
+        await _clear_staged(storage, [session_id])
         raise
 
 
 async def close_session(
-    session: AsyncSession, principal: Principal, session_id: UUID
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    session_id: UUID,
 ) -> None:
-    """End the caller's open session, as a client does when its push fails; its staged
-    files are left to the staging sweep."""
+    """End the caller's open session, as a client does when its push fails, and
+    delete the files it staged."""
     closed = await session.execute(
         sa.delete(UploadSession).where(
             UploadSession.session_id == session_id,
@@ -422,6 +475,8 @@ async def close_session(
     )
     if not int(getattr(closed, "rowcount", 0) or 0):
         raise UploadSessionNotFound(f"no open upload {session_id}")
+    await session.commit()
+    await _clear_staged(storage, [session_id])
 
 
 async def _finalize(

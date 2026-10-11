@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T23:23:13.294244+00:00"
+timestamp: "2026-10-11T23:58:03.446285+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:58:03Z"
+    details: "Upload sessions PR round 2 (2026-10-11): the session passage says the file list is held to 1 MiB for every caller, allow globs are bounded by the request model, an open takes an upload slot, a user opens at most 1,000 sessions with a file to send in an hour, finalized sessions older than ten minutes go on the owner's next open, a session cancelled, refused or replaced has its staged files deleted at once, and the CLI re-sends on a 408 or 429 from storage."
+    method: "Read against services/upload_sessions (open_session, _count_open, _clear_staged, finalize, close_session), routers/uploads.create_upload and cancel_upload, schemas.UploadSessionCreate, web api-transport uploadBodyLimit and cli _push._send; test_upload_session_limits, api-transport.test and cli test_push cover each. The staged-file delete has run against the fake bucket and a local store only. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:23:13Z"
     details: "Upload sessions PR round 1 (2026-10-11): the session passage says a target is a signed storage PUT of the exact size, why no resumable session is signed, and that the CLI re-sends a dropped file whole."
@@ -1002,8 +1007,8 @@ most 8, a regular file at the archive root, a member name that is not UTF-8 or h
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 `ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
-crosses the web tier; a task whose file list is over the bridge's 1 MiB cap for a key's
-request (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
+crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
+(several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
 executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
 path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
 open per user. At the cap a further open replaces a session with no activity for ten
@@ -1016,10 +1021,23 @@ A session whose row a request holds locked, as a finalize does while it reads fi
 counts as in use whatever its last activity, and the open does not wait for it.
 With none idle the open is refused (429), so a push still going is never cut off. One
 caller's opens are serialized on their user row (a no-key lock) so the cap holds across API
-processes; the caller's expired sessions are deleted on their next open).
+processes; the caller's expired sessions, and those finalized more than ten minutes ago
+with their file lists, are deleted on their next open).
+The bridge holds the list to 1 MiB for every caller, a key or a browser session; the
+request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
+caller's two upload slots (`deps.upload_slot`), as a finalize does.
+A user opens at most 1,000 sessions with a file to send in an hour, counted from their
+first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `ge push` opens
+one session for each task, so a folder of tasks counts each; an open that needs no file
+signs nothing and is not counted. The count is held in the API process, as the upload
+slots are, so a restart forgets it.
 `DELETE /uploads/{id}` ends the caller's open session, which `ge push` calls when a push
 fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
-session with the refusal; staged files of an ended session are left to the staging sweep.
+session with the refusal. A session cancelled, refused or replaced as idle has its staged
+files deleted at once (`clear_staged` on the names that start with the session's id). What
+waits for the staging sweep: a file that arrives afterwards through a signed URL still
+inside its 15 minutes, the files of a session that expired, and any the store refused to
+list or delete (logged). Nothing caps the bytes signed for or staged by one user.
 A file is skipped only when it is in one of the caller's own five newest versions of that
 `org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
 pages up to 100 needed files with a signed storage PUT URL each (`signed-put`), bound to
@@ -1032,7 +1050,7 @@ upload route, under the same slots, up to the 2 GiB a task may unpack to). While
 file arrives its session's activity is refreshed every two minutes, so a long one is never
 taken for an idle upload. A finalized session signs no more targets (404). The CLI sends
 each file in one PUT, read 8 MiB at a time, and sends a file again whole after a dropped
-upload, four times at most; the platform key never goes
+upload or a 408, 429 or 5xx answer from storage, four times at most; the platform key never goes
 to storage. A signed URL lasts 15 minutes, so a file reached more than ten minutes
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
 sends the file its own list holds at the target's ordinal and refuses a target naming

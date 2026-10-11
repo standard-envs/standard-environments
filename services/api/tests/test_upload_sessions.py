@@ -732,27 +732,24 @@ async def test_a_file_list_a_tar_could_not_hold_is_refused_at_open(
 
 
 @pytest.mark.parametrize(
-    ("cap", "body", "reason"),
+    ("cap", "reason"),
     [
-        ("MAX_BUNDLE_ENTRIES", {}, "more than 2 entries"),
-        ("MAX_BUNDLE_DECOMPRESSED_BYTES", {}, "unpacks past 2 bytes"),
-        ("MAX_TREE_ENTRIES", {}, "more than 2 entries with its folders"),
-        (None, {"allow": ["*"] * 5000}, "allow"),
+        ("MAX_BUNDLE_ENTRIES", "more than 2 entries"),
+        ("MAX_BUNDLE_DECOMPRESSED_BYTES", "unpacks past 2 bytes"),
+        ("MAX_TREE_ENTRIES", "more than 2 entries with its folders"),
     ],
 )
 async def test_a_file_list_past_a_bundle_cap_is_refused_at_open(
-    client, session, users, tmp_path: Path, monkeypatch, cap, body, reason
+    client, session, users, tmp_path: Path, monkeypatch, cap, reason
 ) -> None:
-    """The counts and sizes a packed bundle is held to bound the list too, as do the
-    limits on `allow` globs."""
+    """The counts and sizes a packed bundle is held to bound the list too."""
     import ge_api.services.upload_sessions as sessions
 
-    if cap is not None:
-        monkeypatch.setattr(sessions, cap, 2)
+    monkeypatch.setattr(sessions, cap, 2)
     files = _files(write_bundle(tmp_path / "bundle"))
 
     refused = await client.post(
-        "/uploads", json={"files": files, **body}, headers=as_user(OWNER)
+        "/uploads", json={"files": files}, headers=as_user(OWNER)
     )
 
     assert refused.status_code == 422, refused.text

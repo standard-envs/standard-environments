@@ -20617,8 +20617,10 @@
         "properties": {
           "allow": {
             "items": {
+              "maxLength": 512,
               "type": "string"
             },
+            "maxItems": 64,
             "title": "Allow",
             "type": "array"
           },
@@ -34278,7 +34280,7 @@
                 }
               }
             },
-            "description": "Too many uploads open or in flight; retry after the stated seconds"
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
           }
         },
         "summary": "Open a task upload from its file list",
@@ -34289,7 +34291,7 @@
     },
     "/uploads/{session_id}": {
       "delete": {
-        "description": "End the caller's open session, which `ge push` does when a push fails; a\nfinalized or unknown one reads as not found.",
+        "description": "End the caller's open session and delete its staged files, which `ge push`\ndoes when a push fails; a finalized or unknown one reads as not found.",
         "operationId": "cancelUpload",
         "parameters": [
           {
@@ -34417,7 +34419,7 @@
                 }
               }
             },
-            "description": "Too many uploads open or in flight; retry after the stated seconds"
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
           }
         },
         "summary": "Send one file through the API, where the store signs no upload URL",
@@ -34525,7 +34527,7 @@
                 }
               }
             },
-            "description": "Too many uploads open or in flight; retry after the stated seconds"
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
           }
         },
         "summary": "Verify the upload's files and index the task",

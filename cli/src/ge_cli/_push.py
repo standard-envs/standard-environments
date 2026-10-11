@@ -415,6 +415,8 @@ def upload(
 ) -> dict[str, Any]:
     """Upload *task_dir* through an upload session: list the files of *bundle*, the pack
     that was checked, send those the server lacks to storage, then finalize."""
+    # Reviewed: the pack is what the local scan and gate read, so its 256 MiB cap still
+    # bounds a push; a session's 2 GiB is for what those bytes unpack to.
     bundle = pack(task_dir) if bundle is None else bundle
     # The list is the checked pack's, so finalize refuses a file changed on disk since.
     files = bundle_files(bundle)
@@ -558,7 +560,8 @@ def _send(
         response = client.put(url, content=chunks(), headers=headers)
     except httpx.TransportError as exc:
         raise _Dropped from exc
-    if response.status_code >= 500:
+    # Storage's own retryable answers: a timed-out request, a rate limit, a 5xx.
+    if response.status_code >= 500 or response.status_code in (408, 429):
         raise _Dropped
     if response.status_code not in (200, 201):
         raise PushRefused(

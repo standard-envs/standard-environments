@@ -3,9 +3,14 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-11T23:19:05.238008+00:00"
+timestamp: "2026-10-11T23:58:03.639600+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:58:03Z"
+    details: "Upload sessions PR round 2 (2026-10-11): the bridge paragraph says an upload session's file list is held to 1 MiB on the sign-in lanes too, and that the per-user upload slot also covers a session's open."
+    method: "Read against web api-transport uploadBodyLimit and routers/uploads.create_upload; api-transport.test and test_upload_session_limits cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:19:05Z"
     details: "Upload sessions PR round 1 (2026-10-11): the bridge paragraph says a session's file PUT may carry 2 GiB."
@@ -228,8 +233,8 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). The API repeats the per-user limit after
-sign-in (`deps.upload_slot`): two uploads at once per user id on those six routes and on an upload session's finalize, whichever keys
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. The API repeats the per-user limit after
+sign-in (`deps.upload_slot`): two uploads at once per user id on those six routes and on an upload session's open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. Requests have a 128 MiB body limit. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused

@@ -361,6 +361,29 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(["uploads", "s1", "finalize"], 2 * 1024 * 1024)).status).toBe(413);
   });
 
+  it("holds an upload session's file list to 1 MiB on the sign-in lanes too", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Response(init?.body).arrayBuffer();
+      return new Response("{}", { status: 200 });
+    });
+    const request = (path: string[], bytes: number, length: boolean) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+      method: "POST",
+      headers: { origin: configuration.origin, ...(length ? { "content-length": String(bytes) } : {}) },
+      body: new Uint8Array(bytes),
+    });
+    const lanes = [
+      (path: string[], bytes: number, length = true) => forwardAuthenticatedRequest(request(path, bytes, length), path, configuration, "token", fetcher),
+      (path: string[], bytes: number, length = true) => forwardDevHeaderRequest(request(path, bytes, length), path, configuration, "dev-user", fetcher),
+    ];
+    for (const send of lanes) {
+      expect((await send(["uploads"], 2 * 1024 * 1024)).status).toBe(413);
+      expect((await send(["uploads"], 2 * 1024 * 1024, false)).status).toBe(413);
+      expect((await send(["uploads"], 1024 * 1024)).status).toBe(200);
+      // Only the list is held to it: a browser's other bodies keep the lane's own cap.
+      expect((await send(["custom-benchmarks"], 2 * 1024 * 1024)).status).toBe(200);
+    }
+  });
+
   it("lets a session's file be as large as a task's unpacked cap, and a packed upload no larger than before", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
     // Only the declared length is checked up front, so no body of that size is built here.

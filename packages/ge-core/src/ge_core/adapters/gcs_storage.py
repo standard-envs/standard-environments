@@ -1240,3 +1240,23 @@ class GcsStorage:
     async def drop_staged(self, name: str, *, version: str) -> None:
         """Delete generation *version* of the staging object; a refusal is logged."""
         await self._delete_staging(self._staged_blob(name, version))
+
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete every generation staged under *prefix*; a refused listing or delete
+        is logged and left for the sweep."""
+        folder = self._staged_blob(prefix).name
+
+        def staged() -> list[Any]:
+            """Every generation of each staging object named from the prefix."""
+            return list(
+                self._client.list_blobs(
+                    self._bucket, prefix=folder, versions=True, timeout=_TIMEOUT
+                )
+            )
+
+        try:
+            blobs = await self._call(staged)
+        except Forbidden as exc:
+            _logger.warning("staged uploads %s* kept: listing refused: %s", folder, exc)
+            return
+        await asyncio.gather(*(self._delete_staging(blob) for blob in blobs))
