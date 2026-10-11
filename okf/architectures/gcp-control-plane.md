@@ -212,6 +212,8 @@ method, status, header and total duration, SQL count and those intervals. SQL
 text, parameters, actual URLs and user identifiers are not included. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
+Admission tests use a controlled clock to separate principal and process slot
+waits from the subsequent read time.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for

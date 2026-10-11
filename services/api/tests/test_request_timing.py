@@ -8,6 +8,7 @@ import sys
 from types import SimpleNamespace
 
 import httpx
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -194,3 +195,63 @@ async def test_unhandled_error_response_keeps_timings(api_app, caplog):
     assert timing["status"] == 500
     assert timing["route"] == "/timing-failure"
     assert timing["headers_ms"] > 0
+
+
+@pytest.mark.parametrize("blocked_slot", ["principal", "process"])
+async def test_leaderboard_queue_timing_measures_admission_only(
+    client, users, monkeypatch, caplog, blocked_slot
+):
+    """Admission waits count toward queue time, while the following read does not."""
+    from ge_api import performance
+    from ge_api.routers import datasets
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    clock_seconds = 0.0
+    waiting = asyncio.Event()
+    occupied_slot = asyncio.Semaphore(0)
+    original_acquire = occupied_slot.acquire
+
+    def clock():
+        """Read the test-controlled performance clock."""
+        return clock_seconds
+
+    async def acquire():
+        """Signal that the HTTP request reached the occupied admission slot."""
+        waiting.set()
+        return await original_acquire()
+
+    async def missing_publication(_session, _dataset_id):
+        """Spend one simulated second reading after admission."""
+        nonlocal clock_seconds
+        clock_seconds += 1.0
+        return False
+
+    monkeypatch.setattr(performance, "perf_counter", clock)
+    monkeypatch.setattr(occupied_slot, "acquire", acquire)
+    monkeypatch.setattr(datasets, "publication_exists", missing_publication)
+    monkeypatch.setattr(datasets, "_LEADERBOARD_PROCESS_SLOTS", asyncio.Semaphore(1))
+    monkeypatch.setattr(datasets, "_LEADERBOARD_PRINCIPAL_SLOTS", {})
+    if blocked_slot == "principal":
+        datasets._LEADERBOARD_PRINCIPAL_SLOTS["dev-admin"] = occupied_slot
+    else:
+        monkeypatch.setattr(datasets, "_LEADERBOARD_PROCESS_SLOTS", occupied_slot)
+    request = asyncio.create_task(
+        client.get(
+            "/datasets/00000000-0000-0000-0000-000000000001/leaderboard",
+            headers=as_user("dev-admin"),
+        )
+    )
+    await asyncio.wait_for(waiting.wait(), timeout=5)
+    clock_seconds = 0.25
+    occupied_slot.release()
+    response = await request
+    assert response.status_code == 404
+    assert "queue;dur=250.00" in response.headers["server-timing"]
+    [record] = [
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    ]
+    timing = json.loads(record.message.removeprefix("api_request "))
+    assert timing["queue_ms"] == 250.0
+    assert timing["duration_ms"] == 1250.0

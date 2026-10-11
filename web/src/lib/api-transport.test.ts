@@ -420,6 +420,7 @@ describe("API-key bridge (TM-01)", () => {
 });
 
 it("forwards API timings and measures the upstream wait without caching the response", async () => {
+  // Fixed API durations distinguish forwarded values from the bridge's measured wait.
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok", {
     headers: { "server-timing": "api;dur=80, db;dur=60" },
   }));
