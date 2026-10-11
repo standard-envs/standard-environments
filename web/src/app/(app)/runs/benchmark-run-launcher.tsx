@@ -115,6 +115,8 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
   }
 }
 
+/** Launches a benchmark's tasks, all or `taskSelection`, as one run group; remounts when
+ * the source or user changes so a launch never carries over. */
 export function BenchmarkRunLauncher({
   source,
   devUserId,
