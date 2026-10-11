@@ -564,3 +564,27 @@ def test_run_json_names_each_tasks_report_file(api, out, capsys):
     for task_id, task in index["tasks"].items():
         assert task["report"] == ra_common.analysis_path(index, task_id)
         assert task["report"].startswith(f"sections/{task['capability_key']}/tasks/")
+
+
+def test_a_renamed_slug_never_collides_with_another_tasks_natural_slug():
+    """Two `foo` tasks rename the second to `foo-<id>`; a third task already named that
+    must not share its folder, or one analysis would overwrite the other."""
+    second = "bbbbbbbb-0000-0000-0000-000000000002"
+    names = {
+        "aaaaaaaa-0000-0000-0000-000000000001": "foo",
+        second: "foo",
+        "cccccccc-0000-0000-0000-000000000003": f"foo-{second[:8]}",
+    }
+
+    class Tasks:
+        """Serves each task's record by id."""
+
+        def json(self, path):
+            """The `/tasks/<id>` body."""
+            task_id = path.rsplit("/", 1)[-1]
+            return {"org": "acme", "name": names[task_id], "capabilities": []}
+
+    tasks = ra_fetch.file_tasks(Tasks(), [], list(names))
+
+    slugs = [task["slug"] for task in tasks.values()]
+    assert len(set(slugs)) == len(slugs), slugs

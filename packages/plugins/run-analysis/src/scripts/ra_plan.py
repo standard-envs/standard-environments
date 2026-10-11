@@ -118,7 +118,9 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         facts["grader_stdout_tail"] = tail(trial / "verifier" / "test-stdout.txt")
         transcript = trial / "agent" / "trajectory.json"
         if transcript.is_file():
-            steps = (read_json(transcript) or {}).get("steps")
+            trajectory = read_json(transcript)
+            steps = trajectory.get("steps") if isinstance(trajectory, dict) else None
+            steps = steps if isinstance(steps, list) and all(isinstance(s, dict) for s in steps) else None
             facts["transcript"] = {
                 "path": transcript.relative_to(out).as_posix(),
                 "bytes": transcript.stat().st_size,

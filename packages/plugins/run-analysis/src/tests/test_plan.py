@@ -306,3 +306,19 @@ def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
     skill = (Path(ra_plan.__file__).parent.parent / "skills" / "analyze-runs" / "SKILL.md").read_text()
     fetches = [line for line in skill.splitlines() if line.strip().startswith("python3 S/ra_fetch.py")]
     assert len(fetches) == 3 and all("[--pass-at <reward>]" in line for line in fetches)
+
+
+def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, capsys):
+    """An interrupted agent can leave valid JSON that is not an object; planning
+    goes on with no outline instead of stopping on it."""
+    index = fetch(out, EARLY, RERUN)
+    written = list((out / "raw").rglob("trajectory.json"))
+    assert written
+    for path in written:
+        path.write_text("[1, 2]")
+
+    plan(out, capsys)
+
+    timed_out = facts(out, index, TASK_THREE_FAILURES)["executions"][0]
+    assert timed_out["transcript"]["steps"] is None
+    assert "outline" not in timed_out["transcript"]

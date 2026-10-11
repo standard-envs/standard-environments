@@ -66,6 +66,8 @@ def check_loop(block: dict[str, Any], prior: list[dict[str, Any]]) -> list[str]:
         for item in given
         if item not in expected
     ]
+    repeats = Counter(item for item in given if isinstance(item, str))
+    problems += [f"verdict on {item} appears more than once" for item in sorted(repeats) if repeats[item] > 1]
     for verdict in verdicts:
         if verdict.get("verdict") not in ra_common.VERDICTS:
             problems.append(f"verdict on {verdict.get('id')} must be one of: {', '.join(ra_common.VERDICTS)}")

@@ -354,10 +354,13 @@ def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, A
 def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
     """Read each task once, give each a unique folder slug, and place every execution's files under it."""
     tasks = {task_id: task_record(api.json(f"/tasks/{task_id}")) for task_id in dict.fromkeys(task_ids)}
-    seen: dict[str, str] = {}
+    taken: set[str] = set()
     for task_id, task in tasks.items():
-        if seen.setdefault(task["slug"], task_id) != task_id:
-            task["slug"] = f"{task['slug']}-{task_id[:8]}"
+        candidate, suffix = task["slug"], task_id[:8]
+        while candidate in taken:
+            candidate = f"{candidate}-{suffix}"
+        taken.add(candidate)
+        task["slug"] = candidate
         task["report"] = report_path(task)
     for execution in executions:
         # Review 2026-10-07 asked to uid()-check ids the platform returns: they are UUID primary keys from the

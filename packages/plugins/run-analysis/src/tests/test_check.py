@@ -196,3 +196,19 @@ def test_an_execution_listed_twice_is_named(analyzed, out, capsys):
         out, capsys, analyzed, TASK_FAILED_THEN_PASSED, lambda b: b["executions"].append(dict(b["executions"][0]))
     )
     assert "appears more than once" in message
+
+
+def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():
+    """The contract is one verdict per earlier suggestion; a repeat would be counted twice."""
+    prior = [{"id": "s1"}]
+    block = {
+        "suggestions": [],
+        "verdicts": [
+            {"id": "s1", "verdict": ra_common.VERDICTS[0], "evidence": "seen"},
+            {"id": "s1", "verdict": ra_common.VERDICTS[0], "evidence": "seen again"},
+        ],
+    }
+
+    problems = ra_check.check_loop(block, prior)
+
+    assert any("more than once" in problem for problem in problems), problems
