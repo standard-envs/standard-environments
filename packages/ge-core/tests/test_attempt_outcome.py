@@ -488,6 +488,122 @@ def test_graded_timeout_requires_finished_error_free_grading(score):
 
 
 @pytest.mark.parametrize(
+    "verifier_result", [None, {}, {"rewards": None}, {"rewards": {}}]
+)
+def test_a_timeout_with_no_reward_is_ungraded_and_reads_as_zero(verifier_result):
+    """No reward and no reward error: the agent ran out of time, so it scores 0."""
+    from ge_core.harbor.attempt_outcome import (
+        graded_agent_timeout,
+        timeout_zero_view,
+        ungraded_agent_timeout,
+    )
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": verifier_result,
+        "verifier": {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        },
+    }
+    assert ungraded_agent_timeout(payload)
+    view = timeout_zero_view(payload)
+    assert view["verifier_result"]["rewards"] == {"reward": 0.0}
+    assert graded_agent_timeout(view)
+    assert payload["verifier_result"] == verifier_result
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"verifier_result": {"rewards": {"reward": 0.5}}},
+        {"verifier_result": {"rewards": {"reward": None}}},
+        {"exception_info": {"exception_type": "RewardFileNotFoundError"}},
+        {"exception_info": None},
+        {"finished_at": None},
+        {"verifier": None},
+        {"verifier": {"started_at": None, "finished_at": None}},
+        {"step_results": [{"verifier_result": {"rewards": {"reward": 0.5}}}]},
+    ],
+)
+def test_only_a_finished_rewardless_agent_timeout_is_ungraded(change):
+    """A reward (a step's too), a malformed reward, another exception, an unfinished
+    trial or a verifier that never started (teardown failed after it) is not."""
+    from ge_core.harbor.attempt_outcome import ungraded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": None,
+        "verifier": {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        },
+        **change,
+    }
+    assert not ungraded_agent_timeout(payload)
+
+
+def test_a_step_verifier_that_started_counts_for_a_multi_step_timeout():
+    """A multi-step trial's verifier timing lives on its steps."""
+    from ge_core.harbor.attempt_outcome import ungraded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": None,
+        "step_results": [
+            {
+                "verifier": {"started_at": "2026-10-08T13:29:57Z"},
+                "verifier_result": None,
+            }
+        ],
+    }
+    assert ungraded_agent_timeout(payload)
+
+
+@pytest.mark.parametrize(
+    ("verifier_result", "scored"),
+    [
+        ({"rewards": {"reward": 0.5}}, True),
+        (None, True),
+        ({"rewards": {"x": None}}, False),
+    ],
+)
+def test_scored_agent_timeout_reads_a_rewardless_timeout_as_graded(
+    verifier_result, scored
+):
+    """Every caller asks one question: graded on its rewards, or on the timeout's 0."""
+    from ge_core.harbor.attempt_outcome import scored_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier": {"started_at": "2026-10-08T13:29:57Z"},
+        "verifier_result": verifier_result,
+    }
+    assert scored_agent_timeout(payload) is scored
+
+
+def test_a_reward_error_keeps_a_timeout_from_its_zero():
+    """An errored judge is a grading failure, not a timeout's 0."""
+    from ge_core.harbor.attempt_outcome import ungraded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": None,
+        "verifier": {
+            "started_at": "2026-10-08T13:29:57Z",
+            "finished_at": "2026-10-08T13:30:06Z",
+        },
+    }
+    errors = {"reward": {"status": "errored", "kind": "judge", "error": "down"}}
+    assert not ungraded_agent_timeout(payload, reward_errors=errors)
+
+
+@pytest.mark.parametrize(
     "value", [True, None, "0", float("nan"), float("inf"), 10**1000]
 )
 def test_malformed_reward_cannot_clear_agent_timeout(value):

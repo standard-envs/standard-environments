@@ -65,7 +65,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_grader_attestation,
     classify_verifier_phase,
-    graded_agent_timeout,
+    scored_agent_timeout,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
@@ -360,10 +360,10 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 
 def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
     """Successful grading makes an agent time limit a completed imported run."""
-    scored_timeout = graded_agent_timeout(
-        payload,
-        agent_record=evidence.agent_record if evidence else None,
-        reward_errors=evidence.reward_errors if evidence else None,
+    agent_record = evidence.agent_record if evidence else None
+    reward_errors = evidence.reward_errors if evidence else None
+    scored_timeout = scored_agent_timeout(
+        payload, agent_record=agent_record, reward_errors=reward_errors
     )
     if scored_timeout:
         failure = classify_agent_phase(
@@ -633,7 +633,7 @@ def _typed_calls_rescue_usage(candidate) -> bool:
         and isinstance(payload, Mapping)
         and classify_agent_phase(
             payload,
-            graded_timeout=graded_agent_timeout(
+            graded_timeout=scored_agent_timeout(
                 candidate.result,
                 agent_record=evidence.agent_record,
                 reward_errors=evidence.reward_errors,
@@ -1115,7 +1115,7 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     if (
         status is RunStatus.SUCCEEDED
         and submission.status is RunStatus.FAILED
-        and graded_agent_timeout(
+        and scored_agent_timeout(
             payload,
             agent_record=artifact.trial_candidate.evidence.agent_record,
             reward_errors=artifact.trial_candidate.evidence.reward_errors,
@@ -1203,7 +1203,7 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     if (
         status is RunStatus.SUCCEEDED
         and submission.status is RunStatus.FAILED
-        and graded_agent_timeout(
+        and scored_agent_timeout(
             payload,
             agent_record=artifact.trial_candidate.evidence.agent_record,
             reward_errors=artifact.trial_candidate.evidence.reward_errors,

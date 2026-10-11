@@ -116,9 +116,10 @@ def complete_grade() -> sa.ColumnElement[bool]:
 
 
 def completed_graded_run(
-    *, status: RunStatus = RunStatus.SUCCEEDED
+    *, status: RunStatus | None = RunStatus.SUCCEEDED
 ) -> sa.ColumnElement[bool]:
-    """Jobs with the selected status whose authoritative trials have complete grades."""
+    """Jobs with the selected status whose authoritative trials have complete grades;
+    `None` skips the status, for a job still terminalizing (its row not yet final)."""
     imported_task_grade = (
         sa.exists()
         .where(
@@ -163,7 +164,7 @@ def completed_graded_run(
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
     return sa.and_(
-        JobSubmission.status == status,
+        JobSubmission.status == status if status is not None else sa.true(),
         full_inventory,
         has_trial,
         ~incomplete,

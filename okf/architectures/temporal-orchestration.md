@@ -23,6 +23,11 @@ verified:
     details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."
     method: "Searched this note for readiness, trust, admission and task reads; its readiness and admission passages are about runner images and worker capacity, which this diff does not touch. Not re-read otherwise."
     status: pass
+  - by: "claude/timeout-scores-zero"
+    at: "2026-10-11T02:30:00Z"
+    details: "Timeout scores zero (2026-10-10): the agent-time-limit paragraph now says a rewardless timeout scores 0 and the worker promotes its Harbor-failed job to succeeded once every trial is graded."
+    method: "Timeout scores zero (2026-10-10): read that paragraph against _promote_graded_timeouts and its call before usage reconciliation and _demote_failed_attempts in ge_worker/service.py, and the worker tests; the rest of the note was not re-read."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:45:35Z"
     method: "Attestation only: run-submission.md gained a verification stamp for the orgs migration; no run-submission claim this note relies on changed, and task orgs add no workflow, queue or worker activity."
@@ -295,6 +300,9 @@ count, spend ceiling, credential identity and execution lineage.
 An agent time limit with completed, error-free grading retains its earned score.
 Ingest clears the effective timeout error, so the worker keeps Harbor's successful
 terminal result; proven no-model-call and incomplete-grader attempts still fail.
+A timeout the verifier left with no reward at all scores 0 at ingest; Harbor exits
+non-zero for it, so the worker's `_promote_graded_timeouts` ends the job `succeeded`
+once every trial has a complete grade, before usage reconciliation reads the status.
 
 See [run submission](run-submission.md) (its "Where run files live" section maps which
 bucket holds a job's trees, wheels and `jobs/` state), [outcomes](run-outcome-classification.md),
