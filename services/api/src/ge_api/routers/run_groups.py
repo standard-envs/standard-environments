@@ -273,7 +273,8 @@ async def _resolve_sandboxes(
     resolved_sandboxes = await resolve_run_group_sandboxes(
         run.sandbox,
         settings=services.settings,
-        tasks=[selected.task for selected in prepared.tasks],
+        # A slot's draft resolves as itself, so it is admitted like a lone draft run.
+        tasks=[selected.ran for selected in prepared.tasks],
         session=session,
         image_publisher=image_publisher if principal.is_admin else None,
         image_liveness=image_liveness,
@@ -713,27 +714,40 @@ async def submit_comparison(
     # A later refusal can leave a publish this starts running: it is the dataset's
     # own image workflow (admins, GCP Batch only), joined by any retry and at most
     # one per request, exactly as on the single-group route, so it is not cancelled.
-    resolved = await _resolve_sandboxes(
-        session=session,
-        principal=principal,
-        services=services,
-        image_publisher=image_publisher,
-        image_liveness=image_liveness,
-        # The gateway only adds reach refusals, so any version's route must count.
-        run=siblings[0].run.model_copy(
-            update={
-                "gateway": next(
-                    (s.run.gateway for s in siblings if s.run.gateway), None
-                )
-            }
-        ),
-        prepared=prepared[0],
+    # The gateway only adds reach refusals, so any version's route must count.
+    resolve_run = siblings[0].run.model_copy(
+        update={
+            "gateway": next((s.run.gateway for s in siblings if s.run.gateway), None)
+        }
     )
+    # Arms differing in drafts run different subjects, so each set is admitted on
+    # its own; arms with the same subjects share one resolution.
+    by_subjects: dict[tuple[tuple[str, str], ...], list[ResolvedSandbox]] = {}
+    resolved_arms: list[list[ResolvedSandbox]] = []
+    for entry in prepared:
+        subjects = tuple(
+            sorted(
+                (str(row.task.task_id), str(row.draft.draft_revision_id))
+                for row in entry.tasks
+                if row.draft is not None
+            )
+        )
+        if subjects not in by_subjects:
+            by_subjects[subjects] = await _resolve_sandboxes(
+                session=session,
+                principal=principal,
+                services=services,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+                run=resolve_run,
+                prepared=entry,
+            )
+        resolved_arms.append(by_subjects[subjects])
     comparison_id = uuid4()
     created: list[RunGroup] = []
     jobs: list[JobSubmission] = []
-    for index, (sibling, entry, versions) in enumerate(
-        zip(siblings, prepared, frozen, strict=True), start=1
+    for index, (sibling, entry, versions, resolved) in enumerate(
+        zip(siblings, prepared, frozen, resolved_arms, strict=True), start=1
     ):
         with http_refusals(f"compared version {index}: "):
             group, children = await _fan_out_group(

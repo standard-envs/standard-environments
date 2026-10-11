@@ -8,9 +8,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/github_app.py"
   - resource: "services/api/src/ge_api/services/repo_sources.py"
 verified:
-  by: "claude/benchmark-prompts-workspace"
-  at: "2026-10-11T18:00:00Z"
-  method: "Prompt workspaces (2026-10-11): the manifest paragraph now names [prompts], read against ge_core/repo_manifest.py and test_repo_manifest.py; services/repo_sources.py splits read_manifest into authorize_source and manifest_at with behaviour unchanged, read against the diff and test_repo_sources_api.py. Earlier (claude/repo-evals-import, 2026-10-10): re-read the body against the diff; the intro, App settings, source read fields, manifest fields and the Repositories page lines were edited to say what changed (github_app_config moved to services/repo_sources.py, the [gate] evidence field, benchmark_id and current_import_id, the Evals column). GithubApp.tree and GithubApp.blob are described in repo-imports.md. Earlier: written with the code and revised for the pre-push review fixes; the client was built against one live GitHub response per endpoint, recorded on 2026-10-09, and the flow was walked in a browser on worktree servers."
+  by: "claude/repo-import-owner-trust"
+  at: "2026-10-11T22:00:00Z"
+  method: "Attestation only (trust removal, 2026-10-11): settings/repositories.test.tsx's import fixture now carries a gate-file refusal and the summary drops its trusted count; this body names neither, and the source reads it describes are unchanged. Earlier: Prompt workspaces (2026-10-11): the manifest paragraph now names [prompts], read against ge_core/repo_manifest.py and test_repo_manifest.py; services/repo_sources.py splits read_manifest into authorize_source and manifest_at with behaviour unchanged, read against the diff and test_repo_sources_api.py. Earlier (claude/repo-evals-import, 2026-10-10): re-read the body against the diff; the intro, App settings, source read fields, manifest fields and the Repositories page lines were edited to say what changed (github_app_config moved to services/repo_sources.py, the [gate] evidence field, benchmark_id and current_import_id, the Evals column). GithubApp.tree and GithubApp.blob are described in repo-imports.md. Earlier: written with the code and revised for the pre-push review fixes; the client was built against one live GitHub response per endpoint, recorded on 2026-10-09, and the flow was walked in a browser on worktree servers."
   status: pass
 stale_after: "2027-01-01"
 related:

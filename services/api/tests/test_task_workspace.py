@@ -71,7 +71,6 @@ weight = 2.0
         "runnable": True,
         "admission": "image",
         "reason": None,
-        "can_trust": False,
     }
     expected_gate = ValidityGateRead.model_validate(ingested.gate).model_dump(
         mode="json"

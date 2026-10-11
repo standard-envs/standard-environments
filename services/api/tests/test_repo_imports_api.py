@@ -226,7 +226,8 @@ async def test_an_import_reads_each_folder_and_trusts_on_its_gate_result(
         "done",
         True,
     )
-    assert (beta["trusted"], beta["reason"]) == (False, "no gate.json in the folder")
+    # No gate file: nothing to record, and nothing to flag, since it runs without one.
+    assert (beta["trusted"], beta["reason"]) == (False, None)
     tasks = {
         task.task_id: task
         for task in await session.scalars(
@@ -238,6 +239,105 @@ async def test_an_import_reads_each_folder_and_trusts_on_its_gate_result(
     assert {task.contributor_id for task in tasks.values()} == {OWNER}
     assert {task.visibility.value for task in tasks.values()} == {"private"}
     assert await session.get(TaskOwnerTrust, UUID(alpha["task_id"])) is not None
+
+
+async def test_a_reused_folder_drops_the_old_missing_gate_file_reason(
+    client, session, users, repo
+) -> None:
+    """Imports before gate files became optional named their absence; reuse drops it."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (False, None)
+
+
+async def test_a_reused_legacy_row_keeps_its_schema_failure_flag(
+    client, session, users, repo
+) -> None:
+    """An old "no gate.json" row whose version fails the schema check stays flagged."""
+    (repo.folders["evals/tasks/beta"] / "instruction.md").unlink()
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert again["reason"] == (
+        "the version failed the server's schema check, so it does not run"
+    )
+
+
+async def test_a_reused_legacy_row_with_a_receipt_since_names_no_old_refusal(
+    client, session, users, repo
+) -> None:
+    """A receipt granted after an old "no gate.json" row reads trusted, plainly."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    row = await session.get_one(
+        RepoImportTask, (UUID(first["import_id"]), "evals/tasks/beta")
+    )
+    row.reason = "no gate.json in the folder"
+    await session.commit()
+    trusted = await client.post(
+        f"/tasks/{beta['task_id']}/trust",
+        json={"evidence": GATE},
+        headers=as_user(OWNER),
+    )
+    assert trusted.status_code == 200, trusted.text
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "trusted by an earlier gate result",
+    )
+
+
+async def test_a_receipt_kept_without_a_gate_file_reads_trusted_with_no_refusal(
+    client, session, users, repo
+) -> None:
+    """Dropping gate.json refuses nothing, so the kept receipt names no refusal."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    (repo.folders["evals/tasks/alpha"] / "gate.json").unlink()
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["tasks"][0]["task_id"] == first["tasks"][0]["task_id"]
+    assert (second["tasks"][0]["trusted"], second["tasks"][0]["reason"]) == (
+        True,
+        "trusted by an earlier gate result",
+    )
+
+
+async def test_a_folder_failing_the_schema_check_says_so_without_a_gate_file(
+    client, session, users, repo
+) -> None:
+    """Such a version does not run, so its folder is flagged with the reason."""
+    (repo.folders["evals/tasks/beta"] / "instruction.md").unlink()
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta = next(t for t in done["tasks"] if t["path"] == "evals/tasks/beta")
+    assert beta["state"] == "done" and beta["trusted"] is False
+    assert beta["reason"].startswith("the version failed the server's schema check")
 
 
 async def test_a_new_gate_result_alone_keeps_the_version(

@@ -992,7 +992,6 @@ describe("fetchCorpusTaskPage", () => {
       runnable: false,
       admission: "needs_trust",
       reason: "Trust it first.",
-      can_trust: true,
     };
     vi.stubGlobal(
       "fetch",
@@ -1007,7 +1006,6 @@ describe("fetchCorpusTaskPage", () => {
       runnable: false,
       admission: "needs_trust",
       reason: "Trust it first.",
-      canTrust: true,
     });
     expect(page.items[1]).not.toHaveProperty("runReadiness");
   });
@@ -1028,7 +1026,7 @@ describe("fetchOwnTaskPage", () => {
   it("asks for the caller's versions by provenance and fork flag, and maps readiness", async () => {
     const fetch = vi.fn().mockResolvedValue(
       json(
-        taskPageWire(3, [taskWire({ run_readiness: { runnable: true, admission: "ok", reason: null, can_trust: false } })], 25, 50),
+        taskPageWire(3, [taskWire({ run_readiness: { runnable: true, admission: "ok", reason: null } })], 25, 50),
       ),
     );
     vi.stubGlobal("fetch", fetch);

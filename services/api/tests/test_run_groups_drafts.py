@@ -587,3 +587,80 @@ async def test_a_draft_run_in_a_public_members_slot_stays_private(
 
     assert visible_jobs == {tasks[1].task_id}
     assert readable_trials == {tasks[1].task_id}
+
+
+async def _unadmitted_on_demand(session, storage, api_app) -> tuple[UUID, Task]:
+    """A one-task benchmark over a public, never-accepted task that builds its own
+    images, with the Docker lane's egress image configured."""
+    from dataclasses import replace
+
+    settings = api_app.state.services.settings
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=settings.model_copy(
+            update={
+                "gcpbatch": settings.gcpbatch.model_copy(
+                    update={
+                        "egress_sidecar_image": "registry.example/egress@sha256:"
+                        + "e" * 64
+                    }
+                )
+            }
+        ),
+    )
+    on_demand = {
+        **FILES,
+        "task.toml": FILES["task.toml"]
+        + b'[metadata.ge]\nimage_policy = "on_demand"\n'
+        + b'[metadata.ge.build_network]\nmode = "none"\n'
+        + b'[metadata.ge.source_images]\n"python:3.12-slim" = "docker.io/library/'
+        + b"python@sha256:"
+        + b"b" * 64
+        + b'"\n',
+    }
+    benchmark_id, tasks = await _benchmark(session, storage, count=1)
+    manifest, _ = await derive_bundle(storage, [], on_demand)
+    tasks[0].archive_digest = manifest.digest
+    tasks[0].state = ReviewState.DRAFT
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    await session.commit()
+    return benchmark_id, tasks[0]
+
+
+async def test_a_draft_builds_in_the_slot_of_a_task_not_itself_admitted(
+    client, session, users, bundle_storage, api_app
+) -> None:
+    """A slot's draft is admitted like a lone draft run, even when its base task
+    (public, never accepted) could not build on its own."""
+    benchmark_id, task = await _unadmitted_on_demand(session, bundle_storage, api_app)
+    revision = await _draft(session, bundle_storage, task, {"instruction.md": b"E.\n"})
+    response = await client.post(
+        "/run-groups",
+        json=_request(
+            benchmark_id, "draft-unadmitted", {str(task.task_id): _pick(revision)}
+        ),
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 202, response.text
+
+
+async def test_a_committed_comparison_arm_does_not_inherit_a_drafts_admission(
+    client, session, users, bundle_storage, api_app
+) -> None:
+    """Each arm is admitted on its own subjects: a draft arm listed first does not let
+    the committed arm build a task that could not build on its own."""
+    benchmark_id, task = await _unadmitted_on_demand(session, bundle_storage, api_app)
+    revision = await _draft(session, bundle_storage, task, {"instruction.md": b"E.\n"})
+    drafted = {**RUN, "task_drafts": {str(task.task_id): _pick(revision)}}
+    response = await client.post(
+        "/run-groups/comparisons",
+        json={
+            "custom_benchmark_id": str(benchmark_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "draft-first-ab",
+            "runs": [drafted, RUN],
+        },
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 409, response.text
+    assert "accepted task version" in response.text

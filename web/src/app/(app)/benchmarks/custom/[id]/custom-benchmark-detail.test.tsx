@@ -136,7 +136,6 @@ it("blocks selecting a member the API reports as unrunnable, with its reason", a
           runnable: false,
           admission: "needs_review",
           reason: "Not accepted yet.",
-          canTrust: false,
         },
       },
     },
@@ -168,7 +167,6 @@ it("clears the header selection on a second click when a member is not runnable"
           runnable: false,
           admission: "needs_review",
           reason: "Not accepted yet.",
-          canTrust: false,
         },
       },
     },
@@ -190,7 +188,6 @@ const blockedReadiness = {
   runnable: false,
   admission: "needs_review",
   reason: "Not accepted yet.",
-  canTrust: false,
 };
 
 it("disables the header select-all when every member is not runnable", async () => {
