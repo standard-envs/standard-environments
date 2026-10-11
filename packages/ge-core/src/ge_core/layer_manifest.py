@@ -72,7 +72,7 @@ _SYMLINK_DIGEST_PREFIX = b"ge-symlink\0"
 
 
 def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
-    """A fingerprint of an in-tree symlink's link text; one leaving the tree refuses."""
+    """An entry digesting an in-tree link's text; a link leaving *root* raises."""
     target = path.readlink()
     if not (path.parent / target).resolve().is_relative_to(root.resolve()):
         raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
@@ -103,8 +103,8 @@ def tree_entries(
     The reader refuses them outright, so a writer that read through one would
     describe a tree the reader will not accept -- and the tree that produced
     the description would no longer be the tree anyone could reconstruct.
-    `internal_symlinks` (a fingerprint only, never a CAS tree) records a link
-    resolving inside *root* by its link text; a link leaving it still refuses.
+    With `internal_symlinks` (fingerprints only, never a CAS tree), a link resolving
+    inside *root* is recorded by its link text; a link leaving it still raises.
     """
     entries: list[LayerEntry] = []
     total = 0

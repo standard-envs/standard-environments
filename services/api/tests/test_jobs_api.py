@@ -7546,9 +7546,8 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
 async def test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """A self-hosted agent graded by a credentialed judge cloned the agent's route,
-    so the regrade was refused once the endpoint went stale, though grading never
-    calls that model."""
+    """A credentialed judge cloned the self-hosted agent's route, so a stale endpoint
+    refused the regrade though grading never calls the agent's model."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="self-hosted-agent"
     )
