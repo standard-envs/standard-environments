@@ -667,9 +667,11 @@ class LocalFileStorage:
             raise ValueError(f"staging name must be letters, digits and dashes: {name}")
         return self._root / "tmp" / f"upload-{name}"
 
-    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
         """None: a local store signs nothing, so the API takes the bytes itself."""
-        del name, expires_seconds
+        del name, size, expires_seconds
         return None
 
     def _put_staged_sync(self, name: str, reader: IO[bytes], size: int) -> None:

@@ -154,8 +154,11 @@ class ObjectStorage(Protocol):
         a local file; the reader is consumed exactly once."""
         ...
 
-    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
-        """A signed URL starting a resumable upload of staging object *name*, or
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
+        """A signed URL starting a resumable upload of exactly *size* bytes to staging
+        object *name*, or
         None when the store signs nothing and the API takes the bytes (`put_staged`)."""
         ...
 

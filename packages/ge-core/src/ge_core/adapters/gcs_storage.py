@@ -1131,14 +1131,19 @@ class GcsStorage:
             raise ValueError(f"staging name must be letters, digits and dashes: {name}")
         return self._bucket.blob(f"staging/uploads/{name}")
 
-    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
-        """A signed POST that starts a resumable upload; the client sends
-        `x-goog-resumable: start` and PUTs to the session URL it gets back."""
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
+        """A signed POST that starts a resumable upload of exactly *size* bytes; the
+        client sends both signed headers and PUTs to the session URL it gets back."""
         return await self._signed_url(
             self._staged_blob(name),
             expires_seconds,
             "POST",
-            {"x-goog-resumable": "start"},
+            {
+                "x-goog-resumable": "start",
+                "x-goog-content-length-range": f"{size},{size}",
+            },
         )
 
     async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:

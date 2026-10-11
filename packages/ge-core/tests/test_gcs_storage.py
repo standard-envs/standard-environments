@@ -1501,16 +1501,19 @@ async def test_an_upload_url_signs_a_resumable_start_on_the_staging_object() -> 
         signing_service_account=SIGNING_ACCOUNT,
     )
 
-    url = await storage.upload_url("abc-3", expires_seconds=5000)
+    url = await storage.upload_url("abc-3", size=12, expires_seconds=5000)
 
     call = bucket.signed_calls[-1]
     assert call["key"] == "staging/uploads/abc-3"
     assert call["method"] == "POST"
-    assert call["headers"] == {"x-goog-resumable": "start"}
+    assert call["headers"] == {
+        "x-goog-resumable": "start",
+        "x-goog-content-length-range": "12,12",
+    }
     assert _ttl_seconds(call["expiration"]) == 900
     assert "staging/uploads/abc-3" in url
     with pytest.raises(ValueError, match="letters, digits and dashes"):
-        await storage.upload_url("../sha256/x")
+        await storage.upload_url("../sha256/x", size=1)
 
 
 async def test_a_staged_upload_publishes_to_its_digest_and_leaves_no_copy() -> None:

@@ -259,7 +259,10 @@ async def upload_targets(
     )
     page = files[:TARGET_PAGE]
     urls = await asyncio.gather(
-        *(storage.upload_url(staged_name(row.session_id, f.ordinal)) for f in page)
+        *(
+            storage.upload_url(staged_name(row.session_id, f.ordinal), size=f.size)
+            for f in page
+        )
     )
     return UploadTargetPage(
         items=[
@@ -296,7 +299,7 @@ async def needed_file(
     if file is None or not file.needed:
         raise UploadSessionNotFound(f"upload {session_id} needs no file {ordinal}")
     name = staged_name(row.session_id, ordinal)
-    if await storage.upload_url(name) is not None:
+    if await storage.upload_url(name, size=file.size) is not None:
         raise UploadRefused("upload this file to its signed URL, not the API")
     return name, file.size
 

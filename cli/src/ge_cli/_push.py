@@ -425,13 +425,22 @@ def _send(
         return
     if urlparse(url).scheme != "https":
         raise PushRefused("the platform named a non-HTTPS upload URL")
-    started = client.post(url, headers={"x-goog-resumable": "start"})
+    size = int(target["size"])
+    # Both headers are in the signature: GCS refuses a start without them, and any
+    # body other than exactly *size* bytes.
+    started = client.post(
+        url,
+        headers={
+            "x-goog-resumable": "start",
+            "x-goog-content-length-range": f"{size},{size}",
+        },
+    )
     location = started.headers.get("location")
     if started.status_code not in (200, 201) or not location:
         raise PushRefused(
             f"{path.name}: storage refused the upload: {_detail(started)}"
         )
-    _resumable(client, location, path, int(target["size"]))
+    _resumable(client, location, path, size)
 
 
 def _resumable(client: httpx.Client, location: str, path: Path, size: int) -> None:

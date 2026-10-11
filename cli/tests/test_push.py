@@ -1148,6 +1148,7 @@ def test_a_resumable_upload_carries_on_from_what_storage_holds(tmp_path, monkeyp
         calls.append((request.method, span, request.read()))
         if request.method == "POST":
             assert request.headers["x-goog-resumable"] == "start"
+            assert request.headers["x-goog-content-length-range"] == "10,10"
             return httpx.Response(201, headers={"Location": "https://gcs.test/s"})
         if span == "bytes 4-7/10" and not dropped:
             dropped.append(span)

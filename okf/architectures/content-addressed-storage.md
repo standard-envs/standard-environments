@@ -173,9 +173,9 @@ multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
 per-process set of digests it believes present: after another process's sweep deleted
 an object, that set let a `put_*` skip the upload and acknowledge an object that was
 gone. A client's own upload lands in staging before any content address: `upload_url(name)`
-signs a V4 POST that starts a GCS resumable upload of `staging/uploads/<name>` (header
-`x-goog-resumable: start`, at most 15 minutes), so the client never writes a digest key it
-could poison; a local store signs nothing (None) and the API takes the bytes itself through
+signs a V4 POST that starts a GCS resumable upload of `staging/uploads/<name>` (headers
+`x-goog-resumable: start` and `x-goog-content-length-range: <size>,<size>`, at most 15
+minutes), so the client never writes a digest key it could poison nor more bytes than it listed; a local store signs nothing (None) and the API takes the bytes itself through
 `put_staged`, which writes `tmp/upload-<name>` (GCS: deletes any earlier copy, then writes
 create-only). `open_staged` reads a staged object back unverified, and `publish_staged`
 moves one the caller has read back as its digest to that key (GCS: the `put_stream`

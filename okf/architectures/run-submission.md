@@ -958,7 +958,8 @@ path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours,
 open per user, 429 past that; the caller's expired sessions are deleted on their next open).
 A file is skipped only when it is in one of the caller's own five newest versions of that
 `org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
-pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`); a
+pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`,
+bound to the file's exact size by `x-goog-content-length-range`); a
 store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
 body to staging and is refused where the store signs. The CLI sends 8 MiB chunks and, after
 a dropped request, asks the session its offset and carries on; the platform key never goes
