@@ -1280,6 +1280,41 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     ]
 
 
+async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_rerun(
+    client, session, users, fake_catalogs
+) -> None:
+    """`retry-grading` hands back an active replacement, so planning
+    that task again made the panel count a regrade it never launched."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+    )
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            kind=ungraded.kind,
+            submitted_by=ungraded.submitted_by,
+            task_id=ungraded.task_id,
+            deployment=ungraded.deployment,
+            environment=ungraded.environment,
+            credential_source=ungraded.credential_source,
+            harbor_job_config={},
+            retry_of_trial_id=trial.trial_id,
+            source_agent_job_id=ungraded.job_id,
+            status=RunStatus.PENDING,
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "regrades are still running" in response.json()["detail"]
+
+
 async def test_a_trial_whose_primary_grade_errored_is_regraded(
     client, session, users, fake_catalogs
 ) -> None:

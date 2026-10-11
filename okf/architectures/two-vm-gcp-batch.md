@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-10T15:59:08Z"
+timestamp: "2026-10-11T01:30:00Z"
 status: stable
 sources:
   - ".notes/planning/cloud-provider.md"
@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): batch_evidence.strict_tree_digest gains an opt-in internal_symlinks flag; the Batch regrade reads a CAS tree and never sets it; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route, no longer served and CATALOG_FRESH; no claim rests on the changed code. Not re-read otherwise."
+    status: pass
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:46:52.719966+00:00"
     method: "Scoped credential transport: read the added paragraph against _job_request, _load_secret_from_env and read_secret_version. Agent, grader and regrade use the common request builder. The legacy payload reader remains for rollout compatibility. Review correction: read invariant 5 against the three output-prefix grants and test_run_bucket_access.py; corrected its outdated jobs-only statement. No other security assertion is re-verified."
