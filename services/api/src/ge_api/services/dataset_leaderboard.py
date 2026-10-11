@@ -12,11 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CLI_TASK_RUN,
+    Analysis,
     CanonicalDatasetTask,
     CliJobImport,
     CompletedRound,
     JobSubmission,
-    RoundAnalysis,
     Task,
     Trial,
     TrialReward,
@@ -731,12 +731,12 @@ async def dataset_leaderboard(
     # minutes) bumps the revision. Closing that gap would hash every round's members
     # on each leaderboard read.
     latest_analysis = (
-        sa.select(RoundAnalysis.analysis_id)
-        .where(RoundAnalysis.round_id == CompletedRound.round_id)
+        sa.select(Analysis.analysis_id)
+        .where(Analysis.round_id == CompletedRound.round_id)
         .order_by(
-            RoundAnalysis.round_revision.desc(),
-            RoundAnalysis.created_at.desc(),
-            RoundAnalysis.analysis_id.desc(),
+            Analysis.round_revision.desc(),
+            Analysis.created_at.desc(),
+            Analysis.analysis_id.desc(),
         )
         .limit(1)
         .correlate(CompletedRound)

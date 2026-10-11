@@ -17,7 +17,7 @@ def test_task_listing_migration_recovers_an_interrupted_index(
 
     with temporary_migrated_database(database_url, purpose="catalogindex") as url:
         config = _alembic_config(url)
-        command.downgrade(config, "3f1c9d2e7a40")
+        command.downgrade(config, "e4b7c2a91d35")
         engine = sa.create_engine(
             url.replace("+asyncpg", "+psycopg"), isolation_level="AUTOCOMMIT"
         )
