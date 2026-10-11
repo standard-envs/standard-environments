@@ -1122,8 +1122,8 @@ def _forget_committed_overlay(workspace: PromptWorkspace) -> None:
 def _mirror_targets(
     repo: RepoPrompts, at_head: dict[str, TreeEntry], paths: list[str]
 ) -> dict[str, str]:
-    """Each mirrored copy of an edited skill file, mapped to its edit: the same path
-    under every `[prompts].mirrors` folder on main that already holds that skill."""
+    """Each mirrored copy of an edited skill file, mapped to its edit: the same path in
+    every `[prompts].mirrors` folder on main whose copy of the skill has `SKILL.md`."""
     if not repo.prompts.mirrors:
         return {}
     folders = list(skill_files(repo.tree, repo.prompts.skills))
@@ -1140,7 +1140,7 @@ def _mirror_targets(
             continue
         name, rest = folder.rpartition("/")[2], path[len(folder) + 1 :]
         for holder in holders:
-            if f"{holder}/{name}" in at_head:
+            if f"{holder}/{name}/{SKILL_FILE}" in at_head:
                 targets[f"{holder}/{name}/{rest}"] = path
     return targets
 

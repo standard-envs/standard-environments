@@ -505,7 +505,9 @@ async def test_a_skill_edit_is_also_written_to_every_mirror_holding_that_skill(
     benchmark_id, _ = await _linked(client, repo, manifest=mirrored)
     alpha = "evals/tasks/alpha/environment/skills/review-orchestrator/SKILL.md"
     beta = "evals/tasks/beta/environment/skills/review-security/SKILL.md"
-    copies = {alpha: PLUGIN_FILES[ORCHESTRATOR], beta: b"# Security\n"}
+    # A folder named like the skill but holding no SKILL.md is not a baked copy.
+    gamma = "evals/tasks/gamma/environment/skills/review-orchestrator/notes.md"
+    copies = {alpha: PLUGIN_FILES[ORCHESTRATOR], beta: b"# Security\n", gamma: b"x\n"}
     repo.install(committed(repo, PLUGIN_FILES | copies, mirrored))
     writes.install(api_app)
     if picked:

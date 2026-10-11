@@ -411,6 +411,58 @@ it("drops built arms once an edit changes, so a launch never runs stale prompts"
   expect(screen.getByText(/edits changed since/i)).toBeInTheDocument();
 });
 
+it("drops built arms once a newer commit is imported, even with the same edits", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Run edited against committed" }));
+  await screen.findByText("launcher for two arms");
+
+  listing = { ...(listing as Record<string, unknown>), commit: "b".repeat(40) };
+  await act(() => client.invalidateQueries());
+
+  await waitFor(() => expect(screen.queryByText("launcher for two arms")).not.toBeInTheDocument());
+});
+
+it("holds Close and the tree's untick while an editor has unsaved text", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "more");
+
+  expect(screen.getByRole("button", { name: `Close ${SKILL}` })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: SKILL }));
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\nmore");
+});
+
+it("lists a configured glob in the picker so it can be unticked", async () => {
+  listing = {
+    ...(listing as Record<string, unknown>),
+    roots: { skills: ["src/plugin/skills/review-orchestrator"], files: ["src/**/*.tmpl"] },
+  };
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("button", { name: "Pick prompts" }));
+  const picker = await screen.findByRole("region", { name: "Pick prompts" });
+  await waitFor(() => expect(within(picker).getByRole("button", { name: "Save picks" })).toBeEnabled());
+
+  await user.click(within(picker).getByRole("checkbox", { name: "src/**/*.tmpl" }));
+  await user.click(within(picker).getByRole("button", { name: "Save picks" }));
+
+  await waitFor(() => expect(calls.find((call) => call.url.endsWith("/prompts/picks"))).toBeDefined());
+  const saved = calls.find((call) => call.url.endsWith("/prompts/picks"));
+  expect(JSON.parse(String(saved?.body))).toEqual({
+    skills: ["src/plugin/skills/review-orchestrator"],
+    files: [],
+  });
+});
+
 it("reads prompts but offers no edit, run, pick or push when the benchmark is read-only", async () => {
   const user = userEvent.setup();
   renderWorkspace(vi.fn(), true);

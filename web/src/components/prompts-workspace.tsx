@@ -71,9 +71,11 @@ export function PromptsWorkspace({
     );
   }
   const data = listing.data;
-  /** Opens or closes an editor for *path*. */
-  const toggleOpen = (path: string) =>
+  /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
+  const toggleOpen = (path: string) => {
+    if (dirty.has(path)) return;
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
+  };
   /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) =>
     setSelected((ids) => {
@@ -338,7 +340,14 @@ function PromptEditor({
             </button>
           </>
         )}
-        <button type="button" className={BUTTON} aria-label={`Close ${path}`} onClick={onClose}>
+        <button
+          type="button"
+          className={BUTTON}
+          aria-label={`Close ${path}`}
+          disabled={dirty}
+          title={dirty ? "Save or discard first" : undefined}
+          onClick={onClose}
+        >
           Close
         </button>
       </header>
@@ -488,6 +497,8 @@ function RunEdits({
   const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
   // What the built arms ran from: an edit made after building makes them stale.
   const editsKey = JSON.stringify([
+    // A newer import changes the committed bytes even when no edit changed.
+    listing.commit,
     listing.skills.flatMap((skill) => skill.files.map((file) => [file.path, file.digest])),
     drafted.map((task) => [task.taskId, task.revisionId]),
   ]);
@@ -718,6 +729,8 @@ function PromptPicker({
     if (!next.delete(path)) next.add(path);
     return next;
   };
+  // Configured globs have no row in the tree, so they are listed to be unticked.
+  const patterns = tree.data ? current.filter((path) => !kinds.has(path)) : [];
   return (
     <section aria-label="Pick prompts" className={PANEL}>
       <p className="mb-2 text-faint">
@@ -755,6 +768,23 @@ function PromptPicker({
         <p role="alert" className="text-err">
           {(tree.error ?? save.error ?? reset.error)?.message}
         </p>
+      ) : null}
+      {patterns.length > 0 ? (
+        <ul aria-label="Configured patterns" className="mb-2">
+          {patterns.map((pattern) => (
+            <li key={pattern} className="flex items-center gap-2 py-0.5">
+              <span className="w-4" />
+              <input
+                type="checkbox"
+                aria-label={pattern}
+                checked={checked.has(pattern)}
+                onChange={() => setChecked((paths) => toggle(paths, pattern))}
+              />
+              <span>{pattern}</span>
+              <span className="text-faint">pattern</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       <ul className="max-h-96 overflow-auto">
         {shown.map((entry) => (

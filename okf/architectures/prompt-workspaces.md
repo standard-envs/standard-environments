@@ -67,7 +67,8 @@ picked `SKILL.md` file stands for its skill folder, so its edits run instead of 
 reaching the pull request; picks stored before this read the same way. Changing or
 clearing the picks drops the cached committed overlay, so the next run builds it from
 the new picks. The listing returns the applied roots unexpanded (`roots`), and the
-picker starts from them, so a picked folder of skills or a glob stays one pick. A skill edit
+picker starts from them, so a picked folder of skills or a glob stays one pick; a glob
+has no tree row, so the picker lists it apart to be unticked. A skill edit
 reaches every task in the run through its overlay; a picked file outside a skill folder is
 not run, since no generator runs here, and only goes into the pull request.
 `files` globs match folder by folder: `**` spans any number of folders, and other
@@ -115,7 +116,9 @@ drafts that run in their members' slots; see `okf/datasets/custom-benchmarks.md`
 The listing carries each edit's content digest; arms built before an edit or discard are
 dropped with "Edits changed since the arms were built", so a launch never runs stale
 prompts. An editor holding an unsaved draft says so when its file changes underneath
-(a bulk edit, say). The Run section lists every task, all included; an excluded task leaves both arms (the
+(a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
+pull-request redirect. The arms' key includes the imported commit, so a newer import
+drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;
 template edits are not run, since no generator runs on the platform. The arm summary
@@ -149,7 +152,7 @@ lacks), so an executable stays one and a chmod made on `main` is not undone.
 `ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
 of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
 edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every
-matching folder on `main` that already holds that skill, so the pull keeps the evals in
+matching folder on `main` whose copy of that skill has its own `SKILL.md`, so the pull keeps the evals in
 step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
 the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
