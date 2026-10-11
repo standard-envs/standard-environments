@@ -197,6 +197,12 @@ async def store_analysis(
     }
     if launch is not None:
         row = await _queued_launch(session, launch, spec, principal)
+        # The job fetched after queueing; the revision it names is the one it read.
+        found = (
+            await session.get(CompletedRound, row.round_id) if row.round_id else None
+        )
+        if found is not None and revision is not None:
+            _read_revision(row, found, revision)
         for name, value in tree.items():
             setattr(row, name, value)
         await session.flush()
@@ -207,16 +213,22 @@ async def store_analysis(
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = target_row(spec, target, principal, producer=producer, model=model)
     if isinstance(target, CompletedRound) and revision is not None:
-        if not 1 <= revision <= target.revision:
-            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
-        row.round_revision = revision
-        row.membership_digest = (
-            target.membership_digest if revision == target.revision else None
-        )
+        _read_revision(row, target, revision)
     for name, value in tree.items():
         setattr(row, name, value)
     await add_analysis(session, row, spec)
     return row
+
+
+def _read_revision(row: Analysis, target: CompletedRound, revision: int) -> None:
+    """Record that *row* read *revision* of *target*, refused when the round never had
+    it; the membership digest is kept only for the current revision."""
+    if not 1 <= revision <= target.revision:
+        raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+    row.round_revision = revision
+    row.membership_digest = (
+        target.membership_digest if revision == target.revision else None
+    )
 
 
 def target_row(
@@ -260,13 +272,16 @@ async def _queued_launch(
     session: AsyncSession, launch: UUID, spec: AnalysisTargetSpec, principal: Principal
 ) -> Analysis:
     """The caller's queued analysis *launch* of exactly *spec*, locked; refused when
-    it is another user's, already filled, or of a different target."""
+    it is another user's, already filled, of a different target, or its job ended."""
     row = await session.get(Analysis, launch, with_for_update=True)
     named = set(await named_jobs(session, launch)) if row is not None else set()
+    job = await session.get(JobSubmission, row.job_id) if row and row.job_id else None
     if (
         row is None
         or row.submitted_by != principal.user_id
         or row.status != AnalysisStatus.QUEUED
+        or job is None
+        or job.status not in (RunStatus.PENDING, RunStatus.RUNNING)
         or row.target_kind != spec.kind
         or row.round_id != spec.round_id
         or row.group_id != spec.group_id
@@ -293,6 +308,8 @@ class AnalysisFacts:
     readable: frozenset[UUID]
     #: Queued analyses whose job already ended, by id, with that job's error.
     ended: dict[UUID, str | None] = field(default_factory=dict)
+    #: Analyses whose job error the caller may read: their own launches, any for admins.
+    own_errors: frozenset[UUID] = frozenset()
 
 
 async def analysis_facts(
@@ -374,6 +391,11 @@ async def analysis_facts(
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
         ended=ended,
+        own_errors=frozenset(
+            row.analysis_id
+            for row in rows
+            if principal.is_admin or row.submitted_by == principal.user_id
+        ),
     )
 
 

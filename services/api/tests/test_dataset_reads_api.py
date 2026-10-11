@@ -4728,3 +4728,81 @@ async def test_the_leaderboard_links_a_ready_analysis_not_a_newer_queued_launch(
 
     latest = board.json()["items"][0]["latest_analysis_id"]
     assert latest == published.json()["analysis_id"]
+    # Codex (PR 817): the round's own list feeds a report view: reports only.
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
+    )
+    assert [row["analysis_id"] for row in listed.json()] == [latest]
+
+
+async def test_a_failed_round_launch_shows_its_error_only_to_its_launcher(
+    client, session, two_publications
+) -> None:
+    """Security review (ge-analyze launch): a round analysis is open to everyone signed
+    in, but its job's error is the launcher's, so others read a fixed message."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    session.add(
+        Analysis(
+            target_kind="round",
+            round_id=stored.round_id,
+            round_revision=1,
+            producer="run-analysis@0.3.0",
+            status="failed",
+            error="lane error: /srv/ge/jobs/abc quota exceeded",
+            submitted_by=READER,
+        )
+    )
+    await session.commit()
+
+    def errors(response):  # noqa: ANN001, ANN202
+        return [row["error"] for row in response.json()]
+
+    url = f"/analyses?round_id={stored.round_id}"
+    own = await client.get(url, headers=as_user(READER))
+    other = await client.get(url, headers=as_user(STRANGER))
+
+    assert errors(own) == ["lane error: /srv/ge/jobs/abc quota exceeded"]
+    assert errors(other) == ["the analysis job failed"]
+
+
+async def test_a_round_launch_records_the_revision_its_job_read(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Codex (PR 817): a round launch is queued at one revision, but its job fetches
+    later; the fill records the revision the upload names, which is what it read."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    job = JobSubmission(
+        harbor_job_config={},
+        submitted_by=READER,
+        kind="ge_analyze",
+        status=RunStatus.RUNNING,
+    )
+    session.add(job)
+    await session.flush()
+    queued = Analysis(
+        target_kind="round",
+        round_id=stored.round_id,
+        round_revision=1,
+        producer="run-analysis@0.3.0",
+        status="queued",
+        job_id=job.job_id,
+        submitted_by=READER,
+    )
+    session.add(queued)
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2)
+    )
+    await session.commit()
+    analysis_id = queued.analysis_id
+
+    filled = await client.post(
+        f"/analyses?round_id={stored.round_id}&producer=run-analysis"
+        f"&revision=2&launch={analysis_id}",
+        content=_report(tmp_path / "report"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert filled.status_code == 201, filled.text
+    assert filled.json()["round_revision"] == 2

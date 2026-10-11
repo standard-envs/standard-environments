@@ -36,6 +36,11 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T07:00:00Z"
+    details: "ge-analyze launch (Codex and a security review, PR 817): the launch picks an allowed lane, checks the model against the credential's catalog, fills only while its job runs and records the revision read; a failed launch's error is its launcher's; the round route lists only ready analyses."
+    method: "ge-analyze launch (2026-10-11): read the launch paragraph against analysis_lane, launch_analysis, _queued_launch, _read_revision, _error in routers/analyses.py and the round list route, with each change's test; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T06:00:00Z"
     details: "ge-analyze launch (gitar, PR 817): the generated analysis task gives its agent two hours (ANALYSIS_AGENT_TIMEOUT_SEC) instead of the scaffold's ten minutes."
     method: "ge-analyze launch (2026-10-11): read the launch sentence against _store_task and _analysis_timeout in analysis_launch.py and the launch test's task.toml assertion; the rest was not re-read."
@@ -928,14 +933,20 @@ one target, a harness, a model and the caller's credential (`resolve_agent_crede
 same rule and blocked codes as trial analysis). It refuses a harness the `analysis_plugins`
 row does not list (only `claude-code` until another passes a live run), a round for anyone
 but a contributor or admin, and every launch while no plugin is registered, `GE_WEB_ORIGIN`
-is unset or the default lane is refused; `GET /analyses/launch-options` says which. The
+is unset or no allowed lane is left; `GET /analyses/launch-options` says which. The lane is
+the default one when the deployment allows it, else its first allowed lane (the hosted VM
+allows only `gcpbatch`), and the model must pass the credential's catalog, as an ordinary
+job's does (409 `model_unknown`). The
 launch stores a scaffold task in CAS, with a two-hour agent timeout
 (`ANALYSIS_AGENT_TIMEOUT_SEC`), whose instruction runs the plugin's `analyze-runs`
 skill (the row's skill overlay folder, given to the agent as a `cas:` skill), names the
 target's newest `ready` analysis so the agent grades its suggestions, and writes a `queued`
-analysis beside a `ge_analyze` job on the default lane. The agent's upload names
-`launch=<analysis id>` and fills that row (`ready`), only for its launcher and only once; an
-analysis whose job ended without filling it reads `failed` with the job's error. A second
+analysis beside a `ge_analyze` job on that lane. The agent's upload names
+`launch=<analysis id>` and fills that row (`ready`), only for its launcher, only once and only
+while its job is pending or running; a round fill records the revision the upload names, the
+one its fetch read. An analysis whose job ended without filling it reads `failed`; the job's
+error is shown to its launcher and admins, and everyone else reads "the analysis job failed".
+`GET /rounds/{id}/analyses` lists only `ready` analyses, since it feeds a report view. A second
 launch of the same target by the same user while the first is queued returns the first. Operators
 point the row at a pushed overlay with `ge_api.cli analysis-plugin set`.
 

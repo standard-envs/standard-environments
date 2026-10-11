@@ -28,10 +28,18 @@ ORIGIN = "https://ge.test"
 
 
 async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
-    session, users, bundle_storage, tmp_path
+    session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """The spec's agent secrets hold the key, URL and analysis id and the stored config
     holds none; a job ending unpublished fails its analysis and revokes its key."""
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        return {}
+
+    # The credential's live model catalog belongs to the API's jobs suites.
+    monkeypatch.setattr(
+        "ge_api.services.analysis_launch.validate_models_for_selected_credential", admit
+    )
     folder = tmp_path / "overlay" / "analyze-runs"
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text("---\nname: analyze-runs\n---\n# Analyze runs\n")
@@ -85,6 +93,7 @@ async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
         model="claude-sonnet-5-5",
         credential_id=credential.credential_id,
         environment="docker",
+        catalogs=None,
     )
     analysis_id, job_id = analysis.analysis_id, analysis.job_id
     await session.commit()

@@ -108,4 +108,5 @@ async def list_round_analyses(
 ) -> list[AnalysisRead]:
     """Every signed-in member reads every round analysis, as the leaderboard."""
     spec = target_spec(round_id=round_id, group_id=None, job_ids=[])
-    return await readable_analyses(session, spec, principal, limit)
+    # The round's own list feeds a report view, so it lists only analyses with a report.
+    return await readable_analyses(session, spec, principal, limit, ready_only=True)

@@ -3,6 +3,7 @@ machine with a key of the user's own, publishes with `launch=<id>`, then loses i
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -29,12 +30,19 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.api_keys import issue_job_key, revoke_job_key
 from ge_api.services.authoring import store_task_scaffold
+from ge_api.services.credentials import read_credential
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    validate_models_for_selected_credential,
+)
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     resolve_agent_credential,
 )
+from ge_api.settings import CredentialModelCatalog
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import skill_reference, task_reference
-from ge_core.config import Settings
+from ge_core.config import RunnerSettings, Settings
 from ge_core.harbor.scaffold import ScaffoldFile, build_task_scaffold
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal, Role
@@ -108,6 +116,8 @@ async def launch_analysis(
     model: str,
     credential_id: UUID | None,
     environment: str,
+    catalogs: ModelCatalogService | None,
+    model_catalogs: Sequence[CredentialModelCatalog] = (),
 ) -> Analysis:
     """Queue one analysis of *spec* on *agent* and *model*, reading earlier
     suggestions from the target's newest ready analysis."""
@@ -133,6 +143,21 @@ async def launch_analysis(
         )
     except TrialAnalysisRefused as exc:
         raise AnalysisLaunchRefused(str(exc), code=exc.code or "no_credential") from exc
+    credential = await read_credential(
+        session, credential_id=resolved, user_id=principal.user_id
+    )
+    try:
+        # The catalog check an ordinary job's model passes, before a machine starts.
+        await validate_models_for_selected_credential(
+            session,
+            models=[model],
+            selected={CredentialRole.AGENT: credential},
+            catalogs=model_catalogs,
+            service=catalogs,
+            agents=[agent],
+        )
+    except JobSubmissionRefused as exc:
+        raise AnalysisLaunchRefused(str(exc), code="model_unknown") from exc
     active = await _active_launch(session, spec, principal)
     if active is not None:
         return active
@@ -266,6 +291,15 @@ async def _store_task(
     )
     stored, _ = await store_task_scaffold(storage, replace(scaffold, files=files))
     return stored.digest
+
+
+def analysis_lane(runner: RunnerSettings) -> tuple[str, str | None]:
+    """The default lane when this deployment allows it, else its first allowed lane
+    (the hosted VM allows only gcpbatch), with any refusal of that lane."""
+    lane = runner.environment.value
+    if runner.lane_refusal(lane) is not None and runner.allowed_lanes:
+        lane = sorted(runner.allowed_lanes)[0]
+    return lane, runner.lane_refusal(lane)
 
 
 def _analysis_timeout(task_toml: bytes) -> bytes:

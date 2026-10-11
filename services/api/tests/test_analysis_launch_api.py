@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _report
 
@@ -24,13 +25,25 @@ from ge_api.services.analysis_launch import (
     record_launch_end,
     register_analysis_plugin,
 )
-from ge_api.testing import as_user
+from ge_api.testing import allow_only_lanes, as_user
 from ge_core.bundle import task_reference_digest
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 
 OVERLAY_DIGEST = "sha256:" + "d" * 64
 ORIGIN = "https://ge.test"
+
+
+@pytest.fixture(autouse=True)
+def _catalog_admits_the_model(monkeypatch) -> None:  # noqa: ANN001
+    """The credential's live catalog is the jobs suites' concern; here it admits all."""
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        return {}
+
+    monkeypatch.setattr(
+        "ge_api.services.analysis_launch.validate_models_for_selected_credential", admit
+    )
 
 
 def _with_web_origin(api_app, origin: str | None) -> None:  # noqa: ANN001
@@ -392,3 +405,89 @@ async def test_a_launch_names_finished_runs_only(
     )
 
     assert refused.status_code == 404, refused.text
+
+
+async def test_a_hosted_deployment_launches_on_its_allowed_lane(
+    client, api_app, session, users
+) -> None:
+    """Codex (PR 817): the hosted VM allows only gcpbatch and leaves the default lane
+    at docker, so a launch takes the allowed lane instead of being refused."""
+    _with_web_origin(api_app, ORIGIN)
+    allow_only_lanes(api_app, "gcpbatch")
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    options = await client.get("/analyses/launch-options", headers=as_user(OWNER))
+    launched = await _launch(client, group_id, await _credential(client))
+
+    assert options.json()["runnable"] is True, options.text
+    assert launched.status_code == 202, launched.text
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    assert job is not None and job.environment == "gcpbatch"
+
+
+async def test_an_ended_launch_cannot_be_filled(
+    client, api_app, session, users, tmp_path: Path
+) -> None:
+    """Codex (PR 817): a launch whose job was cancelled reads as failed, so an upload
+    naming it is refused instead of turning it ready."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == UUID(launched["job_id"]))
+        .values(status=RunStatus.CANCELLED)
+    )
+    await session.commit()
+
+    filled = await client.post(
+        f"/analyses?group_id={group_id}&producer=p&launch={launched['analysis_id']}",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert filled.status_code == 409, filled.text
+
+
+async def test_a_model_the_credential_cannot_run_is_refused_before_a_job(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """Codex (PR 817): the model is checked against the credential's catalog, as an
+    ordinary job's is, so a bad one is refused before a lane machine starts."""
+    from ge_api.services import analysis_launch
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    async def catalog(session, *, models, selected, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, standing in for its live list."""
+        if models != ["claude-sonnet-5-5"]:
+            raise JobSubmissionRefused(f"models not allowed: {', '.join(models)}")
+        return {}
+
+    monkeypatch.setattr(
+        analysis_launch,
+        "validate_models_for_selected_credential",
+        catalog,
+        raising=False,
+    )
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    credential_id = await _credential(client)
+
+    refused = await client.post(
+        "/analyses/launch",
+        json={
+            "group_id": str(group_id),
+            "agent": "claude-code",
+            "model": "claude-no-such-model",
+            "credential_id": credential_id,
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "model_unknown"
+    assert "claude-no-such-model" in refused.json()["detail"]["message"]
+    assert (await _launch(client, group_id, credential_id)).status_code == 202

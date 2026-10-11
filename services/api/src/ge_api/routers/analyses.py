@@ -11,7 +11,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
-from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    Storage,
+    UploadSlot,
+)
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisLaunchCreate,
@@ -37,6 +45,7 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.analysis_launch import (
     AnalysisLaunchRefused,
+    analysis_lane,
     launch_analysis,
     launch_options,
 )
@@ -119,6 +128,23 @@ async def _author(session: DbSession, row: Analysis) -> str | None:
     )
 
 
+#: What a reader other than the launcher sees of a failed launch: the job's own error
+#: can name machine details, and a round analysis is open to everyone signed in.
+FAILED_FOR_OTHERS = "the analysis job failed"
+
+
+def _error(row: Analysis, facts: AnalysisFacts) -> str | None:
+    """Why a launch failed; others than its launcher or an admin read a stock line."""
+    error = row.error or (
+        (facts.ended[row.analysis_id] or "the job ended without a report")
+        if row.analysis_id in facts.ended
+        else None
+    )
+    if error is None or row.analysis_id in facts.own_errors:
+        return error
+    return FAILED_FOR_OTHERS
+
+
 def analysis_read(
     row: Analysis, name: str | None, facts: AnalysisFacts
 ) -> AnalysisRead:
@@ -146,12 +172,7 @@ def analysis_read(
         ),
         job_id=row.job_id,
         agent=row.agent,
-        error=row.error
-        or (
-            (facts.ended[row.analysis_id] or "the job ended without a report")
-            if row.analysis_id in facts.ended
-            else None
-        ),
+        error=_error(row, facts),
         producer=row.producer,
         model=row.model,
         # A null publisher is a deleted account.
@@ -225,11 +246,19 @@ async def publish(
 
 
 async def readable_analyses(
-    session: DbSession, spec: AnalysisTargetSpec, principal: Principal, limit: int
+    session: DbSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    limit: int,
+    *,
+    ready_only: bool = False,
 ) -> list[AnalysisRead]:
-    """The target's newest analyses the caller may read, newest first."""
+    """The target's newest analyses the caller may read, newest first; *ready_only*
+    leaves out launches that have no report."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, principal, limit=limit)
+    listed = await list_analyses(
+        session, spec, principal, limit=limit, ready_only=ready_only
+    )
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
@@ -310,8 +339,8 @@ async def get_analysis_launch_options(
 ) -> AnalysisLaunchOptionsRead:
     """Guidance for the Analyze control; `POST /analyses/launch` re-checks it all."""
     options = await launch_options(session, services.settings)
-    lane = services.settings.runner.environment.value
-    refusal = options.refusal or services.settings.runner.lane_refusal(lane)
+    _, lane_refusal = analysis_lane(services.settings.runner)
+    refusal = options.refusal or lane_refusal
     return AnalysisLaunchOptionsRead(
         agents=list(options.agents),
         plugin_version=options.version,
@@ -331,13 +360,14 @@ async def launch_target_analysis(
     session: DbSession,
     storage: Storage,
     services: CoreServices,
+    catalogs: ModelCatalogs,
+    api_settings: ApiConfig,
     body: AnalysisLaunchCreate,
 ) -> AnalysisRead:
     """Queue a `ge_analyze` job on the default lane; the analysis is `queued` until
     the job publishes its report, and `failed` if it ends without one."""
     spec = _spec(body.round_id, body.group_id, body.job_ids)
-    lane = services.settings.runner.environment.value
-    lane_refusal = services.settings.runner.lane_refusal(lane)
+    lane, lane_refusal = analysis_lane(services.settings.runner)
     if lane_refusal:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=lane_refusal)
     try:
@@ -351,6 +381,8 @@ async def launch_target_analysis(
             model=body.model,
             credential_id=body.credential_id,
             environment=lane,
+            catalogs=catalogs,
+            model_catalogs=api_settings.credential_model_catalogs,
         )
     except AnalysisTargetMissing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
