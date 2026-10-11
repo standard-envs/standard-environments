@@ -1,0 +1,73 @@
+# The code-review team evals: one multi-step Harbor task per folder under cases/, graded by a judge
+# against the pull request's accepted review comments. A new case is a new folder; nothing else
+# changes. Settings match code_review_private's rubric bundle, where these tasks were first built.
+version = "0.1.0"
+dataset = "code-review-rubric"
+schema_version = "1.4"
+# Shared with bundle.toml: one canary for everything this project publishes.
+canary = "a98881e2-d663-4280-a36d-d4b3221ca49a"
+
+# A case in the "test" set is refused unless named here, so nothing is tuned on it unnoticed.
+unsealed = []
+
+[images]
+# Both Dockerfiles are written into each task and built by Harbor at trial time (decision 83).
+python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+node = "node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392"
+# Vendor CLIs, pinned by version.
+codex = "0.160.0"
+claude = "2.1.285"  # the "stable" tag
+# Reward Kit 0.1.8 is the portfolio build with the agy judge backend (PyPI's 0.2.1 lacks it),
+# shipped as a wheel from generator/rubric/vendor/ with agy's pinned installer beside it.
+rewardkit_wheel = "harbor_rewardkit-0.1.8-py3-none-any.whl"
+# Python packages for the grader resolve as of this date, so every dependency is at least two
+# weeks older than the build.
+exclude_newer = "2026-09-24"
+
+[agent]
+user = "reviewer"
+workdir = "/workspace"
+findings = "/workspace/review/findings.json"
+timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+# Package installers and model endpoints, so any Harbor agent can install itself and reach its
+# model; nothing else, so the change's known issues cannot be looked up. Another agent adds its
+# hosts with --allow-agent-host.
+allowed_hosts = ["deb.debian.org", "registry.npmjs.org", "nodejs.org", "raw.githubusercontent.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "pypi.org", "files.pythonhosted.org", "astral.sh", "downloads.claude.ai", "antigravity.google", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.googleapis.com", "accounts.google.com", "*.googleusercontent.com", "openrouter.ai", "*.openrouter.ai"]
+# Hosts the platform builds the two images through (on-demand builds, [metadata.ge]).
+build_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org", "storage.googleapis.com"]
+# Copied out by the collect hook, as the agent user; a bigger file is cut.
+max_findings_bytes = 5000000
+
+[team]
+# The review team as a multi-step task: one step per reviewer, each a fresh session given the
+# orchestrator's own message, then the validator step, whose grader is the rubric judge.
+dataset = "code-review-team"
+# The shipped skills, baked read-only into the agent image; Harbor copies skills_dir into the
+# agent's skills folder, and each instruction names the folder too, so any harness can read them.
+skills_dir = "/opt/review-skills"
+# The collect script (generator/team/collect_findings.py), outside the agent's writable tree.
+collect_dir = "/opt/review-eval"
+
+[grader]
+timeout_sec = 900
+build_timeout_sec = 1200
+cpus = 1
+memory_mb = 2048
+storage_mb = 4096
+# Every judge backend's endpoints, and nothing else.
+allowed_hosts = ["*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.googleapis.com", "accounts.google.com", "*.googleusercontent.com", "openrouter.ai", "*.openrouter.ai"]
+# The run picks the judge: REWARDKIT_JUDGE names a Reward Kit backend (agy, claude-code, codex) or a
+# LiteLLM model id, REWARDKIT_MODEL its model. Pick one from another family than the reviewer.
+# Each backend reads only its own credential; unset ones stay empty.
+judge_env = ["REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT", "AGY_AUTH_JSON", "AGY_AUTH_JSON_PATH", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"]
+judge_timeout_sec = 600
+
+# Rubric weight per golden issue, by the review comment's severity; a severity missing here is an
+# error.
+[weights.severity]
+High = 2.0
+Medium = 1.0
+Low = 1.0

@@ -701,6 +701,10 @@ test-only image was corrected before this trial. This is GCP evidence; no AWS
 VM trial was run. This acceptance predates signed v2 receipts.
 
 
+The API attaches runner publication verification before startup capability probes,
+including task-kind runners. Attaching or changing the GCP runner verifier clears
+cached readiness and prevents older in-flight probes from caching their verdicts.
+
 Launches prepare missing or incompatible GCP toolchain images automatically.
 Readiness requests do not start builds. The evaluation worker waits on
 `RunnerImageWorkflow`, served by the dedicated `ge_orchestrator.runner_main`

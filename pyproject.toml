@@ -40,6 +40,8 @@ types-protobuf = "2026-08-30T15:30:00Z"
 # Globs, so a new package is a directory with a pyproject.toml and nothing
 # else. uv skips scaffold directories that do not have one yet.
 members = ["packages/*", "services/*", "cli"]
+# packages/plugins/ holds plugins (code-review): self-contained tools, not uv packages.
+exclude = ["packages/plugins"]
 
 [tool.uv.sources]
 ge-cloud-run-identity = { workspace = true }

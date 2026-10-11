@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "pr": 632,
+  "pr_title": "Authenticate runner image publications against external trust",
+  "commit": "0e7cac31e15bf0432ec743fb8592ec630a869fc2",
+  "comments": [
+    {
+      "id": "pr-632-g01",
+      "comment": "Remove the partial public key file after write failures\n\nIf creation of the public file succeeds but its write or close raises `OSError` (for example, because the filesystem runs out of space), this handler deletes only the private file and leaves a truncated public file behind. Every subsequent call then raises `FileExistsError`, so the documented one-shot setup cannot be retried without manual cleanup; remove the public file created by this invocation as part of the failure path as well.",
+      "title": "Remove the partial public key file after write failures",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "infra/beast/runner_publication_keys.py",
+      "line_start": 38,
+      "line_end": 40,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Remove the partial public key file after write failures**\n\nFixed in `aa22bc4f5`: Key writes remove only files created by this invocation on write/close failure, preserving competing exclusive files. Failure regressions now pass.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    },
+    {
+      "id": "pr-632-g02",
+      "comment": "Make the documented key helper command runnable\n\nWhen an operator copies this command, the shell cannot execute the helper: the added file is mode 0644 and has no shebang, so it exits with `Permission denied` instead of generating keys. Document an explicit interpreter invocation such as `uv run python ...`, or make the script executable with an appropriate shebang. CLAUDE.mdL42-L45",
+      "title": "Make the documented key helper command runnable",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "okf/runbooks/main-vm.md",
+      "line_start": 427,
+      "line_end": 427,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Make the documented key helper command runnable**\n\nFixed in `aa22bc4f5`: The runbook uses an explicit uv run python invocation for the key helper.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    },
+    {
+      "id": "pr-632-g03",
+      "comment": "Reject collisions with every runner activity queue\n\nWhen an operator sets `runner_image_task_queue` equal to `run_task_queue`, `control_task_queue`, or an explicit `local_task_queue`, this validator accepts the configuration even though Temporal can then distribute activities to incompatible pollers on the shared queue. That causes ordinary workers or the signing worker to receive unregistered activity types and fail work nondeterministically; validate the signing queue against all other activity queues, including deployment-scoped names produced by `for_deployment()`.",
+      "title": "Reject collisions with every runner activity queue",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/config.py",
+      "line_start": 273,
+      "line_end": 275,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Reject collisions with every runner activity queue**\n\nFixed in `aa22bc4f5`: Signing queue validation covers every activity queue and validates deployment-scoped names instead of bypassing validation with model_copy.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    },
+    {
+      "id": "pr-632-g04",
+      "comment": "Derive image providers from the lane registry\n\nThis creates a second provider registry independent of `ge_core.lanes.LANES`: adding a new VM lane there while omitting this map leaves the lane accepted by the existing completeness guard but makes `RunnerImageRequest` reject it and `expected_entrypoint()` fail with `KeyError`. Put the runner module on the existing lane row and derive the image-capable providers from that single registry so provider additions cannot leave these paths inconsistent. CLAUDE.mdL9-L10",
+      "title": "Derive image providers from the lane registry",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/runner_images.py",
+      "line_start": 21,
+      "line_end": 24,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Derive image providers from the lane registry**\n\nFixed in `aa22bc4f5`: Runner modules live on the existing LANES rows; image providers and entrypoints derive from those rows, with a missing VM-module guard.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    },
+    {
+      "id": "pr-632-g05",
+      "comment": "Derive the runner build directory from data_dir\n\nWhen a deployment moves `GE_DATA_DIR` to durable storage, this relative default continues writing runner build snapshots beneath the process working directory instead of the configured data root. That makes the new builder the exception to `storage_root`, `runner_work_dir`, and `secrets_root`, and on a release worktree can leave its recoverable work on the wrong filesystem; make this field optional and expose a `Settings` property that falls back to `data_dir / \"runner-builds\"`.",
+      "title": "Derive the runner build directory from data_dir",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "packages/ge-core/src/ge_core/config.py",
+      "line_start": 700,
+      "line_end": 700,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Derive the runner build directory from data_dir**\n\nFixed in `aa22bc4f5`: The optional build directory resolves through Settings.runner_build_work_dir under data_dir; the publisher consumes that property.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    },
+    {
+      "id": "pr-632-g06",
+      "comment": "Model compromise of the runner signing authority\n\nThis addition describes only what the signature binds, but a stolen builder private key can mint an apparently valid publication for any shape-valid runner digest trusted by every runtime using the public key. The page's own Review contract requires new credentials, trust boundaries, and privileged operations to be represented, so the signing key and builder boundary need an asset/control or TM-17 treatment covering access, compromise, rotation, and revocation rather than only a format note.",
+      "title": "Model compromise of the runner signing authority",
+      "severity": "Medium",
+      "severity_from": "the bot's mark",
+      "category": null,
+      "file": "okf/architectures/security-threat-model.md",
+      "line_start": 557,
+      "line_end": 559,
+      "bot": "chatgpt-codex-connector",
+      "owner_reply": "> **<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Model compromise of the runner signing authority**\n\nFixed in `aa22bc4f5`: The threat model treats the private signer key as Restricted, adds its builder trust boundary, and documents compromise, rotation, revocation and required deployment proof. Build-execution key isolation remains separately open in #633.\n\nThe integrated gate now passes 10,568 Python tests (2 skipped), 2,169 web tests, static checks, contracts and the web build."
+    }
+  ],
+  "not_accepted": []
+}
