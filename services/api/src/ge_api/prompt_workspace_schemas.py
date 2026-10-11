@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ge_core.repo_manifest import MAX_PROMPT_PATHS
+
 
 class PromptFileRead(BaseModel):
     """One prompt file of the repository, marked when the workspace edited it."""
@@ -148,10 +150,10 @@ class PromptPicks(BaseModel):
     """The prompts a benchmark edits: skill folders (or folders of them) and files."""
 
     skills: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
-        default_factory=list, max_length=200
+        default_factory=list, max_length=MAX_PROMPT_PATHS
     )
     files: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
-        default_factory=list, max_length=200
+        default_factory=list, max_length=MAX_PROMPT_PATHS
     )
 
 

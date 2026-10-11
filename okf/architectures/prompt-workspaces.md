@@ -59,7 +59,10 @@ The owner may pick the prompts instead (Pick prompts on the tab). `GET
 (`picked_skills`, `picked_files`), each refused with 422 unless the commit has it; and
 `DELETE .../prompts/picks` returns to `ge.toml`. Picks replace the manifest's `[prompts]`
 for every read, save and overlay build, and the listing says which applies (`picked`). A
-skills entry holding `SKILL.md` is one skill; any other is a folder of skills. A
+skills entry holding `SKILL.md` is one skill; any other is a folder of skills,
+whose child folders count only when they hold `SKILL.md` (an unrelated sibling folder
+is skipped rather than failing the overlay build). Each list, declared or picked, holds
+at most `MAX_PROMPT_PATHS` (200) entries, which bounds a listing's matching work. A
 picked `SKILL.md` file stands for its skill folder, so its edits run instead of only
 reaching the pull request; picks stored before this read the same way. Changing or
 clearing the picks drops the cached committed overlay, so the next run builds it from

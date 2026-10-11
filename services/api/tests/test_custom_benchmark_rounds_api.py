@@ -560,6 +560,21 @@ async def test_failures_before_any_round_still_show_on_the_first_page(
     assert later["unattributed_failures"] == []
 
 
+async def test_a_group_filter_lists_only_that_groups_unattributed_failures(
+    client, session, users
+) -> None:
+    """Reading one run group's rounds never reports another group's failures."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    first = await _group(session, benchmark, tasks)
+    second = await _group(session, benchmark, tasks)
+    await _trial(session, first, tasks[0], failed=True, configured=False)
+    await _trial(session, second, tasks[0], reward=1.0)
+
+    page = (await _rounds(client, benchmark, group_id=str(second.group_id))).json()
+    assert [row["group_id"] for row in page["items"]] == [str(second.group_id)]
+    assert page["unattributed_failures"] == []
+
+
 async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
     client, session, users
 ) -> None:

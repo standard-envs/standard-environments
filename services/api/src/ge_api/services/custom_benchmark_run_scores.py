@@ -131,6 +131,10 @@ async def custom_benchmark_rounds(
     """Rank the benchmark's rounds, complete ones first; unknown cost, tokens or
     runtime reduce coverage, never eligibility."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
+    # Review finding (a never-retried failure shifts later attempts into its round)
+    # stands: rounds number the trials currently eligible, as the public leaderboard
+    # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change
+    # that shared round definition and is the principal's call.
     eligible = eligible_round_trials(scope)
     reward_with_cost = sa.case((eligible.c.cost_usd.is_not(None), eligible.c.reward))
     both_cache = sa.and_(
@@ -200,7 +204,8 @@ async def custom_benchmark_rounds(
     failures = [
         CustomBenchmarkUnattributedFailuresRead(group_id=group, failed_trials=count)
         for group, count in sorted(unattributed.items(), key=lambda item: str(item[0]))
-        if group in shown or (offset == 0 and group not in ranked)
+        if group_id in (None, group)
+        and (group in shown or (offset == 0 and group not in ranked))
     ]
     if not page_rows:
         return CustomBenchmarkRounds([], total, failures)

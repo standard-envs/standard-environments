@@ -534,19 +534,18 @@ async def test_a_repository_that_declares_no_skills_has_no_overlays(
     assert built.json() == {"committed_overlay_id": None, "edited_overlay_id": None}
 
 
-async def test_a_skill_folder_without_a_skill_file_is_refused(
+async def test_a_folder_without_a_skill_file_is_not_a_skill_and_blocks_nothing(
     client, session, bundle_storage, users, repo
 ) -> None:
-    """The overlay store's own rule names the folder; nothing is recorded."""
+    """A child folder of a skills root without `SKILL.md` is neither listed nor sent
+    as a skill, so the other skills still build."""
     benchmark_id, _ = await _linked(client, repo)
     notes = {f"{SKILLS}/review-tests/notes.md": b"# notes\n"}
     repo.install(committed(repo, PLUGIN_FILES | notes, PROMPTS_MANIFEST))
-    refused = await _overlays(client, benchmark_id)
-    assert refused.status_code == 422, refused.text
-    assert "no SKILL.md in: review-tests" in refused.json()["detail"]
-    assert (
-        await session.scalar(sa.select(sa.func.count(SkillOverlay.overlay_id)))
-    ) == 0
+    built = await _overlays(client, benchmark_id)
+    assert built.status_code == 200, built.text
+    listed = (await _listing(client, benchmark_id)).json()
+    assert "review-tests" not in {skill["folder"] for skill in listed["skills"]}
 
 
 async def test_a_link_inside_a_skill_folder_is_refused(
@@ -1157,3 +1156,17 @@ def test_a_replacement_is_sized_in_encoded_bytes() -> None:
     text, reason = _edited_text(edit, current)
     assert text == current
     assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
+
+
+def test_a_child_folder_without_skill_md_is_not_a_skill() -> None:
+    """Under a folder of skills, only children holding `SKILL.md` are skills, so an
+    unrelated sibling folder cannot sink the overlay build."""
+    from ge_api.services.prompt_workspaces import skill_files
+    from ge_core.github_app import TreeEntry
+
+    def blob(path: str) -> TreeEntry:
+        """A regular file entry at *path*."""
+        return TreeEntry(path=path, mode="100644", kind="blob", sha="a" * 40, size=1)
+
+    tree = [blob(f"{SKILLS}/review-a/SKILL.md"), blob(f"{SKILLS}/shared/notes.md")]
+    assert list(skill_files(tree, [SKILLS])) == [f"{SKILLS}/review-a"]

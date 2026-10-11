@@ -233,7 +233,7 @@ def _path(entry: TreeEntry) -> str:
 
 def skill_files(tree: list[TreeEntry], roots: list[str]) -> dict[str, list[TreeEntry]]:
     """Each skill folder's files, by folder path: a root holding `SKILL.md` is one
-    skill, and any other root's child folders are skills."""
+    skill, and any other root's child folders that hold one are skills."""
     found: dict[str, list[TreeEntry]] = {}
     paths = {entry.path for entry in tree}
     for root in roots:
@@ -246,7 +246,11 @@ def skill_files(tree: list[TreeEntry], roots: list[str]) -> dict[str, list[TreeE
             name, slash, _ = entry.path[len(root) + 1 :].partition("/")
             if slash:
                 found.setdefault(f"{root}/{name}", []).append(entry)
-    return {folder: sorted(found[folder], key=_path) for folder in sorted(found)}
+    return {
+        folder: sorted(found[folder], key=_path)
+        for folder in sorted(found)
+        if f"{folder}/{SKILL_FILE}" in paths
+    }
 
 
 def _glob_matches(pattern: str, path: str) -> bool:

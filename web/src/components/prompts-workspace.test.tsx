@@ -270,6 +270,23 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
   );
 });
 
+it("holds both Save picks and Use ge.toml while either is in flight", async () => {
+  const user = userEvent.setup();
+  const answer = vi.mocked(fetch).getMockImplementation();
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input).endsWith("/prompts/picks") ? new Promise<Response>(() => {}) : answer!(input, init),
+  );
+  listing = { ...(listing as Record<string, unknown>), picked: true };
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Pick prompts" }));
+  const picker = await screen.findByRole("region", { name: "Pick prompts" });
+  await waitFor(() => expect(within(picker).getByRole("button", { name: "Save picks" })).toBeEnabled());
+  await user.click(within(picker).getByRole("button", { name: "Save picks" }));
+
+  expect(within(picker).getByRole("button", { name: "Use ge.toml" })).toBeDisabled();
+});
+
 it("leaves an excluded task out of both arms", async () => {
   const user = userEvent.setup();
   renderWorkspace();

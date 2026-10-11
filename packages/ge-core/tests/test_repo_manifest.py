@@ -103,3 +103,14 @@ def test_a_prompts_path_cannot_leave_the_repository(table: str, reason: str) -> 
     """Paths are held to the same relative-path rule as `[generate].output`."""
     with pytest.raises(ManifestInvalid, match=reason):
         parse_manifest(VALID + b"\n[prompts]\n" + table.encode())
+
+
+@pytest.mark.parametrize("key", ["skills", "files"])
+def test_a_prompts_list_is_capped_so_matching_stays_bounded(key: str) -> None:
+    """Each `[prompts]` list holds at most `MAX_PROMPT_PATHS` entries, the picks cap, so
+    a listing's match work over the tree stays bounded."""
+    from ge_core.repo_manifest import MAX_PROMPT_PATHS
+
+    paths = ", ".join(f'"p/{n}"' for n in range(MAX_PROMPT_PATHS + 1))
+    with pytest.raises(ManifestInvalid, match=f"prompts.{key}"):
+        parse_manifest(VALID + f"\n[prompts]\n{key} = [{paths}]\n".encode())

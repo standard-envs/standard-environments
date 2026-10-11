@@ -101,14 +101,16 @@ def _normalised_repo_path(value: str) -> str:
 
 #: A repository path or glob, held to the relative-path rule.
 PromptPath = Annotated[str, AfterValidator(_normalised_repo_path)]
+#: Most entries in one prompts list, declared or picked; bounds a listing's match work.
+MAX_PROMPT_PATHS = 200
 
 
 class Prompts(BaseModel):
     """Where a repository keeps prompts: folders whose children are skill folders, and
     other prompt files by path or glob (a generator template)."""
 
-    skills: list[PromptPath] = Field(default_factory=list)
-    files: list[PromptPath] = Field(default_factory=list)
+    skills: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
+    files: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
 
 
 class RepoManifest(BaseModel):

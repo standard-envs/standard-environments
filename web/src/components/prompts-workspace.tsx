@@ -681,6 +681,8 @@ function PromptPicker({
       onClose();
     },
   });
+  // Either request in flight holds both, so the last one sent is the one kept.
+  const busy = save.isPending || reset.isPending;
   const entries = tree.data?.entries ?? [];
   const needle = filter.trim().toLowerCase();
   const shown = needle
@@ -710,13 +712,13 @@ function PromptPicker({
         <button
           type="button"
           className={BUTTON}
-          disabled={save.isPending || !tree.data}
+          disabled={busy || !tree.data}
           onClick={() => save.mutate()}
         >
           Save picks
         </button>
         {listing.picked ? (
-          <button type="button" className={BUTTON} disabled={reset.isPending} onClick={() => reset.mutate()}>
+          <button type="button" className={BUTTON} disabled={busy} onClick={() => reset.mutate()}>
             Use ge.toml
           </button>
         ) : null}
