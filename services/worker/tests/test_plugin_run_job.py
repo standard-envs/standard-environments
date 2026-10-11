@@ -225,3 +225,65 @@ async def test_a_launcher_suspended_before_the_claim_stops_the_run(
     assert runner.submissions == []
     assert row is not None and row.status == AnalysisStatus.FAILED
     assert row.error is not None and "suspended" in row.error
+
+
+async def test_a_run_that_scored_files_its_report_through_the_worker(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The worker hands a scored run's status and its lane opener to filing, so the
+    analysis ends ready with the report the agent left under `/app/analysis`."""
+    from harbor_fixtures import trial_result
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    trial = trial_result(verifier_result={"rewards": {"reward": 1.0}})
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+
+    service, runner, analysis, _ = await _launched(
+        session, bundle_storage, tmp_path, monkeypatch
+    )
+    runner.result = job_result([trial])
+    real_file = plugin_results.file_plugin_run
+
+    async def shipped_then_filed(session, storage, job, **kwargs):  # noqa: ANN001, ANN202
+        """GCP Batch ships the grader phase before the end; the docker fake does not."""
+        shipped_root = tmp_path / "shipped"
+        trial_dir = shipped_root / "jobs" / str(job.job_id) / trial["trial_name"]
+        folder = trial_dir / "artifacts" / "app" / "analysis"
+        for path, data in {
+            "SUMMARY.md": b"# Run analysis\n",
+            "results.csv": b"task,outcome\nwidget,failed\n",
+            "sections/coding/tasks/widget.md": b"# widget\n",
+        }.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_bytes(data)
+        shipped = await lane_bucket.put_dir_layered(shipped_root)
+        job.environment = "gcpbatch"
+        job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+        session.add(
+            JobProviderPhase(
+                job_id=job.job_id,
+                phase="grader",
+                provider="gcpbatch",
+                external_job_name="ge-grader",
+                output_digest=shipped.digest,
+            )
+        )
+        await session.flush()
+        return await real_file(session, storage, job, **kwargs)
+
+    async def lane_outputs(job, phase: str):  # noqa: ANN001, ANN202
+        """The run's lane bucket."""
+        return lane_bucket
+
+    monkeypatch.setattr("ge_worker.service.file_plugin_run", shipped_then_filed)
+    monkeypatch.setattr(service, "_lane_output_storage", lane_outputs)
+
+    await drive(service)
+
+    row = await session.get(Analysis, analysis.analysis_id, populate_existing=True)
+    assert row is not None
+    assert (row.status, row.error) == (AnalysisStatus.READY, None)
+    assert row.manifest_digest is not None

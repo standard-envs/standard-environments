@@ -8,6 +8,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -99,10 +100,9 @@ def check_analysis(
     ids = [entry.get("execution_id") for entry in entries]
     named = {execution_id for execution_id in ids if isinstance(execution_id, str)}
     problems += [f"missing execution {execution_id}" for execution_id in held if execution_id not in named]
+    counts = Counter(execution_id for execution_id in ids if isinstance(execution_id, str))
     problems += [
-        f"execution {execution_id} appears more than once"
-        for execution_id in sorted(named)
-        if ids.count(execution_id) > 1
+        f"execution {execution_id} appears more than once" for execution_id in sorted(named) if counts[execution_id] > 1
     ]
     for entry in entries:
         execution_id = entry.get("execution_id")
