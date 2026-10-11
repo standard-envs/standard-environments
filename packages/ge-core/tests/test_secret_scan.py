@@ -397,3 +397,103 @@ def test_dotenv_templates_ship_and_other_dotenv_files_do_not(
     started = time.monotonic()
     assert secret_scan.secret_name(path) is secret
     assert time.monotonic() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"prefix-eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+        (b"a.eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+        (b"xeyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", False),
+        (b"eyJ-" * 100 + b"eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK", True),
+    ],
+    ids=["after-hyphen", "after-dot", "inside-a-word", "after-a-run"],
+)
+def test_a_jwt_is_found_at_every_word_boundary(text: bytes, found: bool) -> None:
+    """As the registry's `\\beyJ` shape: after a hyphen or a dot, behind a run of
+    hyphenated `eyJ`s, and never in the middle of a word."""
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(b"x " + text + b"\n")
+    assert scan.close() is found
+
+
+def test_an_inspection_past_its_deadline_is_refused() -> None:
+    """The whole scan has a wall-clock bound, whatever its bytes and members."""
+    data = _tar({"a.txt": b"x"})
+    budget = InspectionBudget(deadline=time.monotonic() - 1)
+
+    with pytest.raises(OverBudget, match="took longer than"):
+        scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, [], budget)
+
+
+def test_tar_extended_headers_spend_the_byte_budget() -> None:
+    """Each member may carry a header under the cap; together they are still read, so
+    they are charged."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
+        for index in range(20):
+            info = tarfile.TarInfo(f"f{index}")
+            info.pax_headers = {"comment": "x" * 100_000}
+            tar.addfile(info, io.BytesIO(b""))
+    data = buffer.getvalue()
+    budget = InspectionBudget(bytes_left=1_000_000)
+
+    with pytest.raises(OverBudget, match="expands past"):
+        scan_archive_file(
+            io.BytesIO(data), "a.tar.gz", len(data), 0, PLATFORM, [], budget
+        )
+
+
+def test_a_zip_directory_is_charged_and_capped_before_zipfile_reads_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ZipFile reads the whole directory into memory, so its bytes spend the budget,
+    and past the directory cap the zip is refused unread."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index in range(3):
+            archive.writestr(f"f{index}.txt", b"")
+    data = buffer.getvalue()
+    directory = sum(46 + len(f"f{index}.txt") for index in range(3))
+
+    budget = InspectionBudget()
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, [], budget)
+    assert secret_scan._MAX_INSPECT_BYTES - budget.bytes_left == directory
+
+    monkeypatch.setattr(secret_scan, "_MAX_ZIP_DIRECTORY_BYTES", directory - 1)
+    out: list[str] = []
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
+    assert out == ["d.zip: zip directory too large to inspect"]
+
+
+def test_a_zip64_archive_is_read_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ZIP64 end record is followed to the directory start, not past it."""
+    buffer = io.BytesIO()
+    with monkeypatch.context() as patched:
+        patched.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name in ("a.txt", "b.txt", ".netrc"):
+                archive.writestr(name, b"x")
+    data = buffer.getvalue()
+    assert b"PK\x06\x06" in data  # the ZIP64 end record
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
+
+    assert out == ["d.zip!.netrc: credential file name"]
+
+
+def test_an_xz_tar_is_read_under_a_decoder_memory_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tarfile's xz reader sets no memory limit, so an xz tar is decoded here under
+    one: within it the members are scanned, past it the archive is unreadable."""
+    data = _tar({"a.txt": b"x", ".netrc": b"x"}, "w:xz")
+    out: list[str] = []
+    scan_archive_file(io.BytesIO(data), "a.tar.xz", len(data), 0, PLATFORM, out)
+    assert out == ["a.tar.xz!.netrc: credential file name"]
+
+    monkeypatch.setattr(secret_scan, "_XZ_MEMLIMIT", 1024 * 1024)
+    refused: list[str] = []
+    scan_archive_file(io.BytesIO(data), "a.tar.xz", len(data), 0, PLATFORM, refused)
+    assert len(refused) == 1 and refused[0].startswith("a.tar.xz: unreadable archive")

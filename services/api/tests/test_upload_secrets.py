@@ -265,3 +265,16 @@ async def test_too_many_allow_globs_are_refused(
     assert refused.status_code == 422, refused.text
     assert "allow globs" in refused.json()["detail"]
     assert await _task_count(session) == 0
+
+
+async def test_an_overlong_allow_glob_is_refused(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """A single glob past the length cap is refused before any is matched."""
+    glob = "g" * (upload_secrets.MAX_ALLOW_GLOB_CHARS + 1)
+
+    refused = await _push(client, bundle_dir, glob)
+
+    assert refused.status_code == 422, refused.text
+    assert "allow globs" in refused.json()["detail"]
+    assert await _task_count(session) == 0

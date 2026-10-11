@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T02:33:04.411835+00:00"
+timestamp: "2026-10-11T03:18:45.134325+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T03:18:45Z"
+    details: "Scan bounds (2026-10-11): the upload paragraph adds the 120-second budget, tar header and zip directory bytes charged, the 64 MiB directory cap and the 80 MiB xz decoder limit."
+    method: "Read the changed sentences against secret_scan.InspectionBudget.spend, _zip_records, _open_tar, _XzReader and bounded_tar.BoundedTarInfo.charge at this branch's head. Not re-read otherwise."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:19:08Z"
     details: "Upload check review fixes (2026-10-11): the upload paragraph adds single charging (a skipped or unsupported member charged in full), zip folders as members, the 64-glob allow cap, the counted zip records (malformed ones unreadable) and file order, dotenv templates matched without a regex, the 64 MiB nested copy, the tar header cap, and the unread oversized task.toml."
@@ -816,10 +821,11 @@ Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret
 from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`):
 a credential file name, bytes that look like a credential (scanned as they stream, and inside
 `.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole, all of an upload's
-archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, each byte
+archives sharing one inspection budget of 512 MiB unpacked, 100,000 members and 120 seconds
+(tar extended headers and zip directories count as bytes), each byte
 inspected charged once (a member skipped after a finding, or one tarfile skips as unsupported, still charged in full), a zip's
 central-directory records counted before its directory is built (a directory that is not
-records is unreadable), its folders counted as
+records, or one past 64 MiB, is refused), a `.tar.xz` decoded with liblzma held to 80 MiB, its folders counted as
 members and its members read in file order, an archive inside an archive copied into memory up
 to 64 MiB and past that a finding, and tar extended headers capped at 1 MiB as the upload's
 own are), a platform key under

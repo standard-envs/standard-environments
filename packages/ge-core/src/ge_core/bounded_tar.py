@@ -42,10 +42,16 @@ class BoundedTarInfo(tarfile.TarInfo):
     refusal: ClassVar[type[Exception]] = TarHeadersTooLarge
     subject: ClassVar[str] = "archive"
 
+    @classmethod
+    def charge(cls, cost: int) -> None:
+        """Count *cost* header bytes against a caller's budget; none by default."""
+
     def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
         """Charge an extended header to its budget, then parse as tarfile does."""
         budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
         cost = tarfile.BLOCKSIZE + self.size
+        if self.type in _EXTENDED_HEADERS:
+            self.charge(cost)
         if self.type == tarfile.XGLTYPE:
             budget.global_bytes += cost
             over = budget.global_bytes > MAX_TAR_HEADER_BYTES

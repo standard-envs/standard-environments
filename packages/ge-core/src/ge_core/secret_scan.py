@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import fnmatch
 import io
+import lzma
 import re
 import struct
 import tarfile
+import time
 import tomllib
 import zipfile
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ge_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
@@ -49,14 +51,9 @@ _EXTRA_SHAPES = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
     re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    # A JWT starts a run of token characters. The registry's form also starts after a
-    # `-` inside a run, so `eyJ-` repeated retries every start across the whole run.
-    re.compile(
-        r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
-    ),
 )
 #: Registry shapes whose search time grows with the square of hostile input, replaced
-#: by the linear forms above; for a PEM key the BEGIN line alone is the finding.
+#: by linear forms: a PEM key's BEGIN line alone, and `_has_jwt` for the JWT.
 _QUADRATIC_SHAPES = frozenset({"private-key", "oauth-jwt"})
 _UPLOAD_SHAPES = (
     tuple(pattern for name, pattern in SHAPES if name not in _QUADRATIC_SHAPES)
@@ -83,6 +80,12 @@ _MAX_NESTED_COPY_BYTES = 64 * 1024 * 1024
 #: Per shipped archive, everything inside it together; past either, it is refused.
 _MAX_INSPECT_BYTES = 512 * 1024 * 1024
 _MAX_INSPECT_MEMBERS = 100_000
+_MAX_INSPECT_SECONDS = 120
+#: A zip's central directory, read whole by ZipFile; 100,000 records with long names.
+_MAX_ZIP_DIRECTORY_BYTES = 64 * 1024 * 1024
+#: liblzma's memory for one .tar.xz: enough for xz -9's 64 MiB dictionary.
+_XZ_MEMLIMIT = 80 * 1024 * 1024
+_XZ_MAGIC = b"\xfd7zXZ\x00"
 #: Handles onto an archive's members, whose backward seeks re-read that archive.
 _MEMBER_HANDLES = (tarfile.ExFileObject, zipfile.ZipExtFile)
 
@@ -100,11 +103,33 @@ def platform_key(prefix: str) -> re.Pattern[str]:
     )
 
 
+#: A JWT after its `eyJ`: the rest of its first segment, then two more.
+_JWT_REST = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8}")
+_JWT_SEGMENT = re.compile(r"[A-Za-z0-9_-]*")
+
+
+def _has_jwt(text: str) -> bool:
+    """The registry's JWT shape (`\\beyJ...`) in linear time: once an `eyJ` at a word
+    boundary fails, every later one in its segment fails too, so they are skipped."""
+    start = text.find("eyJ")
+    while start != -1:
+        before = text[start - 1] if start else " "
+        if before.isalnum() or before == "_":
+            start = text.find("eyJ", start + 1)
+            continue
+        if _JWT_REST.match(text, start + 3):
+            return True
+        segment = _JWT_SEGMENT.match(text, start + 3)
+        start = text.find("eyJ", segment.end() if segment else start + 3)
+    return False
+
+
 def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
         any(pattern.search(text) for pattern in _UPLOAD_SHAPES)
+        or _has_jwt(text)
         or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
     )
@@ -160,11 +185,14 @@ class OverBudget(Exception):
 
 @dataclass
 class InspectionBudget:
-    """Decompressed bytes and members archives may spend being inspected: one shipped
-    archive on the author's machine, one whole upload on the server."""
+    """Decompressed bytes, members and seconds archives may spend being inspected: one
+    shipped archive on the author's machine, one whole upload on the server."""
 
     bytes_left: int = _MAX_INSPECT_BYTES
     members_left: int = _MAX_INSPECT_MEMBERS
+    deadline: float = field(
+        default_factory=lambda: time.monotonic() + _MAX_INSPECT_SECONDS
+    )
 
     def spend(self, size: int = 0, members: int = 0) -> None:
         """Charge *size* bytes and *members* members, or raise `OverBudget`."""
@@ -174,6 +202,10 @@ class InspectionBudget:
             raise OverBudget("archive expands past the inspection limit")
         if self.members_left < 0:
             raise OverBudget("archive has too many members to inspect")
+        if time.monotonic() > self.deadline:
+            raise OverBudget(
+                f"archive took longer than {_MAX_INSPECT_SECONDS} s to inspect"
+            )
 
 
 def _chunks(handle: Any, budget: InspectionBudget | None) -> Any:
@@ -281,9 +313,9 @@ def _scan_archive(
         return
     try:
         if rel.lower().endswith(".zip"):
-            # ZipFile builds every entry of the central directory at once, so the
-            # records it holds are counted first, whatever its end record claims.
-            if _zip_records(handle, budget.members_left) > budget.members_left:
+            # ZipFile reads and builds the whole central directory at once, so its
+            # bytes are charged and its records counted first, whatever it claims.
+            if _zip_records(handle, budget) > budget.members_left:
                 raise OverBudget("archive has too many members to inspect")
             with zipfile.ZipFile(handle) as archive:
                 # In file order, so each member's read moves forward through the file.
@@ -303,7 +335,7 @@ def _scan_archive(
                                 budget,
                             )
         else:
-            with tarfile.open(fileobj=handle, tarinfo=BoundedTarInfo) as archive:
+            with _open_tar(handle, budget) as archive:
                 for member in archive:
                     budget.spend(members=1)
                     entry = archive.extractfile(member) if member.isfile() else None
@@ -325,22 +357,81 @@ def _scan_archive(
         NotImplementedError,  # a zip compression method Python cannot read
         ValueError,  # a zip name that is not UTF-8, or an offset before the file
         TarHeadersTooLarge,
+        lzma.LZMAError,  # past `_XZ_MEMLIMIT`, or a corrupt xz stream
     ) as exc:
         out.append(f"{rel}: unreadable archive ({exc})")
 
 
-def _zip_records(handle: Any, limit: int) -> int:
-    """How many records the zip's central directory holds, walked as ZipFile walks it,
-    stopping past *limit*; 0 when there is no end record."""
+def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
+    """The tar on *handle*, its extended headers charged to *budget*; an xz one is
+    decoded in order under `_XZ_MEMLIMIT`, as tarfile's own xz reader sets none."""
+
+    class _Charged(BoundedTarInfo):
+        """Headers charged to this scan's budget."""
+
+        @classmethod
+        def charge(cls, cost: int) -> None:
+            """Spend *cost* bytes of the scan's budget."""
+            budget.spend(size=cost)
+
+    head = handle.read(len(_XZ_MAGIC))
+    handle.seek(0)
+    if head == _XZ_MAGIC:
+        stream = io.BufferedReader(_XzReader(handle))
+        return tarfile.open(fileobj=stream, mode="r|", tarinfo=_Charged)
+    return tarfile.open(fileobj=handle, tarinfo=_Charged)
+
+
+class _XzReader(io.RawIOBase):
+    """One xz stream's decoded bytes, with liblzma held to `_XZ_MEMLIMIT`."""
+
+    def __init__(self, raw: Any) -> None:
+        """Decode *raw* from its start."""
+        super().__init__()
+        self._raw = raw
+        self._decoder = lzma.LZMADecompressor(memlimit=_XZ_MEMLIMIT)
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: Any) -> int:
+        """Fill *target* with the next decoded bytes; 0 at the stream's end."""
+        while not self._decoder.eof:
+            data = b""
+            if self._decoder.needs_input:
+                data = self._raw.read(_SCAN_BYTES)
+                if not data:
+                    raise EOFError("xz stream ended before its end marker")
+            out = self._decoder.decompress(data, max_length=len(target))
+            if out:
+                target[: len(out)] = out
+                return len(out)
+        return 0
+
+
+def _zip_records(handle: Any, budget: InspectionBudget) -> int:
+    """How many records the zip's central directory holds, walked as ZipFile walks it
+    after its bytes are charged, stopping past the budget's members; 0 with no end."""
     z: Any = zipfile  # its end-record helpers are private but stable since 2.x
     end = z._EndRecData(handle)
     if end is None:
         return 0
     size = end[z._ECD_SIZE]
-    start = end[z._ECD_LOCATION] - size
+    if size > _MAX_ZIP_DIRECTORY_BYTES:
+        raise OverBudget("zip directory too large to inspect")
+    budget.spend(size=size)
+    # Pythons differ on where a ZIP64 end's location points (its classic or its ZIP64
+    # record), so the directory starts at whichever candidate holds a record.
+    starts = [end[z._ECD_LOCATION] - size]
     if end[z._ECD_SIGNATURE] == z.stringEndArchive64:
-        start -= z.sizeEndCentDir64 + z.sizeEndCentDir64Locator
-    handle.seek(start)
+        starts.append(starts[0] - z.sizeEndCentDir64 - z.sizeEndCentDir64Locator)
+    for start in starts:
+        handle.seek(max(start, 0))
+        if handle.read(4) == z.stringCentralDir or not size:
+            break
+    handle.seek(max(start, 0))
+    limit = budget.members_left
     records = 0
     while size > 0 and records <= limit:
         fixed = handle.read(_CENTRAL_RECORD.size)

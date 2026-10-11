@@ -27,7 +27,7 @@ from ge_core.bundle import (
     is_skill_folder,
 )
 
-# `allowed` and `key_prefix` are re-exported for `ge push` and `ge skills push`.
+# `allow_matcher` and `key_prefix` are re-exported for `ge push` and `ge skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import allow_matcher as allow_matcher
 from ge_core.secret_scan import key_prefix as key_prefix
