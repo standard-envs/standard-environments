@@ -387,14 +387,13 @@ async def test_only_the_launcher_or_an_admin_cancels(client, session, users) -> 
 
 
 async def test_a_second_plugin_launches_beside_a_running_one(
-    client, api_app, session, users, tmp_path
+    client, api_app, session, users, tmp_path, monkeypatch
 ) -> None:
     """De-dup is per plugin: a second plugin on a target the first is still running
     starts its own analysis instead of returning the first one's."""
     import shutil
-    from dataclasses import replace
 
-    shipped = api_app.state.services.settings.plugins_root / "run-analysis"
+    shipped = plugin_runs.plugins_root() / "run-analysis"
     for name in ("run-analysis", "second-analysis"):
         folder = shutil.copytree(
             shipped, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__")
@@ -403,11 +402,7 @@ async def test_a_second_plugin_launches_beside_a_running_one(
         manifest.write_text(
             manifest.read_text().replace('name = "run-analysis"', f'name = "{name}"', 1)
         )
-    services = api_app.state.services
-    api_app.state.services = replace(
-        services,
-        settings=services.settings.model_copy(update={"plugins_root": tmp_path}),
-    )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path))
     credential_id = await _set_up(client)
     saved = await client.put(
         "/settings/plugins/second-analysis",
@@ -423,7 +418,6 @@ async def test_a_second_plugin_launches_beside_a_running_one(
 
     first = await _launch(client, group_id=group_id)
     second = await _launch(client, group_id=group_id, plugin="second-analysis")
-    api_app.state.services = services
 
     assert (first.status_code, second.status_code) == (201, 201), second.text
     assert first.json()["analysis_id"] != second.json()["analysis_id"]

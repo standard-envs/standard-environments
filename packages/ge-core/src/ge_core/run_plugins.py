@@ -4,6 +4,7 @@ targets, skill folder, inputs and report; a second plugin is just a new folder."
 from __future__ import annotations
 
 import hashlib
+import os
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -30,8 +31,26 @@ PLUGIN_RUN_CONFIG_KEY = "plugin_run"
 #: The org of every plugin run's generated task.
 RUN_TASK_ORG = "ge-plugins"
 
+#: Where `plugins_root` looks below a checkout or the image's `/app`.
+_PLUGINS_RELATIVE = Path("packages") / "plugins"
+
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
 TargetKind = Literal["round", "run_group", "jobs"]
+
+
+def plugins_root() -> Path | None:
+    """`GE_PLUGINS_ROOT`, else the checkout's (or image's `/app`) `packages/plugins`;
+    not in `ge_core.config`, whose bytes the runner contract hashes."""
+    configured = os.environ.get("GE_PLUGINS_ROOT", "").strip()
+    if configured:
+        return Path(configured)
+    package_root = Path(__file__).resolve().parents[4]
+    for start in (Path.cwd(), package_root):
+        for root in (start, *start.parents):
+            candidate = root / _PLUGINS_RELATIVE
+            if candidate.is_dir():
+                return candidate
+    return None
 
 
 class PluginManifestError(ValueError):

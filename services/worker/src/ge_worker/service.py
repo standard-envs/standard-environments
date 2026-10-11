@@ -237,6 +237,7 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
+from ge_core.run_plugins import plugins_root
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -3663,7 +3664,7 @@ class JobService:
                     job,
                     run_status=current.status,
                     run_error=current.error,
-                    plugins_root=self._services.settings.plugins_root,
+                    plugins_root=plugins_root(),
                     lane_output_storage=self._lane_output_storage,
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping

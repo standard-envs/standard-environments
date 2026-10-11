@@ -910,7 +910,7 @@ async def list_plugin_settings(
     principal: Admin, session: DbSession, services: CoreServices
 ) -> list[PluginSettingsRead]:
     """Admins only: who may launch each plugin, and its agent, model and credential."""
-    found = await plugin_settings(session, services.settings)
+    found = await plugin_settings(session)
     return [_plugin_read(item, row) for item, row in found]
 
 
@@ -931,7 +931,6 @@ async def put_plugin_settings(
     try:
         row = await save_settings(
             session,
-            services.settings,
             principal,
             name,
             launch=body.launch,
@@ -956,4 +955,4 @@ async def put_plugin_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="choose one of your own saved credentials",
         ) from exc
-    return _plugin_read(load(services.settings, name), row)
+    return _plugin_read(load(name), row)

@@ -363,20 +363,6 @@ def _default_smoke_proof_seed() -> Path | None:
     return None
 
 
-_PLUGINS_RELATIVE = Path("packages") / "plugins"
-
-
-def _default_plugins_root() -> Path | None:
-    """The enclosing checkout's (or image's `/app`) `packages/plugins`, if any."""
-    package_root = Path(__file__).resolve().parents[4]
-    for start in (Path.cwd(), package_root):
-        for root in (start, *start.parents):
-            candidate = root / _PLUGINS_RELATIVE
-            if candidate.is_dir():
-                return candidate
-    return None
-
-
 class RegistrySettings(BaseModel):
     """Retained-registry inputs beyond the data-dir snapshot itself."""
 
@@ -980,8 +966,6 @@ class Settings(BaseSettings):
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
-    #: In-app plugins (`ge_core.run_plugins`); unset finds `packages/plugins`.
-    plugins_root: Path | None = Field(default_factory=_default_plugins_root)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     skill2env: Skill2EnvSettings = Field(default_factory=Skill2EnvSettings)

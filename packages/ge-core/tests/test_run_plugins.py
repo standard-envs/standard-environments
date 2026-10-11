@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.config import Settings
-from ge_core.run_plugins import PluginManifestError, load_plugins, plugin
+from ge_core import runner_contract
+from ge_core.run_plugins import PluginManifestError, load_plugins, plugin, plugins_root
 
 REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
 
@@ -90,9 +90,23 @@ def test_an_unknown_plugin_name_is_refused(tmp_path: Path) -> None:
         plugin("omega", tmp_path)
 
 
-def test_settings_find_the_checkout_plugins_folder() -> None:
-    """The default root is the checkout's (or image's) `packages/plugins`."""
-    assert Settings().plugins_root == REPO_PLUGINS
+def test_the_plugins_root_is_the_checkout_folder_unless_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default root is the checkout's (or image's) `packages/plugins`;
+    `GE_PLUGINS_ROOT` names another."""
+    monkeypatch.delenv("GE_PLUGINS_ROOT", raising=False)
+    assert plugins_root() == REPO_PLUGINS
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path))
+    assert plugins_root() == tmp_path
+
+
+def test_plugin_code_stays_out_of_the_runner_contract() -> None:
+    """The runner build hashes `ge_core.config` and its imports, so plugin settings
+    living there would force a runner image rebuild for an analysis-only change."""
+    root = runner_contract.repo_root()
+    assert root is not None
+    assert "plugins_root" not in runner_contract._recipe_sources(root)
 
 
 async def test_publishing_a_skill_twice_gives_one_digest_and_stores_nothing_new(

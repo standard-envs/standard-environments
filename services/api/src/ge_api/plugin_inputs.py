@@ -43,7 +43,13 @@ from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY, Plugin, plugin, publish_skill
+from ge_core.run_plugins import (
+    PLUGIN_RUN_CONFIG_KEY,
+    Plugin,
+    plugin,
+    plugins_root,
+    publish_skill,
+)
 
 #: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
 RESPONSES_FILE = "responses.json"
@@ -351,7 +357,7 @@ async def prepare_plugin_run(
         sa.select(Analysis).where(Analysis.job_id == job.job_id)
     )
     named = (job.harbor_job_config or {}).get(PLUGIN_RUN_CONFIG_KEY) or {}
-    root = reads.services.settings.plugins_root
+    root = plugins_root()
     if analysis is None or root is None:
         raise ValueError(f"plugin run {job.job_id} writes no analysis here")
     found = plugin(str(named.get("plugin")), root)

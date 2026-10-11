@@ -320,7 +320,7 @@ def test_the_image_ships_the_in_app_plugins_where_settings_find_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The worker reads each plugin's manifest and skill files from the image."""
-    from ge_core import config
+    from ge_core import run_plugins
 
     script = _load()
 
@@ -328,10 +328,11 @@ def test_the_image_ships_the_in_app_plugins_where_settings_find_them(
 
     app = tmp_path / "app"
     monkeypatch.chdir(app)
+    monkeypatch.delenv("GE_PLUGINS_ROOT", raising=False)
     monkeypatch.setattr(
-        config, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e.py")
+        run_plugins, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e.py")
     )
-    assert config._default_plugins_root() == app / "packages" / "plugins"
+    assert run_plugins.plugins_root() == app / "packages" / "plugins"
     assert (app / "packages" / "plugins" / "run-analysis" / "plugin.toml").is_file()
 
 

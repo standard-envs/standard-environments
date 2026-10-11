@@ -337,7 +337,7 @@ async def read_launch_options(
 ) -> PluginLaunchOptionsRead:
     """The plugin's targets and, when the caller may not launch it, why."""
     try:
-        options = await launch_options(session, services.settings, principal, plugin)
+        options = await launch_options(session, principal, plugin)
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
     return PluginLaunchOptionsRead(

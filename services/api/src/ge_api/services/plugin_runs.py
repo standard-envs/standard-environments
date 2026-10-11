@@ -49,7 +49,6 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.config import Settings
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.task import ReviewState
 from ge_core.ports.identity import Principal, Role
@@ -63,6 +62,7 @@ from ge_core.run_plugins import (
     PluginManifestError,
     load_plugins,
     plugin,
+    plugins_root,
     run_task,
 )
 
@@ -90,14 +90,15 @@ class LaunchOptions:
     refusal: str | None
 
 
-def load(settings: Settings, name: str) -> Plugin:
+def load(name: str) -> Plugin:
     """The shipped plugin called *name*."""
-    if settings.plugins_root is None:
+    root = plugins_root()
+    if root is None:
         raise PluginRunRefused(
             "this deployment ships no plugins", code="unknown_plugin"
         )
     try:
-        return plugin(name, settings.plugins_root)
+        return plugin(name, root)
     except PluginManifestError as exc:
         raise PluginRunRefused(str(exc), code="unknown_plugin") from exc
 
@@ -131,10 +132,10 @@ _REFUSALS = {
 
 
 async def launch_options(
-    session: AsyncSession, settings: Settings, principal: Principal, name: str
+    session: AsyncSession, principal: Principal, name: str
 ) -> LaunchOptions:
     """The plugin's targets, and why *principal* may not launch it, if they may not."""
-    found = load(settings, name)
+    found = load(name)
     row = await session.get(PluginSettings, name)
     return LaunchOptions(
         found.name, found.version, found.targets, _refusal(row, principal)
@@ -143,7 +144,6 @@ async def launch_options(
 
 async def save_settings(
     session: AsyncSession,
-    settings: Settings,
     principal: Principal,
     name: str,
     *,
@@ -153,7 +153,7 @@ async def save_settings(
     """An admin's settings for *name*; the credential must be their own, since runs
     are submitted as its owner."""
     credential_id = pick.credential_id
-    load(settings, name)
+    load(name)
     if credential_id is not None:
         await read_credential(
             session, credential_id=credential_id, user_id=principal.user_id
@@ -226,7 +226,7 @@ async def launch_plugin_run(
 ) -> Analysis:
     """Queue one run of plugin *name* over *spec* on the admin's saved pick, through the
     job builder an ordinary run uses; the same target still running is returned."""
-    found = load(services.settings, name)
+    found = load(name)
     if spec.kind.value not in found.targets:
         raise PluginRunRefused(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"
@@ -449,12 +449,13 @@ async def _active_launch(
 
 
 async def plugin_settings(
-    session: AsyncSession, settings: Settings
+    session: AsyncSession,
 ) -> list[tuple[Plugin, PluginSettings | None]]:
     """Every shipped plugin with its admin settings, None for one never saved."""
-    if settings.plugins_root is None:
+    root = plugins_root()
+    if root is None:
         return []
-    found = load_plugins(settings.plugins_root)
+    found = load_plugins(root)
     rows = {
         row.plugin: row
         for row in await session.scalars(
