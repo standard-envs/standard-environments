@@ -544,19 +544,19 @@ def _zip_records(handle: Any, budget: InspectionBudget) -> int:
     return records
 
 
-def task_toml_refusal(size: int) -> str | None:
-    """Why a root task.toml of *size* bytes is refused outright, past any `allow`; both
-    `ge push` and the API refuse it before reading, so it never reaches a parse."""
+def task_toml_refusal(size: int, data: bytes | None = None) -> str | None:
+    """Why a root task.toml is refused outright, past any `allow`, so it never reaches a
+    parse: its *size*, checked before reading, then its *data*'s nesting."""
     if size > MAX_TASK_TOML_BYTES:
         return f"task.toml is past {MAX_TASK_TOML_BYTES} bytes"
+    if data is not None and _toml_too_deep(data):
+        return f"task.toml nests past {_MAX_TOML_DEPTH} levels"
     return None
 
 
-def _toml_too_complex(data: bytes) -> bool:
-    """Whether *data* is past the size, dotted-key or bracket depth tomllib can parse
-    without memory far beyond its size (a long dotted key builds a table per part)."""
-    if len(data) > MAX_TASK_TOML_BYTES:
-        return True
+def _toml_too_deep(data: bytes) -> bool:
+    """Whether *data* is past the dotted-key or bracket depth tomllib parses without
+    memory far beyond its size (a long dotted key builds a table per part)."""
     if any(line.count(b".") > _MAX_TOML_DEPTH for line in data.splitlines()):
         return True
     depth = 0
@@ -609,9 +609,8 @@ _PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
 
 def toml_secrets(data: bytes, out: list[str]) -> None:
     """Literal values under the platform's sensitive key names in a task.toml, added
-    to *out* under the finding caps as the document is walked."""
-    if _toml_too_complex(data):
-        add_finding(out, "task.toml", "too large or nested too deeply to check")
+    to *out* as it is walked; one `task_toml_refusal` refuses is never parsed."""
+    if task_toml_refusal(len(data), data):
         return
     try:
         document = tomllib.loads(data.decode("utf-8"))

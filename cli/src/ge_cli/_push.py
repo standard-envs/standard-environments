@@ -175,7 +175,10 @@ def unsafe_reasons(
                 scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
-                    toml_secrets(handle.read(), reasons)
+                    data = handle.read()
+                    if refusal := task_toml_refusal(member.size, data):
+                        raise PushRefused(refusal)
+                    toml_secrets(data, reasons)
     return reasons
 
 

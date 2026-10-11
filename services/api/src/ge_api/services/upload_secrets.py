@@ -58,11 +58,14 @@ def _reasons(
             add_finding(out, path, "looks like a credential")
         if path.lower().endswith(ARCHIVE_SUFFIXES):
             add_finding(out, path, NESTED_NOT_SCANNED)
-        if path == "task.toml" and (refusal := task_toml_refusal(size)):
-            # Refused, not a finding: no glob may let it reach the uncapped parse.
-            raise UploadRefused(refusal)
-        if path == "task.toml" and size > 0:
-            toml_secrets(storage.read_range(entry.digest, 0, size - 1), out)
+        if path == "task.toml":
+            # Refused, not a finding: no glob may let it reach the unbounded parse.
+            if refusal := task_toml_refusal(size):
+                raise UploadRefused(refusal)
+            data = storage.read_range(entry.digest, 0, size - 1) if size else b""
+            if refusal := task_toml_refusal(size, data):
+                raise UploadRefused(refusal)
+            toml_secrets(data, out)
     return out
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import random
+import re
 import tarfile
 import time
 import zipfile
@@ -684,14 +685,16 @@ def test_a_token_across_the_scan_window_boundary_is_found() -> None:
 
 def test_a_deeply_dotted_task_toml_is_refused_unparsed() -> None:
     """tomllib builds a table per dotted part, far past the bytes; past the depth
-    the file is a finding, answered at once."""
+    the file is refused outright, never a finding a glob could allow."""
     data = ("a" + ".a" * 10_000 + ' = "x"\n').encode()
-    out = secret_scan.Findings()
+    out = secret_scan.Findings(["task.toml"])
     started = time.monotonic()
 
+    refusal = secret_scan.task_toml_refusal(len(data), data)
     secret_scan.toml_secrets(data, out)
 
-    assert out == ["task.toml: too large or nested too deeply to check"]
+    assert refusal == "task.toml nests past 64 levels"
+    assert out == [] and out.allowed == []
     assert time.monotonic() - started < 1
 
 
@@ -813,7 +816,7 @@ def test_an_allow_glob_matches_a_finding_path_whatever_its_diagnostic_says() -> 
 
 def test_a_long_uppercase_key_is_checked_in_linear_time() -> None:
     """A 32K uppercase key once took seconds to normalize while holding the GIL; it
-    is now neither normalized for task.toml nor slow to normalize at all."""
+    is now normalized in linear time."""
     from ge_core import scrubber
 
     key = "A" * 32 * 1024
@@ -826,3 +829,44 @@ def test_a_long_uppercase_key_is_checked_in_linear_time() -> None:
     assert out == [] and normalized == "a" * (len(key) - 1) + "_ab"
     assert time.monotonic() - started < 1
     assert scrubber._normalized_key("HTTPServerAPIKey") == "http_server_api_key"
+
+
+def test_a_key_of_punctuation_and_api_key_is_sensitive() -> None:
+    """Every key is normalized, however long, so punctuation cannot hide a name."""
+    key = "-" * 257 + "API_KEY"
+    out = secret_scan.Findings()
+
+    secret_scan.toml_secrets(f'"{key}" = "real-value"\n'.encode(), out)
+
+    assert out == [f"task.toml: {key} holds a literal secret"]
+
+
+def test_a_key_nested_in_escapes_is_unescaped_in_linear_time() -> None:
+    """Each `\\u005c` layer once cost a full pass over the key; a 256 KiB key of
+    them decodes in one."""
+    from ge_core import scrubber
+
+    layers = secret_scan.MAX_TASK_TOML_BYTES // 5
+    key = "\\u005c" + "u005c" * layers + "u0041"
+    started = time.monotonic()
+
+    assert scrubber._normalized_key(key) == "a"
+    assert time.monotonic() - started < 1
+
+
+def test_unescaping_in_one_pass_matches_repeated_passes() -> None:
+    """The one-pass decoder reaches what decoding until nothing changes reached."""
+    from ge_core import scrubber
+
+    def repeated(key: str) -> str:
+        """Decode every escape, pass after pass, until a pass changes nothing."""
+        pattern = re.compile(r"\\u([0-9a-fA-F]{4})")
+        while (decoded := pattern.sub(lambda m: chr(int(m[1], 16)), key)) != key:
+            key = decoded
+        return key
+
+    pieces = ["\\", "u", "0", "05", "5c", "c", "75", "41", "A", "f", "x", "\\u005c"]
+    rng = random.Random(810)
+    for _ in range(20_000):
+        key = "".join(rng.choice(pieces) for _ in range(rng.randrange(1, 16)))
+        assert scrubber._unescaped(key) == repeated(key), key

@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T05:19:01.319703+00:00"
+timestamp: "2026-10-11T05:40:13.542345+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T05:40:13Z"
+    details: "Round 12: task.toml nesting refused outright like its size (shared task_toml_refusal, server and ge push); every key normalized, with escapes decoded in one linear pass."
+    method: "Read the credential-check text against secret_scan.task_toml_refusal/toml_secrets, upload_secrets._reasons, _push.unsafe_reasons, and scrubber._unescaped/is_sensitive_key at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T05:19:01Z"
     details: "Round 11: task.toml past 256 KiB refused on the server before scan and parse, and by ge push before upload (shared task_toml_refusal); extended headers charged to the upload's unpacked limit; sensitive-key names capped at 256 characters and normalized in linear time."
@@ -859,8 +864,8 @@ streams in; a repeated path is judged by its last copy, the one stored), a platf
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
 past 256 KiB refuses the upload unread, whatever `allow` says, so it never reaches the parse
 (`ge push` refuses it the same way, before uploading);
-one with more than 64 dots on a line or brackets nested past 64 deep is a finding unparsed,
-and a key past 256 characters is never a credential name. The upload's own tar reader refuses
+so is one with more than 64 dots on a line or brackets nested past 64 deep, once read. Every
+key is checked for a credential name, its escapes decoded in one linear pass. The upload's own tar reader refuses
 extended headers past 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a
 `GNU.sparse.*` key), and counts every extended header against the unpacked-byte limit.
 

@@ -403,3 +403,34 @@ async def test_a_sparse_member_in_an_upload_is_refused(
 
     assert response.status_code == 422, response.text
     assert "sparse member" in response.json()["detail"]
+
+
+async def test_a_task_toml_at_the_toml_bound_is_accepted(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """The bound is inclusive: exactly `MAX_TASK_TOML_BYTES` is checked and indexed."""
+    toml = bundle_dir / "task.toml"
+    body = toml.read_bytes()
+    bound = secret_scan.MAX_TASK_TOML_BYTES
+    for size, status in ((bound + 1, 422), (bound, 201)):
+        toml.write_bytes(b"#" + b"x" * (size - len(body) - 2) + b"\n" + body)
+        assert toml.stat().st_size == size
+
+        response = await _push(client, bundle_dir, "task.toml")
+
+        assert response.status_code == status, response.text
+
+
+async def test_a_deeply_nested_task_toml_is_refused_whatever_is_allowed(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """Nesting tomllib cannot parse in bounded memory is refused, never an allowed
+    finding, so no glob lets it reach the parse that indexes the task."""
+    toml = bundle_dir / "task.toml"
+    toml.write_text(toml.read_text() + "a" + ".a" * 100 + ' = "x"\n')
+
+    refused = await _push(client, bundle_dir, "task.toml", "*")
+
+    assert refused.status_code == 422, refused.text
+    assert "task.toml nests past 64 levels" in refused.json()["detail"]
+    assert await _task_count(session) == 0

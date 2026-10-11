@@ -979,3 +979,34 @@ def test_a_task_toml_past_the_toml_bound_is_refused_whatever_is_allowed(
     assert result.exit_code == 1, result.output
     assert f"task.toml is past {secret_scan.MAX_TASK_TOML_BYTES} bytes" in result.output
     assert seen == []
+
+
+def _toml_of_size(task, size: int) -> None:
+    """Pad *task*'s task.toml with a leading comment to exactly *size* bytes."""
+    toml = task / "task.toml"
+    body = toml.read_bytes()
+    toml.write_bytes(b"#" + b"x" * (size - len(body) - 2) + b"\n" + body)
+
+
+def test_a_task_toml_at_the_toml_bound_passes_and_one_byte_more_is_refused(
+    tmp_path,
+) -> None:
+    """The bound is inclusive: exactly `MAX_TASK_TOML_BYTES` is checked as usual."""
+    task = make_task(tmp_path / "t")
+    bound = secret_scan.MAX_TASK_TOML_BYTES
+
+    _toml_of_size(task, bound)
+    assert _push.unsafe_reasons(task) == []
+    _toml_of_size(task, bound + 1)
+    with pytest.raises(_push.PushRefused, match=f"task.toml is past {bound} bytes"):
+        _push.unsafe_reasons(task, allow=["task.toml", "*"])
+
+
+def test_a_deeply_nested_task_toml_is_refused_whatever_is_allowed(tmp_path) -> None:
+    """Nesting tomllib cannot parse in bounded memory is refused as the API does."""
+    task = make_task(tmp_path / "t")
+    toml = task / "task.toml"
+    toml.write_text(toml.read_text() + "a" + ".a" * 100 + ' = "x"\n')
+
+    with pytest.raises(_push.PushRefused, match="task.toml nests past 64 levels"):
+        _push.unsafe_reasons(task, allow=["task.toml", "*"])

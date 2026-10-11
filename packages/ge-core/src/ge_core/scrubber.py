@@ -246,22 +246,33 @@ def scrub_keyed_value(key: str, value: str) -> str:
     return value
 
 
-_UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _unescaped(key: str) -> str:
+    """*key* with every `\\uXXXX` decoded, including escapes that decoding forms (a
+    key can sit in repeatedly encoded JSON), in one linear pass."""
+    if "\\u" not in key:
+        return key
+    out: list[str] = []
+    for char in key:
+        out.append(char)
+        # Escapes never overlap, so decoding at the tail reaches the one result.
+        while (
+            len(out) >= 6
+            and out[-6] == "\\"
+            and out[-5] == "u"
+            and all(digit in _HEX for digit in out[-4:])
+        ):
+            code = chr(int("".join(out[-4:]), 16))
+            del out[-6:]
+            out.append(code)
+    return "".join(out)
 
 
 def _normalized_key(key: str) -> str:
     """Apply the shared, runtime-independent ASCII key contract."""
-    decoded = key
-    # A key can itself be embedded in repeatedly encoded JSON. Every pass must
-    # consume an escape, so this deterministic bound terminates without a
-    # recursion/expansion hazard.
-    for _ in range(len(key) + 1):
-        updated = _UNICODE_ESCAPE.sub(
-            lambda match: chr(int(match.group(1), 16)), decoded
-        )
-        if updated == decoded:
-            break
-        decoded = updated
+    decoded = _unescaped(key)
     # Lookarounds, not `([A-Z]+)([A-Z][a-z])`, which retries an uppercase run at
     # every offset; the split points are the same.
     acronym_split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", decoded)
@@ -272,14 +283,8 @@ def _normalized_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
 
-#: No credential field name is longer; a longer key is never normalized.
-MAX_SENSITIVE_KEY_CHARS = 256
-
-
 def is_sensitive_key(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
-    if len(key) > MAX_SENSITIVE_KEY_CHARS:
-        return False
     normalized = _normalized_key(key)
     return normalized not in _SAFE_KEYS and (
         normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
