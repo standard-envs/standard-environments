@@ -456,10 +456,11 @@ do not become retryable. This adds no credential substitution or budget authorit
   enqueue. A judge the request leaves unchanged keeps only what it grades with
   (`_regrade_source_judge_route`, 2026-10-10): a source judge on the gateway
   (`judge_model` set) gets a judge-only copy of its frozen judge fields, and only
-  that alias is re-admitted; a self-hosted agent graded by any other judge gets no
-  route, so a stale or unloaded agent model never refuses or loads for a regrade; a
-  hosted platform route is still cloned whole, since its env also reaches the
-  verifier. A switched judge gets a route rebuilt for it (ticket 445, below). Lane
+  that alias is re-admitted, on the gateway the deployment runs now; a judge
+  credential, or a self-hosted agent graded by any other judge, gets no route, so a
+  stale or unloaded agent model never refuses or loads for a regrade; a hosted
+  platform route with no judge credential is still cloned whole, since its env
+  then reaches the verifier. A switched judge gets a route rebuilt for it (ticket 445, below). Lane
   follows the source: a worker-local
   source (docker or gke) symlinks the retained trial tree
   (`prepare_grading_retry`); when that folder is gone but the source shipped it

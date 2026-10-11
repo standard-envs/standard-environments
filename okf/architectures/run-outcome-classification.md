@@ -789,7 +789,8 @@ makes the final evidence call and whose refusal is named per task: the API's det
 text, a validation refusal's messages, or the HTTP status when the response carries
 neither (`requestErrorDetail`, 2026-10-10). The launched line counts what started,
 "Launched N re-runs and M regrades for this round.", leaving refused regrades out,
-and says "Nothing launched" when none did (2026-10-10).
+and says "Nothing launched" when none did; a task whose regrade is already queued or
+running is left out of the plan, and a plan with nothing else is refused (2026-10-10).
 
 Completed rounds have stored ids (2026-10-08). The worker's `round-registry` sweep
 runs every five minutes and reads rounds from the same eligible-trial query

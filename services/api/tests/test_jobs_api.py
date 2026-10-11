@@ -7576,6 +7576,44 @@ async def test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model
     assert await session.get(JobGatewayRoute, UUID(response.json()["job_id"])) is None
 
 
+async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """PR 813 review: a judge credential replaces the verifier's gateway env, so a
+    kept codex judge needs no clone of the hosted agent route, nor a gateway."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-agent-codex-judge"
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="codex")]
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        judge_model=None,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    credential = await _openai_key(client)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": credential},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert await session.get(JobGatewayRoute, UUID(response.json()["job_id"])) is None
+
+
 async def test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks(
     client, api_app, session, users, task, tmp_path
 ) -> None:

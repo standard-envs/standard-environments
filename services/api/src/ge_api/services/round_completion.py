@@ -34,7 +34,11 @@ from ge_api.schemas import (
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
-from ge_api.services.jobs import grading_evidence_refusal
+from ge_api.services.jobs import (
+    grading_evidence_refusal,
+    grading_replacement_is_active,
+    grading_replacement_order,
+)
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
@@ -135,10 +139,14 @@ async def round_completion(
         )
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
-    regrades = await _regradable(
+    regrades, regrading = await _regradable(
         session, principal, progress.configuration.stored_digest, remaining
     )
-    remaining = [task for task in remaining if task not in regrades]
+    remaining = [task for task in remaining if task not in regrades.keys() | regrading]
+    if not remaining and not regrades:
+        raise RoundCompletionRefused(
+            "these tasks' regrades are still running; they fill the round when done"
+        )
     if not remaining:
         return RoundCompletion(
             progress,
@@ -190,11 +198,12 @@ async def round_completion(
 
 async def _regradable(
     session: AsyncSession, principal: Principal, config_digest: str, tasks: list[UUID]
-) -> dict[UUID, UUID]:
+) -> tuple[dict[UUID, UUID], set[UUID]]:
     """Each task whose agent finished in this configuration under the caller's own run
-    but went ungraded, mapped to the newest trial `retry-grading` would take."""
+    but went ungraded, mapped to the newest trial `retry-grading` would take; and the
+    tasks whose newest such trial already has a regrade queued or running."""
     if not tasks:
-        return {}
+        return {}, set()
     rows = await session.execute(
         sa.select(Trial, JobSubmission)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -213,12 +222,24 @@ async def _regradable(
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
     regrades: dict[UUID, UUID] = {}
+    regrading: set[UUID] = set()
     for trial, source in rows.tuples():
-        if trial.task_id is None or trial.task_id in regrades:
+        if trial.task_id is None or trial.task_id in regrades.keys() | regrading:
             continue
-        if grading_evidence_refusal(source, trial) is None:
+        if grading_evidence_refusal(source, trial) is not None:
+            continue
+        replacement = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+            .order_by(*grading_replacement_order())
+            .limit(1)
+        )
+        # `retry-grading` would hand back this job, so nothing new would launch.
+        if replacement is not None and grading_replacement_is_active(replacement):
+            regrading.add(trial.task_id)
+        else:
             regrades[trial.task_id] = trial.trial_id
-    return regrades
+    return regrades, regrading
 
 
 async def _caller_credential(

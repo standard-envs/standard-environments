@@ -1070,6 +1070,7 @@ async def _regrade_source_judge_route(
     replacement_job_id: UUID,
     *,
     user_id: str,
+    judge_credential: bool = False,
     may_spend_platform: bool = True,
 ) -> JobGatewayRoute | None:
     """A regrade keeping its judge carries only that judge's frozen route; the
@@ -1077,8 +1078,9 @@ async def _regrade_source_judge_route(
     if source is None:
         return None
     if source.judge_model is None:
-        if is_self_hosted_alias(source.entry_model):
-            # Only a gateway judge (judge_model set) grades through this alias.
+        if judge_credential or is_self_hosted_alias(source.entry_model):
+            # A judge credential replaces the verifier's gateway env, and only a
+            # gateway judge (judge_model set) grades through a self-hosted alias.
             return None
         # A hosted route's env reaches the verifier too, so its judge may need it.
         return await _retry_gateway_route(
@@ -1093,10 +1095,10 @@ async def _regrade_source_judge_route(
     judge = source.judge_model
     if not may_spend_platform and platform_funded(source.funding_route, judge, judge):
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
-    if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
+    if lifecycle is None:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
-    # ck_job_gateway_routes_funding_route_coherent bars a BYOK route from carrying a
-    # self-hosted judge, so only a hosted gateway judge reaches this, as in the clone.
+    # As `_regrade_judge_route` (445) does, a BYOK source is not rebuilt as a
+    # platform judge-only route; the user-funded facts belong to the agent.
     if source.funding_route == "byo_api_key":
         raise JobSubmissionRefused(_byok_retry_refusal(source))
     # A route freezes no judge load settings, so they come live, as in 445's rebuild.
@@ -1124,7 +1126,8 @@ async def _regrade_source_judge_route(
     if reason is not None:
         raise JobSubmissionRefused(reason)
     return JobGatewayRoute(
-        gateway_id=source.gateway_id,
+        # A fresh judge-only key needs only the gateway this deployment runs now.
+        gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
         # As in a switched-judge regrade, the judge is the key's only model.
         model=judge,
@@ -1771,6 +1774,7 @@ async def retry_grading_job(
             gateway_route_lifecycle,
             replacement_job_id,
             user_id=submitted_by,
+            judge_credential=selected_judge_id is not None,
             may_spend_platform=may_spend_platform,
         )
     )

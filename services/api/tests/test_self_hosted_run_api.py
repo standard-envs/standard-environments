@@ -1798,6 +1798,34 @@ async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
     assert route.model_load_settings == {"cache_type_kv": "q8_0"}
 
 
+async def test_a_regrade_keeping_its_judge_rebuilds_on_the_current_gateway(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """PR 813 review: the judge-only key is fresh, so a source on an older gateway
+    rebuilds on the current one, as a switched judge (445) does."""
+    trial, judge_alias, _ = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    source = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .options(selectinload(JobSubmission.gateway_route))
+    )
+    assert source is not None and source.gateway_route is not None
+    source.gateway_route.gateway_id = "https://retired-gateway.example"
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.judge_model == judge_alias
+    lifecycle = api_app.state.services.gateway_route_lifecycle
+    assert route.gateway_id == lifecycle.gateway_id
+
+
 async def test_a_regrade_keeping_its_judge_refuses_what_cannot_serve_that_judge(
     client: httpx.AsyncClient, session, task, api_app, tmp_path
 ) -> None:
