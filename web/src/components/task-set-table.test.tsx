@@ -168,9 +168,13 @@ describe("TaskSetTable", () => {
       expect(screen.getByText("not runnable: needs_trust")).toBeVisible();
     });
 
-    it("lets an already selected blocked row be unticked", () => {
-      renderTable([task(1, BLOCKED)], selectionOver(new Set([task(1).id])));
-      expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+    it("lets an already selected blocked row be unticked", async () => {
+      const onToggle = vi.fn();
+      renderTable([task(1, BLOCKED)], selectionOver(new Set([task(1).id]), Infinity, onToggle));
+      const box = screen.getByRole("checkbox", { name: "Select Task 1" });
+      expect(box).toBeEnabled();
+      await userEvent.click(box);
+      expect(onToggle).toHaveBeenCalledWith(task(1).id);
     });
   });
 });
