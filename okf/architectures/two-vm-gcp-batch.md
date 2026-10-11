@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T23:20:00Z"
+    method: "Grader skill overlays (in-app plugins, 2026-10-11): read the overlay sentence against GcpBatchRunner's submit loop and _submit_grading_only in adapters/gcp_batch_runner.py; test_the_grader_ships_skills_named_without_an_overlay_record failed before (grader listed []) and passes after, with the 432-test lane suite. A live plugin run's grader on Batch failed with 'Skill path does not exist' before the fix. The rest of the note was not re-read."
+    details: "Grader skill overlays (2026-10-11): the overlay sentence now says both phases list every overlay the agent config names, in agents' skills or the frozen record, since the regrade re-resolves the agent's skills."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): batch_evidence.strict_tree_digest gains an opt-in internal_symlinks flag; the Batch regrade reads a CAS tree and never sets it; nothing this note describes changed."
@@ -152,7 +157,9 @@ plane: `resolve_run_group_sandboxes` reads each task's `ADMISSION_FILES` through
 its manifest (`admission_view`), and the Batch VM still fetches its own bundle
 (`gcp_batch/runner.py` `materialise_bundle`), and beside it each skill overlay the
 agent or grader manifest lists in `skill_overlay_digests` (2026-10-08); an overlay the
-manifest does not list is refused at setup. `runtime_from_storage`, behind
+manifest does not list is refused at setup. Both phases list every overlay the agent
+config names, in its agents' skills or its frozen record, because Harbor's regrade
+re-resolves the agent's skill paths on the grader VM (in-app plugin runs, 2026-10-11). `runtime_from_storage`, behind
 `ge-ingest task-runtime-backfill` and the worker's index sweep, reads the same
 view and has no whole-bundle fallback for source builds or tarballs. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the

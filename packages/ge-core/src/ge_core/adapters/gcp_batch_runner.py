@@ -2400,6 +2400,8 @@ class GcpBatchRunner:
             if spec.model_route is not None
             else None
         )
+        # Harbor's regrade re-resolves the agent's skills: the grader ships them too.
+        skills = skill_reference_digests(agent_config)
         for phase, config in (
             (BatchPhase.AGENT, agent_config),
             (BatchPhase.GRADER, self._grader_config(agent_config)),
@@ -2409,7 +2411,7 @@ class GcpBatchRunner:
                 phase=phase,
                 harbor_job_config=config,
                 task_archive_digests=digests,
-                skill_overlay_digests=skill_reference_digests(config),
+                skill_overlay_digests=skills,
                 task_cas=self._task_cas,
                 tree_cas=self._task_cas,
                 extra_env=dict(spec.extra_env),
@@ -2488,6 +2490,7 @@ class GcpBatchRunner:
         config = copy.deepcopy(spec.harbor_job_config)
         for task, digest in zip(config.get("tasks") or [], digests, strict=True):
             task["path"] = f"{TASK_PATH_SCHEME}{digest}"
+        skills = skill_reference_digests(config)
         config.pop("agents", None)
         config.pop("n_attempts", None)
         verifier = dict(config.get("verifier") or {})
@@ -2521,7 +2524,7 @@ class GcpBatchRunner:
             phase=BatchPhase.GRADER,
             harbor_job_config=config,
             task_archive_digests=digests,
-            skill_overlay_digests=skill_reference_digests(config),
+            skill_overlay_digests=skills,
             task_cas=self._task_cas,
             tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,
