@@ -81,11 +81,17 @@ def _spec(
 
 
 async def _target(
-    session: DbSession, spec: AnalysisTargetSpec, principal: Principal
+    session: DbSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    finished_only: bool = False,
 ) -> CompletedRound | RunGroup | list:
     """The target's rows, or the 404 its own route gives a caller who cannot read it."""
     try:
-        return await resolve_target(session, spec, principal)
+        return await resolve_target(
+            session, spec, principal, finished_only=finished_only
+        )
     except AnalysisTargetMissing as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -152,7 +158,7 @@ async def publish(
     # the other private uploads, carry the same per-upload cap and upload slots and no
     # quota either; a byte or count budget for user uploads would be one rule for all of
     # them, a structural change for the principal, not a one-route refusal here.
-    target = await _target(session, spec, principal)
+    target = await _target(session, spec, principal, finished_only=True)
     if isinstance(target, CompletedRound):
         if revision is not None and revision > target.revision:
             raise HTTPException(

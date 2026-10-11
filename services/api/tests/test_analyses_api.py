@@ -447,3 +447,29 @@ async def test_the_foreign_job_filter_reads_only_each_candidates_jobs(
     page = next(s for s in seen if "FROM analyses" in s and "LIMIT" in s)
     assert "NOT (EXISTS" in page
     assert "analysis_jobs.analysis_id = analyses.analysis_id" in page
+
+
+async def test_a_jobs_analysis_stays_listed_while_its_job_is_retried(
+    client, session, users, tmp_path: Path
+) -> None:
+    """gitar (PR 814): a retry moves a failed run back to running; its recorded
+    analyses still list, since only an upload needs a finished run."""
+    job_id = (await _job(session, OWNER)).job_id
+    published = await client.post(
+        f"/analyses?job_id={job_id}&producer=p",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(status=RunStatus.RUNNING)
+    )
+    await session.commit()
+
+    listed = await client.get(f"/analyses?job_id={job_id}", headers=as_user(OWNER))
+
+    assert listed.status_code == 200, listed.text
+    assert [row["analysis_id"] for row in listed.json()] == [
+        published.json()["analysis_id"]
+    ]

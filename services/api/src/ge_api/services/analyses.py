@@ -106,10 +106,14 @@ def target_spec(
 
 
 async def resolve_target(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    finished_only: bool = False,
 ) -> CompletedRound | RunGroup | list[JobSubmission]:
-    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read:
-    a round by anyone signed in, a run group or job by its submitter or an admin."""
+    """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
+    upload passes *finished_only*, so its jobs must be finished runs."""
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
         if round_row is None:
@@ -124,9 +128,15 @@ async def resolve_target(
         await session.scalars(
             sa.select(JobSubmission).where(
                 JobSubmission.job_id.in_(spec.job_ids),
-                # Analyses read finished runs; a queued or non-run job is no target.
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                JobSubmission.status.in_(_TERMINAL),
+                # An upload reads finished runs; a read keeps finding what was recorded.
+                *(
+                    (
+                        JobSubmission.kind == HARBOR_RUN_KIND,
+                        JobSubmission.status.in_(_TERMINAL),
+                    )
+                    if finished_only
+                    else ()
+                ),
             )
         )
     )
@@ -178,7 +188,7 @@ async def store_analysis(
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
     try:
-        target = await resolve_target(session, spec, principal)
+        target = await resolve_target(session, spec, principal, finished_only=True)
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
