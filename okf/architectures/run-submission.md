@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
+  - by: "claude/ge-analyze-web"
+    at: "2026-10-11T11:34:07Z"
+    details: "ge-analyze web: an expanded, finished run group shows Analyze with links to its newest analysis and last report."
+    method: "ge-analyze web: read the new paragraph against run-groups-table.tsx and AnalyzeControl; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "Attestation only (ge-analyze launch, 2026-10-10): this branch adds JobSpec.agent_secret_env and SecretPayload.agent_secret_env (agent phase only, scrubbed), Settings.web_origin, the analysis launch routes and schemas, the analysis_plugins table and migration b81d5c3f0a62, and job API keys; nothing this note describes changed."
@@ -1438,6 +1443,10 @@ Two versions of the same harness are compared as sibling run groups over the sam
 Since 2026-10-02 the launcher reads one row per card, at the card's release (`usePickerRoster` keyed by `cardRowKey`), and its launch gate (`run-setup.tsx`) judges each card against that row (`cardRow`); a stored CLI list is checked as of its release rather than as a live catalog. The web launcher (`benchmark-run-launcher.tsx`) builds those siblings with `siblingRunGroups` in `web/src/lib/harness-versions.ts`: group i takes each harness's i-th card. Before launch it refuses two cards that would run the same harness, route, model and release (a card left on newest resolves to the roster's `newestVersion`), two sibling groups that resolve to the same releases, more than `MAX_COMPARED_VERSIONS` (4) groups, and a second card for a harness that cannot pick a version; the selector stops offering cards at that cap, and counts a kept pick that aged out of the roster window as a release. More than one group is sent as one `submitComparison` request; a single group still uses `submitRunGroup` with the same body as before. `harness_versions` carries the cards' explicit picks, including a pick older than the roster's window (the picker still shows it and the API checks it against the catalog); a pick on a harness the roster cannot version is dropped. Subset task ids, including a subset handed in by the benchmark page, are sorted as the server's canonical intent sorts them. The launch's idempotency key is kept in `localStorage` in a slot per viewer, dataset and exact request, and decided under a Web Lock named for that slot where the browser has one, so two tabs launching the same request share one key; the in-page key of an unsettled launch is reused only for the same request, so a request a roster refresh changed gets a new key; so a retry of the same request within 15 minutes of a lost response, even after a page reload, replays the launch instead of running it again (an older entry is ignored, so a later identical launch runs again); it is cleared once any response arrives or the API refuses with a status below 500, and an identical launch after an accepted one runs again under a new key. The form says the concurrency and execution caps are shared across the compared versions. A response that arrives while the benchmark page shows a different task selection than it was launched for, or after the launcher unmounted, updates nothing (a selection changed and changed back still shows it), and Launch stays disabled until that request settles. The runs table tags each group of a comparison with the first eight characters of its `comparison_id`. An empty card list keeps the "Select at least one harness" refusal.
 
 The runs table labels a pinned target `harness@version` in both the row and its details (`run-groups-table.tsx`, from `harness_version` on the target read), and leaves an unpinned target as the bare harness. A trial's transcript header names a mismatch with both versions, says "version unverified", or otherwise shows the version the trial ran (the CLI's report, else Harbor's), from the trial-level check in [Run outcome classification](run-outcome-classification.md).
+
+An expanded run group whose runs have all ended shows Analyze (`AnalyzeControl` with a
+run-group target), with links to its newest analysis and its last ready report; collapsed rows
+mount nothing, so the table reads no analyses until a row opens.
 
 ## Owner-only platform funding and the lane allowlist (2026-09-25)
 
