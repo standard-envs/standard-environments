@@ -36,6 +36,7 @@ import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
 import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
+import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { CompletedRunsTable } from "../completed-runs-table";
@@ -184,16 +185,18 @@ function BenchmarkDetailForDataset({
   const page = tasks.data;
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
   const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());
-  const [blockedFrom, setBlockedFrom] = useState<{ page: typeof page; datasetId: string; userId: string }>({
-    page: undefined,
-    datasetId,
-    userId: identity.userId,
-  });
+  const [blockedFrom, setBlockedFrom] = useState<{
+    page: typeof page;
+    placeholder: boolean;
+    datasetId: string;
+    userId: string;
+  }>({ page: undefined, placeholder: false, datasetId, userId: identity.userId });
   const sameScope = datasetId === blockedFrom.datasetId && identity.userId === blockedFrom.userId;
-  if (page !== blockedFrom.page || !sameScope) {
-    setBlockedFrom({ page, datasetId, userId: identity.userId });
+  if (page !== blockedFrom.page || tasks.isPlaceholderData !== blockedFrom.placeholder || !sameScope) {
+    setBlockedFrom({ page, placeholder: tasks.isPlaceholderData, datasetId, userId: identity.userId });
     const next = new Set(sameScope ? blockedSeen : []);
-    for (const task of page?.items ?? []) {
+    // A placeholder is the previous query's page, possibly another identity's: it says nothing new.
+    for (const task of tasks.isPlaceholderData ? [] : (page?.items ?? [])) {
       if (isSelectable(task)) next.delete(task.id);
       else next.add(task.id);
     }
@@ -240,6 +243,9 @@ function BenchmarkDetailForDataset({
   const launcherKey = `${datasetId}:${identity.userId}`;
   const [launcherOpenedFor, setLauncherOpenedFor] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
+  const [held, setHeld] = useState<HeldLaunch | null>(null);
+  const nextHeld = heldLaunch(held, { selection: taskSelection, count: launchTaskCount }, launching);
+  if (nextHeld !== held) setHeld(nextHeld);
   if (selectedTaskCount > 0 && launcherOpenedFor !== launcherKey) {
     setLauncherOpenedFor(launcherKey);
   }
@@ -577,12 +583,12 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
-        <div hidden={launchTaskCount === 0}>
+        <div hidden={(nextHeld?.count ?? launchTaskCount) === 0}>
           <BenchmarkRunLauncher
             source={source}
             devUserId={identity.userId}
-            taskSelection={taskSelection}
-            selectedTaskCount={launchTaskCount}
+            taskSelection={nextHeld?.selection ?? taskSelection}
+            selectedTaskCount={nextHeld?.count ?? launchTaskCount}
             totalTaskCount={totalTaskCount}
             onLaunchingChange={setLaunching}
           />

@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-10-10T22:40:00Z"
+timestamp: "2026-10-11T11:44:13.162338+00:00"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -20,9 +20,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
   by: "claude/task-set-table"
-  at: "2026-10-10T22:40:00Z"
-  details: "Shared task table (2026-10-10): section 6 says the dataset and custom benchmark pages render their task rows through one TaskSetTable component, and what its readiness chip does. Earlier: Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
-  method: "Read section 6 and the Benchmark discovery filters paragraph against components/task-set-table.tsx, benchmark-detail.tsx and custom-benchmark-detail.tsx. The rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
+  at: "2026-10-11T11:44:13Z"
+  details: "Held launch and placeholder rows (2026-10-11): section 6 says placeholder rows add no blocked tasks and that both pages hold the launched selection. Earlier: Shared task table (2026-10-10): section 6 says the dataset and custom benchmark pages render their task rows through one TaskSetTable component, and what its readiness chip does. Earlier: Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
+  method: "Read the added sentences against benchmark-detail.tsx (blockedFrom, isPlaceholderData, heldLaunch), custom-benchmark-detail.tsx and lib/held-launch.ts; the identity-switch and held-launch tests fail on the previous code and pass. The rest of the note was not re-read. Earlier: Read section 6 and the Benchmark discovery filters paragraph against components/task-set-table.tsx, benchmark-detail.tsx and custom-benchmark-detail.tsx. The rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -145,6 +145,11 @@ withholds "Select entire benchmark" from then on, ends an all-mode selection whe
 a blocked task turns up, and keeps a blocked pick that is still ticked out of the
 launch and out of the subset-cap count. Rows never visited are not visible, so the
 launch stays the authority for them.
+A placeholder page (the previous query's rows, shown while another identity's or
+filter's page loads) adds nothing to that memory. From a launch's start until the
+live selection next changes after it settles, both pages hand the launcher the
+selection it launched (`lib/held-launch.ts`), so a readiness refresh mid-launch
+keeps its result and link.
 On the custom page the header toggles over the runnable members only, is disabled
 with none, and past the subset cap it only clears. My tasks
 and Forks do not use the table yet.

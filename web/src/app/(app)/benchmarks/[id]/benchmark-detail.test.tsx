@@ -46,6 +46,9 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
         <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
           Start mocked launch
         </button>
+        <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
+          Finish mocked launch
+        </button>
         <span>
           {props.selectedTaskCount} of {props.totalTaskCount} tasks selected
         </span>
@@ -417,6 +420,59 @@ describe("BenchmarkDetail", () => {
     act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
 
     expect(await screen.findByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
+  });
+
+  it("drops the previous identity's blocked tasks still shown while the new page loads", async () => {
+    const blocked = {
+      ...task(2),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
+      items:
+        identityStore.getSnapshot().userId === identityStore.PRESETS.contributor.userId
+          ? [task(1), blocked]
+          : [task(1), task(3)],
+      total: 120, limit: 50, offset: 0,
+    }));
+    renderDetail(APEX_AGENTS_ID);
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+
+    await screen.findByRole("checkbox", { name: "Select Task 3" });
+    expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
+  });
+
+  it("keeps the launch's selection through a readiness refresh until the reader changes it", async () => {
+    const blockedNow = {
+      ...task(1),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    let rows = [task(1), task(2), task(3)];
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
+      items: rows, total: 3, limit: 50, offset: 0,
+    }));
+    const user = userEvent.setup();
+    const { client } = renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+    const selection = () => JSON.parse(screen.getByTestId("task-selection").textContent ?? "{}");
+    const launched = { mode: "subset", taskIds: [task(1).id, task(2).id] };
+
+    await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+    rows = [blockedNow, task(2), task(3)];
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    expect(selection()).toEqual(launched);
+    // Settled, the launcher still holds what it launched, so its result link stays.
+    await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
+    expect(selection()).toEqual(launched);
+
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
+    expect(selection()).toEqual({ mode: "subset", taskIds: [task(2).id, task(3).id] });
   });
 
   it("returns a pick to the launch once a refetch reports it runnable again", async () => {

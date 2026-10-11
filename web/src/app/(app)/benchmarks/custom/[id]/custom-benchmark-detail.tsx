@@ -30,6 +30,7 @@ import {
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
+import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
@@ -401,6 +402,7 @@ function MemberTable({
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [held, setHeld] = useState<HeldLaunch | null>(null);
   useEffect(() => {
     onPendingChange?.(saving || launching);
   }, [saving, launching, onPendingChange]);
@@ -508,7 +510,16 @@ function MemberTable({
   // Over the cap the header cannot select, but once some rows are picked it clears them.
   const headerCannotFit = runnableSetOverCap && !someRunnableSelected;
   const overLimit = !allSelected && launchIds.length > MAX_SUBSET_TASKS;
-  const launchable = launchIds.length > 0 && !dirty && !overLimit;
+  const nextHeld = heldLaunch(
+    held,
+    {
+      selection: allSelected ? { mode: "all" } : { mode: "subset", taskIds: launchIds },
+      count: launchIds.length,
+    },
+    launching,
+  );
+  if (nextHeld !== held) setHeld(nextHeld);
+  const launchable = (nextHeld !== null || launchIds.length > 0) && !dirty && !overLimit;
   // Mounted on first use and hidden after, so run settings survive order edits.
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
@@ -562,11 +573,10 @@ function MemberTable({
             source={customBenchmarkSource(benchmark.benchmarkId)}
             devUserId={devUserId}
             taskSelection={
-              allSelected
-                ? { mode: "all" }
-                : { mode: "subset", taskIds: launchIds }
+              nextHeld?.selection ??
+              (allSelected ? { mode: "all" } : { mode: "subset", taskIds: launchIds })
             }
-            selectedTaskCount={launchIds.length}
+            selectedTaskCount={nextHeld?.count ?? launchIds.length}
             totalTaskCount={order.length}
             onLaunchingChange={setLaunching}
           />

@@ -38,6 +38,9 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
       <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
         Start mocked launch
       </button>
+      <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
+        Finish mocked launch
+      </button>
       <pre data-testid="launch">
         {JSON.stringify({
           source: props.source,
@@ -300,15 +303,43 @@ it("drops a picked member from the launch once a refetch reports it unrunnable",
   });
 });
 
+it("keeps the launch's selection through a readiness refresh until the reader changes it", async () => {
+  serve([member(1), member(2), member(3)]);
+  const user = userEvent.setup();
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  const launched = [member(1).task.id, member(2).task.id];
+  const selection = () => JSON.parse(screen.getByTestId("launch").textContent ?? "{}").selection;
+
+  await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+  serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2), member(3)]);
+  await act(() => client.invalidateQueries());
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(selection()).toEqual({ mode: "subset", taskIds: launched });
+  // Settled, the launcher still holds what it launched, so its result link stays.
+  await user.click(screen.getByRole("button", { name: "Finish mocked launch" }));
+  expect(selection()).toEqual({ mode: "subset", taskIds: launched });
+
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
+  expect(selection()).toEqual({ mode: "subset", taskIds: [member(2).task.id, member(3).task.id] });
+});
+
 it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {
   const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
   serve(members);
   const user = userEvent.setup();
 
   const { client } = renderDetail();
+  // Every member, then two unticked: a 500-task subset, exactly at the cap.
   await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  const launch = () => JSON.parse(screen.getByTestId("launch").textContent ?? "{}");
+  expect(launch().count).toBe(`${MAX_SUBSET_TASKS}/${MAX_SUBSET_TASKS + 2}`);
+  expect(launch().selection.taskIds).toHaveLength(MAX_SUBSET_TASKS);
+  expect(screen.getByRole("checkbox", { name: "Select Task 3" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeDisabled();
   serve([
     members[0],
     members[1],
@@ -318,7 +349,12 @@ it("frees a subset slot when a picked member at the 500-task cap turns unrunnabl
   await act(() => client.invalidateQueries());
 
   expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(launch().count).toBe(`${MAX_SUBSET_TASKS - 1}/${MAX_SUBSET_TASKS + 2}`);
+  expect(launch().selection.taskIds).not.toContain(members[2].task.id);
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+  expect(launch().count).toBe(`${MAX_SUBSET_TASKS}/${MAX_SUBSET_TASKS + 2}`);
+  expect(launch().selection.taskIds).toContain(members[0].task.id);
 }, 60000);
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
