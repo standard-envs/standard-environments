@@ -997,3 +997,19 @@ def test_a_rubric_header_with_spacing_or_a_comment_is_still_read(header: str) ->
 
     assert [(c.id, c.dimension) for c in projection.criteria] == [("g01", "recall")]
 
+
+def test_a_toml_of_blank_lines_is_classified_in_linear_time() -> None:
+    """The rubric marker never lets whitespace span lines, so a criteria source of many
+    blank lines (up to 2 MiB each) cannot cost quadratic time."""
+    import time
+
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    started = time.perf_counter()
+    projection = project_criteria_sources(
+        [("tests/rubric/recall/judge.toml", "\n" * 40_000 + "x = 1\n")]
+    )
+
+    assert projection.criteria == ()
+    assert time.perf_counter() - started < 0.5
+

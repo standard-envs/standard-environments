@@ -520,8 +520,11 @@ async def read_draft_criteria(
 
 
 _CRITERION_HEADER = re.compile(r"(?m)^\[\[criterion\]\]\s*$")
-#: Any spelling of a criterion table TOML accepts: spaced, commented, or inline.
-_RUBRIC_MARKER = re.compile(r"(?m)^\s*(\[\[\s*criterion\s*\]\]|criterion\s*=)")
+#: Any spelling of a criterion table TOML accepts: spaced, commented, or inline. Only
+#: spaces and tabs, never newlines, so a file of blank lines is scanned in linear time.
+_RUBRIC_MARKER = re.compile(
+    r"(?m)^[ \t]*(\[\[[ \t]*criterion[ \t]*\]\]|criterion[ \t]*=)"
+)
 _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
 
 
