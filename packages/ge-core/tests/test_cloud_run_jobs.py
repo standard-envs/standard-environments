@@ -128,6 +128,10 @@ async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
         f"{EXECUTION}/../../../../secrets/x",
         "projects/other/locations/us-east1/jobs/ge-probe-plugin-run/executions/e",
         "projects/general-envs-poc-20260824/locations/us-east1/jobs/other/executions/e",
+        f"{EXECUTION}?alt=media",
+        f"{EXECUTION}#x",
+        f"{EXECUTION}%2F..%2F..",
+        f"{EXECUTION}:cancel",
     ],
 )
 async def test_an_execution_outside_this_job_is_refused_before_any_call(

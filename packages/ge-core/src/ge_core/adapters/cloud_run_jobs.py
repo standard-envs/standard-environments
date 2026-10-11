@@ -4,6 +4,7 @@ shapes as recorded live on 2026-10-11 (`tests/fixtures/cloud_run_jobs`)."""
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -11,6 +12,8 @@ from typing import Any, Protocol
 
 API = "https://run.googleapis.com/v2"
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
+#: An execution id as Cloud Run names one; nothing that could reshape the URL.
+_EXECUTION_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 
 class ExecutionState(StrEnum):
@@ -91,7 +94,7 @@ class CloudRunJobs:
         """*name* when it is one of this job's executions; anything else is refused."""
         prefix = f"{self._job}/executions/"
         tail = name.removeprefix(prefix)
-        if tail == name or not tail or "/" in tail or tail in (".", ".."):
+        if tail == name or _EXECUTION_ID.fullmatch(tail) is None:
             raise ValueError(f"{name!r} is not an execution of {self._job}")
         return name
 
