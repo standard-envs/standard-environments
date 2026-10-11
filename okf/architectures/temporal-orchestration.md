@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T11:57:12.600006+00:00"
+timestamp: "2026-10-11T17:38:32Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:38:32Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; plugin_run jobs use the existing prepare/admit/launch/poll/terminalize phases."
+    method: "Searched for plugin and job kinds; its plugin passages are Skill2Env's, and a plugin run adds no workflow, activity or queue. Not re-read otherwise."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:22Z"
     details: "Attestation only (run readiness): no note text changes; run-submission.md gained one paragraph on run_readiness on task reads."

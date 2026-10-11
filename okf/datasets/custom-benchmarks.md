@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T11:56:22.941301+00:00"
+timestamp: "2026-10-11T17:37:40Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
+    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T04:02:25Z"
     details: "Push follow moved (2026-10-11): the Private saves paragraph names follow_pushed_version, run by the push route after indexing, and says another org member's push moves nobody else's benchmark."
@@ -242,7 +247,9 @@ share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private.
+group's own 404, so a private benchmark's reports stay private. The benchmark card's
+"Analyze latest run" launches an in-app analysis of its newest run group, finished or not
+(2026-10-11; `okf/architectures/run-submission.md`, In-app plugin runs).
 
 ## Where it shows
 

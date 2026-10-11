@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-11T01:40:00Z"
+timestamp: "2026-10-11T17:37:40Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new section on the benchmark card's round Analyze."
+    method: "Read it against CompleteSnapshotLeaderboard in benchmarks-index.tsx (canWrite gate, AnalyzeButton hidden by the launch switch) and benchmarks-index.test.tsx; the rest of the body was not re-read."
+    status: pass
   - by: "claude/task-set-table"
     at: "2026-10-11T02:00:00Z"
     details: "Shared task table (2026-10-10): the web task wire paragraph says it also reads run_readiness into CorpusTask.runReadiness."
@@ -608,3 +613,9 @@ they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 The one-per-principal and four-per-process admission limits still apply; their
 wait time is now recorded separately from SQL execution.
+
+## Round analyses on the benchmark page (2026-10-11)
+
+A benchmark card's community round links its newest analysis and, for a contributor or
+admin, offers Analyze, which launches an in-app analysis of that round unless an admin has
+switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).

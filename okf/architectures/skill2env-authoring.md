@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; _store_scaffold is now store_task_scaffold and plugin runs are a separate kind from creation kinds."
+    method: "Searched for analysis, overlay, scaffold and creation kinds; the creation-plugin dispatch and upload-slot passages are unchanged, and plugin runs use no TaskCreationPlugin. Not re-read otherwise."
+    status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'
     method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'

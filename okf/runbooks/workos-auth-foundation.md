@@ -3,9 +3,14 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-10T22:55:00Z"
+timestamp: "2026-10-11T17:37:40Z"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; POST /analyses/launch takes a JSON body and no upload slot, and runs-client gains no auth change."
+    method: "Read the upload-slot line naming /analyses; publishing an analysis still takes the slot and the launch route does not. Not re-read otherwise."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:58:20Z"
     method: "ge-analyze (2026-10-10): read the upload paragraph against UPLOAD_ROUTES in web/src/lib/api-transport.ts, the proxy matcher and proxy.test.ts."

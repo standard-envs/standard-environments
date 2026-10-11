@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T11:56:58.883624+00:00"
+timestamp: "2026-10-11T17:37:40Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
+    method: "Read the new section against run_plugins.py, plugin_runs.launch_plugin_run, plugin_inputs.prepare_plugin_run/record_inputs, plugin_results.file_plugin_run/end_unfiled and their tests (test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job); the rest of the body was not re-read."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T03:45:33Z"
     details: "Unindexed blocked (2026-10-11): the run_readiness paragraph says an unindexed version is not runnable, with its reason."
@@ -1259,8 +1264,10 @@ The import records that store's scope beside its private snapshot digest; the co
   `clients.tree_cas`, since U9 in #620), the run folders local lanes ship
   (`run_outputs.ship_run_folder`, into the app's storage), and uploaded skill
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
-  bundles. New code writes these through the CAS client,
-  never through `batch_cas`.
+  bundles. A plugin run's skill folder lands here too, with its staged inputs inside
+  (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
+  responses recorded for it, `plugin_inputs.record_inputs`). New code writes these
+  through the CAS client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -1719,3 +1726,30 @@ in one statement. Retained metric reads select only
 `harbor_payload.stats.evals`, rather than each job's full Harbor document.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
+
+## In-app plugin runs (2026-10-11)
+
+A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
+loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,
+report folder and files, instruction template and agent time. The control-plane image
+ships the folder at `/app/packages/plugins`. A second plugin is a second folder; one
+job kind, `plugin_run`, serves them all.
+
+`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job on the
+admin's `plugin_settings` row: its agent, model and credential, admitted on `gcpbatch`
+and submitted as the credential's owner, because `resolve_for_run` binds a credential to
+its submitter. The task is the standard scaffold told the plugin's instruction, with the
+manifest's agent time and its report folder collected as an artifact (minus the
+downloads it names in `exclude`). Runs still going or awaiting a retry do not hold a
+launch back, a launch reads every job it names (the upload's 200-job cap is not applied),
+and the same target still running returns the running launch.
+
+At launch the worker records the target as the launcher (`plugin_inputs.prepare_plugin_run`):
+the run-group, round, job, trial, task and file-listing routes are called as that user and
+their bodies stored by path; each file the plugin would download is staged scrubbed, as the
+download route serves it. Both go inside the published skill folder, whose reference the
+job's agent then names. The plugin replays them (`ra_fetch.py --recorded`), so nothing on the
+lane calls the platform and no key is minted. When the run ends, `plugin_results` files the
+report folder from the trial's stored tree by digest under the upload's limits; a failed,
+cancelled or never-filed run ends its analysis failed or cancelled. `POST
+/analyses/{id}/cancel` stops the run for its launcher or an admin.

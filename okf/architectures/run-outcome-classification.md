@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T02:30:00Z"
+timestamp: "2026-10-11T17:37:40Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -30,6 +30,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new 'Analyses on a run' section on the workbench's Analyze run and suggestions, and the runs list launching over unfinished groups."
+    method: "Read it against workbench.tsx, task-suggestions.tsx (indexedReportPath first) and run-groups-table.tsx with their tests; the rest of the body was not re-read."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
@@ -1255,3 +1260,11 @@ replays the overlay so a round keyed on one is filled by runs of it.
 Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.
 
 The transcript read model retains the API's task name for trial-page orientation. This label is trial context, not a score or validity assertion.
+
+## Analyses on a run (2026-10-11)
+
+A task's finished run offers "Analyze run" in its workbench, and the run's newest ready
+analysis shows that task's suggestions beside its outputs, found through the report's own
+`run.json` (task id to capability group and file) before a match by name. The runs list's
+opened run group offers Analyze while some of its runs still go: an analysis reads what the
+group has (`okf/architectures/run-submission.md`, In-app plugin runs).

@@ -11,6 +11,11 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:52Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; authoring's _store_scaffold is renamed store_task_scaffold so a plugin run stores its generated task the same way."
+    method: "Searched for scaffold and the store helper; the note's org and identity rules do not depend on the helper's name, and a plugin run's task uses the ge-plugins org through the same build_task_scaffold identity check. Not re-read otherwise."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-11T00:00:00Z"
     method: "Written with the code. Each rule below has a test in test_task_orgs.py or test_orgs_api.py that failed before the guard was wired and passes after; the import refusal is covered in test_repo_imports_api.py."

@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-11T02:20:00Z"
+timestamp: "2026-10-11T17:37:40Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -35,6 +35,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; fail_unstarted_launch also ends a plugin run's unfiled analysis."
+    method: "Read the claim-table row naming fail_unstarted_launch; its refusal and reason are unchanged, the new call only touches plugin_run jobs. Searched for plugin and analysis otherwise. Not re-read otherwise."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T02:20:00Z"
     details: "Regrade route, symlinks, messages (2026-10-10): the spend-gate sentence names _regrade_source_judge_route, which refuses a non-owner a kept platform-billed judge."
