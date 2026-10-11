@@ -14369,7 +14369,7 @@
         "description": "Run a finished group's launch again; the same key replays the same rerun.",
         "properties": {
           "idempotency_key": {
-            "maxLength": 200,
+            "maxLength": 190,
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
@@ -27379,7 +27379,7 @@
     },
     "/run-groups/{group_id}/rerun": {
       "post": {
-        "description": "A new group from the stored launch, every target included; a custom benchmark\nruns its current version of each task, so the new round lines up with the old.",
+        "description": "A new group from the stored launch over its source's current tasks; a comparison\nsibling reruns the whole comparison, linked again, and answers with its new self.",
         "operationId": "rerunRunGroup",
         "parameters": [
           {

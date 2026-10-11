@@ -3,7 +3,7 @@ evaluation config a column, each task (by `org/name`) a row, best marked."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from statistics import fmean
 from typing import Any
 from uuid import UUID
@@ -146,7 +146,13 @@ def _round(
         )
         for digest in {cell.config_digest for cell in cells}
     }
-    best_mean = max(means.values(), default=None)
+    scored = Counter(cell.config_digest for cell in cells)
+    most = max(scored.values(), default=0)
+    # A config that scored fewer tasks cannot be best: its mean skips the ones it lost.
+    best_mean = max(
+        (mean for digest, mean in means.items() if scored[digest] == most),
+        default=None,
+    )
     return BenchmarkRoundRead(
         group_id=group.group_id,
         created_at=group.created_at,
@@ -155,10 +161,10 @@ def _round(
             column.model_copy(
                 update={
                     "mean_reward": means.get(digest),
-                    "scored_task_count": sum(
-                        1 for cell in cells if cell.config_digest == digest
-                    ),
-                    "best": best_mean is not None and means.get(digest) == best_mean,
+                    "scored_task_count": scored[digest],
+                    "best": best_mean is not None
+                    and scored[digest] == most
+                    and means.get(digest) == best_mean,
                 }
             )
             for digest, column in sorted(

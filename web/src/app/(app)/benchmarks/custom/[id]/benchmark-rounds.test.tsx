@@ -128,6 +128,35 @@ it("runs the shown round again under one key", async () => {
   expect(rerun).toHaveBeenCalledWith("g2", expect.stringMatching(/^rerun:g2:/));
 });
 
+it("retries a failed Run again under its key, and a new round or click gets a new one", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([LATEST, EARLIER]);
+  const rerun = vi
+    .spyOn(runGroupsApi, "rerunRunGroup")
+    .mockRejectedValueOnce(new Error("lane busy"))
+    .mockRejectedValueOnce(new Error("lane busy"))
+    .mockResolvedValue({} as Awaited<ReturnType<typeof runGroupsApi.rerunRunGroup>>);
+  const user = userEvent.setup();
+  renderRounds();
+  const runAgain = await screen.findByRole("button", { name: "Run again" });
+
+  await user.click(runAgain);
+  expect(await screen.findByRole("alert")).toHaveTextContent("lane busy");
+  await user.click(runAgain);
+  await screen.findByRole("alert");
+  await user.selectOptions(screen.getByLabelText("Round"), "g1");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Run again" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Started a new round");
+  await user.click(screen.getByRole("button", { name: "Run again" }));
+
+  const keys = rerun.mock.calls.map(([groupId, key]) => [groupId, key]);
+  expect(keys[0]).toEqual(keys[1]);
+  expect(keys[0]![1]).toMatch(/^rerun:g2:/);
+  expect(keys[2]![0]).toBe("g1");
+  expect(keys[2]![1]).toMatch(/^rerun:g1:/);
+  expect(keys[3]![1]).not.toBe(keys[2]![1]);
+});
+
 it("says when the benchmark has no rounds yet", async () => {
   vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([]);
 

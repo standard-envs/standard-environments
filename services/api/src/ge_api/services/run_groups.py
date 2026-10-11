@@ -53,6 +53,7 @@ from ge_api.schemas import (
     RunGroupCohortMemberRead,
     RunGroupCohortRead,
     RunGroupComparisonFingerprintRead,
+    RunGroupComparisonSubmitRequest,
     RunGroupHarborAggregateRead,
     RunGroupLaunchRequest,
     RunGroupProgressRead,
@@ -1014,25 +1015,65 @@ async def read_run_group(
     return (await _run_group_reads(session, (group,)))[0]
 
 
+@dataclass(frozen=True)
+class ComparisonRerun:
+    """A rerun of a comparison sibling: every sibling again, and which one was asked."""
+
+    request: RunGroupComparisonSubmitRequest
+    position: int
+
+
 async def rerun_request(
     session: AsyncSession, group_id: UUID, principal: Principal, idempotency_key: str
-) -> RunGroupSubmitRequest:
-    """*group_id*'s launch again, every target included, over its source's tasks now:
-    a custom benchmark's current version of each task the group ran."""
+) -> RunGroupSubmitRequest | ComparisonRerun:
+    """*group_id*'s launch again over its source's tasks now (a custom benchmark's
+    current version of each); a comparison sibling brings every sibling along."""
     group = await session.get(RunGroup, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if group.launch_request is None:
+    siblings = [group]
+    if group.comparison_id is not None:
+        siblings = list(
+            await session.scalars(
+                sa.select(RunGroup)
+                .where(RunGroup.comparison_id == group.comparison_id)
+                # Sibling i was stored under `<key>:<i>`, so this is launch order.
+                .order_by(RunGroup.idempotency_key)
+            )
+        )
+    if any(sibling.launch_request is None for sibling in siblings):
         raise RunGroupRefused(
             "this run was launched before runs kept their launch; launch it from its "
             "benchmark instead"
         )
-    return RunGroupSubmitRequest(
-        dataset_id=group.dataset_id,
-        custom_benchmark_id=group.custom_benchmark_id,
-        selection=await _rerun_selection(session, group, principal),
-        idempotency_key=idempotency_key,
-        run=RunGroupLaunchRequest.model_validate(group.launch_request),
+    selection = await _rerun_selection(session, group, principal)
+    try:
+        runs = [
+            RunGroupLaunchRequest.model_validate(sibling.launch_request)
+            for sibling in siblings
+        ]
+    except ValidationError as exc:
+        raise RunGroupRefused(
+            "this run's stored launch no longer fits the launch form; launch it from "
+            "its benchmark instead"
+        ) from exc
+    if group.comparison_id is None:
+        return RunGroupSubmitRequest(
+            dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=selection,
+            idempotency_key=idempotency_key,
+            run=runs[0],
+        )
+    return ComparisonRerun(
+        RunGroupComparisonSubmitRequest(
+            dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=selection,
+            idempotency_key=idempotency_key,
+            runs=runs,
+        ),
+        position=siblings.index(group),
     )
 
 

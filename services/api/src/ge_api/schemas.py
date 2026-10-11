@@ -1177,7 +1177,8 @@ class RunGroupRerunRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    idempotency_key: str = Field(min_length=1, max_length=200)
+    #: A comparison sibling's rerun stores sibling i under `<key>:<i>`, as a comparison.
+    idempotency_key: str = Field(min_length=1, max_length=190)
 
 
 class RunGroupSubmitRequest(BaseModel):

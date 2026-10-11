@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T16:57:21.483181+00:00"
+timestamp: "2026-10-11T17:09:58.509567+00:00"
 status: stable
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T17:09:58Z"
+    details: "Review fixes (2026-10-11): the rerun paragraph adds the comparison sibling's rerun and the refusal of a stored launch the form no longer accepts."
+    method: "Read the paragraph against services/run_groups.rerun_request (ComparisonRerun, ValidationError refusal) and routers/run_groups (_submit_comparison, launch_request set from body.runs); the comparison-rerun and stale-launch tests fail on f0faa746d and pass."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T16:57:21Z"
     details: "Run again (2026-10-11): a paragraph on run_groups.launch_request and POST /run-groups/{id}/rerun."
@@ -1475,7 +1480,7 @@ Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_ver
 
 Two versions of the same harness are compared as sibling run groups over the same task selection, linked by a `comparison_id` (persisted on `run_groups`, returned on `RunGroupRead`). One group never holds two versions of one harness: routing dedup, cost reconciliation and per-target attribution all key on harness and model.
 
-Every group stores the launch it was submitted with (`run_groups.launch_request`, the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` submits it again as a new group through the same checks and fan-out as `POST /run-groups`, over the source's tasks now: all of them when the group ran all, the same ids for a dataset subset, and each `org/name`'s current member for a custom benchmark subset (`custom-benchmarks.md`). A group from before the column has none and is refused.
+Every group stores the launch it was submitted with (`run_groups.launch_request`, the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` submits it again as a new group through the same checks and fan-out as `POST /run-groups`, over the source's tasks now: all of them when the group ran all, the same ids for a dataset subset, and each `org/name`'s current member for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A group from before the column has none and is refused, as is a stored launch the launch form no longer accepts (409).
 
 `POST /run-groups/comparisons` (`RunGroupComparisonSubmitRequest`: one `dataset_id`, `selection` and `idempotency_key`, and a `runs` list of 2 to 4 launches, since every version fans out inside one held transaction) creates every sibling in the request's one transaction, or none: any refusal names the compared version and rolls all of them back. Sibling i is stored under `<idempotency_key>:<i>` through the same check, resolve and fan-out steps as `POST /run-groups`. The route first looks every sibling key up: all present with the same intent, and as many as the stored comparison created, returns those groups and their stored `comparison_id`; only some present, or a different intent, is a 409; none present mints a new `comparison_id`. Every sibling must name the same sandbox, so its sandboxes resolve once (under the LiteLLM gateway when any version routes through it, since only resolution refuses an unreachable gateway), after every version's gateway and credential-ownership checks, the lane readiness and one live credential preflight shared by all versions; a publish therefore starts at most once per comparison, as on the single-group route. A harness left on newest resolves once for the whole comparison (across exact-target and agent-form versions alike), two siblings with the same launch and frozen releases are refused as identical, a sibling whose frozen releases equal an earlier one's is refused because nothing it compares is a release, and `max_concurrency` is the comparison's total, which every version must state identically, split evenly; a total smaller than the number of versions is refused, since each version runs at least one at a time. The single-group request no longer takes a `comparison_id`, so a comparison can only come from this route. The created or replayed groups come back from one batched read whose statement count does not grow with the number of versions.
 

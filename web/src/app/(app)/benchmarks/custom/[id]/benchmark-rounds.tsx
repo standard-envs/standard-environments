@@ -1,7 +1,7 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -11,8 +11,9 @@ import {
   type RoundJudge,
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { rerunRunGroup } from "@/data/run-groups-client";
 import { formatRelative } from "@/lib/utils";
+
+import { useRunAgain } from "../../../runs/use-run-again";
 
 /** A column's heading: harness, model and effort, the parts of its config that vary. */
 function columnLabel(column: RoundColumn): string {
@@ -60,18 +61,12 @@ export function BenchmarkRounds({
   });
   const [picked, setPicked] = useState<string>();
   const [against, setAgainst] = useState<string>();
-  const rerunKey = useRef<string | undefined>(undefined);
-  const rerun = useMutation({
-    mutationFn: (groupId: string) =>
-      rerunRunGroup(groupId, (rerunKey.current ??= `rerun:${groupId}:${crypto.randomUUID()}`)),
-    onSuccess: async () => {
-      rerunKey.current = undefined;
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey }),
-        queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId] }),
-      ]);
-    },
-  });
+  const rerun = useRunAgain(() =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId] }),
+    ]),
+  );
 
   if (rounds.isPending) return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
   if (rounds.error)
@@ -109,7 +104,11 @@ export function BenchmarkRounds({
             aria-label="Round"
             className="input"
             value={current.groupId}
-            onChange={(event) => setPicked(event.target.value)}
+            onChange={(event) => {
+              setPicked(event.target.value);
+              // The last Run again's outcome was another round's.
+              rerun.reset();
+            }}
           >
             {all.map((round, at) => (
               <option key={round.groupId} value={round.groupId}>

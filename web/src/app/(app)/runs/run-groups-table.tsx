@@ -9,6 +9,7 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { STAGE_TONE, stageTone } from "./stage-tone";
+import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { formatViewerTime } from "@/lib/utils";
 import {
@@ -16,7 +17,6 @@ import {
   cancelRunGroup,
   groupBelongsTo,
   recoverRunGroupResults,
-  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
@@ -243,18 +243,9 @@ function GroupRow({
       ]);
     },
   });
-  // One key per click until it lands, so a double click starts one new group.
-  const rerunKey = useRef<string | null>(null);
-  const rerun = useMutation({
-    mutationFn: () =>
-      rerunRunGroup(group.groupId, (rerunKey.current ??= `rerun:${group.groupId}:${crypto.randomUUID()}`)),
-    onSuccess: async () => {
-      rerunKey.current = null;
-      await queryClient.invalidateQueries({
-        queryKey: ["run-groups", devUserId, sourceKey(source)],
-      });
-    },
-  });
+  const rerun = useRunAgain(() =>
+    queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId, sourceKey(source)] }),
+  );
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
   // A rerun and a regrade both replace slots, so both refresh the same reads.
@@ -549,7 +540,7 @@ function GroupRow({
               <button
                 type="button"
                 disabled={rerun.isPending}
-                onClick={() => rerun.mutate()}
+                onClick={() => rerun.mutate(group.groupId)}
                 title="Runs this launch again, every target, on the source's current tasks."
                 className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
               >
