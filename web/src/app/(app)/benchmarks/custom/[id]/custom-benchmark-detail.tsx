@@ -8,7 +8,6 @@ import { useEffect, useState } from "react";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
-import { StateChip } from "@/components/state-chip";
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -501,6 +500,8 @@ function MemberTable({
     return !row || isSelectable(row.task);
   });
   const allRunnableSelected = runnableIds.length > 0 && runnableIds.every((id) => selected.has(id));
+  const headerCannotFit =
+    !allRunnableSelected && runnableIds.length < order.length && runnableIds.length > MAX_SUBSET_TASKS;
   const someRunnableSelected = runnableIds.some((id) => selected.has(id));
   const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
   const launchable = selected.size > 0 && !dirty && !overLimit;
@@ -586,6 +587,10 @@ function MemberTable({
                     label: "Select every task",
                     checked: allRunnableSelected,
                     indeterminate: someRunnableSelected && !allRunnableSelected,
+                    disabled: runnableIds.length === 0 || headerCannotFit,
+                    title: headerCannotFit
+                      ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
+                      : undefined,
                     onToggle: () => setSelected(allRunnableSelected ? new Set() : new Set(runnableIds)),
                   },
                 }

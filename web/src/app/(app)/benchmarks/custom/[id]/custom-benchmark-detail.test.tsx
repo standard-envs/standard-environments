@@ -13,6 +13,7 @@ import type { BenchmarkSource, RunGroup, RunGroupPage } from "@/data/run-groups-
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
+import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -244,6 +245,31 @@ it("clears the header selection on a second click when a member is not runnable"
   await user.click(header);
   expect(header).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+});
+
+const blockedReadiness = {
+  runnable: false,
+  admission: "needs_review",
+  reason: "Not accepted yet.",
+  canTrust: false,
+};
+
+it("disables the header select-all when every member is not runnable", async () => {
+  serve([1, 2].map((i) => ({ ...member(i), task: { ...member(i).task, runReadiness: blockedReadiness } })));
+
+  renderDetail();
+  expect(await screen.findByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+});
+
+it("refuses a header select-all that would exceed the subset cap when a member is blocked", async () => {
+  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
+  members[0] = { ...members[0], task: { ...members[0].task, runReadiness: blockedReadiness } };
+  serve(members);
+
+  renderDetail();
+  const header = await screen.findByRole("checkbox", { name: "Select every task" });
+  expect(header).toBeDisabled();
+  expect(header).toHaveAttribute("title", expect.stringContaining(`${MAX_SUBSET_TASKS}-task subset limit`));
 });
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
