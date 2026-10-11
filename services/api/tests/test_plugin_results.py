@@ -142,8 +142,10 @@ async def test_a_report_without_its_summary_or_past_a_files_limit_fails(
     await _file(session, api_app, job, lanes)
     await _file(session, api_app, bare_job, bare_lanes)
 
-    assert analysis.status == AnalysisStatus.FAILED
-    assert analysis.error is not None and "results.csv" in analysis.error
+    assert (analysis.status, analysis.error) == (
+        AnalysisStatus.FAILED,
+        "a report file is past the 2 MiB a reader can open",
+    )
     assert (bare.status, bare.error) == (
         AnalysisStatus.FAILED,
         "the report has no SUMMARY.md",

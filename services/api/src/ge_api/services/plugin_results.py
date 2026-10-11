@@ -157,7 +157,8 @@ async def _copied(
         assert entry.digest is not None
         size = entry.size or 0
         if size > MAX_FILE_BYTES:
-            raise ReportRefused(f"{inside} is past the 2 MiB a reader can open")
+            # Report paths are agent-written, so no refusal repeats one.
+            raise ReportRefused("a report file is past the 2 MiB a reader can open")
         if tree.storage is not storage and not await storage.exists(entry.digest):
             reader = await asyncio.to_thread(
                 tree.storage.open_reader, entry.digest, expected_size=size
