@@ -924,6 +924,16 @@ export interface CorpusTask {
   /** Registry keys of the primary domain and capability, when classified. */
   readonly primaryDomainKey?: string | null;
   readonly primaryCapabilityKey?: string | null;
+  /** The API's pre-run check; absent when it does not report one. */
+  readonly runReadiness?: RunReadiness;
+}
+
+/** Whether a task version may run, and why not when it may not. */
+export interface RunReadiness {
+  readonly runnable: boolean;
+  readonly admission: string;
+  readonly reason: string | null;
+  readonly canTrust: boolean;
 }
 
 export interface CorpusTaskPage {
@@ -965,6 +975,16 @@ export function corpusTaskFromWire(
     primaryDomainKey: wire.domains.find((term) => term.primary)?.key ?? null,
     primaryCapabilityKey:
       wire.capabilities.find((term) => term.primary)?.key ?? null,
+    ...(wire.run_readiness
+      ? {
+          runReadiness: {
+            runnable: wire.run_readiness.runnable,
+            admission: wire.run_readiness.admission,
+            reason: wire.run_readiness.reason ?? null,
+            canTrust: wire.run_readiness.can_trust,
+          },
+        }
+      : {}),
   };
 }
 

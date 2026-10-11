@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T11:57:12.600006+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:57:12Z"
+    details: "Attestation only (result key, 2026-10-11): run-submission.md's launch-hold section gained the launcher's resultKey, a web-only change."
+    method: "Searched this note's body for launcher, resultKey, onLaunchingChange and selection; nothing here describes the web launcher, so nothing it says changed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the agent-time-limit paragraph now says a rewardless timeout scores 0 and the worker promotes its Harbor-failed job to succeeded once every trial is graded."

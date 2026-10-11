@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-11T11:56:22.941301+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,21 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:56:22Z"
+    details: "Result key (2026-10-11): the launch sentence says the result stays under the launched selection and the next launch submits only runnable picks."
+    method: "Read that sentence against custom-benchmark-detail.tsx, lib/held-launch.ts and benchmark-run-launcher.tsx resultKey. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-set-table"
+    at: "2026-10-11T11:44:13Z"
+    details: "Held launch (2026-10-11): the launch sentence says the launcher keeps the launched selection until the live one moves after the launch."
+    method: "Read that sentence against custom-benchmark-detail.tsx and lib/held-launch.ts and its test. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-set-table"
+    at: "2026-10-11T02:00:00Z"
+    details: "Shared task table (2026-10-10): the Benchmark tasks and /benchmarks/custom/{id} bullets say both pages render rows through TaskSetTable and show the run_readiness chip."
+    method: "Read the Where it shows bullets for Benchmark tasks and /benchmarks/custom/{id} against benchmark-detail.tsx, custom-benchmark-detail.tsx and components/task-set-table.tsx. The rest of the note was not re-read."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "ge-analyze (2026-10-10): the Runs section says a custom-benchmark run's analyses are owner-only; schemas.py renames the analysis reads."
@@ -202,7 +217,8 @@ group's own 404, so a private benchmark's reports stay private.
 
 ## Where it shows
 
-- **Benchmark tasks**: every row has Fork, and "Fork selected (n)" sits with the
+- **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
+  `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
   from `GET /datasets/{id}/tasks`, in the publication's corpus order, forking a
   task held at two ordinals once, and closing the dialog aborts that walk. Close
@@ -224,7 +240,9 @@ group's own 404, so a private benchmark's reports stay private.
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
   nor displayed here. They remain available under My tasks.
-- **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
+- **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
+  `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
+  the reason and cannot be ticked) with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
   and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
@@ -240,7 +258,10 @@ group's own 404, so a private benchmark's reports stay private.
   the order, the selection (Select every task included) and moves span every page.
   While an archive or a field save is in flight the table and the launcher are held
   with the header. While a launch is in flight the selection and the table are held (the launcher's
-  `onLaunchingChange`; the catalog benchmark page holds its selection the same way).
+  `onLaunchingChange`; the catalog benchmark page holds its selection the same way). The launcher keeps its
+  result under the launched selection until the reader's picks next change after the
+  launch settles, so a member turning unrunnable mid-launch keeps the result and its link,
+  while the next launch submits only the runnable picks.
   While an order save or a launch is pending in the table, it tells the page
   (`onPendingChange`) and Edit and Archive are held with the move and remove
   controls; an archive in flight also holds Keep, so nothing a request did not

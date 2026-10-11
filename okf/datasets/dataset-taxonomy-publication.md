@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T01:40:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/task-set-table"
+    at: "2026-10-11T02:00:00Z"
+    details: "Shared task table (2026-10-10): the web task wire paragraph says it also reads run_readiness into CorpusTask.runReadiness."
+    method: "Read the web task wire paragraph against taskReadWireSchema in data/client.ts and corpusTaskFromWire in dataset-client.ts; benchmark-detail.tsx now renders its rows through TaskSetTable, which no claim in this note names. The rest of the note was not re-read."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "Attestation only (ge-analyze, 2026-10-10): schemas.py renames RoundAnalysisRead to AnalysisRead with optional round fields; nothing this note describes changed."
@@ -576,7 +581,8 @@ domain, capability or environment axis needs no client change. A new axis does:
 the API stores only those three key lists, and the form maps only those axes.
 
 The web task wire now reads the `domains` and `capabilities` assignments, and
-`CorpusTask` exposes the primary keys that prefill a new benchmark.
+`CorpusTask` exposes the primary keys that prefill a new benchmark. It also reads an
+optional `run_readiness` into `CorpusTask.runReadiness`, left off when the API sends none.
 
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are
