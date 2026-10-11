@@ -169,3 +169,41 @@ async def test_a_push_into_another_authors_task_says_why(
     assert first.status_code == 201, first.text
     assert taken.status_code == 409
     assert "belongs to another author" in taken.json()["detail"]
+
+
+async def test_a_removed_member_loses_the_org(client, session, users) -> None:
+    """Removal deletes the membership: the org leaves their list and the owner stays."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    removed = await client.delete(f"/orgs/acme/members/{OTHER}", headers=as_user(OWNER))
+    theirs = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert removed.status_code == 200, removed.text
+    assert [m["user_id"] for m in removed.json()["members"]] == [OWNER]
+    assert theirs.json()["orgs"] == []
+
+
+async def test_only_owners_see_member_emails(client, session, users) -> None:
+    """Members see names and roles, as the People page shows them; owners see emails."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    owner_view = await client.get("/orgs", headers=as_user(OWNER))
+    member_view = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert {m["email"] for m in owner_view.json()["orgs"][0]["members"]} == {
+        "owner@example.com",
+        "other@example.com",
+    }
+    assert {m["email"] for m in member_view.json()["orgs"][0]["members"]} == {None}

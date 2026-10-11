@@ -5,7 +5,7 @@ A leaf module: callers raise their own identity error from `org_refusal`'s reaso
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import sqlalchemy as sa
@@ -116,11 +116,8 @@ async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
 async def _claim(
     session: AsyncSession, user_id: str, org: str, admin: bool
 ) -> str | None:
-    """Create *org* owned by the user, unless another author's non-fork task uses it.
-
-    Claiming makes the user a member, who may version every task in the org, so any
-    other author's task blocks it; forks never supersede, so they do not.
-    """
+    """Create *org* owned by the user unless another author's non-fork task uses it,
+    since an owner may version every task in the org and forks never supersede."""
     if not admin:
         if org != user_id and await session.get(User, org) is not None:
             # Drafts and forks default to `org = user_id`, so a user's id is theirs.
@@ -149,11 +146,8 @@ async def _claim(
 async def org_refusal(
     session: AsyncSession, user_id: str, org: str, name: str, *, fork: bool = False
 ) -> str | None:
-    """Why the user may not add a version of `org/name`, or None when they may.
-
-    A new name in an unclaimed org claims it for the user; a fork keeps its parent's
-    org and is never refused here, since forks already refuse an occupied name.
-    """
+    """Why the user may not add a version of `org/name`, or None; a new name in an
+    unclaimed org claims it, and a fork kept in its parent's org is never refused."""
     admin = await _is_admin(session, user_id)
     await _lock_org(session, org)
     newest = (
@@ -240,9 +234,11 @@ async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
 
 
 async def _view(session: AsyncSession, org: Org, user_id: str) -> OrgView:
-    """The org as its member *user_id* sees it."""
+    """The org as its member *user_id* sees it; only owners see members' emails."""
     members = await _members(session, org)
     role = next((m.role for m in members if m.user_id == user_id), "member")
+    if role != "owner":
+        members = [replace(member, email=None) for member in members]
     return OrgView(org.name, org.display_name, org.github_login, role, members)
 
 

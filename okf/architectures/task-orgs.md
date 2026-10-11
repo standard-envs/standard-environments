@@ -67,13 +67,13 @@ A user is a member of an org through either of these:
 - an `org_members` row (`owner` or `member`)
 - an installation grant (`github_installation_grants`, written by `connect_github`) on the org's linked App installation (`github_installation_id`), verified within `GITHUB_MEMBERSHIP_LIFETIME` (30 days)
 
-GitHub lists only installations the user can reach, so connecting GitHub under Settings › Repositories proves GitHub org membership, and a reconnect refreshes it. The link keys on the installation id, not the login. Logins can be renamed and reused, and a new org under an old login gets a different installation. Someone who leaves the GitHub org stops counting once their grant is 30 days old.
+GitHub's `/user/installations` lists every installation the user can reach: the Organization's members, and also outside collaborators on any one of its repositories. So a GitHub link admits both. Connecting GitHub under Settings › Repositories records the grant, and a reconnect refreshes it. The link keys on the installation id, not the login. Logins can be renamed and reused, and a new org under an old login gets a different installation. Someone who leaves the GitHub org stops counting once their grant is 30 days old.
 
 ## Settings › Organizations
 
 `/orgs` backs the section. All routes need the contributor role, and only an owner changes an org (otherwise 409; an org the caller is not in is a 404):
 
-- `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name.
+- `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name. Only an owner sees members' emails; a member sees names and roles, as the People page shows them.
 - `POST /orgs` claims an unused name. A taken name is a 409.
 - `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
 - `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
