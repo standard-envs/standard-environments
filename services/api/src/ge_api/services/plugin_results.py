@@ -10,13 +10,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission, Trial
+from ge_api.db.tables import Analysis, JobSubmission, Trial, TrialReward
 from ge_api.services.analyses import (
     ENTRY_FILE,
     MAX_ANALYSIS_ENTRIES,
     MAX_ANALYSIS_UNPACKED_BYTES,
 )
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
+from ge_api.services.reward_policy import pick_reward
 from ge_api.services.run_outputs import LaneOutputStorage, StoredTree
 from ge_api.services.task_tree import TaskFileUnsupported, read_manifest_file
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, resolve_job_trial
@@ -100,6 +101,15 @@ async def _report_entries(
     )
     if trial is None:
         raise ReportRefused("the run recorded no trial")
+    rewards = await session.execute(
+        sa.select(TrialReward.dimension, TrialReward.value).where(
+            TrialReward.trial_id == trial.trial_id
+        )
+    )
+    _, reward = pick_reward((dimension, value) for dimension, value in rewards)
+    if not reward:
+        # The verifier scores 0 when the plugin's final check rejected its report.
+        raise ReportRefused("the plugin's final check did not pass the report")
     resolved = await resolve_job_trial(
         session,
         job,

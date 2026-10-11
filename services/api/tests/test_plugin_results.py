@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission
+from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission, TrialReward
 from ge_api.services.analyses import read_analysis_tree
 from ge_api.services.plugin_results import file_plugin_run
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -31,6 +31,7 @@ async def _finished_run(
     report: dict[str, bytes],
     status: RunStatus = RunStatus.SUCCEEDED,
     error: str | None = None,
+    reward: float | None = 1.0,
 ):
     """A run whose trial left *report* where Harbor puts an `/app/analysis` artifact,
     shipped as `gcp_batch` ships a grader phase, with its queued analysis."""
@@ -74,6 +75,15 @@ async def _finished_run(
         job_id=job.job_id,
     )
     session.add(analysis)
+    if reward is not None:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                value=reward,
+                status="scored",
+            )
+        )
     await session.commit()
     shutil.rmtree(local_output.parent.parent)
 
@@ -321,3 +331,18 @@ async def test_a_refusal_naming_a_key_shaped_path_is_withheld(
 
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_run_whose_final_check_failed_files_no_report(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The verifier scores 0 when the plugin's own final check rejected the report (no
+    `/app/output.txt`); the run still ends succeeded, so filing reads that score."""
+    job, analysis, lanes = await _finished_run(
+        session, tmp_path, report=REPORT, reward=0.0
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.manifest_digest is None
