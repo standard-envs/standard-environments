@@ -18,8 +18,10 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
 from ge_api.services.run_outputs import LaneOutputStorage, StoredTree
+from ge_api.services.task_tree import TaskFileUnsupported, read_manifest_file
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, resolve_job_trial
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
+from ge_core.config import get_settings
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
@@ -29,6 +31,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY, Plugin, PluginManifestError
 from ge_core.run_plugins import plugin as load_plugin
+from ge_core.secret_scan import LeakScan, platform_key
 
 
 class ReportRefused(ValueError):
@@ -59,7 +62,11 @@ async def file_plugin_run(
             entries = await _report_entries(
                 session, storage, job, plugins_root, lane_output_storage
             )
-            # The byte check an uploaded report passes (store_analysis).
+            # The checks an uploaded report passes (store_analysis), and its paths.
+            if _looks_like_a_credential("\n".join(entry.path for entry in entries)):
+                raise ReportRefused(
+                    "a report file's path looks like it holds a credential"
+                )
             await check_written_files(storage, entries)
             await _record(storage, analysis, entries)
         except (ReportRefused, UploadRefused) as exc:
@@ -167,6 +174,10 @@ async def _record(
     """Store the report's manifest and mark *analysis* ready on it."""
     if ENTRY_FILE not in {entry.path for entry in files}:
         raise ReportRefused(f"the report has no {ENTRY_FILE}")
+    try:
+        await read_manifest_file(storage, tuple(files), ENTRY_FILE, subject="analysis")
+    except TaskFileUnsupported as exc:
+        raise ReportRefused(str(exc)) from exc
     unpacked = sum(entry.size or 0 for entry in files)
     folders = {
         str(parent)
@@ -189,12 +200,22 @@ async def _record(
     analysis.status = AnalysisStatus.READY
 
 
+def _looks_like_a_credential(text: str) -> bool:
+    """Whether *text* holds a key shape the upload check refuses."""
+    scan = LeakScan("report", platform_key(get_settings().identity.api_key_prefix))
+    scan.feed(text.encode())
+    return scan.close()
+
+
 def _end(analysis: Analysis, status: RunStatus, error: str | None) -> None:
-    """Mark *analysis* cancelled, or failed with the run's error."""
+    """Mark *analysis* cancelled, or failed with the run's error, withheld when it looks
+    like a credential: every signed-in user reads a round analysis."""
     if status is RunStatus.CANCELLED:
         analysis.status = AnalysisStatus.CANCELLED
     else:
         analysis.status = AnalysisStatus.FAILED
+        if error and _looks_like_a_credential(error):
+            error = "the plugin run failed; its error looked like a credential"
         analysis.error = error or "the plugin run failed"
 
 

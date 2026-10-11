@@ -249,3 +249,56 @@ async def test_a_report_past_the_total_limit_is_refused_before_it_is_read(
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.error is not None and "64 MiB" in analysis.error
     assert scanned == []
+
+
+LEAKED_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2mZ" * 6
+
+
+async def test_a_summary_that_cannot_be_read_fails_the_analysis(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The entry file passes the read an uploaded one does, so a ready analysis never
+    links to a summary its page cannot open."""
+    job, analysis, lanes = await _finished_run(
+        session, tmp_path, report={**REPORT, "SUMMARY.md": b"\xff\xfe\x00 binary"}
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.manifest_digest is None
+
+
+async def test_a_credential_in_a_report_path_fails_the_analysis(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Path names are checked as well as bytes, and the refusal never repeats them."""
+    job, analysis, lanes = await _finished_run(
+        session,
+        tmp_path,
+        report={**REPORT, f"sections/{LEAKED_KEY}/proof.md": b"# proof\n"},
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_failed_run_error_holding_a_credential_is_withheld(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A round analysis's error is readable by every signed-in user, so one that looks
+    like it holds a credential is replaced; any other error is kept as it was."""
+    job, analysis, lanes = await _finished_run(
+        session,
+        tmp_path,
+        report=REPORT,
+        status=RunStatus.FAILED,
+        error=f"agent exited: ANTHROPIC_API_KEY={LEAKED_KEY}",
+    )
+
+    await _file(session, api_app, job, lanes)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
