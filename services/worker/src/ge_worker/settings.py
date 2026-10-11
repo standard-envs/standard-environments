@@ -40,6 +40,7 @@ class WorkerSettings(BaseSettings):
             "harbor_run",
             "validity_gate",
             "trial_analyze",
+            "ge_analyze",
             "image_build",
             *(plugin.job_kind for plugin in task_creation_plugins()),
         ]

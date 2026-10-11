@@ -11,7 +11,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from test_analyses_api import GZIP, OWNER, STRANGER, _custom_run_group, _report
 
-from ge_api.db.tables import Analysis, ApiKey, JobSubmission, SkillOverlay
+from ge_api.db.tables import Analysis, JobSubmission, SkillOverlay
+from ge_api.db.tables.identity import ApiKey
 from ge_api.services.analysis_launch import (
     GE_ANALYZE_KIND,
     KEY_ENV,
@@ -100,7 +101,7 @@ async def _instruction(api_app, job: JobSubmission) -> str:  # noqa: ANN001
     assert digest is not None
     entries = await read_manifest(storage, digest, subject="task")
     found = await read_manifest_file(storage, entries, "instruction.md", subject="task")
-    return found.text
+    return found.content
 
 
 async def test_launch_options_say_why_nothing_can_run(
@@ -131,10 +132,10 @@ async def test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task(
     a CAS task whose instruction fetches this run group; the analysis is queued."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
     credential_id = await _credential(client)
 
-    launched = await _launch(client, group.group_id, credential_id)
+    launched = await _launch(client, group_id, credential_id)
 
     assert launched.status_code == 202, launched.text
     body = launched.json()
@@ -150,7 +151,7 @@ async def test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task(
     agent = job.harbor_job_config["agents"][0]
     assert agent["skills"] == [f"cas:{OVERLAY_DIGEST}/analyze-runs"]
     text = await _instruction(api_app, job)
-    assert f"ra_fetch.py --group {group.group_id} --out /app/analysis" in text
+    assert f"ra_fetch.py --group {group_id} --out /app/analysis" in text
     assert "no earlier analysis" in text
     assert "cp /app/analysis/published.json /app/output.txt" in text
 
@@ -161,10 +162,10 @@ async def test_a_harness_the_plugin_has_not_passed_is_refused(
     """Codex is offered once a live run passes: until its row says so, it is refused."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
-    refused = await _launch(client, group.group_id, None, agent="codex")
+    refused = await _launch(client, group_id, None, agent="codex")
 
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "unsupported_route"
@@ -179,10 +180,10 @@ async def test_the_jobs_report_fills_its_launch_and_the_next_launch_reads_it(
     launch of the target asks the agent to grade its suggestions."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
     credential_id = await _credential(client)
-    first = (await _launch(client, group.group_id, credential_id)).json()
-    upload = f"/analyses?group_id={group.group_id}&producer=p&launch={first['analysis_id']}"
+    first = (await _launch(client, group_id, credential_id)).json()
+    upload = f"/analyses?group_id={group_id}&producer=p&launch={first['analysis_id']}"
 
     stranger = await client.post(
         upload, content=_report(tmp_path / "s"), headers={**as_user(STRANGER), **GZIP}
@@ -193,13 +194,13 @@ async def test_the_jobs_report_fills_its_launch_and_the_next_launch_reads_it(
     again = await client.post(
         upload, content=_report(tmp_path / "b"), headers={**as_user(OWNER), **GZIP}
     )
-    second = (await _launch(client, group.group_id, credential_id)).json()
+    second = (await _launch(client, group_id, credential_id)).json()
 
     assert stranger.status_code == 404
     assert filled.status_code == 201, filled.text
     assert filled.json()["analysis_id"] == first["analysis_id"]
     assert filled.json()["status"] == "ready" and filled.json()["file_count"] == 3
-    assert again.status_code == 422
+    assert again.status_code == 409
     job = await session.get(JobSubmission, UUID(second["job_id"]))
     assert job is not None
     text = await _instruction(api_app, job)
@@ -214,8 +215,8 @@ async def test_the_job_gets_its_own_key_and_loses_it_when_it_ends(
     analysis that was never filled."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
-    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
     job = await session.get(JobSubmission, UUID(launched["job_id"]))
     assert job is not None
     settings = api_app.state.services.settings
@@ -252,8 +253,8 @@ async def test_every_worker_path_that_ends_the_job_revokes_its_key(
 
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
-    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
     job = await session.get(JobSubmission, UUID(launched["job_id"]))
     assert job is not None
     await launch_secrets(session, job, api_app.state.services.settings)
@@ -275,8 +276,8 @@ async def test_an_analysis_whose_job_ended_elsewhere_reads_failed(
     read still says the analysis failed, with the job's error."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
-    group = await _custom_run_group(session, OWNER)
-    launched = (await _launch(client, group.group_id, await _credential(client))).json()
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
     await session.execute(
         sa.update(JobSubmission)
         .where(JobSubmission.job_id == UUID(launched["job_id"]))

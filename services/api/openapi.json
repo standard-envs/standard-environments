@@ -922,6 +922,17 @@
       "AnalysisDetailRead": {
         "description": "One analysis with its target's benchmark and every file in its tree.",
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "analysis_id": {
             "format": "uuid",
             "title": "Analysis Id",
@@ -988,10 +999,28 @@
             "title": "Entry File",
             "type": "string"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
           },
           "files": {
             "items": {
@@ -1011,6 +1040,19 @@
               }
             ],
             "title": "Group Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The in-app job writing it; null for an upload.",
+            "title": "Job Id"
           },
           "job_ids": {
             "items": {
@@ -1088,20 +1130,29 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisStatus",
+            "default": "ready"
+          },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpacked Bytes"
           }
         },
         "required": [
           "analysis_id",
           "target_kind",
-          "file_count",
-          "unpacked_bytes",
           "producer",
           "author",
           "created_at",
@@ -1111,9 +1162,133 @@
         "title": "AnalysisDetailRead",
         "type": "object"
       },
+      "AnalysisLaunchCreate": {
+        "additionalProperties": false,
+        "description": "Run the analysis plugin in the app on exactly one target, with the caller's\nharness, model and credential.",
+        "properties": {
+          "agent": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Agent",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          }
+        },
+        "required": [
+          "agent",
+          "model"
+        ],
+        "title": "AnalysisLaunchCreate",
+        "type": "object"
+      },
+      "AnalysisLaunchOptionsRead": {
+        "description": "The harnesses an in-app analysis may run on, or why none can run here.",
+        "properties": {
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "plugin_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Version"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agents",
+          "runnable"
+        ],
+        "title": "AnalysisLaunchOptionsRead",
+        "type": "object"
+      },
       "AnalysisRead": {
         "description": "A published analysis of a round, a run group or chosen jobs; a round analysis\nis `stale` once the round has moved past the revision it read.",
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "analysis_id": {
             "format": "uuid",
             "title": "Analysis Id",
@@ -1141,10 +1316,28 @@
             ],
             "title": "Current Revision"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
           },
           "group_id": {
             "anyOf": [
@@ -1157,6 +1350,19 @@
               }
             ],
             "title": "Group Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The in-app job writing it; null for an upload.",
+            "title": "Job Id"
           },
           "job_ids": {
             "items": {
@@ -1222,26 +1428,45 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisStatus",
+            "default": "ready"
+          },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpacked Bytes"
           }
         },
         "required": [
           "analysis_id",
           "target_kind",
-          "file_count",
-          "unpacked_bytes",
           "producer",
           "author",
           "created_at"
         ],
         "title": "AnalysisRead",
         "type": "object"
+      },
+      "AnalysisStatus": {
+        "description": "An in-app analysis is `queued` until its job uploads the tree, then `ready`;\n`failed` when the job ended without one. Uploads from a laptop are `ready`.",
+        "enum": [
+          "queued",
+          "ready",
+          "failed"
+        ],
+        "title": "AnalysisStatus",
+        "type": "string"
       },
       "AnalysisTarget": {
         "description": "What an analysis read: one completed round, one run group, or chosen jobs.",
@@ -20817,6 +21042,25 @@
               ],
               "title": "Revision"
             }
+          },
+          {
+            "description": "The caller's queued in-app analysis this report fills.",
+            "in": "query",
+            "name": "launch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The caller's queued in-app analysis this report fills.",
+              "title": "Launch"
+            }
           }
         ],
         "requestBody": {
@@ -20853,6 +21097,70 @@
           }
         },
         "summary": "Publish an analysis of a round, a run group or chosen jobs",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/launch": {
+      "post": {
+        "description": "Queue a `ge_analyze` job on the default lane; the analysis is `queued` until\nthe job publishes its report, and `failed` if it ends without one.",
+        "operationId": "launchTargetAnalysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisLaunchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run the analysis plugin in the app on one target",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/launch-options": {
+      "get": {
+        "description": "Guidance for the Analyze control; `POST /analyses/launch` re-checks it all.",
+        "operationId": "getAnalysisLaunchOptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisLaunchOptionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The harnesses an in-app analysis may run on, or why none can",
         "tags": [
           "datasets"
         ]
@@ -26533,6 +26841,25 @@
                 }
               ],
               "title": "Revision"
+            }
+          },
+          {
+            "description": "The caller's queued in-app analysis this report fills.",
+            "in": "query",
+            "name": "launch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The caller's queued in-app analysis this report fills.",
+              "title": "Launch"
             }
           }
         ],
