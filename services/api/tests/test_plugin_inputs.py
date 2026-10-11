@@ -363,3 +363,21 @@ async def test_a_failed_store_closes_the_run_file_stream(monkeypatch) -> None:
     with pytest.raises(OSError, match="upload failed"):
         await plugin_inputs._stage_file(_FailingStorage(), None, "agent/log.txt")  # type: ignore[arg-type]
     assert closed == [True]
+
+
+@pytest.mark.parametrize("role", ["admin", "dev"])
+def test_a_round_is_recorded_with_a_contributors_reach_whoever_launched_it(
+    role,
+) -> None:
+    """A round's report is public, so an admin's launch stages only what a contributor
+    can read; a job selection, private to its launcher, keeps the launcher's reach."""
+    from ge_api.plugin_inputs import recording_principal
+    from ge_core.ports.identity import Role
+
+    launcher = Role(role)
+
+    round_reader = recording_principal(AnalysisTarget.ROUND, "u1", launcher)
+    jobs_reader = recording_principal(AnalysisTarget.JOBS, "u1", launcher)
+
+    assert (round_reader.user_id, round_reader.is_admin) == ("u1", False)
+    assert jobs_reader.role is launcher

@@ -41,7 +41,7 @@ from ge_api.services.trial_artifacts import (
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY, Plugin, plugin, publish_skill
 
@@ -330,6 +330,14 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
         analysis.membership_digest = found["membership_digest"]
 
 
+def recording_principal(kind: AnalysisTarget, user_id: str, role: Role) -> Principal:
+    """Who reads a launch's inputs: a round's report is public, so it reads as a
+    contributor whoever launched it; any other target reads as the launcher."""
+    if kind is AnalysisTarget.ROUND and role in ADMIN_ROLES:
+        role = Role.CONTRIBUTOR
+    return Principal(user_id=user_id, role=role)
+
+
 async def prepare_plugin_run(
     session: AsyncSession,
     job: JobSubmission,
@@ -362,7 +370,7 @@ async def prepare_plugin_run(
     if launcher is None:
         raise ValueError(f"analysis {analysis.analysis_id} has no launcher")
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
-    principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
+    principal = recording_principal(spec.kind, launcher, role or Role.CONTRIBUTOR)
     # The routes close their session before storage reads; this one is the recorder's.
     recorded: dict[str, Any] = {}
     async with sessionmaker() as reading:
