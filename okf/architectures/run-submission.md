@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T12:36:50Z"
+    details: "ge-analyze web (PR 819 review): the run group Analyze waits for pending automatic retries, as the launch API does."
+    method: "ge-analyze web: read the paragraph against run-groups-table.tsx's Analyze condition and its table test; the rest was not re-read."
+    status: pass
   - by: "claude/ge-analyze-web"
     at: "2026-10-11T11:34:07Z"
     details: "ge-analyze web: an expanded, finished run group shows Analyze with links to its newest analysis and last report."
@@ -1444,8 +1449,9 @@ Since 2026-10-02 the launcher reads one row per card, at the card's release (`us
 
 The runs table labels a pinned target `harness@version` in both the row and its details (`run-groups-table.tsx`, from `harness_version` on the target read), and leaves an unpinned target as the bare harness. A trial's transcript header names a mismatch with both versions, says "version unverified", or otherwise shows the version the trial ran (the CLI's report, else Harbor's), from the trial-level check in [Run outcome classification](run-outcome-classification.md).
 
-An expanded run group whose runs have all ended shows Analyze (`AnalyzeControl` with a
-run-group target), with links to its newest analysis and its last ready report; collapsed rows
+An expanded run group whose runs have all ended, with no failure awaiting an automatic retry
+(the retry state's `pending_count` is 0, the rule the launch API applies too), shows Analyze
+(`AnalyzeControl` with a run-group target), with links to its newest analysis and its last ready report; collapsed rows
 mount nothing, so the table reads no analyses until a row opens.
 
 ## Owner-only platform funding and the lane allowlist (2026-09-25)

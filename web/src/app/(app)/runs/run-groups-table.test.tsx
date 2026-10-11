@@ -1866,3 +1866,42 @@ it("states the concurrency cap in task units next to the trial cap (Codex, PR 43
     await screen.findByText("1 of 3 tasks running · at most 2 trials at once"),
   ).toBeInTheDocument();
 });
+
+/** A table whose one group has *children* statuses and *pending* retries awaiting a decision. */
+function analyzableGroup(statuses: readonly string[], pending: number) {
+  const base = groupWire();
+  const group = groupWire({
+    children: base.children.map((child, index) => ({ ...child, status: statuses[index] })),
+  });
+  const json = (body: unknown) =>
+    Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+      if (url.endsWith("/retry-state")) {
+        return json({ active_count: 0, pending_count: pending, retryable_count: 0, unavailable_count: 0 });
+      }
+      if (url.includes("/analyses")) return json([]);
+      return Promise.resolve(pageResponse(group));
+    }),
+  );
+}
+
+it.each([
+  ["a finished group", ["succeeded", "failed", "succeeded"], 0, true],
+  ["a group with a run still going", ["succeeded", "running", "succeeded"], 0, false],
+  ["a group whose failures await automatic retries (Codex, PR 819)", ["succeeded", "failed", "succeeded"], 1, false],
+])("offers Analyze on an opened row only for %s", async (_name, statuses, pending, offered) => {
+  namesAre({});
+  analyzableGroup(statuses, pending);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  await screen.findByText("execution lineage");
+  if (pending > 0) await screen.findByText(/await automatic retry exhaustion/);
+
+  if (offered) expect(await screen.findByRole("button", { name: "Analyze runs" })).toBeVisible();
+  else expect(screen.queryByRole("button", { name: "Analyze runs" })).toBeNull();
+});

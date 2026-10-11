@@ -254,4 +254,14 @@ describe("AnalysisView", () => {
     const paths = vi.mocked(analysesApi.fetchAnalysisFile).mock.calls.filter(([id]) => id === other.analysisId);
     expect(paths.map(([, path]) => path)).toEqual(["SUMMARY.md"]);
   });
+
+  it("links the target's other analyses while this one is still running (Codex, PR 819)", async () => {
+    renderView({ ...DETAIL, status: "queued", agent: "claude-code", files: [] });
+
+    const nav = await screen.findByRole("navigation", { name: "Other analyses of this target" });
+    expect(within(nav).getByRole("link")).toHaveAttribute(
+      "href",
+      "/benchmarks/analyses/1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b",
+    );
+  });
 });

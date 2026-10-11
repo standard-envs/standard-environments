@@ -209,6 +209,20 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
       entry.analysisId !== analysisId && (target?.kind !== "jobs" || readsSameJobs(entry, target.jobIds)),
   );
   const head = detail ? heading(detail) : null;
+  // Reachable whatever this analysis's status, so a queued or failed one still links its others.
+  const othersNav =
+    earlier.length > 0 ? (
+      <nav aria-label="Other analyses of this target" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
+        <span>Other analyses:</span>
+        {earlier.map((entry) => (
+          <Link key={entry.analysisId} href={`/benchmarks/analyses/${entry.analysisId}`} className="text-muted hover:text-text">
+            {formatViewerDate(entry.createdAt)} · {entry.producer}
+            {entry.roundRevision ? ` · revision ${entry.roundRevision}` : ""}
+            {entry.status !== "ready" ? ` · ${entry.status}` : ""}
+          </Link>
+        ))}
+      </nav>
+    ) : null;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -256,6 +270,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
           The analysis ended without a report: {detail.error ?? "no reason was recorded"}.
         </p>
       ) : null}
+      {detail && !ready && othersNav ? <div className="px-4">{othersNav}</div> : null}
       {detail && ready ? (
         <div className="flex flex-col gap-4 px-4 py-3 md:flex-row">
           <nav aria-label="Analysis files" className="shrink-0 font-mono text-[12px] md:w-60">
@@ -294,18 +309,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
             })}
           </nav>
           <section aria-label="Analysis file" className="min-w-0 flex-1">
-            {earlier.length > 0 ? (
-              <nav aria-label="Other analyses of this target" className="mb-3 flex flex-wrap gap-x-3 font-mono text-[11px] text-faint">
-                <span>Other analyses:</span>
-                {earlier.map((entry) => (
-                  <Link key={entry.analysisId} href={`/benchmarks/analyses/${entry.analysisId}`} className="text-muted hover:text-text">
-                    {formatViewerDate(entry.createdAt)} · {entry.producer}
-                    {entry.roundRevision ? ` · revision ${entry.roundRevision}` : ""}
-                    {entry.status !== "ready" ? ` · ${entry.status}` : ""}
-                  </Link>
-                ))}
-              </nav>
-            ) : null}
+            {othersNav}
             {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
             {file.data ? (
               file.data.path.endsWith(".csv") ? (

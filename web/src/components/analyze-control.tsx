@@ -340,7 +340,9 @@ function AnalyzeDialog({
                 className="input"
                 value={chosenAgent}
                 onChange={(event) => {
+                  // A model and credential belong to one harness; a new harness starts over.
                   setAgent(event.target.value);
+                  setModel(null);
                   setCredentialId("");
                 }}
               >

@@ -307,3 +307,17 @@ it("drops the last selection's note when the selection changes", async () => {
 
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("starts the model over when the harness changes (Codex, PR 819)", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const model = await screen.findByLabelText("model");
+  await user.clear(model);
+  await user.type(model, "claude-opus-5-5");
+  await user.selectOptions(screen.getByLabelText("harness"), "codex");
+
+  expect(screen.getByLabelText("model")).toHaveValue("");
+});

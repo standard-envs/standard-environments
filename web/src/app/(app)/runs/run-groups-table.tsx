@@ -528,8 +528,9 @@ function GroupRow({
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}
               </button>
             ) : null}
-            {/* A finished group can be analyzed; mounted only while open, so rows fetch nothing. */}
-            {!expanded || hasNonterminalChild ? null : (
+            {/* A finished group can be analyzed once no failure awaits an automatic retry;
+                mounted only while open, so rows fetch nothing. */}
+            {!expanded || hasNonterminalChild || retryState.data?.pendingCount !== 0 ? null : (
               <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} label="Analyze runs" />
             )}
             {cancellation.error ? (
