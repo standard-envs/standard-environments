@@ -420,3 +420,30 @@ async def test_a_jobs_target_must_be_finished_runs(
             headers={**as_user(OWNER), **GZIP},
         )
         assert refused.status_code == 404, refused.text
+
+
+async def test_the_foreign_job_filter_reads_only_each_candidates_jobs(
+    client, session, users
+) -> None:
+    """Codex security (PR 814): the non-admin filter is a NOT EXISTS correlated to the
+    candidate analysis, not a scan of every other user's analysis_jobs rows."""
+    from sqlalchemy import event
+
+    job_id = (await _job(session, OWNER)).job_id
+    connection = (await session.connection()).sync_connection
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, *args) -> None:  # noqa: ANN001
+        """Keep each statement the list issues."""
+        seen.append(statement)
+
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        listed = await client.get(f"/analyses?job_id={job_id}", headers=as_user(OWNER))
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    assert listed.status_code == 200
+    page = next(s for s in seen if "FROM analyses" in s and "LIMIT" in s)
+    assert "NOT (EXISTS" in page
+    assert "analysis_jobs.analysis_id = analyses.analysis_id" in page

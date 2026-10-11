@@ -56,7 +56,7 @@ class Analysis(Base):
     )
 
     analysis_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
-    target_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    target_kind: Mapped[AnalysisTarget] = mapped_column(sa.Text, nullable=False)
     round_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("completed_rounds.round_id", ondelete="CASCADE")
     )

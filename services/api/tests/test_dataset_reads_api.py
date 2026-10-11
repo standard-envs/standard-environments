@@ -4667,3 +4667,33 @@ def test_contributor_label_names_a_share_without_an_email(
 ) -> None:
     """A blank or missing name reads "Contributor"; no submitter reads "Imported"."""
     assert contributor_label(display_name, attributed=attributed) == label
+
+
+async def test_the_generic_analyses_route_takes_a_round_target(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """CI review (PR 814): `POST /analyses?round_id=` records a round analysis; both
+    `GET /analyses?round_id=` and the round's own list return it."""
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    published = await client.post(
+        f"/analyses?round_id={stored.round_id}&producer=run-analysis",
+        content=_report(tmp_path / "report"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    generic = await client.get(
+        f"/analyses?round_id={stored.round_id}", headers=as_user(READER)
+    )
+    own = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
+    )
+
+    assert published.status_code == 201, published.text
+    body = published.json()
+    assert (body["target_kind"], body["round_id"], body["round_revision"]) == (
+        "round",
+        str(stored.round_id),
+        1,
+    )
+    ids = [[row["analysis_id"] for row in page.json()] for page in (generic, own)]
+    assert ids == [[body["analysis_id"]], [body["analysis_id"]]]

@@ -182,7 +182,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
-        target_kind=spec.kind.value,
+        target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
         file_count=sum(not entry.directory for entry in streamed.entries),
@@ -304,13 +304,19 @@ async def list_analyses(
             )
         )
         if not principal.is_admin:
-            # Filtered before the limit so an unreadable row cannot shorten a page.
+            # Filtered before the limit so an unreadable row cannot shorten a page;
+            # correlated, so it reads only each candidate's own jobs.
             foreign = (
-                sa.select(AnalysisJob.analysis_id)
+                sa.select(sa.literal(1))
+                .select_from(AnalysisJob)
                 .join(JobSubmission, JobSubmission.job_id == AnalysisJob.job_id)
-                .where(JobSubmission.submitted_by.is_distinct_from(principal.user_id))
+                .where(
+                    AnalysisJob.analysis_id == Analysis.analysis_id,
+                    JobSubmission.submitted_by.is_distinct_from(principal.user_id),
+                )
+                .exists()
             )
-            query = query.where(Analysis.analysis_id.not_in(foreign))
+            query = query.where(~foreign)
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit

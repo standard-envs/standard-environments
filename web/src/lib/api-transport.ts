@@ -137,9 +137,8 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Routes whose POST streams a large body: task bundles, skill overlays and analyses of a
- *  round, run group or jobs (into one of the API's eight `store_streamed_bundle` readers), and
- *  Skill2Env sources. */
+/** Routes whose POST streams a large body into one of the API's eight `store_streamed_bundle`
+ *  readers (task bundles, skill overlays, every analysis upload), and Skill2Env sources. */
 const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
