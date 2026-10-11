@@ -97,8 +97,8 @@ repository keeps the workspace; its `import_id` is set null with the source's im
 
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. A task the edit leaves alone (no match,
-already ending with the text, a replace whose new text equals the old, or a replace
-that would grow it past the file cap in UTF-8 bytes,
+already ending with the text, a replace whose new text equals the old, or an append
+or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
 bundle is read and rewritten.
@@ -117,7 +117,9 @@ The listing carries each edit's content digest; arms built before an edit or dis
 dropped with "Edits changed since the arms were built", so a launch never runs stale
 prompts. An editor holding an unsaved draft says so when its file changes underneath
 (a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
-pull-request redirect. The arms' key includes the imported commit, so a newer import
+pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
+Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
+save from another tab raises that warning before Save. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;

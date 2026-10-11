@@ -959,7 +959,10 @@ def _edited_text(edit: InstructionsEdit, current: str) -> tuple[str, str]:
         # Compared before joining, so a retried append adds nothing the second time.
         if current.rstrip("\n").endswith(edit.text.strip("\n")):
             return current, "already ends with that text"
-        return current.rstrip("\n") + "\n\n" + edit.text.strip("\n") + "\n", ""
+        appended = current.rstrip("\n") + "\n\n" + edit.text.strip("\n") + "\n"
+        if len(appended.encode()) > MAX_FILE_BYTES:
+            return current, f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
+        return appended, ""
     if edit.old == edit.new:
         return current, "the replacement is the same as the text it replaces"
     if edit.old not in current:

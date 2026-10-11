@@ -206,6 +206,30 @@ it("rereads the listing when the window regains focus, unlike the app default", 
   await waitFor(() => expect(listings()).toBe(2));
 });
 
+it("rereads an open file when the window regains focus, so a newer save warns", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: 0, refetchOnWindowFocus: false, retry: false } },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "mine");
+
+  fileText = "# Saved in another tab\n";
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
+  expect(await screen.findByText(/This file changed since you started editing/)).toBeInTheDocument();
+});
+
 it("replaces text in the selected tasks and lists the ones left alone", async () => {
   const user = userEvent.setup();
   renderWorkspace();

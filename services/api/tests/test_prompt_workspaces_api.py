@@ -1170,3 +1170,18 @@ def test_a_child_folder_without_skill_md_is_not_a_skill() -> None:
 
     tree = [blob(f"{SKILLS}/review-a/SKILL.md"), blob(f"{SKILLS}/shared/notes.md")]
     assert list(skill_files(tree, [SKILLS])) == [f"{SKILLS}/review-a"]
+
+
+def test_an_append_is_sized_in_encoded_bytes() -> None:
+    """An append that would carry an instruction past the cap is listed unchanged,
+    rather than failing the whole bulk edit at the write."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import AppendInstructions
+    from ge_api.services.prompt_workspaces import MAX_FILE_BYTES, _edited_text
+
+    current = "a" * (MAX_FILE_BYTES - 4) + "\n"
+    edit = AppendInstructions(op="append", task_ids=[uuid4()], text="é" * 4)
+    text, reason = _edited_text(edit, current)
+    assert text == current
+    assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"

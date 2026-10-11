@@ -30,6 +30,8 @@ export function usePromptFile(devUserId: string, benchmarkId: string, path: stri
   return useQuery({
     queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path),
     queryFn: ({ signal }) => fetchPromptFile(benchmarkId, path, signal),
+    // A save from another tab shows on return, so an unsaved draft is warned before Save.
+    refetchOnWindowFocus: true,
   });
 }
 

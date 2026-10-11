@@ -87,6 +87,9 @@ function CustomBenchmarkDetailView({
   const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
   const [view, selectView] = useUrlView(initialView);
+  // Set during render, React's pattern for state that follows a prop, so no effect pass.
+  const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
+  if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
   // Shares the repository panel's query: a benchmark a repository keeps has prompts.
   const keptByRepository = (useRepoSources().data ?? []).some(
     (item) => item.benchmark_id === benchmarkId,
@@ -318,13 +321,16 @@ function CustomBenchmarkDetailView({
             ))}
           </div>
 
-          {view === "prompts" && keptByRepository ? (
-            <PromptsWorkspace
-              benchmarkId={benchmarkId}
-              devUserId={identity.userId}
-              onLaunched={() => selectView("scores")}
-              readOnly={!editable}
-            />
+          {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
+          {promptsOpened && keptByRepository ? (
+            <div hidden={view !== "prompts"} data-view="prompts">
+              <PromptsWorkspace
+                benchmarkId={benchmarkId}
+                devUserId={identity.userId}
+                onLaunched={() => selectView("scores")}
+                readOnly={!editable}
+              />
+            </div>
           ) : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />

@@ -1081,6 +1081,13 @@ it("shows a Prompts tab only on a benchmark a repository keeps", async () => {
 
   expect(routerReplace).toHaveBeenCalledWith("/?view=prompts", { scroll: false });
   expect(listing).toHaveBeenCalledWith(BENCHMARK_ID, expect.anything());
+
+  // Leaving the tab hides the workspace rather than unmounting it, so unsaved editor
+  // text survives a look at Tasks.
+  await user.click(screen.getByRole("tab", { name: /^Tasks/ }));
+  const kept = document.querySelector('[data-view="prompts"]');
+  expect(kept).not.toBeNull();
+  expect(kept).toHaveAttribute("hidden");
 });
 
 it("has no Prompts tab without a repository", async () => {
