@@ -1130,14 +1130,17 @@ class BenchmarkRoundTaskRead(BaseModel):
 
 
 class BenchmarkRoundColumnRead(BaseModel):
-    """One evaluation config a round ran under; the judge is shown, never keyed on."""
+    """One evaluation config a round ran under; judges are shown, never keyed on."""
 
     config_digest: str
     harness: str
     harness_version: str | None = None
     model_name: str | None = None
     reasoning_effort: str | None = None
-    judge: JudgeSelectorsRead | None = None
+    #: Every judge the column's trials named; tasks may differ, the digest omits it.
+    judges: list[JudgeSelectorsRead] = Field(default_factory=list)
+    #: True when some of its trials named none and were graded by their task's default.
+    task_default_judge: bool = False
     #: The mean of this column's task means; None until a task in it scores.
     mean_reward: float | None = None
     scored_task_count: int = 0

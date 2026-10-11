@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T18:25:13.903285+00:00"
+timestamp: "2026-10-11T18:54:02.930811+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T18:54:02Z"
+    details: "Benchmark rounds review round 3 (2026-10-11): the rounds paragraph says a column lists every judge of its trials, the read follows a trial to its standalone regrade, and running lasts until the job's own status is final."
+    method: "Read the sentences against benchmark_rounds._trials (the regraded branch), _configs and _column, and run_group_reruns.unsettled_groups; test_benchmark_rounds covers the three. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T18:25:13Z"
     details: "Benchmark rounds review round 2 (2026-10-11): the rounds paragraph says cells are read per round's own listed tasks, column summaries are summed in SQL and a round carries running; the rerun paragraph says the key is bound to its source, a subset keeps one member per task, implicitly bound credentials refuse another caller, and an undecided automatic retry refuses a rerun."
@@ -283,8 +288,13 @@ group's own 404, so a private benchmark's reports stay private.
 may read: their own, or any for an admin, as a run-group read) lines a
 benchmark's run groups up as rounds (`services/benchmark_rounds.py`). Each group is
 one round; each `trials.evaluation_config_digest` its current-execution trials
-carry is one column, labelled by harness, model and effort, with the judge shown
-beside it and never part of the key. Each task version is a row, keyed by its task
+carry is one column, labelled by harness, model and effort. The digest leaves the
+judge out, so a column lists every judge its trials named (`judges`) and says when
+some named none and used their task's default (`task_default_judge`); the judge is
+shown and never part of the key. A trial regraded on its own
+(`POST /trials/{id}/retry-grading`) keeps its slot's job, so the read also follows a
+current execution's trials to their successful regrades, and the cell shows the
+regraded score. Each task version is a row, keyed by its task
 id, so two versions of one task keep their own cells; its `org/name` lines rounds up
 across versions. A cell is aggregated in SQL per group, task version and config: the
 mean reward over its authoritative scored trials (the `pick_reward` rule), the scored
@@ -293,7 +303,8 @@ rows in run order (`MAX_ROUND_TASKS`) with their cells, and `task_count` says ho
 many it ran. Only those listed tasks' cells are read, joined to each round's own
 listed tasks in SQL, so a task another round lists brings no cell here; each column's
 mean and scored-task count are summed in SQL over every task it scored. A round's
-`running` is true while a current execution of its group is still going or has
+`running` is true while a current execution of its group has no final status yet
+(the runner's terminal status lands first, before results are ingested) or has
 failed with a reason the automatic scheduler has yet to decide on
 (`run_group_reruns.unsettled_groups`), which is when its scores can still change. The
 highest cell per task and the highest column mean are marked best, ties all

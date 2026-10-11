@@ -99,7 +99,9 @@ export function BenchmarkRounds({
     against === "none"
       ? undefined
       : (all.find((round) => round.groupId === against && round !== current) ?? all[index + 1]);
-  const judges = [...new Set(current.columns.map((column) => judgeLabel(column.judge)))];
+  const judges = [
+    ...new Set(current.columns.flatMap((column) => column.judges.map(judgeLabel))),
+  ];
   const best = current.columns.filter((column) => column.best);
 
   return (
@@ -219,7 +221,7 @@ function RoundTable({ round, compared }: { round: BenchmarkRound; compared?: Ben
               <th
                 key={column.configDigest}
                 className="section-label px-3.5 py-2 font-semibold"
-                title={`${column.configDigest}\njudge: ${judgeLabel(column.judge)}`}
+                title={`${column.configDigest}\njudge: ${column.judges.map(judgeLabel).join("; ")}`}
               >
                 {columnLabel(column)}
               </th>

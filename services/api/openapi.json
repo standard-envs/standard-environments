@@ -2267,7 +2267,7 @@
         "type": "object"
       },
       "BenchmarkRoundColumnRead": {
-        "description": "One evaluation config a round ran under; the judge is shown, never keyed on.",
+        "description": "One evaluation config a round ran under; judges are shown, never keyed on.",
         "properties": {
           "best": {
             "default": false,
@@ -2293,15 +2293,12 @@
             ],
             "title": "Harness Version"
           },
-          "judge": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/JudgeSelectorsRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "judges": {
+            "items": {
+              "$ref": "#/components/schemas/JudgeSelectorsRead"
+            },
+            "title": "Judges",
+            "type": "array"
           },
           "mean_reward": {
             "anyOf": [
@@ -2340,6 +2337,11 @@
             "default": 0,
             "title": "Scored Task Count",
             "type": "integer"
+          },
+          "task_default_judge": {
+            "default": false,
+            "title": "Task Default Judge",
+            "type": "boolean"
           }
         },
         "required": [

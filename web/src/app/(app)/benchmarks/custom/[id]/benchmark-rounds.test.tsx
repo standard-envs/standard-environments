@@ -19,7 +19,7 @@ function column(harness: string, model: string, overrides: Partial<RoundColumn> 
     harnessVersion: "1.0.0",
     modelName: model,
     reasoningEffort: "high",
-    judge: JUDGE,
+    judges: [JUDGE],
     meanReward: null,
     scoredTaskCount: 0,
     best: false,
@@ -97,6 +97,24 @@ it("lines each config up per task, marks the best, and shows changes since the r
     "codex · gpt-5.4 · high (0.75)",
   );
   expect(screen.getByText(/judged by/)).toHaveTextContent("judged by claude-code · sonnet · high");
+});
+
+it("names every judge a column's tasks ran under, the task default among them", async () => {
+  const mixed = {
+    ...LATEST,
+    columns: [
+      column("codex", "gpt-5.4", {
+        judges: [JUDGE, { backend: "codex", model: "gpt-5.4", effort: "low" }, null],
+      }),
+    ],
+  };
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([mixed]);
+
+  renderRounds();
+
+  expect(await screen.findByText(/judged by/)).toHaveTextContent(
+    "judged by claude-code · sonnet · high; codex · gpt-5.4 · low; task default",
+  );
 });
 
 it("compares with nothing when asked, and lists rounds oldest-numbered", async () => {

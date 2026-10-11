@@ -332,7 +332,8 @@ const roundsWireSchema = z.object({
           harness_version: z.string().nullish(),
           model_name: z.string().nullish(),
           reasoning_effort: z.string().nullish(),
-          judge: judgeWireSchema.nullish(),
+          judges: z.array(judgeWireSchema),
+          task_default_judge: z.boolean(),
           mean_reward: z.number().nullish(),
           scored_task_count: z.number().int(),
           best: z.boolean(),
@@ -365,7 +366,8 @@ export interface RoundColumn {
   readonly harnessVersion: string | null;
   readonly modelName: string | null;
   readonly reasoningEffort: string | null;
-  readonly judge: RoundJudge | null;
+  /** Every judge its tasks ran under; null stands for a task's own default judge. */
+  readonly judges: readonly (RoundJudge | null)[];
   readonly meanReward: number | null;
   readonly scoredTaskCount: number;
   readonly best: boolean;
@@ -421,13 +423,14 @@ export async function fetchBenchmarkRounds(
       harnessVersion: column.harness_version ?? null,
       modelName: column.model_name ?? null,
       reasoningEffort: column.reasoning_effort ?? null,
-      judge: column.judge
-        ? {
-            backend: column.judge.backend,
-            model: column.judge.model ?? null,
-            effort: column.judge.effort ?? null,
-          }
-        : null,
+      judges: [
+        ...column.judges.map((judge) => ({
+          backend: judge.backend,
+          model: judge.model ?? null,
+          effort: judge.effort ?? null,
+        })),
+        ...(column.task_default_judge ? [null] : []),
+      ],
       meanReward: column.mean_reward ?? null,
       scoredTaskCount: column.scored_task_count,
       best: column.best,

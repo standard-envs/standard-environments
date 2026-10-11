@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
@@ -62,7 +63,7 @@ async def _launch(client, benchmark_id: UUID, selection: dict, key: str) -> dict
 
 async def _score(
     session, job_id: UUID, task: Task, config: dict, reward: float | None
-) -> None:
+) -> Trial:
     """One trial of *task* under *config* in *job_id*, as ingest stores it; a None
     *reward* is a grading error."""
     if await session.get(Job, job_id) is None:
@@ -81,7 +82,7 @@ async def _score(
         agent_name=config["harness"],
         model_name=config["model_name"],
         evaluation_config=config,
-        evaluation_config_digest=_digest(repr(sorted(config.items()))),
+        evaluation_config_digest=round_identity_digest(config),
         submitted_by=OWNER,
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload={},
@@ -105,6 +106,7 @@ async def _score(
         )
     )
     await session.flush()
+    return trial
 
 
 async def _member(session, benchmark_id: UUID, like: Task, version: int = 1) -> Task:
@@ -212,11 +214,10 @@ async def test_rounds_line_up_each_config_per_task_with_the_best_marked(
     assert columns["codex"]["mean_reward"] == 0.5
     assert columns["claude-code"]["mean_reward"] == 0.25
     assert columns["codex"]["best"] is True and columns["claude-code"]["best"] is False
-    assert columns["codex"]["judge"] == {
-        "backend": "claude-code",
-        "model": "sonnet",
-        "effort": "high",
-    }
+    assert columns["codex"]["judges"] == [
+        {"backend": "claude-code", "model": "sonnet", "effort": "high"}
+    ]
+    assert columns["codex"]["task_default_judge"] is False
     best = {
         (cell["task_id"], cell["config_digest"])
         for cell in round_["cells"]
@@ -868,3 +869,85 @@ async def test_a_subset_rerun_keeps_one_member_per_task_it_ran(
     assert [child["task_id"] for child in again.json()["children"]] == [
         str(forks[0].task_id)
     ]
+
+
+async def test_a_round_is_running_until_its_results_are_ingested(
+    client, session, users
+) -> None:
+    """The runner's terminal status lands before the results are read in: until the
+    job's own status is final the round still reads as running and is not rerun."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-ingesting")
+    [job_id] = (await _jobs(group)).values()
+    source = await session.get(JobSubmission, job_id)
+    assert source is not None
+    source.status, source.terminal_status = RunStatus.RUNNING, RunStatus.SUCCEEDED
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+    early = await _rerun(client, group, "rounds-ingesting-again")
+
+    assert round_["running"] is True
+    assert early.status_code == 409, early.text
+
+
+async def test_a_trial_regraded_on_its_own_keeps_its_cell(
+    client, session, users
+) -> None:
+    """A regrade outside the group leaves the slot on its first job: the cell follows
+    the trial to its successful replacement instead of losing its score."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-regraded")
+    [job_id] = (await _jobs(group)).values()
+    codex = _config("codex", "gpt-5.4")
+    first = await _score(session, job_id, forks[0], codex, 0.0)
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        env=[],
+        credentials=[],
+        submitted_by=OWNER,
+        kind="harbor_run",
+        retry_of_trial_id=first.trial_id,
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        harbor_job_config={},
+    )
+    session.add(regrade)
+    await session.flush()
+    await _score(session, regrade.job_id, forks[0], codex, 1.0)
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+
+    [cell] = round_["cells"]
+    assert (cell["mean_reward"], cell["trial_count"]) == (1.0, 1)
+    assert round_["columns"][0]["mean_reward"] == 1.0
+
+
+async def test_a_column_names_every_judge_its_tasks_ran_under(
+    client, session, users
+) -> None:
+    """A config's digest leaves the judge out, so two tasks of one column may be
+    judged differently: the column names both, and says when one used its default."""
+    benchmark_id, forks = await _custom_benchmark(session, count=3)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-judges")
+    jobs = await _jobs(group)
+    codex = _config("codex", "gpt-5.4")
+    other = {
+        **codex,
+        "judge": {"backend": "codex", "model": "gpt-5.4", "effort": "low"},
+    }
+    default = {key: value for key, value in codex.items() if key != "judge"}
+    for fork, config in zip(forks, (codex, other, default), strict=True):
+        await _score(session, jobs[fork.task_id], fork, config, 1.0)
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+
+    [column] = round_["columns"]
+    assert column["scored_task_count"] == 3
+    assert sorted(judge["backend"] for judge in column["judges"]) == [
+        "claude-code",
+        "codex",
+    ]
+    assert column["task_default_judge"] is True

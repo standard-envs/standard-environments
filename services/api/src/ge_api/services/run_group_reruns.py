@@ -150,13 +150,8 @@ async def unsettled_groups(session: AsyncSession, group_ids: list[UUID]) -> set[
     """Those of *group_ids* with a current execution still going, or failed with a
     reason the automatic scheduler has yet to decide whether to retry."""
     current = RunGroupAttemptCurrentExecution
-    going = sa.and_(
-        JobSubmission.status.not_in(_FINAL),
-        sa.or_(
-            JobSubmission.terminal_status.is_(None),
-            JobSubmission.terminal_status.not_in(_FINAL),
-        ),
-    )
+    # The status alone: the runner's terminal status lands before results are ingested.
+    going = JobSubmission.status.not_in(_FINAL)
     return set(
         await session.scalars(
             sa.select(RunGroupAttemptSlot.group_id)

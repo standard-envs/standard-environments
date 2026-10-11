@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   CustomBenchmarkRequestError,
   ForkChunkError,
+  fetchBenchmarkRounds,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchTaxonomyRegistry,
@@ -351,4 +352,44 @@ it("reads every page of my benchmarks", async () => {
   expect(benchmarks.map((benchmark) => benchmark.taskCount)).toEqual([1, 2]);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(String(fetchMock.mock.calls[1]?.[0])).toContain("offset=1");
+});
+
+it("reads a round as it is sent: running, and every judge of a column with the task default", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      json(200, {
+        benchmark_id: BENCHMARK_ID,
+        rounds: [
+          {
+            group_id: "g1",
+            created_at: "2026-10-11T10:00:00Z",
+            running: true,
+            task_count: 1,
+            tasks: [{ key: "acme/a", task_id: taskId(1), version: 1, digest: DIGEST }],
+            columns: [
+              {
+                config_digest: DIGEST,
+                harness: "codex",
+                judges: [{ backend: "claude-code", model: "sonnet" }],
+                task_default_judge: true,
+                mean_reward: null,
+                scored_task_count: 0,
+                best: false,
+              },
+            ],
+            cells: [],
+          },
+        ],
+      }),
+    ),
+  );
+
+  const [round] = await fetchBenchmarkRounds(BENCHMARK_ID);
+
+  expect(round?.running).toBe(true);
+  expect(round?.columns[0]?.judges).toEqual([
+    { backend: "claude-code", model: "sonnet", effort: null },
+    null,
+  ]);
 });
