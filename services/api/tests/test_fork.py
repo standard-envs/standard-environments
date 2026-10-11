@@ -79,7 +79,8 @@ description = "Output is correct"
     assert payload["base_task_id"] is None
     assert payload["forked_from_digest"] == parent.digest
     assert payload["contributor_id"] == users["contributor"]
-    assert payload["org"] == "acme"
+    # Not a member of the parent's claimed org, so the fork lands in the caller's own.
+    assert payload["org"] == users["contributor"]
     assert payload["name"] == "learned-widget"
     assert payload["state"] == "draft"
     assert payload["current"]["sequence"] == 1
@@ -115,7 +116,10 @@ description = "Output is correct"
     assert {
         path for path in parent_files if parent_files[path] != fork_files[path]
     } == {"task.toml"}
-    assert b'name = "acme/learned-widget"' in fork_files["task.toml"]
+    assert (
+        f'name = "{users["contributor"]}/learned-widget"'.encode()
+        in fork_files["task.toml"]
+    )
 
     # Comparison reads one coherent current revision rather than racing four
     # independently fetched draft resources. The parent id is disclosed only
@@ -138,7 +142,7 @@ description = "Output is correct"
     assert snapshot["parent_task_id"] == str(parent.task_id)
     assert snapshot["harbor_digest"] != parent.digest
     assert snapshot["instruction"] == (parent_root / "instruction.md").read_text()
-    assert 'name = "acme/learned-widget"' in snapshot["task_toml"]
+    assert f'name = "{users["contributor"]}/learned-widget"' in snapshot["task_toml"]
     assert snapshot["app_slugs"] == ["sheets"]
     assert snapshot["criteria"]["criteria"]
     assert snapshot["validity_gate"] is None
@@ -417,7 +421,7 @@ async def test_parent_owner_and_admin_can_list_exact_fork_lineage(
             {
                 "draft_id": created.json()["draft_id"],
                 "contributor_id": users["contributor"],
-                "org": "acme",
+                "org": users["contributor"],
                 "name": "lineage-fork",
                 "current_revision_id": created.json()["current"]["revision_id"],
             }

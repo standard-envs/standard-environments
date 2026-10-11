@@ -327,7 +327,7 @@ def require_session(request: Request, principal: CurrentUser) -> Principal:
     if prefix and token.startswith(prefix):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="manage API keys from a signed-in browser session, not with a key",
+            detail="this change takes a signed-in browser session, not an API key",
         )
     return principal
 

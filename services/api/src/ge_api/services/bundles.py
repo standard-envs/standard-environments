@@ -64,6 +64,7 @@ from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
+from ge_api.services.orgs import org_refusal
 from ge_api.services.task_runtime import inspect_task_runtime
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
@@ -284,6 +285,10 @@ class BundleError(ValueError):
 
 class TaskIdentityInAuthoring(BundleError):
     """Immutable ingest cannot mint an identity reserved by another writer."""
+
+
+class TaskOrgRefused(TaskIdentityInAuthoring):
+    """The caller may not add a version under that `org`; the message says why."""
 
 
 class TaskComposeRefused(BundleError):
@@ -719,6 +724,24 @@ async def index_prepared_bundle(
             created=False,
             gate=gate,
         )
+
+    # Only a fork kept in its parent's org skips membership; a chosen org does not.
+    parent_org = (
+        await session.scalar(
+            sa.select(Task.org).where(Task.digest == forked_from_digest).limit(1)
+        )
+        if forked_from_digest is not None
+        else None
+    )
+    refusal = await org_refusal(
+        session,
+        principal.user_id,
+        metadata.org,
+        metadata.name,
+        fork=parent_org == metadata.org,
+    )
+    if refusal is not None:
+        raise TaskOrgRefused(refusal)
 
     # Version is a label, not the identity. Derived at insert time from what is
     # already indexed under this (org, name), so it stays a dense 1..N sequence

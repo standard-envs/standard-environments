@@ -30,6 +30,7 @@ from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
     BundleError,
     TaskIdentityInAuthoring,
+    TaskOrgRefused,
     index_prepared_bundle,
     prepare_stored_bundle,
 )
@@ -135,6 +136,10 @@ async def ingest(
     except _EmptyUpload as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
+        ) from exc
+    except TaskOrgRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except TaskIdentityInAuthoring as exc:
         raise HTTPException(

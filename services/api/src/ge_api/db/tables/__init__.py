@@ -290,6 +290,8 @@ __all__ = [
     "RfqSubmission",
     "Submission",
     "SkillOverlay",
+    "Org",
+    "OrgMember",
     "GithubInstallationGrant",
     "RepoBenchmark",
     "RepoImport",
@@ -324,6 +326,7 @@ __all__ = [
     "ValidityGateRun",
 ]
 
+from ge_api.db.tables.orgs import Org, OrgMember
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,
