@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import random
 import tarfile
+import time
 import zipfile
 
 import pytest
@@ -38,6 +39,35 @@ def test_clean_bytes_are_not_a_finding() -> None:
     scan = LeakScan("notes.txt", PLATFORM)
     scan.feed(b"hello\n" * 1000)
     assert scan.close() is False
+
+
+@pytest.mark.parametrize(
+    "unit", [b"-----BEGIN PRIVATE KEY-----\n", b"eyJ-"], ids=["pem", "jwt"]
+)
+def test_repeated_shape_openings_scan_in_linear_time(unit: bytes) -> None:
+    """A tiny upload of repeated openings cannot hold the scanner for seconds."""
+    data = unit * (512 * 1024 // len(unit))
+    started = time.monotonic()
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(data)
+    scan.close()
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        b"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
+        b'"token": "eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"',
+        b"Authorization: Bearer-ish eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK",
+    ],
+    ids=["pem", "jwt", "jwt-after-space"],
+)
+def test_linear_shapes_still_find_keys_and_jwts(secret: bytes) -> None:
+    """The linear forms find what the registry shapes found in real files."""
+    scan = LeakScan("notes.txt", PLATFORM)
+    scan.feed(b"x\n" + secret + b"\n")
+    assert scan.close() is True
 
 
 class _Reads(io.BytesIO):

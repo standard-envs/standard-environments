@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-10T22:07:42.739107+00:00"
+timestamp: "2026-10-11T00:10:55.873693+00:00"
 status: stable
 verified:
   - by: "claude/server-secret-scan"
-    at: "2026-10-10T22:10:00Z"
-    details: "Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
-    method: "Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
+    at: "2026-10-11T00:10:55Z"
+    details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
+    method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
     details: "Attestation only (repo imports, 2026-10-10): services/api/openapi.json adds the repository import and benchmark routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to 6a36865f45b6 for repo_imports, repo_import_tasks and repo_benchmarks; db/tables/__init__.py exports RepoImport, RepoImportTask and RepoBenchmark; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
@@ -792,7 +792,9 @@ archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, 
 entry count read from its end record before its directory is built), a platform key under
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. Any finding
 that no repeatable `allow` query glob (`ge push --allow`) names refuses the upload with a 422
-listing the findings, so nothing is indexed. The stored files stay in the CAS unreferenced, as
+listing the findings, so nothing is indexed. The byte check uses the scrubber's shapes except
+its PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's
+BEGIN line alone is a finding, and a JWT must start a run of token characters. The stored files stay in the CAS unreferenced, as
 after any other refusal. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,

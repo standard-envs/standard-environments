@@ -39,6 +39,18 @@ _EXTRA_SHAPES = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
     re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    # A JWT starts a run of token characters. The registry's form also starts after a
+    # `-` inside a run, so `eyJ-` repeated retries every start across the whole run.
+    re.compile(
+        r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    ),
+)
+#: Registry shapes whose search time grows with the square of hostile input, replaced
+#: by the linear forms above; for a PEM key the BEGIN line alone is the finding.
+_QUADRATIC_SHAPES = frozenset({"private-key", "oauth-jwt"})
+_UPLOAD_SHAPES = (
+    tuple(pattern for name, pattern in SHAPES if name not in _QUADRATIC_SHAPES)
+    + _EXTRA_SHAPES
 )
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
@@ -80,8 +92,7 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
-        any(pattern.search(text) for _, pattern in SHAPES)
-        or any(pattern.search(text) for pattern in _EXTRA_SHAPES)
+        any(pattern.search(text) for pattern in _UPLOAD_SHAPES)
         or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
     )
