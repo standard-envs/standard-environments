@@ -1937,6 +1937,41 @@ it("marks a custom benchmark's run scores stale after a rerun from its Runs list
   expect(client.getQueryState(roundsKey)?.isInvalidated).toBe(true);
 });
 
+it("says a comparison sibling's Run again reruns the whole comparison", async () => {
+  const finished = groupWire();
+  const sibling = {
+    ...finished,
+    comparison_id: "c0ffee00-0000-4000-8000-000000000001",
+    children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
+    progress: { ...finished.progress, queued_count: 0, running_count: 0 },
+  };
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ ...sibling, group_id: UNNAMED_ID }), {
+            status: 202,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(sibling),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  const button = screen.getByRole("button", { name: "Run comparison again" });
+  expect(button).toHaveAttribute("title", expect.stringContaining("every version"));
+  fireEvent.click(button);
+
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Started the whole comparison again",
+  );
+  const [, init] = fetchMock.mock.calls.find(([, call]) => call?.method === "POST")!;
+  expect(JSON.parse(String(init!.body))).toEqual({
+    idempotency_key: expect.stringMatching(/^rerun:c0ffee00-0000-4000-8000-000000000001:/),
+  });
+});
+
 it("offers no Run again while a group still has a task running", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
   renderTable();

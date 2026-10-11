@@ -101,18 +101,22 @@ async def rerun_request(
             "this run's stored launch no longer fits the launch form; launch it from "
             "its benchmark instead"
         ) from exc
-    # A launch that named no credential still binds the ones it was given.
-    if group.submitted_by != principal.user_id and (
-        any(run.credential_id or run.judge_credential_id for run in runs)
-        or any(
+    if group.submitted_by != principal.user_id:
+        # A launch that named no credential still binds the ones it was given.
+        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
             sibling.agent_credential_id or sibling.judge_credential_id
             for sibling in siblings
-        )
-    ):
-        raise RunGroupForbidden(
-            "this run used its submitter's stored credentials, so only they can run "
-            "it again"
-        )
+        ):
+            raise RunGroupForbidden(
+                "this run used its submitter's stored credentials, so only they can "
+                "run it again"
+            )
+        # A draft runs for its owner alone, so the launch would only be refused later.
+        if any(run.task_drafts for run in runs):
+            raise RunGroupForbidden(
+                "this run ran its submitter's task drafts, so only they can run it "
+                "again"
+            )
     if await _unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
             "this run is still going, or may yet retry a failed task; run it again "
@@ -219,6 +223,9 @@ async def _rerun_selection(
         if name not in newest or task.version > newest[name].version:
             newest[name] = task
     # One member per task it ran, so a name with several versions never widens the run.
+    # Reviewed: a task that left, whose name's newest member the run also ran, has no
+    # member of its own to stand for it and is left out like any task that left; the
+    # run goes on over the members still there, as a benchmark runs what it holds now.
     current: dict[UUID, None] = {}
     for task_id, org, name in ran:
         if task_id in held:

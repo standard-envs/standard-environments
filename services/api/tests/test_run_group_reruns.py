@@ -481,3 +481,59 @@ async def test_run_again_waits_for_results_to_be_ingested(
 
     assert early.status_code == 409, early.text
     assert "still going" in early.json()["detail"]
+
+
+async def test_only_the_submitter_reruns_a_run_of_their_task_drafts(
+    client, session, users
+) -> None:
+    """A launch that ran task drafts ran its submitter's own: an admin's Run again is
+    refused with the reason, not by the launch failing later."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-drafts")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    draft = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {
+            **stored.launch_request["run"],
+            "task_drafts": {str(forks[0].task_id): draft},
+        },
+    }
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-drafts-admin", user=ADMIN)
+
+    assert refused.status_code == 403, refused.text
+    assert "task drafts, so only they can run it again" in refused.json()["detail"]
+
+
+async def test_a_subset_rerun_leaves_out_a_version_that_left_beside_one_it_also_ran(
+    client, session, users
+) -> None:
+    """A subset that ran two versions of one name, one of which has since left, runs
+    the one still there once: the version that left has no member to stand for it."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    second = await _member(session, benchmark_id, forks[0], version=2)
+    await session.commit()
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id), str(second.task_id)]},
+        "rerun-two-versions",
+    )
+    await _finish(session, first)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == forks[0].task_id
+        )
+    )
+    await session.commit()
+
+    again = await _rerun(client, first, "rerun-two-versions-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(second.task_id)
+    ]

@@ -551,11 +551,19 @@ function GroupRow({
               <button
                 type="button"
                 disabled={rerun.isPending}
-                onClick={() => rerun.mutate(group.groupId)}
-                title="Runs this launch again, every target, on the source's current tasks."
+                onClick={() => rerun.mutate(group)}
+                title={
+                  group.comparisonId
+                    ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
+                    : "Runs this launch again, every target, on the source's current tasks."
+                }
                 className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
               >
-                {rerun.isPending ? "Starting…" : "Run again"}
+                {rerun.isPending
+                  ? "Starting…"
+                  : group.comparisonId
+                    ? "Run comparison again"
+                    : "Run again"}
               </button>
             )}
             {rerun.error ? (
@@ -564,7 +572,9 @@ function GroupRow({
               </span>
             ) : rerun.isSuccess ? (
               <span role="status" className="text-ok">
-                Started a new run; it is listed above.
+                {group.comparisonId
+                  ? "Started the whole comparison again; its runs are listed above."
+                  : "Started a new run; it is listed above."}
               </span>
             ) : null}
             {retryState.data && retryState.data.pendingCount > 0 ? (

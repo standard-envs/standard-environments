@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T20:02:20.681482+00:00"
+timestamp: "2026-10-11T21:23:41.295918+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a task that left is left out even beside a version the run also ran, and that a run of its submitter's task drafts is the submitter's alone to rerun."
+    method: "Read the sentences against services/run_group_reruns._rerun_selection and rerun_request; test_run_group_reruns covers both. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): a paragraph before Run scores says how a rerun replays a group over the benchmark's members now: one member per task it ran, the bound key, who may rerun, when it is refused, and that a stored launch names its task drafts again."
@@ -314,10 +319,12 @@ that selected all of its source runs all of it again, members added since includ
 a dataset subset runs the same task ids; a custom benchmark subset, even one that
 named every member, runs one member per task it ran: that version while it is still
 a member, else the newest member of its `org/name`, so an edited task runs at its new
-version and a second version of the name never widens the run. A run that stored
-credentials, or was given one it did not name (`agent_credential_id`,
-`judge_credential_id` on the group), is rerun by its submitter only (403 for anyone
-else), and none is rerun while a task of it, or of a comparison sibling, has no final
+version and a second version of the name never widens the run. A task that left is
+left out, also when the name's newest member is one the run ran too (it stands for
+itself only), and the rerun is refused only when none is left. A run that stored
+credentials, was given one it did not name (`agent_credential_id`,
+`judge_credential_id` on the group), or ran its submitter's task drafts is rerun by
+its submitter only (403 for anyone else), and none is rerun while a task of it, or of a comparison sibling, has no final
 status yet (the runner's terminal status lands before results are ingested) or awaits
 the automatic retry decision (409). A trial's standalone regrade is not awaited: it
 runs no agent. A stored launch that named `task_drafts` names them again, so it is
