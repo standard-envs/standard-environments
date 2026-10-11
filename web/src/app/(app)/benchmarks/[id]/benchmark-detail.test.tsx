@@ -392,6 +392,33 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
   });
 
+  it("forgets blocked tasks seen for another identity", async () => {
+    const blocked = {
+      ...task(51),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
+      items:
+        (query?.offset ?? 0) === 0
+          ? [task(1)]
+          : [identityStore.getSnapshot().userId === identityStore.PRESETS.contributor.userId ? blocked : task(51)],
+      total: 120, limit: 50, offset: query?.offset ?? 0,
+    }));
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+    await user.click(corpusPageButton("Next page"));
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    await user.click(corpusPageButton("Previous page"));
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+
+    expect(await screen.findByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
+  });
+
   it("returns a pick to the launch once a refetch reports it runnable again", async () => {
     const blockedNow = {
       ...task(1),
@@ -1080,6 +1107,7 @@ describe("BenchmarkDetail", () => {
     const freed = await screen.findByRole("checkbox", { name: "Select Task 501" });
     expect(freed).toBeEnabled();
     expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
+    expect(screen.queryByText(/subset limit is reached/)).toBeNull();
     await user.click(freed);
     expect(freed).toBeChecked();
     expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();

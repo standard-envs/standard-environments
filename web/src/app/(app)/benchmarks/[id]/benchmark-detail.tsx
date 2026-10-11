@@ -184,10 +184,15 @@ function BenchmarkDetailForDataset({
   const page = tasks.data;
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
   const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());
-  const [blockedFrom, setBlockedFrom] = useState<{ page: typeof page; datasetId: string }>({ page: undefined, datasetId });
-  if (page !== blockedFrom.page || datasetId !== blockedFrom.datasetId) {
-    setBlockedFrom({ page, datasetId });
-    const next = new Set(datasetId === blockedFrom.datasetId ? blockedSeen : []);
+  const [blockedFrom, setBlockedFrom] = useState<{ page: typeof page; datasetId: string; userId: string }>({
+    page: undefined,
+    datasetId,
+    userId: identity.userId,
+  });
+  const sameScope = datasetId === blockedFrom.datasetId && identity.userId === blockedFrom.userId;
+  if (page !== blockedFrom.page || !sameScope) {
+    setBlockedFrom({ page, datasetId, userId: identity.userId });
+    const next = new Set(sameScope ? blockedSeen : []);
     for (const task of page?.items ?? []) {
       if (isSelectable(task)) next.delete(task.id);
       else next.add(task.id);
@@ -597,8 +602,8 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {!wholeBenchmarkSelected &&
-      selectedTaskCount >= MAX_SUBSET_TASKS &&
-      selectedTaskCount < totalTaskCount ? (
+      launchTaskCount >= MAX_SUBSET_TASKS &&
+      launchTaskCount < totalTaskCount ? (
         <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
           The 500-task subset limit is reached. Remove one to choose another.
         </p>
