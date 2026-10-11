@@ -192,7 +192,7 @@ async def readable_analyses(
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, newest first."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, limit=limit)
+    listed = await list_analyses(session, spec, principal, limit=limit)
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)

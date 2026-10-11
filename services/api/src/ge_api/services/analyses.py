@@ -283,11 +283,12 @@ async def can_read_analysis(
 
 
 async def list_analyses(
-    session: AsyncSession, spec: AnalysisTargetSpec, *, limit: int
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
 ) -> list[tuple[Analysis, str | None]]:
     """The target's newest *limit* analyses, each with its publisher's display name.
 
-    A job lists every `jobs` analysis that read it."""
+    A job lists the `jobs` analyses that read it and name only the caller's jobs
+    (every one, for an admin)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
@@ -303,6 +304,14 @@ async def list_analyses(
                 )
             )
         )
+        if not principal.is_admin:
+            # Filtered before the limit so an unreadable row cannot shorten a page.
+            foreign = (
+                sa.select(AnalysisJob.analysis_id)
+                .join(JobSubmission, JobSubmission.job_id == AnalysisJob.job_id)
+                .where(JobSubmission.submitted_by.is_distinct_from(principal.user_id))
+            )
+            query = query.where(Analysis.analysis_id.not_in(foreign))
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit

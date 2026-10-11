@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
@@ -288,3 +288,36 @@ async def test_listing_analyses_takes_a_fixed_number_of_queries(
 
     assert (five[0], one[0]) == (5, 1)
     assert five[1] == one[1]
+
+
+async def test_a_page_of_job_analyses_skips_unreadable_rows_before_its_limit(
+    client, session, users, tmp_path: Path
+) -> None:
+    """gitar (PR 814): an admin's analysis over two users' jobs is filtered before the
+    limit, so the owner's page still holds `limit` analyses they can read."""
+    mine, theirs = (
+        (await _job(session, OWNER)).job_id,
+        (await _job(session, STRANGER)).job_id,
+    )
+    await client.post(
+        f"/analyses?job_id={mine}&producer=p",
+        content=_report(tmp_path / "own"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    admin = await client.post(
+        f"/analyses?job_id={mine}&job_id={theirs}&producer=p",
+        content=_report(tmp_path / "admin"),
+        headers={**as_user("dev-admin"), **GZIP},
+    )
+    assert admin.status_code == 201, admin.text
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(admin.json()["analysis_id"]))
+        .values(created_at=sa.func.now() + sa.text("interval '1 minute'"))
+    )
+    await session.commit()
+
+    page = await client.get(f"/analyses?job_id={mine}&limit=1", headers=as_user(OWNER))
+
+    assert page.status_code == 200
+    assert [row["job_ids"] for row in page.json()] == [[str(mine)]]
