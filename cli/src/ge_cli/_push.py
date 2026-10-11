@@ -28,7 +28,7 @@ from ge_core.bundle import (
     is_skill_folder,
 )
 
-# `key_prefix` is re-exported for `ge push` and `ge skills push`.
+# `key_prefix` and `refusal_summary` are re-exported for `ge push` and `ge skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import (
     Findings,
@@ -39,6 +39,7 @@ from ge_core.secret_scan import (
     toml_secrets,
 )
 from ge_core.secret_scan import key_prefix as key_prefix
+from ge_core.secret_scan import refusal_summary as refusal_summary
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
@@ -144,13 +145,6 @@ def check_allow(allow: Sequence[str]) -> None:
     """Refuse *allow* globs past the server's limits before anything is packed."""
     if refusal := allow_limits_refusal(allow):
         raise PushRefused(refusal)
-
-
-def refusal_text(reasons: Findings) -> str:
-    """The first refused findings, and how many more there were."""
-    unlisted = len(reasons) - 10 + reasons.omitted
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
-    return "; ".join(reasons[:10]) + more
 
 
 def unsafe_reasons(

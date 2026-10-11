@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T04:23:54.430042+00:00"
+timestamp: "2026-10-11T04:41:28.500366+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T04:41:28Z"
+    details: "Server scope narrowed (2026-10-11): the credential-check text says the server opens no nested archive (one finding each, allowed by X!*), bounds task.toml before parsing, refuses sparse upload members, and leaves nested scanning to ge push."
+    method: "Read the new text against upload_secrets._reasons and NESTED_NOT_SCANNED, bundle_stream's flagged handling, bounded_tar.BoundedTarInfo, and secret_scan (allow_matcher, toml_secrets, _toml_too_complex, refusal_summary, _open_tar) at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T04:23:54Z"
     details: "Omitted count and CLI limits (2026-10-11): the paragraph says findings past the caps are counted in a field and the CLI checks the allow limits before packing."
@@ -839,40 +844,31 @@ mid-upload surfaces as itself, never as an unreadable archive. The archive reade
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
 from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`).
-It finds a credential file name, bytes that look like a credential, a platform key under this
-deployment's prefix, and a literal value under a sensitive `task.toml` key (a `task.toml` past
-the 2 MiB parse cap is not read; the parse refuses it by name). File bytes are scanned as they
-stream in; `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` and `.zip` files are opened and their
-members scanned, read back by range and never copied whole.
+It finds a credential file name, bytes that look like a credential (each file scanned as it
+streams in; a repeated path is judged by its last copy, the one stored), a platform key under
+this deployment's prefix, and a literal value under a sensitive `task.toml` key. A `task.toml`
+past the 2 MiB parse cap is not read (the parse refuses it by name), and one past 256 KiB, or
+with more than 64 dots on a line or brackets nested past 64 deep, is a finding unparsed. The
+upload's own tar reader refuses extended headers past 1 MiB and any sparse member.
 
-All of an upload's archives share one inspection budget, and running out of it is a finding:
+The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
+`.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
+with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
+holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'` as
+before. `ge push` still opens nested archives on the author's machine, under one budget per
+shipped archive (512 MiB, 100,000 members, 3 levels, 120 seconds, with skipped members,
+headers, zip directories and each archive opened charged) and the same parsing bounds: zip
+directories counted and capped at 64 MiB, members only stored or deflate, compressed tars
+opened by their magic, xz held to 80 MiB.
 
-- 512 MiB of bytes, each inspected byte charged once: member bytes as read (a member skipped
-  after a finding, or skipped by tarfile as unsupported, charged in full), tar extended
-  headers, zip central directories, a nested archive's bytes as it is copied, and 64 KiB for
-  each archive opened;
-- 100,000 members, zip folders included, and three levels of nesting;
-- 120 seconds of wall-clock time;
-- once the budget is spent, each later archive is a finding without being opened.
-
-Parsing is bounded too. A zip's central-directory records are counted before ZipFile builds
-them, and a directory that is not records, or is past 64 MiB, is refused; members are read in
-file order, and a member compressed other than stored or deflate (zipfile decodes lzma and bzip2
-without an output bound) is a finding, not opened. A tar's extended headers are capped at 1 MiB each, the same cap the upload's own tar
-headers have, and a member whose name is not UTF-8 is a finding shown with its bytes escaped. A `.tar.xz` is decoded stream after stream with liblzma held to 80 MiB. An
-archive inside an archive is copied into memory up to 64 MiB, and past that it is a finding.
-Findings, `task.toml` literals among them as its document is walked, are capped as they are
-found. Those an `allow` glob names are kept apart from the rest, and each kind is listed up to
-1,000 or 1 MiB of text with the remainder counted in a separate field (`omitted`), so no
-path can be read as that count and allowed findings never turn into refused ones; the 422
-names the first ten and how many more.
-
-Any finding that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512
-characters, which `ge push` and `ge skills push` check before packing, matched as one compiled pattern) names refuses the upload with a 422 listing the
-findings, so nothing is indexed. The byte check uses the scrubber's shapes except its PEM and
-JWT forms, whose search time grows with the square of a hostile input: a PEM key's BEGIN line
-alone is a finding, and a JWT is found at each word boundary by a linear search. The stored
-files stay in the CAS unreferenced, as after any other refusal. Forks and drafts derive a new
+Findings an `allow` glob names (at most 64 globs of at most 512 characters, which `ge push`
+and `ge skills push` check before packing; matched as one compiled pattern) are kept apart.
+Each kind is listed up to 1,000 or 1 MiB of text, and the rest are counted in a separate
+field (`omitted`). Any refused finding refuses the upload with a 422 that names the first ten
+and how many more, so nothing is indexed. The byte check uses the scrubber's shapes except its
+PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's
+BEGIN line alone is a finding, and a JWT is found at each word boundary by a linear search.
+The stored files stay in the CAS unreferenced, as after any other refusal. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static

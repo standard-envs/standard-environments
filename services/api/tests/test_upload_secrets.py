@@ -16,7 +16,6 @@ from ge_api.services import upload_secrets
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
-from ge_core.secret_scan import InspectionBudget
 from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 OWNER = "dev-contributor"
@@ -79,13 +78,14 @@ async def _task_count(session) -> int:
             "environment/big.log",
         ),
         (
+            # The server opens no archive a task holds: each is one finding.
             {"environment/repo.tar.gz": _tar_gz({"src/.netrc": b"machine x\n"})},
-            "environment/repo.tar.gz!src/.netrc: credential file name",
+            f"environment/repo.tar.gz: {upload_secrets.NESTED_NOT_SCANNED}",
             "environment/repo.tar.gz!*",
         ),
         (
             {"environment/data.zip": _zip({"notes.txt": TOKEN.encode()})},
-            "environment/data.zip!notes.txt: looks like a credential",
+            f"environment/data.zip: {upload_secrets.NESTED_NOT_SCANNED}",
             "environment/data.zip!*",
         ),
         (
@@ -178,28 +178,6 @@ async def test_a_skill_overlay_holding_a_credential_is_refused_unless_allowed(
     assert allowed.status_code == 201, allowed.text
 
 
-async def test_every_archive_in_an_upload_shares_one_inspection_budget(
-    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Archives each within the budget refuse together once their sum passes it, so
-    one request cannot spend a full budget per archive."""
-    monkeypatch.setattr(
-        upload_secrets,
-        "InspectionBudget",
-        lambda: InspectionBudget(bytes_left=10**9, members_left=3),
-    )
-    for name in ("a", "b"):
-        (bundle_dir / "environment" / f"{name}.tar.gz").write_bytes(
-            _tar_gz({"one.txt": b"1", "two.txt": b"2"})
-        )
-
-    refused = await _push(client, bundle_dir)
-
-    assert refused.status_code == 422, refused.text
-    assert "archive has too many members to inspect" in refused.json()["detail"]
-    assert await _task_count(session) == 0
-
-
 async def test_a_wrapped_bundle_names_findings_by_their_path_in_the_task(
     client, session, users, tmp_path: Path
 ) -> None:
@@ -281,31 +259,6 @@ async def test_an_overlong_allow_glob_is_refused(
     assert await _task_count(session) == 0
 
 
-async def test_a_spent_budget_stops_further_archives_from_being_opened(
-    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Once the upload's budget is spent, each later archive is a finding unopened,
-    not one more read and open."""
-    from ge_core import secret_scan
-
-    monkeypatch.setattr(
-        upload_secrets,
-        "InspectionBudget",
-        lambda: InspectionBudget(bytes_left=secret_scan._ARCHIVE_OPEN_BYTES + 1000),
-    )
-    for name in ("a", "b", "c"):
-        (bundle_dir / "environment" / f"{name}.tar.gz").write_bytes(
-            _tar_gz({"one.txt": b"1"})
-        )
-
-    refused = await _push(client, bundle_dir)
-
-    assert refused.status_code == 422, refused.text
-    detail = refused.json()["detail"]
-    assert "environment/b.tar.gz: archive expands past" in detail
-    assert "environment/c.tar.gz: not inspected, archive expands past" in detail
-
-
 async def test_a_configured_key_prefix_is_what_uploads_are_checked_for(
     client, api_app, session, users, bundle_dir: Path
 ) -> None:
@@ -333,13 +286,86 @@ async def test_an_upload_whose_many_findings_are_all_allowed_is_accepted(
     client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Allowed findings past the listing cap are counted as allowed, never refused."""
-    from ge_core import secret_scan
-
     monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 2)
-    (bundle_dir / "environment" / "fixtures.tar.gz").write_bytes(
-        _tar_gz({f"case{index}/.env": b"KEY=x\n" for index in range(5)})
-    )
+    for index in range(5):
+        case = bundle_dir / "environment" / f"case{index}"
+        case.mkdir()
+        (case / ".env").write_text("KEY=x\n")
 
-    accepted = await _push(client, bundle_dir, "environment/fixtures.tar.gz!*")
+    accepted = await _push(client, bundle_dir, "environment/case*/.env")
 
     assert accepted.status_code == 201, accepted.text
+
+
+async def test_a_task_holding_a_repository_archive_pushes_with_its_glob(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """The server opens no archive a task holds; `X!*`, the glob `ge push` users pass
+    for everything in X, allows X itself, so such a task pushes unchanged."""
+    (bundle_dir / "environment" / "repo.tar.gz").write_bytes(
+        _tar_gz({"src/app.py": TOKEN.encode()})
+    )
+
+    refused = await _push(client, bundle_dir)
+    accepted = await _push(client, bundle_dir, "environment/repo.tar.gz!*")
+
+    assert refused.status_code == 422, refused.text
+    assert upload_secrets.NESTED_NOT_SCANNED in refused.json()["detail"]
+    assert accepted.status_code == 201, accepted.text
+
+
+async def test_a_repeated_path_is_judged_by_its_last_member(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """A tar may repeat a path; the stored file is the last one, so a credential in an
+    earlier copy no longer refuses the upload."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.add(bundle_dir, arcname=".")
+        for data in (TOKEN.encode(), b"clean\n"):
+            info = tarfile.TarInfo("./environment/notes.txt")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 201, response.text
+
+
+async def test_a_refusal_names_how_many_findings_it_does_not_list(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long first finding can fill the byte cap; the rest are still counted."""
+    monkeypatch.setattr(secret_scan, "_MAX_FINDING_BYTES", 10)
+    for name in ("a", "b"):
+        (bundle_dir / "environment" / f"{name}.env").write_text("KEY=x\n")
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"].endswith("; and 1 more")
+
+
+async def test_a_sparse_member_in_an_upload_is_refused(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """The upload's own tar reader refuses a sparse member before parsing its map."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+        tar.add(bundle_dir, arcname=".")
+        info = tarfile.TarInfo("./environment/sparse")
+        info.type = tarfile.GNUTYPE_SPARSE
+        tar.addfile(info)
+
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "sparse member" in response.json()["detail"]

@@ -49,6 +49,9 @@ class BoundedTarInfo(tarfile.TarInfo):
     def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
         """Charge an extended header to its budget, then parse as tarfile does."""
         budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
+        if self.type == tarfile.GNUTYPE_SPARSE:
+            # tarfile reads a sparse map's extra blocks unbounded; no task needs one.
+            raise self.refusal(f"{self.subject} holds a sparse member; refused")
         cost = tarfile.BLOCKSIZE + self.size
         if self.type in _EXTENDED_HEADERS:
             self.charge(cost)

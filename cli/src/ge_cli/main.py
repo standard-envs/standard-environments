@@ -663,7 +663,7 @@ def _push_one(
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
-        raise _push.PushRefused(_push.refusal_text(reasons))
+        raise _push.PushRefused(_push.refusal_summary(reasons))
     for reason in reasons.allowed:
         typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
     if reasons.allowed.omitted:
@@ -755,7 +755,7 @@ def skills_push(
             skills_dir, bundle, _push.key_prefix(login.key), allow
         )
         if reasons:
-            raise _push.PushRefused(_push.refusal_text(reasons))
+            raise _push.PushRefused(_push.refusal_summary(reasons))
         for reason in reasons.allowed:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
         if reasons.allowed.omitted:

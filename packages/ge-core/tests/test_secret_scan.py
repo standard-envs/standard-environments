@@ -627,3 +627,95 @@ def test_a_package_config_at_an_archive_root_is_read_for_auth() -> None:
     scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
 
     assert out == ["a.tar!.npmrc: looks like a credential"]
+
+
+@pytest.mark.parametrize(
+    "method", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2], ids=["lzma", "bzip2"]
+)
+def test_a_zip_member_in_an_unbounded_compression_is_refused_unread(
+    method: int,
+) -> None:
+    """zipfile decodes lzma and bzip2 members without an output bound, so such a
+    member is a finding rather than opened."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        archive.writestr("notes.txt", b"hello")
+    data = buffer.getvalue()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
+
+    assert out == [f"d.zip!notes.txt: compression method {method} is not inspected"]
+
+
+def test_a_glob_for_everything_in_an_archive_allows_the_archive_itself() -> None:
+    """`X!*` names what X holds; a finding about X itself, such as the server's
+    nested-archive notice, is allowed by it too."""
+    out = secret_scan.Findings(["environment/repo.tar.gz!*"])
+
+    secret_scan.add_finding(out, "environment/repo.tar.gz: nested archive not scanned")
+    secret_scan.add_finding(out, "environment/repo.tar.gz.bak: credential file name")
+
+    assert out.allowed == ["environment/repo.tar.gz: nested archive not scanned"]
+    assert out == ["environment/repo.tar.gz.bak: credential file name"]
+
+
+def test_a_summary_counts_findings_past_a_long_first_one() -> None:
+    """One finding can fill the byte cap; the summary still says how many follow."""
+    out = secret_scan.Findings()
+    out.append("a.env: credential file name")
+    out.omitted = 1
+
+    assert secret_scan.refusal_summary(out) == "a.env: credential file name; and 1 more"
+
+
+def test_a_token_across_the_scan_window_boundary_is_found() -> None:
+    """Windows are scanned every 4 MiB; the overlap carries a token cut by that
+    boundary into the next window."""
+    window = secret_scan._SCAN_BYTES
+    data = b"x" * (window - 11) + b" " + TOKEN.encode() + b"\n"
+    scan = LeakScan("notes.txt", PLATFORM)
+    for start in range(0, len(data), 1024 * 1024):
+        scan.feed(data[start : start + 1024 * 1024])
+    assert scan.close() is True
+
+
+def test_a_deeply_dotted_task_toml_is_refused_unparsed() -> None:
+    """tomllib builds a table per dotted part, far past the bytes; past the depth
+    the file is a finding, answered at once."""
+    data = ("a" + ".a" * 10_000 + ' = "x"\n').encode()
+    out = secret_scan.Findings()
+    started = time.monotonic()
+
+    secret_scan.toml_secrets(data, out)
+
+    assert out == ["task.toml: too large or nested too deeply to check"]
+    assert time.monotonic() - started < 1
+
+
+def test_a_tar_is_opened_by_its_magic_not_by_guessing() -> None:
+    """tarfile's guess reads legacy .lzma data with no dictionary limit; only gzip,
+    bzip2 and xz magic open a compressed tar, so such data is unreadable."""
+    import lzma
+
+    data = lzma.compress(_tar({".netrc": b"x"}), format=lzma.FORMAT_ALONE)
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert len(out) == 1 and out[0].startswith("a.tar: unreadable archive")
+
+
+def test_a_sparse_tar_member_is_refused_before_it_is_parsed() -> None:
+    """tarfile reads a sparse member's map without bound, and no task needs one."""
+    info = tarfile.TarInfo("sparse")
+    info.type = tarfile.GNUTYPE_SPARSE
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        tar.addfile(info)
+    data = buffer.getvalue()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar: unreadable archive (archive holds a sparse member; refused)"]

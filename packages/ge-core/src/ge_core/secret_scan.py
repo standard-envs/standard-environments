@@ -86,6 +86,10 @@ _ARCHIVE_OPEN_BYTES = 64 * 1024
 #: Findings listed in full; the rest are counted in `FindingList.omitted`.
 _MAX_FINDINGS = 1000
 _MAX_FINDING_BYTES = 1024 * 1024
+#: A task.toml read for literal secrets: its size, and the dots on one line and the
+#: bracket depth (an over-count, strings included) past which it is not parsed.
+_MAX_TASK_TOML_BYTES = 256 * 1024
+_MAX_TOML_DEPTH = 64
 #: `allow` globs one push may pass, and the length of each; real ones name a path.
 MAX_ALLOW_GLOBS = 64
 MAX_ALLOW_GLOB_CHARS = 512
@@ -260,6 +264,12 @@ class Findings(FindingList):
         super().__init__()
         self.matches = allow_matcher(list(allow))
         self.allowed = FindingList()
+
+
+def refusal_summary(findings: FindingList) -> str:
+    """The first ten findings, and how many more were found."""
+    more = max(len(findings) - 10, 0) + findings.omitted
+    return "; ".join(findings[:10]) + (f"; and {more} more" if more else "")
 
 
 def add_finding(out: list[str], finding: str) -> None:
@@ -437,7 +447,12 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
     if head == _XZ_MAGIC:
         stream = io.BufferedReader(_XzReader(handle))
         return tarfile.open(fileobj=stream, mode="r|", tarinfo=_Charged)
-    return tarfile.open(fileobj=handle, tarinfo=_Charged)
+    # By magic, never tarfile's guess, whose lzma reader takes any dictionary size.
+    if head[:2] == b"\x1f\x8b":
+        return tarfile.open(fileobj=handle, mode="r:gz", tarinfo=_Charged)
+    if head[:3] == b"BZh":
+        return tarfile.open(fileobj=handle, mode="r:bz2", tarinfo=_Charged)
+    return tarfile.open(fileobj=handle, mode="r:", tarinfo=_Charged)
 
 
 class _XzReader(io.RawIOBase):
@@ -520,6 +535,24 @@ def _zip_records(handle: Any, budget: InspectionBudget) -> int:
     return records
 
 
+def _toml_too_complex(data: bytes) -> bool:
+    """Whether *data* is past the size, dotted-key or bracket depth tomllib can parse
+    without memory far beyond its size (a long dotted key builds a table per part)."""
+    if len(data) > _MAX_TASK_TOML_BYTES:
+        return True
+    if any(line.count(b".") > _MAX_TOML_DEPTH for line in data.splitlines()):
+        return True
+    depth = 0
+    for byte in data:
+        if byte in b"[{":
+            depth += 1
+            if depth > _MAX_TOML_DEPTH:
+                return True
+        elif byte in b"]}":
+            depth = max(depth - 1, 0)
+    return False
+
+
 def _undecodable(name: str) -> bool:
     """Whether a tar member's *name* held bytes that are not UTF-8."""
     try:
@@ -542,11 +575,14 @@ def allow_limits_refusal(patterns: Sequence[str]) -> str | None:
 
 
 def allow_matcher(patterns: list[str]) -> Callable[[str], bool]:
-    """Whether a refusal's path matches a glob the author passed to `--allow`, the
-    globs compiled once into one pattern for every refusal it is asked about."""
+    """Whether a refusal's path matches a glob the author passed to `--allow`, compiled
+    once; `X!*` (everything in archive X) also allows archive X itself."""
     if not patterns:
         return lambda _reason: False
-    joined = re.compile("|".join(fnmatch.translate(pattern) for pattern in patterns))
+    archives = [pattern[:-2] for pattern in patterns if pattern.endswith("!*")]
+    joined = re.compile(
+        "|".join(fnmatch.translate(pattern) for pattern in [*patterns, *archives])
+    )
     return lambda reason: joined.match(reason.rpartition(": ")[0]) is not None
 
 
@@ -557,6 +593,9 @@ _PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
 def toml_secrets(data: bytes, out: list[str]) -> None:
     """Literal values under the platform's sensitive key names in a task.toml, added
     to *out* under the finding caps as the document is walked."""
+    if _toml_too_complex(data):
+        add_finding(out, "task.toml: too large or nested too deeply to check")
+        return
     try:
         document = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):

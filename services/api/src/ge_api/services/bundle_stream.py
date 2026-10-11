@@ -233,8 +233,11 @@ def _consume(
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
                 else:
                     stored = wait(storage.put_stream(source, size=member.size))
+                # A repeated path keeps its last member, so its last scan decides.
                 if scan is not None and scan.close():
                     collected.flagged.add(path)
+                else:
+                    collected.flagged.discard(path)
                 mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
                 collected.entries[path] = LayerEntry(
                     path, stored.digest, member.size, mode=mode
