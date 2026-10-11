@@ -249,6 +249,8 @@ async def list_target_analyses(
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
     job_ids: JobQuery = None,
+    # No cursor past 200 (Codex, PR 814, shown edge-case): a target gains an analysis
+    # only when someone uploads or launches one by hand, so a list stays far below it.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AnalysisRead]:
     """The newest *limit* analyses of one target; for jobs, every analysis that read

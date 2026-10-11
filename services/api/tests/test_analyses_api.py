@@ -351,3 +351,18 @@ def test_the_target_kinds_are_stated_once() -> None:
 
     assert TableTarget is AnalysisTarget
     assert AnalysisRead.model_fields["target_kind"].annotation is AnalysisTarget
+
+
+def test_the_target_check_names_every_target_kind() -> None:
+    """Codex (PR 814): the database check is built from `AnalysisTarget`, so a new
+    kind cannot be accepted by the API and refused by the table."""
+    from ge_api.analysis_targets import AnalysisTarget
+
+    check = next(
+        constraint
+        for constraint in Analysis.__table__.constraints
+        if str(constraint.name).endswith("target_kind_known")
+    )
+    text = str(check.sqltext)  # type: ignore[attr-defined]
+
+    assert all(f"'{kind.value}'" in text for kind in AnalysisTarget)

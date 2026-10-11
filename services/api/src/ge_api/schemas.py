@@ -3611,6 +3611,10 @@ class AnalysisRead(BaseModel):
     """A published analysis of a round, a run group or chosen jobs; a round analysis
     is `stale` once the round has moved past the revision it read."""
 
+    # The round routes return this too (Codex, PR 814, shown invalid): no generated
+    # client reads them; the web's types are hand-written in round-analyses-client.ts
+    # and the plugin reads JSON, and every round field is still sent on those routes.
+
     analysis_id: UUID
     target_kind: AnalysisTarget
     round_id: UUID | None = None

@@ -8,7 +8,11 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base, created_at, digest_check
+
+
+_TARGET_KINDS = ", ".join(repr(kind.value) for kind in AnalysisTarget)
 
 
 class Analysis(Base):
@@ -18,7 +22,8 @@ class Analysis(Base):
     __tablename__ = "analyses"
     __table_args__ = (
         sa.CheckConstraint(
-            "target_kind IN ('round', 'run_group', 'jobs')", name="target_kind_known"
+            f"target_kind IN ({_TARGET_KINDS})",
+            name="target_kind_known",
         ),
         sa.CheckConstraint(
             "(target_kind = 'round') = (round_id IS NOT NULL)", name="round_target"
