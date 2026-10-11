@@ -9,6 +9,8 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import CompletedRound
 from ge_api.deps import Contributor, CurrentUser, DbSession, Storage, UploadSlot
+# Shown invalid (CI review, PR 814): these routes are aliases of /analyses and must
+# behave exactly as it does, so they call its handler instead of a second copy.
 from ge_api.routers.analyses import _GZIP_BODY, publish, readable_analyses
 from ge_api.schemas import AnalysisRead, CompletedRoundRead
 from ge_api.services.analyses import target_spec

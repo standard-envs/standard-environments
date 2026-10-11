@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
@@ -366,3 +367,29 @@ def test_the_target_check_names_every_target_kind() -> None:
     text = str(check.sqltext)  # type: ignore[attr-defined]
 
     assert all(f"'{kind.value}'" in text for kind in AnalysisTarget)
+
+
+def test_a_jobs_target_holds_at_most_200_distinct_jobs() -> None:
+    """CI review (PR 814): 200 distinct jobs (repeats folded) are one target; 201 are
+    refused before any lookup."""
+    from ge_api.services.analyses import (
+        MAX_ANALYSIS_JOBS,
+        AnalysisRefused,
+        target_spec,
+    )
+
+    jobs = [uuid4() for _ in range(MAX_ANALYSIS_JOBS)]
+
+    spec = target_spec(round_id=None, group_id=None, job_ids=[*jobs, jobs[0]])
+    assert len(spec.job_ids) == MAX_ANALYSIS_JOBS == 200
+    with pytest.raises(AnalysisRefused, match="at most 200"):
+        target_spec(round_id=None, group_id=None, job_ids=[*jobs, uuid4()])
+
+
+async def test_the_jobs_cap_answers_422_on_the_wire(client, users) -> None:
+    """The route maps the refusal to 422 before reading any job or the body."""
+    query = "&".join(f"job_id={uuid4()}" for _ in range(201))
+
+    response = await client.get(f"/analyses?{query}", headers=as_user(OWNER))
+
+    assert response.status_code == 422
