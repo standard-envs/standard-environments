@@ -11,7 +11,7 @@ agent_timeout_sec = 21600
 [skill]
 # The folder the agent installs: SKILL.md at its root, these folders beside it.
 name = "analyze-runs"
-entry = "src/skills/analyze-runs/SKILL.md"
+entry = "src/plugin/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
 
 [inputs]

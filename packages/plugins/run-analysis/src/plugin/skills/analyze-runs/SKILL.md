@@ -10,8 +10,8 @@ The scripts never change anything on the platform, except the one publish in ste
 other request is a GET. In an app job nothing reaches the platform at all: the app staged
 its recorded responses and the run files, and it collects the report itself.
 
-Resolve the plugin root as `${CLAUDE_PLUGIN_ROOT}` in Claude, or as two directories above
-this file (`skills/analyze-runs/SKILL.md`) on other hosts. In an app job the skill folder is
+Resolve the plugin root as `${CLAUDE_PLUGIN_ROOT}` in Claude, or as `src/` (three directories
+above this file, `src/plugin/skills/analyze-runs/SKILL.md`) in this repository. In an app job the skill folder is
 the plugin root: `scripts/` sits beside this file. Below, `S` is `<plugin-root>/scripts`.
 
 ## Arguments

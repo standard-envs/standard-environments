@@ -92,7 +92,7 @@ plus one for the master summary, 12 Sonnet agents in all. Every task analysis pa
 ## Tests
 
 ```
-uv run pytest -q packages/plugins/run-analysis/src/tests
+uv run pytest -q packages/plugins/run-analysis/tests
 ```
 
 The tests replay real platform responses recorded on 2026-10-07 (`tests/fixtures/world.json`)

@@ -222,9 +222,9 @@ def python_surface(path: str) -> str | None:
         return "cli/tests"
     parts = Path(path).parts
     if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
-        # Not a uv package: its tests sit in its src/ (run-analysis) or beside it.
-        inside = f"packages/plugins/{parts[2]}/src/tests"
-        return inside if Path(inside).is_dir() else f"packages/plugins/{parts[2]}/tests"
+        # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit
+        # beside it.
+        return f"packages/plugins/{parts[2]}/tests"
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None

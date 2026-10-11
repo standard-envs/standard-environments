@@ -1248,18 +1248,6 @@ def test_pre_push_code_review_plugin_code_runs_its_own_suite(tmp_path: Path):
     assert "running the full gate" not in output
 
 
-def test_pre_push_plugin_with_tests_in_src_runs_that_suite(tmp_path: Path):
-    """A plugin that keeps its tests in src/ (run-analysis) runs that suite."""
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        "packages/plugins/run-analysis/src/scripts/ra_plan.py",
-        capture_all=True,
-        extra_base_paths=("packages/plugins/run-analysis/src/tests/test_plan.py",),
-    )
-    assert "<packages/plugins/run-analysis/src/tests>" in calls[-1]
-    assert "running the full gate" not in output
-
-
 def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
     calls, _output = _hook_make_calls_for_change(
         tmp_path,

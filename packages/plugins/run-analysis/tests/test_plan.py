@@ -303,7 +303,7 @@ def test_the_plan_names_every_group_that_gets_an_agent_including_report_only_gro
 
 def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
     """The skill passes the chosen pass bar to every fetch command."""
-    skill = (Path(ra_plan.__file__).parent.parent / "skills" / "analyze-runs" / "SKILL.md").read_text()
+    skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
     fetches = [line for line in skill.splitlines() if line.strip().startswith("python3 S/ra_fetch.py")]
     assert len(fetches) == 3 and all("[--pass-at <reward>]" in line for line in fetches)
 
