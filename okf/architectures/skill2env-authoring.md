@@ -38,6 +38,9 @@ verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"
     method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+  - by: claude/benchmark-prompts-workspace
+    at: '2026-10-11T18:30:00Z'
+    method: 'Attestation only (prompt workspaces, 2026-10-11): main.py registers the prompt_workspaces router; searched the body for main.py, router and include_router, and no passage names the API''s routers.'
     status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'
@@ -890,6 +893,9 @@ or mask success; mounted state survives collapse, while navigation recovery requ
 working storage. Server configuration supplies defaults and upload size.
 
 ## Hosted runner operations
+
+API startup configures publication verification for task-kind runners before
+capability probes, using the same trusted authority as request-time checks.
 
 For an already configured GCP/GCS deployment, enable conversion with
 `GE_SKILL2ENV__ENABLED=true` and restart its API/worker normally. Generation and

@@ -20,7 +20,7 @@ export class CustomBenchmarkRequestError extends Error {
 }
 
 /** Fetches an API path as JSON, throwing `CustomBenchmarkRequestError` on a non-2xx. */
-async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
+export async function fetchCustomBenchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
@@ -71,7 +71,7 @@ export async function fetchTaxonomyRegistry(
   signal?: AbortSignal,
 ): Promise<TaxonomyRegistry> {
   const wire = taxonomyWireSchema.parse(
-    await benchmarkJson("/custom-benchmarks/taxonomy", { signal }),
+    await fetchCustomBenchmarkJson("/custom-benchmarks/taxonomy", { signal }),
   );
   return {
     version: wire.version,
@@ -168,7 +168,7 @@ export async function fetchCustomBenchmarks(
   for (;;) {
     const params = new URLSearchParams({ limit: "200", offset: String(benchmarks.length) });
     const page = benchmarkPageWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks?${params}`, { signal }),
+      await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
     );
     benchmarks.push(...page.items.map(benchmarkFromWire));
     if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
@@ -182,7 +182,7 @@ export async function fetchCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, { signal }),
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}`, { signal }),
     ),
   );
 }
@@ -194,7 +194,7 @@ export async function createCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson("/custom-benchmarks", {
+      await fetchCustomBenchmarkJson("/custom-benchmarks", {
         method: "POST",
         signal,
         body: JSON.stringify(fieldsBody(fields)),
@@ -210,7 +210,7 @@ export async function updateCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, {
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}`, {
         method: "PATCH",
         body: JSON.stringify(fieldsBody(fields)),
       }),
@@ -224,7 +224,7 @@ export async function archiveCustomBenchmark(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${benchmarkId}/archive`, {
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/archive`, {
         method: "POST",
       }),
     ),
@@ -270,7 +270,7 @@ export async function fetchCustomBenchmarkMembers(
     offset: String(page.offset ?? 0),
   });
   const wire = memberPageWireSchema.parse(
-    await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks?${params}`, {
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks?${params}`, {
       signal,
     }),
   );
@@ -295,7 +295,7 @@ export async function setCustomBenchmarkOrder(
   taskIds: readonly string[],
   expectedTaskIds: readonly string[],
 ): Promise<void> {
-  await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks`, {
+  await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks`, {
     method: "PUT",
     body: JSON.stringify({ task_ids: taskIds, expected_task_ids: expectedTaskIds }),
   });
@@ -368,7 +368,7 @@ export async function forkTasks(
   signal?: AbortSignal,
 ): Promise<ForkResult> {
   const wire = forkResultWireSchema.parse(
-    await benchmarkJson("/forks", {
+    await fetchCustomBenchmarkJson("/forks", {
       method: "POST",
       signal,
       body: JSON.stringify({

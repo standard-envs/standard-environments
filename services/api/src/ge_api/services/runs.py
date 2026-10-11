@@ -48,6 +48,7 @@ from ge_api.db.load_setting_columns import load_setting_columns, load_settings_f
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    CustomBenchmarkTask,
     Dataset,
     Job,
     JobGatewayRoute,
@@ -537,6 +538,7 @@ async def list_runs(
     statuses: Sequence[RunStatus] | None = None,
     task_id: UUID | None = None,
     dataset_id: UUID | None = None,
+    custom_benchmark_id: UUID | None = None,
     grouped: bool | None = None,
     graded_only: bool = False,
     agent: str | None = None,
@@ -599,6 +601,16 @@ async def list_runs(
                 )
             )
             .correlate(JobSubmission)
+        )
+    if custom_benchmark_id is not None:
+        # A narrowing like `submitted_by`: the router has proved ownership and
+        # `job_visible_to` above still decides which member runs are readable.
+        conditions.append(
+            JobSubmission.task_id.in_(
+                sa.select(CustomBenchmarkTask.task_id).where(
+                    CustomBenchmarkTask.benchmark_id == custom_benchmark_id
+                )
+            )
         )
     if grouped is not None:
         grouped_child = (

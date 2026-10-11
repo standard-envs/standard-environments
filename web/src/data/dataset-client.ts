@@ -311,7 +311,7 @@ const roundJudgeWireSchema = evaluationConfigurationWireSchema.shape.judge.exten
   trial_count: z.number().int().positive(),
 });
 
-const leaderboardConfigurationWireSchema = evaluationConfigurationWireSchema
+export const leaderboardConfigurationWireSchema = evaluationConfigurationWireSchema
   .omit({ judge: true })
   .extend({ judges: z.array(roundJudgeWireSchema).min(1) });
 
@@ -388,7 +388,7 @@ function roundJudgeFromWire(wire: z.infer<typeof roundJudgeWireSchema>): RoundJu
 }
 
 /** A round's model identity and its judges, from the wire. */
-function leaderboardConfigurationFromWire(
+export function leaderboardConfigurationFromWire(
   wire: z.infer<typeof leaderboardConfigurationWireSchema>,
 ): LeaderboardConfiguration {
   const { judge: _first, ...model } = evaluationConfigurationFromWire({

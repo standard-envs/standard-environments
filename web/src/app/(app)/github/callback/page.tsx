@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 
+import { pushPullRequest, type PromptPullRequest } from "@/data/prompt-workspaces-client";
 import { connectGithub, type GithubConnection } from "@/data/repo-sources-client";
 
 import { GITHUB_CONNECTION_ACK, GITHUB_CONNECTION_MESSAGE, RepoPicker } from "../repo-picker";
@@ -15,8 +16,75 @@ const ACK_WAIT_MS = 1000;
 export default function GithubCallbackPage() {
   return (
     <Suspense fallback={null}>
-      <GithubCallback />
+      <GithubReturn />
     </Suspense>
+  );
+}
+
+/** A benchmark id; the state's id goes into an API path, so nothing else may. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A pull-request sign-in pushes the benchmark its `pr.<id>.` state names; any other
+ *  state connects GitHub. */
+function GithubReturn() {
+  const params = useSearchParams();
+  const code = params.get("code");
+  const state = params.get("state");
+  const [tag, benchmarkId = ""] = (state ?? "").split(".");
+  if (tag !== "pr" || !code || !state) return <GithubCallback />;
+  if (!UUID.test(benchmarkId)) {
+    return (
+      <p role="alert" className="mx-auto max-w-3xl p-6 text-[12.5px] text-warn">
+        This is not a pull request sign-in from a benchmark; start again from its Prompts tab.
+      </p>
+    );
+  }
+  return <PullRequestReturn benchmarkId={benchmarkId} code={code} state={state} />;
+}
+
+/** Hands GitHub's code to the push once, then links the pull request it made. */
+function PullRequestReturn({
+  benchmarkId,
+  code,
+  state,
+}: {
+  readonly benchmarkId: string;
+  readonly code: string;
+  readonly state: string;
+}) {
+  const [pull, setPull] = useState<PromptPullRequest | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
+
+  useEffect(() => {
+    // The code is single-use, so a re-render must not send it twice.
+    if (started.current) return;
+    started.current = true;
+    pushPullRequest(benchmarkId, { code, state }).then(setPull, (cause: unknown) =>
+      setError(cause instanceof Error ? cause.message : "GitHub refused the pull request"),
+    );
+  }, [benchmarkId, code, state]);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-6">
+      <h1 className="text-[15px] font-medium">Pull request</h1>
+      {error ? <p role="alert" className="text-[12.5px] text-warn">{error}</p> : null}
+      {pull ? (
+        <p className="text-[12.5px]">
+          Pushed {pull.files.length} file{pull.files.length === 1 ? "" : "s"} to{" "}
+          <code>{pull.branch}</code>:{" "}
+          <a href={pull.url} target="_blank" rel="noreferrer" className="underline">
+            Pull request #{pull.number}
+          </a>
+        </p>
+      ) : null}
+      {!pull && !error ? (
+        <p className="font-mono text-[11px] text-faint">pushing to GitHub…</p>
+      ) : null}
+      <Link href={`/benchmarks/custom/${benchmarkId}?view=prompts`} className="text-[12px] underline">
+        Back to the benchmark&apos;s prompts
+      </Link>
+    </div>
   );
 }
 
