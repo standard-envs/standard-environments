@@ -116,7 +116,9 @@ async def ingest(
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
-        result = await index_prepared_bundle(session, principal, prepared)
+        result = await index_prepared_bundle(
+            session, principal, prepared, repoint_benchmarks=True
+        )
     except _UploadTooLarge as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)

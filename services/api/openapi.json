@@ -12285,7 +12285,8 @@
           "needs_trust",
           "needs_review",
           "needs_revalidation",
-          "no_bundle"
+          "no_bundle",
+          "unindexed"
         ],
         "title": "RunAdmission",
         "type": "string"

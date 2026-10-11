@@ -181,6 +181,7 @@ class RunAdmission(StrEnum):
     NEEDS_REVIEW = "needs_review"
     NEEDS_REVALIDATION = "needs_revalidation"
     NO_BUNDLE = "no_bundle"
+    UNINDEXED = "unindexed"
 
 
 class RunReadinessRead(BaseModel):
@@ -235,7 +236,9 @@ class TaskRead(ORMModel):
     created_at: datetime
     superseded_by_task_id: UUID | None
     author_run_status: AuthoredRunStatus | None = None
-    #: Whether this version may run; every task read fills it (`task_reads`).
+    #: Whether this version may run; every task read fills it (`task_reads`). Kept
+    #: optional: reads such as `SubmissionDetail.model_validate` build a TaskRead from
+    #: the row before `task_read` fills it, and a required field would refuse them.
     run_readiness: RunReadinessRead | None = None
 
     @property

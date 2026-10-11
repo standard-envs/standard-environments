@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-10-11T02:37:05.181710+00:00"
 status: stable
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T02:37:05Z"
+    details: "Review fixes (2026-10-11): the run_readiness paragraph adds unindexed runtimes and can_trust following the schema check."
+    method: "Read the paragraph against run_admission.run_readiness and _runtime_indexed, owner_trust.trust_task's schema check, and sandbox's unindexed-runtime path. Not re-read otherwise."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:22Z"
     details: "Run readiness (2026-10-10): the Immutable source dependencies section gains a paragraph on run_readiness: every task read carries it, from services/run_admission.py, with its values and what it leaves to the launch."
@@ -1112,8 +1117,11 @@ Every task read (detail, lists, dataset and custom benchmark members, forks) car
 sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
 storage read, so a creation receipt reads as runnable and the launch still checks its
 evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
-`needs_trust` (`can_trust`: its author may trust it), `needs_review`, `needs_revalidation` or
-`no_bundle` with a reason. Lane readiness stays with the launch.
+`needs_trust` (`can_trust`: its author may trust it, false when the version failed the
+schema check that trust requires), `needs_review`, `needs_revalidation` or `no_bundle` with a
+reason. A version whose runtime was never indexed reads `unindexed`, runnable with a reason,
+since the launch then reads its bundle and decides there; a missing image policy means a
+published image only once the runtime is indexed. Lane readiness stays with the launch.
 An admin benchmark import counts as that acceptance. `benchmark_reference`
 imports land `accepted` (`TaskProvenance.imported_state`), and migration
 `1c2a3b4d5e6f` moved existing imports. Forks and uploads stay `draft` until reviewed.

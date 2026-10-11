@@ -191,3 +191,82 @@ async def test_a_re_push_moves_the_owners_live_benchmarks_to_the_new_version(
 
     assert await members(live) == [second["task_id"]]
     assert await members(archived) == [first["task_id"]]
+
+
+async def test_only_a_push_moves_the_owners_benchmarks(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Imports and publication index through the same function but repoint nothing:
+    an import keeps its own benchmark, replaced whole (`replace_owned_tasks`)."""
+    from ge_api.services.bundles import ingest_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    root = write_bundle(tmp_path / "task")
+    first = await _upload(client, root)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark = created.json()["benchmark_id"]
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark}/tasks/append",
+        json={"tasks": [{"task_id": first["task_id"], "digest": first["digest"]}]},
+        headers=as_user(OWNER),
+    )
+    assert appended.status_code == 200, appended.text
+
+    (root / "instruction.md").write_text("Do the thing, carefully.\n")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    second = await ingest_bundle(session, bundle_storage, owner, root)
+    await session.flush()
+    assert second.task.version == 2
+
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark}/tasks", headers=as_user(OWNER)
+    )
+    assert [item["task"]["task_id"] for item in page.json()["items"]] == [
+        first["task_id"]
+    ]
+
+
+async def test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image(
+    session,
+) -> None:
+    """A missing image policy proves an image run only once the runtime was indexed;
+    otherwise the launch reads the bundle, so the row says so."""
+    task = Task(
+        task_id=uuid4(),
+        digest="sha256:" + "c" * 64,
+        archive_digest="sha256:" + "a" * 64,
+        state=ReviewState.DRAFT,
+        runtime_image_policy=None,
+    )
+    (readiness,) = (await run_readiness(session, [task])).values()
+    assert readiness.admission is RunAdmission.UNINDEXED
+    assert readiness.reason is not None
+
+    task.runtime_verifier_environment_mode = "separate"
+    task.runtime_has_explicit_steps = False
+    task.runtime_image_references = []
+    (indexed,) = (await run_readiness(session, [task])).values()
+    assert indexed.admission is RunAdmission.IMAGE
+
+
+async def test_a_version_that_failed_the_schema_check_is_not_offered_trust(
+    client, session, users, tmp_path
+) -> None:
+    """Trust refuses such a version, so the read does not point its author at it."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import ValidityGateResult
+
+    task = await _upload(client, _on_demand(tmp_path / "task"))
+    await session.execute(
+        sa.update(ValidityGateResult)
+        .where(ValidityGateResult.task_id == task["task_id"])
+        .values(schema_valid=False)
+    )
+    await session.flush()
+
+    readiness = await _readiness(client, task["task_id"])
+    assert (readiness["runnable"], readiness["can_trust"]) == (False, False)
+    assert "schema check" in readiness["reason"]

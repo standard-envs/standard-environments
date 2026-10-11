@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-10T22:17:21.445262+00:00"
+timestamp: "2026-10-11T02:37:10.013261+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T02:37:10Z"
+    details: "Push-only repoint (2026-10-11): the Private saves sentence says only POST /bundles repoints, at any visibility, and imports and publication do not."
+    method: "Read the sentence against index_prepared_bundle's repoint_benchmarks flag, its callers in routers/bundles.py, repo_imports.py, forks.py and harbor_dataset_publish.py, and test_only_a_push_moves_the_owners_benchmarks."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-10T22:17:21Z"
     details: "Run readiness (2026-10-10): the Private saves section says a push of the owner's next version repoints their live benchmarks as a save does."
@@ -181,7 +186,9 @@ again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
 A push of the owner's next version (`POST /bundles`, which `ge push` calls) repoints
-the same way, inside ingest's identity lock, once the old version is superseded.
+the same way, inside ingest's identity lock, once the old version is superseded, whatever
+that version's visibility. Repository imports and dataset publication index through the
+same function without repointing: an import replaces its own benchmark whole.
 
 ## Runs
 

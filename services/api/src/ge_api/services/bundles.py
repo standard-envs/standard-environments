@@ -652,8 +652,10 @@ async def index_prepared_bundle(
     forked_from_digest: str | None = None,
     provenance: TaskProvenance | None = None,
     persist_taxonomy: bool = False,
+    repoint_benchmarks: bool = False,
 ) -> IngestResult:
-    """Index one already-stored bundle, one row per version.
+    """Index one already-stored bundle, one row per version; *repoint_benchmarks*
+    moves the author's live benchmarks off the version it supersedes (a push).
 
     Identity is Harbor's content digest; the archive digest is only an address.
     See the module docstring for why conflating them breaks trial resolution.
@@ -815,8 +817,12 @@ async def index_prepared_bundle(
             )
             .values(superseded_by_task_id=task.task_id)
         )
-        # An owner's new version moves their live benchmarks to it, as a saved edit.
-        if previous is not None and previous.contributor_id == principal.user_id:
+        # An owner's pushed version moves their live benchmarks to it, as a saved edit.
+        if (
+            repoint_benchmarks
+            and previous is not None
+            and previous.contributor_id == principal.user_id
+        ):
             await repoint_members(session, principal.user_id, previous, task)
 
     gate = await _write_gate(session, task, metadata)

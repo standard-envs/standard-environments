@@ -9,7 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Skill2EnvTaskOrigin, Task
+from ge_api.db.tables import Skill2EnvTaskOrigin, Task, ValidityGateResult
 from ge_api.schemas import RunAdmission, RunReadinessRead
 from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, owner_trusted_tasks
 from ge_core.models.review import ReviewState
@@ -41,6 +41,16 @@ def _generated(origin: Skill2EnvTaskOrigin, task: Task) -> RunReadinessRead:
     )
 
 
+def _runtime_indexed(task: Task) -> bool:
+    """Whether the index read the version's runtime; a launch reopens the bundle of
+    one it did not, so a missing image policy proves nothing there."""
+    return (
+        task.runtime_verifier_environment_mode is not None
+        and task.runtime_has_explicit_steps is not None
+        and task.runtime_image_references is not None
+    )
+
+
 async def run_readiness(
     session: AsyncSession, tasks: Sequence[Task]
 ) -> dict[UUID, RunReadinessRead]:
@@ -58,6 +68,15 @@ async def run_readiness(
             )
         )
     }
+    # Trust refuses a version that failed the schema check, so it is not offered.
+    schema_valid = set(
+        await session.scalars(
+            sa.select(ValidityGateResult.task_id).where(
+                ValidityGateResult.task_id.in_([task.task_id for task in tasks]),
+                ValidityGateResult.schema_valid.is_(True),
+            )
+        )
+    )
     readiness: dict[UUID, RunReadinessRead] = {}
     for task in tasks:
         origin = origins.get(task.task_id)
@@ -69,19 +88,33 @@ async def run_readiness(
             )
         elif origin is not None:
             read = _generated(origin, task)
-        elif task.runtime_image_policy != ON_DEMAND:
+        elif task.runtime_image_policy != ON_DEMAND and _runtime_indexed(task):
             read = RunReadinessRead(runnable=True, admission=RunAdmission.IMAGE)
         elif task.state is ReviewState.ACCEPTED:
             read = RunReadinessRead(runnable=True, admission=RunAdmission.ACCEPTED)
         elif source_build_admitted(task.state, task.task_id in trusted):
             read = RunReadinessRead(runnable=True, admission=RunAdmission.TRUSTED)
-        elif task.visibility in TRUSTABLE_VISIBILITY:
+        elif task.runtime_image_policy != ON_DEMAND:
+            read = RunReadinessRead(
+                runnable=True,
+                admission=RunAdmission.UNINDEXED,
+                reason="its runtime is not indexed: the launch reads its bundle and "
+                "refuses an on-demand build that is not accepted or trusted",
+            )
+        elif task.visibility in TRUSTABLE_VISIBILITY and task.task_id in schema_valid:
             read = RunReadinessRead(
                 runnable=False,
                 admission=RunAdmission.NEEDS_TRUST,
                 reason="it builds its images on demand: its author trusts this "
                 "version with ge push --trust, or it passes review",
                 can_trust=True,
+            )
+        elif task.visibility in TRUSTABLE_VISIBILITY:
+            read = RunReadinessRead(
+                runnable=False,
+                admission=RunAdmission.NEEDS_TRUST,
+                reason="it builds its images on demand and failed the server's schema "
+                "check, so its author fixes and re-pushes it before trusting it",
             )
         else:
             read = RunReadinessRead(
