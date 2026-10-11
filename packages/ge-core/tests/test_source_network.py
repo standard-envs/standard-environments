@@ -438,8 +438,10 @@ async def test_real_run_steps_cannot_reach_the_daemons_registry_hosts(
         )
         args = ("buildx", "build", "--builder", builder.name, *network.build_args())
         if shared_port:
-            with pytest.raises(TaskImageBuildError):
+            with pytest.raises(TaskImageBuildError) as failure:
                 await builder.command(*args, str(context), timeout=180)
+            # The probe step fails, after the base pull and the curl install passed.
+            assert 'failed to solve: process "/bin/sh -c ! curl' in str(failure.value)
         else:
             await builder.command(*args, str(context), timeout=180)
     finally:
