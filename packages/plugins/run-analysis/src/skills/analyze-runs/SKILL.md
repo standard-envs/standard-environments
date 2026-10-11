@@ -7,7 +7,8 @@ description: "Explain a finished benchmark run from its files: fetch one or more
 
 Scripts fetch, count and check. Agents read the downloaded files and write the judgment.
 The scripts never change anything on the platform, except the one publish in step 8: every
-other request is a GET.
+other request is a GET. In an app job nothing reaches the platform at all: the app staged
+its recorded responses and the run files, and it collects the report itself.
 
 Resolve the plugin root as `${CLAUDE_PLUGIN_ROOT}` in Claude, or as two directories above
 this file (`skills/analyze-runs/SKILL.md`) on other hosts. In an app job the skill folder is
@@ -23,9 +24,11 @@ the plugin root: `scripts/` sits beside this file. Below, `S` is `<plugin-root>/
 - `--previous <analysis-id>`: optional. The earlier analysis whose suggestions this run judges, so each task's analysis says whether they worked.
 - `--yes`: optional, for a run with nobody to ask (an app job). Skip the questions in steps 3 and 8 and go ahead; `--model` must then be given.
 
-Two environment variables must be set: `RUN_ANALYSIS_API_URL` and `RUN_ANALYSIS_API_KEY_FILE`
-(a file holding the API key). An app job sets `RUN_ANALYSIS_API_KEY` instead, for that job alone. Never put the key itself in a command, a file you write, or chat.
-If either is missing, stop and point the user at the plugin README.
+- `--recorded <folder>`: an app job's staged inputs (`responses.json` and `files/`), read instead of the platform.
+
+Outside an app job, two environment variables must be set: `RUN_ANALYSIS_API_URL` and `RUN_ANALYSIS_API_KEY_FILE`
+(a file holding the API key). Never put the key itself in a command, a file you write, or chat.
+If either is missing, stop and point the user at the plugin README. An app job uses `--recorded` and needs neither.
 
 ## Steps
 
@@ -62,7 +65,7 @@ If either is missing, stop and point the user at the plugin README.
 
 7. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. Report its `problems`, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
 
-8. **Publish.** When the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 7 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
+8. **Publish.** Skip this step in an app job: the app records the report from `<out>`. Otherwise, when the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 7 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
 
 ## Rules
 

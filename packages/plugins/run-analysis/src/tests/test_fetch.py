@@ -455,3 +455,44 @@ def test_several_jobs_are_indexed_as_one_set_of_tasks(api, out, capsys):
     assert code == 0 and index["mode"] == "job"
     assert index["job_ids"] == [first, second]
     assert {e["task_id"] for e in index["executions"]} == {TASK_PASSED_ONCE, TASK_NEVER_PASSED}
+
+
+def _recording(world, root):
+    """The app's recorded inputs for a world: each read body by path, and each served file
+    under files/<trial_id>/<path>, as the platform stages them for an in-app run."""
+    import urllib.parse
+
+    responses = {}
+    for key, body in world.items():
+        path, _, query = key.partition("?")
+        if path.endswith("/files/download"):
+            trial_id = path.split("/")[2]
+            name = urllib.parse.parse_qs(query)["path"][0]
+            if isinstance(body, dict) and "__text__" in body:
+                target = root / "files" / trial_id / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(body["__text__"], encoding="utf-8")
+        elif path != "/run-groups":
+            responses[path] = body
+    (root / "responses.json").write_text(json.dumps(responses), encoding="utf-8")
+    return root
+
+
+def test_recorded_inputs_replay_the_same_index_and_files(api, tmp_path, capsys):
+    """In-app, the fetch reads the platform's recorded responses and staged files instead of
+    the network, and writes the same run.json and run folder."""
+    live = tmp_path / "live"
+    assert fetch(live, capsys, EARLY, RERUN)[0] == 0
+    recorded = _recording(WORLD, tmp_path / "inputs")
+    replay = tmp_path / "replay"
+
+    code, _, index = fetch(replay, capsys, EARLY, RERUN, extra=("--recorded", str(recorded)))
+
+    assert code == 0
+    assert index == json.loads((live / "run.json").read_text())
+
+    def files(root):
+        """Every run file under a folder's raw/, by relative path."""
+        return sorted(p.relative_to(root).as_posix() for p in (root / "raw").rglob("*") if p.is_file())
+
+    assert files(replay) == files(live)

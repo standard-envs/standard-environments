@@ -106,6 +106,33 @@ class Api:
             part.unlink(missing_ok=True)
 
 
+class RecordedApi:
+    """An in-app run's platform: the read responses the app recorded for the target, by
+    path, and each served file under files/<trial_id>/<path>; nothing goes on the network."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        try:
+            self._responses = json.loads((root / "responses.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise Fatal(f"no recorded responses in {root}: {exc}") from None
+
+    def json(self, route: str, **params: Any) -> Any:
+        """The recorded body for *route*; paging is already merged, so params are ignored."""
+        if route not in self._responses:
+            raise NotFound(route)
+        return self._responses[route]
+
+    def download(self, route: str, dest: Path, **params: Any) -> None:
+        """Copy the staged file a download route names."""
+        trial_id = route.split("/")[2]
+        source = self._root / "files" / trial_id / params["path"]
+        if not source.is_file():
+            raise NotFound(route)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+
+
 def credentials() -> tuple[str, str]:
     """The platform URL and the API key: from the key file, or, in an app job, from
     RUN_ANALYSIS_API_KEY, which the platform sets for the job alone."""
@@ -412,13 +439,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--pass-at", type=float, help="reward an execution must reach to pass; default is any reward above 0"
     )
+    parser.add_argument(
+        "--recorded", type=Path, help="an in-app run's recorded inputs folder, read instead of the platform"
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
     index_path = args.out / INDEX_NAME
     previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
     bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar")
-    api = Api.from_env()
+    api = RecordedApi(args.recorded) if args.recorded else Api.from_env()
     try:
         if args.round:
             index = build_round_index(api, args.round, bar)
