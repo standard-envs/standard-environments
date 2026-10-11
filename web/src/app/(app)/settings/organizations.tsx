@@ -11,6 +11,11 @@ import { capabilitiesFor, useIdentity } from "@/lib/identity";
 /** The task identifier shape `OrgCreate` accepts; `..` is refused too. */
 const ORG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
+/** Clears every org change's last error, so a refusal never outlives the next action. */
+function resetChanges(changes: ReturnType<typeof useOrgChanges>) {
+  for (const change of [changes.create, changes.addMember, changes.removeMember, changes.linkGithub]) change.reset();
+}
+
 /** The orgs the user publishes tasks under: claim one, manage members, link GitHub. */
 export function Organizations() {
   const { identity } = useIdentity();
@@ -20,7 +25,11 @@ export function Organizations() {
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const linked = new Set((orgs.data?.orgs ?? []).map((org) => org.githubLogin?.toLowerCase()));
-  const unlinked = (orgs.data?.githubOrganizations ?? []).filter((login) => !linked.has(login.toLowerCase()));
+  const named = new Set((orgs.data?.orgs ?? []).map((org) => org.name));
+  // An org already named after the login (a link that failed) is linked from its card.
+  const unlinked = (orgs.data?.githubOrganizations ?? []).filter(
+    (login) => !linked.has(login.toLowerCase()) && !named.has(login.toLowerCase()),
+  );
   const failure = [changes.create.error, changes.addMember.error, changes.removeMember.error, changes.linkGithub.error, orgs.error]
     .filter((error) => error)
     .map((error) => error?.message)
@@ -28,6 +37,7 @@ export function Organizations() {
 
   /** Claims an org named after a connected GitHub Organization, then links the two. */
   async function adoptGithub(login: string) {
+    resetChanges(changes);
     const org = await changes.create.mutateAsync({ name: login.toLowerCase(), displayName: login });
     await changes.linkGithub.mutateAsync({ org: org.name, githubLogin: login });
   }
@@ -50,7 +60,7 @@ export function Organizations() {
                 value={name}
                 maxLength={128}
                 placeholder="general-environments"
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => { setName(event.target.value); changes.create.reset(); }}
                 className="input w-56"
               />
             </label>
@@ -67,10 +77,10 @@ export function Organizations() {
             <Button
               variant="primary"
               disabled={!ORG_NAME.test(name.trim()) || name.includes("..") || changes.create.isPending}
-              onClick={() => changes.create.mutate(
+              onClick={() => { resetChanges(changes); changes.create.mutate(
                 { name: name.trim(), displayName: displayName.trim() || null },
                 { onSuccess: () => { setName(""); setDisplayName(""); } },
-              )}
+              ); }}
             >
               {changes.create.isPending ? "Creating…" : "Create org"}
             </Button>
@@ -148,7 +158,7 @@ function OrgCard({
                 variant="danger"
                 size="sm"
                 disabled={changes.removeMember.isPending}
-                onClick={() => changes.removeMember.mutate({ org: org.name, userId: member.userId })}
+                onClick={() => { resetChanges(changes); changes.removeMember.mutate({ org: org.name, userId: member.userId }); }}
                 aria-label={`Remove ${member.displayName ?? UNNAMED} from ${org.name}`}
               >
                 Remove
@@ -165,16 +175,16 @@ function OrgCard({
             <input
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => { setEmail(event.target.value); changes.addMember.reset(); }}
               className="input w-64"
             />
           </label>
           <Button
             disabled={!email.trim() || changes.addMember.isPending}
-            onClick={() => changes.addMember.mutate(
+            onClick={() => { resetChanges(changes); changes.addMember.mutate(
               { org: org.name, email: email.trim() },
               { onSuccess: () => setEmail("") },
-            )}
+            ); }}
           >
             Add member
           </Button>
@@ -185,7 +195,7 @@ function OrgCard({
             <select
               value={org.githubLogin ?? ""}
               disabled={changes.linkGithub.isPending}
-              onChange={(event) => changes.linkGithub.mutate({ org: org.name, githubLogin: event.target.value || null })}
+              onChange={(event) => { resetChanges(changes); changes.linkGithub.mutate({ org: org.name, githubLogin: event.target.value || null }); }}
               className="input w-56"
               aria-label={`GitHub organization for ${org.name}`}
             >

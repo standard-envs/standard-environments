@@ -84,6 +84,8 @@ async def add_org_member(
     return _read(view)
 
 
+# Review note (PR 811): `user_id` is a WorkOS user id (`user_...`) or a dev preset id,
+# neither of which holds `/`, so the path segment always matches.
 @router.delete("/{org}/members/{user_id}")
 async def remove_org_member(
     org: str,

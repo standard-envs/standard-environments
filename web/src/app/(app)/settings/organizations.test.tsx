@@ -156,4 +156,49 @@ describe("Organizations", () => {
     expect(calls).toContainEqual([apiUrl("/orgs"), "POST"]);
     expect(calls).toContainEqual([apiUrl("/orgs/acme-inc/github"), "PUT"]);
   });
+
+  it("clears a refusal once the user edits the field it was about", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response({ orgs: [org()], github_organizations: [] }))
+        .mockResolvedValueOnce(response({ detail: "nobody has signed in with x@example.com" }, 409)),
+    );
+    const user = userEvent.setup();
+    mount();
+
+    const card = await screen.findByRole("article", { name: "Org general-environments" });
+    const field = within(card).getByLabelText("Add a member by email");
+    await user.type(field, "x@example.com");
+    await user.click(within(card).getByRole("button", { name: "Add member" }));
+    await screen.findByRole("alert");
+    await user.type(field, "m");
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops the create button once the org exists, so a failed link is fixed from the card", async () => {
+    const created = org({ name: "acme-inc", display_name: "Acme-Inc" });
+    let claimed = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          claimed = true;
+          return response(created, 201);
+        }
+        if (init?.method === "PUT") return response({ detail: "connect GitHub first" }, 409);
+        return response({ orgs: claimed ? [created] : [], github_organizations: ["Acme-Inc"] });
+      }),
+    );
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByRole("button", { name: "Create org from Acme-Inc" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("connect GitHub first");
+    await screen.findByRole("article", { name: "Org acme-inc" });
+    expect(screen.queryByRole("button", { name: "Create org from Acme-Inc" })).toBeNull();
+  });
 });
