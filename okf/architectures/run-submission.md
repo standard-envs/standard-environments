@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T23:11:35.645726+00:00"
+timestamp: "2026-10-11T23:19:05.035840+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:19:05Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a file arriving through the API refreshes its session's activity, the bridge allows it 2 GiB, and a finalized session signs no targets."
+    method: "Read against services/upload_sessions.keeping_active and upload_targets, routers/uploads.put_upload_file and web api-transport uploadBodyLimit; test_upload_sessions and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:11:35Z"
     details: "Upload sessions PR round 1 (2026-10-11): the session passage says the CLI's file list is read from the bundle it scanned and gated, and the packed route sends that bundle."
@@ -1006,7 +1011,9 @@ pages up to 100 needed files with a signed resumable-start URL each (`gcs-resuma
 bound to the file's exact size by `x-goog-content-length-range`); a
 store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
 body to staging and is refused where the store signs (the bridge streams that PUT as an
-upload route, under the same slots). The CLI sends 8 MiB chunks and, after
+upload route, under the same slots, up to the 2 GiB a task may unpack to). While such a
+file arrives its session's activity is refreshed every two minutes, so a long one is never
+taken for an idle upload. A finalized session signs no more targets (404). The CLI sends 8 MiB chunks and, after
 a dropped request, asks the session its offset and carries on; the platform key never goes
 to storage. A signed start URL lasts 15 minutes, so a file reached more than ten minutes
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI

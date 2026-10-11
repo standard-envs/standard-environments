@@ -878,3 +878,87 @@ async def test_a_file_put_is_refused_where_it_has_no_place(
     assert signing.status_code == 422 and "signed URL" in signing.json()["detail"]
     assert done.status_code == 201, done.text
     assert finalized.status_code == 404
+
+
+async def test_a_finalized_upload_signs_no_more_targets(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Once a session is finalized nothing more can be sent for it, so its targets
+    read as not found, as its file PUT and its cancel do."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+    before = await client.get(f"/uploads/{session_id}/targets", headers=as_user(OWNER))
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    after = await client.get(f"/uploads/{session_id}/targets", headers=as_user(OWNER))
+
+    assert (before.status_code, done.status_code) == (200, 201)
+    assert after.status_code == 404, after.text
+
+
+async def test_a_file_still_arriving_through_the_api_keeps_its_session_active(
+    client, session, users, tmp_path: Path, monkeypatch
+) -> None:
+    """A file sent through the API can take longer than the idle limit; its session's
+    activity moves while the bytes arrive, so an open at the cap does not replace it."""
+    from datetime import timedelta
+
+    import ge_api.services.upload_sessions as sessions
+
+    monkeypatch.setattr(sessions, "ACTIVITY_REFRESH", timedelta(0))
+    root = write_bundle(tmp_path / "bundle")
+    session_id = UUID((await _open(client, root)).json()["session_id"])
+    page = await client.get(f"/uploads/{session_id}/targets", headers=as_user(OWNER))
+    target = page.json()["items"][0]
+    data = (root / target["path"]).read_bytes()
+
+    async def slowly():
+        """The file in two parts, the session aged past the idle limit in between."""
+        yield data[:1]
+        await session.execute(
+            sa.update(UploadSession)
+            .where(UploadSession.session_id == session_id)
+            .values(last_active_at=sa.func.now() - sa.text("interval '11 minutes'"))
+        )
+        await session.commit()
+        yield data[1:]
+
+    sent = await client.put(
+        target["url"],
+        content=slowly(),
+        headers={**as_user(OWNER), "content-length": str(len(data))},
+    )
+    session.expire_all()
+    idle = await session.scalar(
+        sa.select(
+            UploadSession.last_active_at
+            < sa.func.now() - sa.text("interval '10 minutes'")
+        ).where(UploadSession.session_id == session_id)
+    )
+
+    assert sent.status_code == 204, sent.text
+    assert idle is False
+
+
+async def test_a_path_that_is_not_unicode_text_is_refused_by_the_request_model(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A JSON-escaped lone surrogate is no string to the request model (422), so the
+    path checks, which encode a path, never see one."""
+    import json
+
+    files = _files(write_bundle(tmp_path / "bundle"))
+    body = json.dumps({"files": [*files, {**files[0], "path": "LONE"}]})
+
+    refused = await client.post(
+        "/uploads",
+        content=body.replace("LONE", "a\\ud800b"),
+        headers={**as_user(OWNER), "content-type": "application/json"},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(UploadSession)) == 0
+    )

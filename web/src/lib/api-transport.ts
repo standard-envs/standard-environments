@@ -124,7 +124,7 @@ export async function forwardAuthenticatedRequest(
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher,
+    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, true, uploadBodyLimit(request, path),
   ));
 }
 
@@ -168,6 +168,15 @@ function isUpload(request: Request, path: string[]): boolean {
   return routes.some((upload) => upload.test(route));
 }
 
+/** Mirrors MAX_BUNDLE_DECOMPRESSED_BYTES in packages/ge-core/src/ge_core/bundle.py: one file's cap. */
+const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
+
+/** The body an upload session's file PUT may carry; undefined leaves a route its default cap. */
+function uploadBodyLimit(request: Request, path: string[]): number | undefined {
+  const filePut = request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(path.join("/")));
+  return filePut ? MAX_SESSION_FILE_BYTES : undefined;
+}
+
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
 const API_KEY_BODY_BYTES = 1024 * 1024;
 
@@ -201,7 +210,7 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  const limit = isUpload(request, path) ? undefined : API_KEY_BODY_BYTES;
+  const limit = isUpload(request, path) ? uploadBodyLimit(request, path) : API_KEY_BODY_BYTES;
   return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
     request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false, limit,
   ));
@@ -223,6 +232,6 @@ export async function forwardDevHeaderRequest(
     });
   }
   return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["X-Dev-User", devUserId], fetcher,
+    request, path, configuration, ["X-Dev-User", devUserId], fetcher, true, uploadBodyLimit(request, path),
   ));
 }

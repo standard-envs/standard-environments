@@ -3,9 +3,14 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-11T21:45:15.440125+00:00"
+timestamp: "2026-10-11T23:19:05.238008+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:19:05Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the bridge paragraph says a session's file PUT may carry 2 GiB."
+    method: "Read against web/src/lib/api-transport.ts uploadBodyLimit and MAX_SESSION_FILE_BYTES; api-transport.test covers it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T21:45:15Z"
     details: "Upload sessions review (2026-10-11): the bridge paragraph lists PUT /uploads/{id}/files/{n} as a sixth streamed upload route and says when ge push still sends bytes through the bridge."
@@ -218,7 +223,7 @@ without the Origin check, for FastAPI to verify; a session still wins over a key
 `store_streamed_bundle` route, `POST /skill2env/sources/upload`, and `PUT /uploads/{id}/files/{n}`), and six in all, so two of the
 API's eight readers stay free (429 past either). `ge push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
-files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those six paths: Next buffers the body of a
+files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those six paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the

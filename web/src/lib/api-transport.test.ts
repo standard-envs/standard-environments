@@ -361,6 +361,21 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(["uploads", "s1", "finalize"], 2 * 1024 * 1024)).status).toBe(413);
   });
 
+  it("lets a session's file be as large as a task's unpacked cap, and a packed upload no larger than before", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    // Only the declared length is checked up front, so no body of that size is built here.
+    const declare = (path: string[], method: string, bytes: number) => forwardApiKeyRequest(
+      new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+        method, headers: { authorization: "Bearer ge-sk-0123456789ab.secret", "content-length": String(bytes) }, body: "x",
+      }),
+      path, configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const GIB = 1024 ** 3;
+    expect((await declare(["uploads", "s1", "files", "3"], "PUT", 2 * GIB)).status).toBe(200);
+    expect((await declare(["uploads", "s1", "files", "3"], "PUT", 2 * GIB + 1)).status).toBe(413);
+    expect((await declare(["bundles"], "POST", GIB)).status).toBe(413);
+  });
+
   it("counts an upload session's file against the same upload slots", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {

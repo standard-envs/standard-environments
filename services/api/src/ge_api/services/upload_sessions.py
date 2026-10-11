@@ -6,7 +6,8 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -78,6 +79,8 @@ MAX_OPEN_SESSIONS = 2
 #: With no targets read and no file sent for this long, an open session at the cap
 #: gives way to a new one: a push that is still going is never replaced.
 IDLE_AFTER = timedelta(minutes=10)
+#: A file arriving through the API refreshes its session's activity this often.
+ACTIVITY_REFRESH = timedelta(minutes=2)
 #: Upload targets one page signs.
 TARGET_PAGE = 100
 #: Staged copies deleted at once after a finalize.
@@ -119,8 +122,10 @@ async def open_session(
         raise UploadRefused(refusal)
     now = datetime.now(UTC)
     owned = await _owned_digests(session, storage, principal, body.task)
-    # One caller's opens run one at a time, in every API process, so the cap holds;
-    # a no-key lock, taken after the storage reads, holds up nothing else of theirs.
+    # One caller's opens run one at a time, in every API process, so the cap holds.
+    # Reviewed: `key_share=True` without `read` is FOR NO KEY UPDATE, not FOR KEY
+    # SHARE: it conflicts with itself, so a second open waits (tested), and it leaves
+    # foreign-key checks against the user row alone.
     await session.execute(
         sa.select(User.user_id)
         .where(User.user_id == principal.user_id)
@@ -291,6 +296,9 @@ async def upload_targets(
     """Signed targets for up to *limit* needed files from ordinal *start*; a client
     mid-upload reads one to show it is still going."""
     row = await _owned_session(session, principal, session_id)
+    if row.finalized_at is not None:
+        # A finalized upload takes no more files, so nothing is signed for it.
+        raise UploadSessionNotFound(f"upload {session_id} is finalized")
     row.last_active_at = datetime.now(UTC)
     files = list(
         await session.scalars(
@@ -350,6 +358,24 @@ async def needed_file(
     if await storage.upload_url(name, size=file.size) is not None:
         raise UploadRefused("upload this file to its signed URL, not the API")
     return name, file.size
+
+
+async def keeping_active(
+    session: AsyncSession, session_id: UUID, body: AsyncIterator[bytes]
+) -> AsyncIterator[bytes]:
+    """*body*'s chunks, with the session's activity refreshed while they arrive, so a
+    long file sent through the API is never taken for an idle upload."""
+    refreshed = time.monotonic()
+    async for chunk in body:
+        if time.monotonic() - refreshed >= ACTIVITY_REFRESH.total_seconds():
+            await session.execute(
+                sa.update(UploadSession)
+                .where(UploadSession.session_id == session_id)
+                .values(last_active_at=sa.func.now())
+            )
+            await session.commit()
+            refreshed = time.monotonic()
+        yield chunk
 
 
 async def finalize(

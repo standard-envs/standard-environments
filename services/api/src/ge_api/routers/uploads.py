@@ -25,6 +25,7 @@ from ge_api.services.upload_sessions import (
     UploadSessionNotFound,
     close_session,
     finalize,
+    keeping_active,
     needed_file,
     open_session,
     upload_targets,
@@ -132,7 +133,8 @@ async def put_upload_file(
     with _session_errors(), ingest_refusals():
         name, size = await needed_file(session, storage, principal, session_id, ordinal)
         await session.commit()
-        await staged_upload(storage, name, request.stream(), size=size)
+        body = keeping_active(session, session_id, request.stream())
+        await staged_upload(storage, name, body, size=size)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
