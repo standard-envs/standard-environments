@@ -1,0 +1,154 @@
+"""The improve loop (ge-analyze, 2026-10-10): an analysis suggests changes per task, and the
+next analysis gives each earlier suggestion a verdict."""
+
+from __future__ import annotations
+
+import json
+
+import ra_check
+import ra_common
+import ra_fetch
+import ra_plan
+import ra_previous
+import ra_report
+from conftest import EARLY, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
+
+TASK_NAME_KEY = "name"
+
+
+def _earlier(out, index) -> dict:
+    """A previous analysis's recommendations naming one suggestion for the task that passed once."""
+    name = index["tasks"][TASK_PASSED_ONCE][TASK_NAME_KEY]
+    return {
+        "schema": 1,
+        "suggestions": [
+            {
+                "id": f"{name}:1",
+                "task": name,
+                "task_version": 1,
+                "where": "task_prompt",
+                "change": "Name the output file in the first sentence.",
+                "expect": "The agent writes the right file on the first try.",
+            }
+        ],
+        "verdicts": [],
+    }
+
+
+def _previous(out, index, tmp_path, capsys) -> str:
+    """Load the earlier suggestions with ra_previous --file; returns the suggestion id."""
+    found = _earlier(out, index)
+    source = tmp_path / "earlier.json"
+    source.write_text(json.dumps(found))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    return found["suggestions"][0]["id"]
+
+
+def _problems(out) -> dict:
+    """ra_check's problems by task id."""
+    index = ra_common.load_index(out)
+    return {task_id: problems for task_id, (_, problems) in ra_check.check_all(out, index).items()}
+
+
+def test_a_suggestion_outside_the_known_kinds_is_named(api, out):
+    index = fetch(out, EARLY)
+    block = block_for(index, TASK_PASSED_ONCE)
+    block["suggestions"] = [{"where": "vibes", "change": "x", "expect": ""}]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+
+    problems = " | ".join(_problems(out)[TASK_PASSED_ONCE])
+
+    assert "where must be one of: task_prompt, grader, environment, agent_setup" in problems
+    assert "suggestion 1: expect must be one sentence" in problems
+
+
+def test_an_earlier_suggestion_must_get_a_verdict(api, out, tmp_path, capsys):
+    """A task with an earlier suggestion is not valid until its analysis judges it."""
+    index = fetch(out, EARLY)
+    earlier = _previous(out, index, tmp_path, capsys)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+
+    assert f"needs a verdict on earlier suggestion {earlier}" in _problems(out)[TASK_PASSED_ONCE]
+
+    block = block_for(index, TASK_PASSED_ONCE)
+    block["verdicts"] = [{"id": earlier, "verdict": "improved", "evidence": "Round 1 wrote the named file."}]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+    assert _problems(out)[TASK_PASSED_ONCE] == []
+
+
+def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, capsys):
+    index = fetch(out, EARLY)
+    earlier = _previous(out, index, tmp_path, capsys)
+
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
+    assert f"`{earlier}` (task_prompt, task version 1): Name the output file in the first sentence." in briefs
+
+
+def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, tmp_path, capsys):
+    """recommendations.json carries this run's suggestions with their task version, the
+    verdicts on the earlier ones, and the analysis they came from."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    earlier = _previous(out, index, tmp_path, capsys)
+    block = block_for(index, TASK_PASSED_ONCE)
+    block["suggestions"] = [{"where": "grader", "change": "Accept a trailing newline.", "expect": "No false fail."}]
+    block["verdicts"] = [{"id": earlier, "verdict": "no_change", "evidence": "Same file name as before."}]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+
+    code = ra_report.main(["finish", "--out", str(out), "--json"])
+
+    found = json.loads((out / "recommendations.json").read_text())
+    name = index["tasks"][TASK_PASSED_ONCE]["name"]
+    assert code == 0, capsys.readouterr().out
+    assert found["suggestions"] == [
+        {
+            "id": f"{name}:1",
+            "task_id": TASK_PASSED_ONCE,
+            "task": name,
+            "task_version": index["tasks"][TASK_PASSED_ONCE]["version"],
+            "where": "grader",
+            "change": "Accept a trailing newline.",
+            "expect": "No false fail.",
+        }
+    ]
+    assert [(v["id"], v["verdict"]) for v in found["verdicts"]] == [(earlier, "no_change")]
+    summary = (out / "SUMMARY.md").read_text()
+    assert summary.startswith(f"# Run analysis: {name}")
+    assert "1 earlier suggestions: improved 0, no change 1, worse 0, cant tell 0." in summary
+    assert ra_common.analysis_path(index, TASK_PASSED_ONCE) in summary
+
+
+def test_several_jobs_get_group_and_master_reports(api, out, capsys):
+    """A My-tasks selection is a set of tasks, so it is summarized as a run group is."""
+    first, second = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2", "5bef910c-d54e-4c0f-90ff-376a59d11110"
+    assert ra_fetch.main(["--job", first, "--job", second, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    for task_id in index["tasks"]:
+        if any(e["task_id"] == task_id for e in index["executions"]):
+            write_analysis(out, index, task_id)
+    capsys.readouterr()
+
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    briefs = json.loads(capsys.readouterr().out)["briefs"]
+
+    assert briefs
+    assert "jobs 36b2c522, 5bef910c" in (ra_report.Run(out).scope())
+
+
+def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
+    analysis = "4d0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"
+    found = {"schema": 1, "suggestions": [{"id": "o/t:1", "task": "o/t"}], "verdicts": []}
+    route = f"/analyses/{analysis}/files/content"
+    api.world[request_key(route, {"path": "recommendations.json"})] = {"content": json.dumps(found)}
+
+    code = ra_previous.main(["--analysis", analysis, "--out", str(out), "--json"])
+
+    assert code == 0
+    assert json.loads((out / "previous" / "recommendations.json").read_text()) == found
+    assert json.loads((out / "previous" / "source.json").read_text()) == {"analysis_id": analysis}
+    assert [m for m, _, _ in api.requests] == ["GET"]

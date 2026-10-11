@@ -1,0 +1,341 @@
+"""ra_report: the numbers, the capability-group and master briefs, the CSV and the final check."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from pathlib import Path
+
+import ra_common
+import ra_fetch
+import ra_report
+from conftest import (
+    EARLY,
+    LATE,
+    RERUN,
+    TASK_FAILED_THEN_PASSED,
+    TASK_NEVER_PASSED,
+    TASK_PASSED_ONCE,
+    WORLD,
+    block_for,
+    fetch,
+    write_analysis,
+)
+
+MARKER = re.compile(r"<!-- built-from: [0-9a-f]{16} -->")
+WRITE_PATH = re.compile(r"`(/[^`]+\.md)`")
+
+
+def report(step, out, capsys):
+    """Run one ra_report step and return (exit code, printed JSON)."""
+    capsys.readouterr()
+    code = ra_report.main([step, "--out", str(out), "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def rows(out):
+    """results.csv parsed back into dict rows."""
+    return list(csv.DictReader(io.StringIO((out / "results.csv").read_text())))
+
+
+def write_as_agent(brief_path, names):
+    """Do what a report agent does: write each named output file starting with the brief's marker."""
+    text = Path(brief_path).read_text()
+    marker = MARKER.search(text).group(0)
+    written = [path for path in WRITE_PATH.findall(text) if path.endswith(names)]
+    assert len(set(written)) == len(names)
+    for path in set(written):
+        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n")
+
+
+def write_all_reports(out, capsys):
+    """Run the group and master steps, writing every report they ask for; returns the briefs written."""
+    _, groups = report("groups", out, capsys)
+    for brief in groups["briefs"]:
+        write_as_agent(brief, ("analysis.md", "summary.md"))
+    _, master = report("master", out, capsys)
+    if master["brief"]:
+        write_as_agent(master["brief"], ("SUMMARY.md",))
+    return groups["briefs"], master["brief"]
+
+
+def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, capsys):
+    _, printed = report("finish", out, capsys)
+    lines = rows(out)
+    assert len(lines) == printed["csv_lines"] == len(analyzed["executions"]) == 7
+    assert tuple(lines[0]) == (
+        "benchmark_id",
+        "capability_key",
+        "capability_label",
+        "task_id",
+        "task_name",
+        "harness",
+        "model",
+        "round",
+        "run_group_id",
+        "attempt_number",
+        "job_id",
+        "trial_id",
+        "started_at",
+        "outcome",
+        "reward",
+        "passed",
+        "task_status",
+        "platform_signal",
+        "error_type",
+        "failure_mode",
+        "strengths",
+        "weaknesses",
+        "what_changed",
+        "improvement",
+        "analysis_path",
+    )
+    rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
+    assert (rerun["outcome"], rerun["reward"], rerun["passed"], rerun["task_status"]) == (
+        "scored",
+        "0.78",
+        "True",
+        "passed after a rerun",
+    )
+    assert (rerun["error_type"], rerun["strengths"], rerun["run_group_id"]) == ("", "cited each source", RERUN)
+    first = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "1")
+    assert (first["outcome"], first["reward"], first["trial_id"], first["error_type"]) == (
+        "failed",
+        "",
+        "",
+        "infra_error",
+    )
+    assert first["what_changed"] == rerun["what_changed"] == "The rerun pulled the image and the agent finished."
+    assert first["analysis_path"] == ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+
+
+def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, out, capsys):
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["strengths"] = ['quoted "exact" figures, with units', "kept notes\nacross steps"]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    report("finish", out, capsys)
+    (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
+    assert line["strengths"] == 'quoted "exact" figures, with units; kept notes\nacross steps'
+
+
+def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analyzed, out, capsys):
+    (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
+    write_all_reports(out, capsys)
+    code, printed = report("finish", out, capsys)
+    assert code == 1
+    assert [
+        p
+        for p in printed["problems"]
+        if ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED) in p and "invalid" in p
+    ]
+    lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
+    assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
+    assert {(r["error_type"], r["strengths"], r["improvement"]) for r in lines} == {("", "", "")}
+
+
+def test_capability_group_brief_numbers_equal_the_csv(analyzed, out, capsys):
+    _, groups = report("groups", out, capsys)
+    report("finish", out, capsys)
+    lines = rows(out)
+    assert len(groups["briefs"]) == len({r["capability_key"] for r in lines})
+    for brief in groups["briefs"]:
+        text = Path(brief).read_text()
+        capability = re.search(r"group-(.+)\.md$", brief).group(1)
+        mine = [r for r in lines if r["capability_key"] == capability]
+        assert f"| Executions that ran | {len(mine)} |" in text
+        assert f"| Executions passed | {sum(r['passed'] == 'True' for r in mine)} |" in text
+        assert f"| Executions failed | {sum(r['outcome'] == 'failed' for r in mine)} |" in text
+        for number in {r["round"] for r in mine}:
+            ran = [r for r in mine if r["round"] == number]
+            assert f"| {number} | {len(ran)} | {sum(r['passed'] == 'True' for r in ran)} |" in text
+        for status in {r["task_status"] for r in mine}:
+            assert f"| Tasks: {status} | {len({r['task_id'] for r in mine if r['task_status'] == status})} |" in text
+        for error_type in {r["error_type"] for r in mine if r["error_type"]}:
+            assert f"| {error_type} | {sum(r['error_type'] == error_type for r in mine)} |" in text
+        for path in {r["analysis_path"] for r in mine}:
+            assert str(out / path) in text
+        assert "{{" not in text and "Do not start another agent" in text
+
+
+def test_task_that_never_ran_is_counted_as_such_and_has_no_csv_line(api, out, capsys):
+    index = fetch(out, LATE)
+    for task_id, executions in ra_common.rounds(index).items():
+        if executions:
+            write_analysis(out, index, task_id)
+    write_all_reports(out, capsys)
+    _, master = report("master", out, capsys)
+    assert master["brief"] is None
+    text = (out / "briefs" / "master.md").read_text()
+    assert "| Tasks: never ran | 1 |" in text and "| Tasks | 2 |" in text and "| Executions that ran | 1 |" in text
+    code, printed = report("finish", out, capsys)
+    assert code == 0 and printed["problems"] == []
+    assert [r["task_id"] for r in rows(out)] != [] and TASK_NEVER_PASSED not in [r["task_id"] for r in rows(out)]
+
+
+def test_rewriting_one_task_analysis_redoes_its_group_reports_and_the_master_only(api, out, capsys):
+    index = fetch(out, EARLY, RERUN)
+    assert (
+        index["tasks"][TASK_PASSED_ONCE]["capability_key"] != index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"]
+    )
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+    first_groups, first_master = write_all_reports(out, capsys)
+    assert len(first_groups) == len(ra_report.Run(out).capabilities()) and first_master
+    assert write_all_reports(out, capsys) == ([], None)
+
+    block = block_for(index, TASK_PASSED_ONCE)
+    block["executions"][0]["strengths"] = ["flagged every anomalous login"]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+    _, groups = report("groups", out, capsys)
+    assert groups["briefs"] == [str(out / "briefs" / f"group-{index['tasks'][TASK_PASSED_ONCE]['capability_key']}.md")]
+    assert index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"] in groups["reused"]
+    assert report("finish", out, capsys)[0] == 1
+    write_as_agent(groups["briefs"][0], ("analysis.md", "summary.md"))
+    _, master = report("master", out, capsys)
+    assert master["brief"] == str(out / "briefs" / "master.md")
+    write_as_agent(master["brief"], ("SUMMARY.md",))
+    assert report("finish", out, capsys)[0] == 0
+
+
+def test_new_execution_makes_the_task_its_group_and_the_master_out_of_date(analyzed, out, capsys):
+    write_all_reports(out, capsys)
+    assert report("finish", out, capsys)[0] == 0
+    fetch(out, LATE)
+    code, printed = report("finish", out, capsys)
+    assert code == 1 and len(rows(out)) == 8
+    assert [p for p in printed["problems"] if "invalid (missing execution" in p]
+    assert [p for p in printed["problems"] if p.endswith("analysis.md: missing, or built from older task analyses")]
+    assert [p for p in printed["problems"] if p.startswith("SUMMARY.md")]
+
+
+def test_final_check_fails_when_a_group_has_an_analysis_but_no_summary(analyzed, out, capsys):
+    write_all_reports(out, capsys)
+    capability = analyzed["tasks"][TASK_PASSED_ONCE]["capability_key"]
+    (out / "sections" / capability / "summary.md").unlink()
+    code, printed = report("finish", out, capsys)
+    assert (
+        code == 1
+        and f"sections/{capability}/summary.md: missing, or built from older task analyses" in printed["problems"]
+    )
+
+
+def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys):
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+    assert report("groups", out, capsys)[1]["briefs"] == [] and report("master", out, capsys)[1]["brief"] is None
+    code, printed = report("finish", out, capsys)
+    assert code == 0 and printed["csv_lines"] == 1 and not (out / "briefs").exists()
+    assert rows(out)[0]["run_group_id"] == "" and rows(out)[0]["benchmark_id"] == ""
+
+
+def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
+    assert report("finish", out, capsys)[0] == 1
+    first = (out / "results.csv").read_bytes()
+    write_all_reports(out, capsys)
+    assert report("finish", out, capsys)[0] == 0
+    assert (out / "results.csv").read_bytes() == first
+    assert "MB downloaded" in (out / "briefs" / "master.md").read_text()
+
+
+def test_text_cells_that_a_spreadsheet_would_run_as_a_formula_are_neutralised(analyzed, out, capsys):
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["strengths"] = ['=HYPERLINK("http://x","click")']
+    block["improvement"] = "+cmd|' /C calc'!A0"
+    block["what_changed"] = "-2+3"
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    report("finish", out, capsys)
+    (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
+    assert line["strengths"] == "'" + '=HYPERLINK("http://x","click")'
+    assert line["improvement"].startswith("'+cmd") and line["what_changed"] == "'-2+3"
+    assert line["reward"] == "1.0"
+
+
+def test_group_step_can_brief_one_capability_group_alone(analyzed, out, capsys):
+    capability = analyzed["tasks"][TASK_PASSED_ONCE]["capability_key"]
+    capsys.readouterr()
+    assert ra_report.main(["groups", "--out", str(out), "--capability", capability, "--json"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["briefs"] == [str(out / "briefs" / f"group-{capability}.md")]
+
+
+def test_a_task_run_on_two_models_is_counted_once_and_passes_when_either_model_passed(analyzed, out):
+    index = ra_common.load_index(out)
+    first = next(e for e in index["executions"] if e["task_id"] == TASK_PASSED_ONCE)
+    other = {
+        **first,
+        "execution_id": "0" * 8 + first["execution_id"][8:],
+        "model": "other/model",
+        "passed": False,
+        "outcome": "failed",
+        "reward": None,
+    }
+    index["executions"].append(other)
+    (out / ra_common.INDEX_NAME).write_text(json.dumps(index), encoding="utf-8")
+    run = ra_report.Run(out)
+    stats = run.stats(list(index["tasks"]))
+    assert sum(stats["statuses"].values()) == stats["tasks"] == len(index["tasks"])
+    assert run.stats([TASK_PASSED_ONCE])["statuses"]["passed in the first round"] == 1
+    assert run.stats([TASK_PASSED_ONCE])["statuses"]["never passed"] == 0
+
+
+def test_report_briefs_name_draft_files_and_the_next_step_moves_them_to_their_final_names(analyzed, out, capsys):
+    group_briefs, master_brief = write_all_reports(out, capsys)
+    for brief in group_briefs:
+        capability = re.search(r"group-(.+)\.md$", brief).group(1)
+        text = Path(brief).read_text()
+        assert all(
+            f"`{ra_common.draft(path)}`" in text and f"`{path}`" not in text
+            for path in ra_common.group_files(out.resolve(), capability)
+        )
+    assert f"`{ra_common.draft(out.resolve() / 'SUMMARY.md')}`" in Path(master_brief).read_text()
+    code, printed = report("finish", out, capsys)
+    assert code == 0 and printed["problems"] == []
+    assert (out / "SUMMARY.md").is_file() and not list(out.rglob("draft-*"))
+
+
+def test_finish_counts_csv_rows_even_when_a_cell_holds_a_line_break(analyzed, out, capsys):
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["strengths"] = ["first line\nsecond line"]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    write_all_reports(out, capsys)
+    _, printed = report("finish", out, capsys)
+    assert printed["csv_lines"] == len(rows(out)) == printed["executions"]
+
+
+def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, capsys):
+    """2026-10-08: the master brief's scope names the round and revision, not run groups,
+    and the download line counts members whose files the key could not read."""
+    from test_fetch import ROUND, TRIAL_RERUN_PASS, round_world
+
+    round_world(api)
+    api.world[f"/trials/{TRIAL_RERUN_PASS}/files"] = {"__status__": 404}
+    assert ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    index = ra_common.load_index(out)
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+    write_all_reports(out, capsys)
+
+    text = (out / "briefs" / "master.md").read_text()
+    assert "what was analyzed (round 6d7db5e0 (round 1 of its configuration, revision 1))" in text
+    assert "1 executions' files were not readable with this key" in text
+
+
+def test_a_new_round_revision_rebuilds_the_master_summary(api, out, capsys):
+    """Review (CodeRabbit, PR 222): the same results under a later round revision must
+    not reuse a SUMMARY.md that names the earlier one."""
+    from test_fetch import ROUND, round_world
+
+    round_world(api)
+    assert ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    before = ra_report.Run(out).master_fingerprint()
+    index = json.loads((out / ra_common.INDEX_NAME).read_text())
+    index["round"]["revision"] = 2
+    (out / ra_common.INDEX_NAME).write_text(json.dumps(index))
+
+    assert ra_report.Run(out).master_fingerprint() != before

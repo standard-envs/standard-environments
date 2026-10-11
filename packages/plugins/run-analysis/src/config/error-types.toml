@@ -1,0 +1,43 @@
+# The fixed list of failure causes. An analysis may only use a key from this file, and
+# adding a cause is one table here. `signals` are platform values that often go with a
+# cause: they are shown to the analyst as hints and are never applied by a script.
+
+[infra_error]
+label = "Infrastructure error"
+definition = "The platform, sandbox, network, image registry or grader transport failed, so the result says nothing about the agent or the task."
+signals = ["environment_image_unavailable", "grader_transport"]
+
+[configuration_error]
+label = "Configuration error"
+definition = "The run was set up wrong (model route, credential, harness version or settings), so the agent never had a fair attempt; a corrected launch would fix it."
+signals = []
+
+[task_authoring_issue]
+label = "Task authoring issue"
+definition = "The task or its grader is defective (wrong expected answer, missing input, broken check) and the fix to the task is evident from the files."
+signals = []
+
+[unsolvable]
+label = "Unsolvable"
+definition = "No agent could pass the task as given in this environment (a needed tool, access or fact is absent), and no small fix to the task is evident."
+signals = []
+
+[agent_timeout]
+label = "Agent timeout"
+definition = "The agent was still working when its time limit ended and the environment was otherwise healthy."
+signals = ["AgentTimeoutError"]
+
+[agent_no_output]
+label = "Agent produced no output"
+definition = "The agent stopped on its own without producing the answer or file the task asks for."
+signals = ["no_answer"]
+
+[agent_wrong_output]
+label = "Agent produced wrong output"
+definition = "The agent delivered an answer and the grader, working as intended, found it wrong or incomplete."
+signals = []
+
+[unknown]
+label = "Unknown"
+definition = "The files do not show the cause. Allowed only with a written reason saying what was checked."
+signals = []

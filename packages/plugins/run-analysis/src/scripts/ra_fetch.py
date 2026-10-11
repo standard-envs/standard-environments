@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Turn run-group ids or one job id into run.json and a local folder of trial files.
+
+Reads the platform with GET requests only. A compressed archive file is never downloaded;
+each file left out is listed in run.json with its path and size.
+
+  RUN_ANALYSIS_API_URL       base URL of the platform API
+  RUN_ANALYSIS_API_KEY_FILE  path of a file holding the API key
+
+Exit 0 when every execution's files are on disk, 1 when a download failed, 2 on a usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import http.client
+import json
+import os
+import re
+import shutil
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from ra_common import (
+    EXIT_FINDINGS,
+    EXIT_OK,
+    INDEX_NAME,
+    Fatal,
+    cli,
+    emit,
+    load_config,
+    passed,
+    slug,
+    write_json,
+)
+
+UUID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+TIMEOUT_SECONDS = 120
+#: One request per file at about 0.6 s each made a 173-execution fetch take over an hour.
+DOWNLOAD_WORKERS = 8
+SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
+
+
+def uid(value: Any, what: str) -> str:
+    """A platform id checked to be a UUID before it goes into a route or a folder name."""
+    if not isinstance(value, str) or not UUID_RE.fullmatch(value):
+        raise Fatal(f"{what} {value!r} from the platform is not an id")
+    return value
+
+
+class NotFound(Exception):
+    """The platform answered 404, which it also does for a run the key's user does not own."""
+
+
+class Api:
+    """The one place a request is made; it sends GET and nothing else."""
+
+    def __init__(self, base: str, key: str) -> None:
+        self._base = base.rstrip("/")
+        self._key = key
+
+    @classmethod
+    def from_env(cls) -> Api:
+        """Build the client from the two environment variables; the key is read from its file."""
+        return cls(*credentials())
+
+    def request(self, method: str, route: str, params: dict[str, Any] | None = None):
+        """Open one request; any method but GET is refused before it is sent."""
+        if method != "GET":
+            raise ValueError(f"run-analysis only reads the platform: refusing {method} {route}")
+        url = self._base + route + ("?" + urllib.parse.urlencode(params) if params else "")
+        # Review 2026-10-07 asked to strip the key on cross-origin redirects: no route of the platform redirects
+        # (file downloads are StreamingResponse in ge_api/routers/trials.py), so no redirect handler is added.
+        request = urllib.request.Request(url, method="GET", headers={"Authorization": f"Bearer {self._key}"})
+        try:
+            return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise NotFound(route) from None
+            if exc.code in (401, 403):
+                raise Fatal("the platform refused the key in RUN_ANALYSIS_API_KEY_FILE") from None
+            raise
+
+    def json(self, route: str, **params: Any) -> Any:
+        """GET a route and parse its JSON body."""
+        with self.request("GET", route, params) as response:
+            return json.load(response)
+
+    def download(self, route: str, dest: Path, **params: Any) -> None:
+        """Stream a GET body to a file, which appears only once it is whole."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        try:
+            with self.request("GET", route, params) as response, part.open("wb") as handle:
+                shutil.copyfileobj(response, handle)
+                expected = response.headers.get("Content-Length")
+                if expected is not None and handle.tell() != int(expected):
+                    raise http.client.IncompleteRead(b"", int(expected) - handle.tell())
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+
+
+def credentials() -> tuple[str, str]:
+    """The platform URL and the API key: from the key file, or, in an app job, from
+    RUN_ANALYSIS_API_KEY, which the platform sets for the job alone."""
+    base, key_file = os.environ.get("RUN_ANALYSIS_API_URL"), os.environ.get("RUN_ANALYSIS_API_KEY_FILE")
+    given = os.environ.get("RUN_ANALYSIS_API_KEY")
+    if not base or not (key_file or given):
+        raise Fatal("set RUN_ANALYSIS_API_URL and RUN_ANALYSIS_API_KEY_FILE (a file holding the API key)")
+    if key_file:
+        try:
+            key = Path(key_file).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else "it is not UTF-8 text"
+            raise Fatal(f"cannot read the key file named by RUN_ANALYSIS_API_KEY_FILE: {reason}") from None
+    else:
+        key = (given or "").strip()
+    if not key or any(char.isspace() or not char.isprintable() for char in key):
+        raise Fatal("the API key must be one line and nothing else")
+    return base, key
+
+
+def list_groups(api: Api, benchmark: str) -> list[dict[str, Any]]:
+    """Every run group of a benchmark, whichever kind of benchmark the id names."""
+    for kind in ("dataset_id", "custom_benchmark_id"):
+        groups: list[dict[str, Any]] = []
+        while True:
+            page = api.json("/run-groups", **{kind: benchmark}, limit=100, offset=len(groups))
+            groups += page["items"]
+            if not page["items"] or len(groups) >= page["total"]:
+                break
+        if groups:
+            return groups
+    return []
+
+
+def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[dict[str, Any]]:
+    """Read each run group named by a full id or by the start of one, oldest first."""
+    listed: list[dict[str, Any]] | None = None
+    groups: dict[str, dict[str, Any]] = {}
+    for name in given:
+        if UUID_RE.fullmatch(name):
+            name = uid(name, "run group")
+            try:
+                group = api.json(f"/run-groups/{name}")
+            except NotFound:
+                raise Fatal(f"run group {name} was not found or is not readable with this key") from None
+        else:
+            if benchmark is None:
+                raise Fatal(f"{name} is a short id: pass --benchmark so it can be looked up")
+            listed = list_groups(api, benchmark) if listed is None else listed
+            matches = [g for g in listed if g["group_id"].startswith(name)]
+            if not matches:
+                raise Fatal(f"no run group of benchmark {benchmark} starts with {name}")
+            if len(matches) > 1:
+                raise Fatal(f"{name} matches several run groups: " + ", ".join(g["group_id"] for g in matches))
+            group = matches[0]
+        groups[group["group_id"]] = group
+    benchmarks = {(g["dataset_id"] or g["custom_benchmark_id"]) for g in groups.values()}
+    if len(benchmarks) > 1:
+        raise Fatal("run groups must belong to one benchmark, got: " + ", ".join(sorted(map(str, benchmarks))))
+    return sorted(groups.values(), key=lambda g: g["created_at"])
+
+
+def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
+    """Every attempt row of a run group, following the cursor."""
+    rows: list[dict[str, Any]] = []
+    cursor = None
+    while True:
+        page = api.json(f"/run-groups/{group_id}/lineage", limit=200, **({"cursor": cursor} if cursor else {}))
+        rows += page["items"]
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return rows
+
+
+def outcome_of(trial: dict[str, Any] | None) -> str:
+    """`scored` or `failed` from one trial's fields, in the platform's own order; no trial is failed."""
+    if trial is None or trial.get("attempt_outcome") == "failed" or trial.get("exception_type"):
+        return "failed"
+    statuses = {reward.get("status") for reward in trial.get("rewards") or []}
+    return "scored" if "scored" in statuses and "errored" not in statuses else "failed"
+
+
+def job_executions(
+    api: Api,
+    job: dict[str, Any],
+    bar: float | None,
+    *,
+    group_id: str | None = None,
+    row: dict[str, Any] | None = None,
+    target: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """One record per trial of a job that ran; a job with no trial ran only if it ended as failed."""
+    trials: list[dict[str, Any] | None] = [
+        api.json(f"/trials/{uid(trial_id, 'trial')}") for trial_id in job["trial_ids"]
+    ]
+    if not trials and job["status"] != "failed":
+        return []
+    executions = []
+    for trial in trials or [None]:
+        facts = {**job, **(trial or {})}
+        outcome = outcome_of(trial)
+        execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
+        executions.append(
+            {
+                "execution_id": execution_id,
+                "run_group_id": group_id,
+                "task_id": job["task_id"],
+                "harness": (target or {}).get("harness") or (trial or {}).get("agent_name"),
+                "model": (target or {}).get("model_name") or (trial or {}).get("model_name"),
+                "sample_ordinal": (row or {}).get("sample_ordinal", 0),
+                "attempt_number": (row or {}).get("attempt_number", 0),
+                "job_id": job["job_id"],
+                "trial_id": trial and trial["trial_id"],
+                "started_at": facts.get("started_at"),
+                "finished_at": facts.get("finished_at"),
+                "outcome": outcome,
+                "reward": trial and trial.get("reward"),
+                "passed": passed(outcome, trial and trial.get("reward"), bar),
+                "platform_signal": "; ".join(f"{name}={facts[name]}" for name in SIGNAL_FIELDS if facts.get(name)),
+                "error_excerpt": (job.get("last_error") or "")[:400],
+                "tokens_in": facts.get("n_input_tokens"),
+                "tokens_out": facts.get("n_output_tokens"),
+                "files": {"dir": None, "count": 0, "bytes": 0, "omitted": [], "complete": trial is None},
+            }
+        )
+    return executions
+
+
+def task_record(task: dict[str, Any]) -> dict[str, Any]:
+    """A task's name and its primary capability label as the platform stores it."""
+    primary = next((c for c in task.get("capabilities") or [] if c.get("primary")), None)
+    return {
+        "name": f"{task['org']}/{task['name']}",
+        "version": task.get("version"),
+        "slug": slug(task["name"]),
+        "capability_key": slug(primary["key"]) if primary else "unclassified",
+        "capability_label": primary["label"] if primary else "Unclassified",
+    }
+
+
+#: What `run.json` keeps of a round, so a report says which membership it read.
+ROUND_FIELDS = ("round_id", "dataset_id", "config_digest", "round_number", "revision", "membership_digest")
+
+
+def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar: float | None) -> dict[str, Any]:
+    """Read lineage, jobs, trials and tasks into the index every later script works from."""
+    executions: list[dict[str, Any]] = []
+    task_ids: list[str] = []
+    for group in groups:
+        for row in lineage(api, group["group_id"]):
+            task_ids.append(row["task_id"])
+            targets = group["targets"]
+            target = targets[row["target_ordinal"]] if row["target_ordinal"] < len(targets) else None
+            job = api.json(f"/jobs/{uid(row['job_id'], 'job')}")
+            uid(row["task_id"], "task")
+            executions += job_executions(api, job, bar, group_id=group["group_id"], row=row, target=target)
+    for job_id in dict.fromkeys(job_ids):
+        job = api.json(f"/jobs/{uid(job_id, 'job')}")
+        ran = job_executions(api, job, bar)
+        if not ran:
+            raise Fatal(f"job {job_id} did not run, so there is nothing to analyze")
+        executions += ran
+        task_ids.append(job["task_id"])
+    tasks = file_tasks(api, executions, task_ids)
+    first = groups[0] if groups else None
+    return {
+        "schema": 1,
+        "mode": "job" if job_ids else "groups",
+        "job_ids": list(dict.fromkeys(job_ids)),
+        "benchmark": first
+        and {
+            "kind": "dataset" if first["dataset_id"] else "custom_benchmark",
+            "id": first["dataset_id"] or first["custom_benchmark_id"],
+        },
+        "pass_bar": bar,
+        "run_groups": [
+            {
+                "group_id": g["group_id"],
+                "created_at": g["created_at"],
+                "targets": [{"harness": t["harness"], "model": t["model_name"]} for t in g["targets"]],
+            }
+            for g in groups
+        ],
+        "tasks": tasks,
+        "executions": executions,
+    }
+
+
+def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, Any]:
+    """Index one completed leaderboard round: each member trial, read through its job."""
+    found = api.json(f"/rounds/{uid(round_id, 'round')}")
+    executions: list[dict[str, Any]] = []
+    for member in found["members"]:
+        job = api.json(f"/jobs/{uid(member['job_id'], 'job')}")
+        executions += [
+            e
+            for e in job_executions(api, job, bar, group_id=member["run_group_id"])
+            if e["trial_id"] == member["trial_id"]
+        ]
+    return {
+        "schema": 1,
+        "mode": "round",
+        "round": {name: found[name] for name in ROUND_FIELDS},
+        "benchmark": {"kind": "dataset", "id": found["dataset_id"]},
+        "pass_bar": bar,
+        "run_groups": [],
+        "tasks": file_tasks(api, executions, [m["task_id"] for m in found["members"]]),
+        "executions": executions,
+    }
+
+
+def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
+    """Read each task once, give each a unique folder slug, and place every execution's files under it."""
+    tasks = {task_id: task_record(api.json(f"/tasks/{task_id}")) for task_id in dict.fromkeys(task_ids)}
+    seen: dict[str, str] = {}
+    for task_id, task in tasks.items():
+        if seen.setdefault(task["slug"], task_id) != task_id:
+            task["slug"] = f"{task['slug']}-{task_id[:8]}"
+    for execution in executions:
+        # Review 2026-10-07 asked to uid()-check ids the platform returns: they are UUID primary keys from the
+        # caller's own platform, and file paths inside a trial are already confined by omit_reason's unsafe_path.
+        scope = (execution["run_group_id"] or "job")[:8]
+        execution["files"]["dir"] = f"raw/{scope}/{tasks[execution['task_id']]['slug']}/{execution['execution_id'][:8]}"
+    return tasks
+
+
+def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut."""
+    route = f"/trials/{trial_id}/files"
+    whole = api.json(route)
+    if not whole["truncated"]:
+        return whole["files"], []
+    rows: list[dict[str, Any]] = []
+    cut: list[dict[str, Any]] = []
+    queue = [""]
+    while queue:
+        directory = queue.pop()
+        page = api.json(route, directory=directory)
+        rows += page["files"]
+        queue += page["directories"]
+        if page["truncated"]:
+            cut.append({"path": f"{directory}/", "size_bytes": None, "reason": "listing_cut"})
+    return rows, cut
+
+
+def omit_reason(row: dict[str, Any], archive_suffixes: tuple[str, ...]) -> str | None:
+    """Why a listed file is left on the platform, or None when it is downloaded."""
+    parts = PurePosixPath(row["path"]).parts
+    if not parts or row["path"].startswith("/") or ".." in parts:
+        return "unsafe_path"
+    if parts[-1].lower().endswith(archive_suffixes):
+        return "archive"
+    return None if row["downloadable"] else "not_downloadable"
+
+
+def fetch_trial(api: Api, trial_id: str, dest: Path, archive_suffixes: tuple[str, ...]) -> tuple[dict[str, Any], int]:
+    """Download one trial's files into its folder; returns the files record and how many were fetched now."""
+    rows, omitted = list_files(api, trial_id)
+    count = size = 0
+    missing: list[str] = []
+    for row in rows:
+        reason = omit_reason(row, archive_suffixes)
+        if reason:
+            omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": reason})
+            continue
+        if not (dest / row["path"]).is_file():
+            missing.append(row["path"])
+        count += 1
+        size += row["size_bytes"]
+
+    def get(path: str) -> bool:
+        """Download one file; False when the platform lists it but refuses to serve it."""
+        try:
+            api.download(f"/trials/{trial_id}/files/download", dest / path, path=path)
+        except NotFound:
+            return False
+        return True
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
+        served = dict(zip(missing, pool.map(get, missing), strict=True))
+    for row in rows:
+        if served.get(row["path"]) is False:
+            # The listing trusts a stored manifest; the download sniffs bytes and refuses containers such as .xlsx.
+            omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": "refused_by_platform"})
+            count -= 1
+            size -= row["size_bytes"]
+    return {"count": count, "bytes": size, "omitted": omitted, "complete": True}, sum(served.values())
+
+
+@cli
+def main(argv: list[str] | None = None) -> int:
+    """Index the named runs and download their files."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument(
+        "--group", action="append", default=[], help="run group id, full or its first characters; repeatable"
+    )
+    which.add_argument(
+        "--job", action="append", default=[], help="job id, for one task's run; repeatable for a set of tasks"
+    )
+    which.add_argument("--round", help="one completed leaderboard round id")
+    parser.add_argument("--benchmark", help="benchmark id, needed to look up a short run-group id")
+    parser.add_argument("--out", required=True, type=Path, help="output folder")
+    parser.add_argument(
+        "--pass-at", type=float, help="reward an execution must reach to pass; default is any reward above 0"
+    )
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    index_path = args.out / INDEX_NAME
+    previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
+    bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar")
+    api = Api.from_env()
+    try:
+        if args.round:
+            index = build_round_index(api, args.round, bar)
+        else:
+            earlier = [] if args.job else [g["group_id"] for g in previous.get("run_groups", [])]
+            groups = resolve_groups(api, earlier + args.group, args.benchmark)
+            index = build_index(api, groups, args.job, bar)
+    except NotFound as exc:
+        raise Fatal(f"{exc} was not found or is not readable with this key") from None
+    except urllib.error.URLError as exc:
+        raise Fatal(f"the platform request failed: {exc}") from None
+
+    done = {e["execution_id"]: e["files"] for e in previous.get("executions", []) if e["files"]["complete"]}
+    for execution in index["executions"]:
+        if execution["execution_id"] in done and done[execution["execution_id"]]["dir"] == execution["files"]["dir"]:
+            execution["files"] = done[execution["execution_id"]]
+    write_json(index_path, index)
+
+    archive_suffixes = tuple(load_config("fetch-rules.toml")["archive_suffixes"])
+    fetched = 0
+    incomplete: list[str] = []
+    for execution in index["executions"]:
+        if execution["files"]["complete"]:
+            continue
+        try:
+            record, now = fetch_trial(
+                api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes
+            )
+        except NotFound:
+            if index["mode"] != "round":
+                raise
+            # A round mixes contributors; the platform serves run files only to their submitter or an admin.
+            execution["files"].update({"complete": True, "unreadable": True})
+            write_json(index_path, index)
+            continue
+        except (OSError, http.client.HTTPException) as exc:
+            incomplete.append(execution["execution_id"])
+            print(f"download failed for execution {execution['execution_id']}: {exc!r}", file=sys.stderr)
+            continue
+        execution["files"].update(record)
+        fetched += now
+        write_json(index_path, index)
+
+    files = [e["files"] for e in index["executions"]]
+    summary = {
+        "out": str(args.out),
+        "run_groups": len(index["run_groups"]),
+        "tasks": len(index["tasks"]),
+        "executions": len(index["executions"]),
+        "files": sum(f["count"] for f in files),
+        "bytes": sum(f["bytes"] for f in files),
+        "downloaded_files": fetched,
+        "omitted_files": sum(len(f["omitted"]) for f in files),
+        "unreadable": sum(1 for f in files if f.get("unreadable")),
+        "incomplete": incomplete,
+    }
+    emit(summary, args.json, [f"{name}: {value}" for name, value in summary.items()])
+    return EXIT_FINDINGS if incomplete else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

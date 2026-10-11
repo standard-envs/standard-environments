@@ -1,0 +1,457 @@
+"""ra_fetch against recorded platform responses: the index it writes and the files it downloads."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import ra_fetch
+from conftest import (
+    DATASET,
+    EARLY,
+    LATE,
+    RERUN,
+    TASK_FAILED_THEN_PASSED,
+    TASK_NEVER_PASSED,
+    TASK_PASSED_ONCE,
+    TRIAL_PASSED_ONCE,
+    WORLD,
+    request_key,
+)
+
+ARCHIVE_SUFFIXES = (".tar", ".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".rar")
+TRIAL_RERUN_PASS = "07ff9f21-0fcb-46ed-879d-565759abb212"
+
+
+def fetch(out, capsys, *groups, extra=()):
+    """Run ra_fetch on run groups and return (exit code, printed JSON, index)."""
+    argv = [arg for group in groups for arg in ("--group", group)]
+    code = ra_fetch.main([*argv, "--out", str(out), "--json", *extra])
+    printed = capsys.readouterr()
+    index = json.loads((out / "run.json").read_text()) if (out / "run.json").exists() else None
+    return code, (json.loads(printed.out) if printed.out.strip() else printed.err), index
+
+
+def listed(route, name):
+    """One recorded listing row, by the end of its path."""
+    return next(row for row in WORLD[route]["files"] if row["path"] == name or row["path"].endswith("/" + name))
+
+
+def execution(index, job_prefix):
+    """The one execution whose job id starts with a prefix."""
+    (found,) = [e for e in index["executions"] if e["job_id"].startswith(job_prefix)]
+    return found
+
+
+def test_two_run_groups_index_every_execution_that_ran_and_download_each_trial(api, out, capsys):
+    code, summary, index = fetch(out, capsys, EARLY, RERUN)
+    assert code == 0
+    assert len(index["executions"]) == summary["executions"] == 7
+    trial_dirs = [out / e["files"]["dir"] for e in index["executions"] if e["trial_id"]]
+    assert len(trial_dirs) == 5 and all(d.is_dir() for d in trial_dirs)
+    passed = execution(index, "36b2c522")
+    assert json.loads((out / passed["files"]["dir"] / "result.json").read_text())["n_total_trials"] == 1
+    assert [g["group_id"] for g in index["run_groups"]] == [EARLY, RERUN]
+    assert not [p for p in (out / "raw").rglob("*") if p.name.endswith(ARCHIVE_SUFFIXES)]
+
+
+def test_second_run_downloads_nothing(api, out, capsys):
+    fetch(out, capsys, EARLY, RERUN)
+    before = len(api.downloads())
+    code, summary, _ = fetch(out, capsys, EARLY, RERUN)
+    assert code == 0 and summary["downloaded_files"] == 0
+    assert len(api.downloads()) == before
+
+
+def test_a_later_run_adds_its_run_group_to_the_same_folder(api, out, capsys):
+    fetch(out, capsys, EARLY)
+    _, _, index = fetch(out, capsys, RERUN)
+    assert [g["group_id"] for g in index["run_groups"]] == [EARLY, RERUN]
+    assert len(index["executions"]) == 7
+
+
+def test_short_id_resolves_through_the_benchmark(api, out, capsys):
+    code, _, index = fetch(out, capsys, "bca33fc1", extra=["--benchmark", DATASET])
+    assert code == 0 and index["run_groups"][0]["group_id"] == EARLY
+
+
+def test_short_id_matching_two_run_groups_names_both(api, out, capsys):
+    code, error, _ = fetch(out, capsys, "d", extra=["--benchmark", DATASET])
+    assert code == 2 and "d9157dab" in error and "d4d89745" in error
+
+
+def test_short_id_matching_nothing_names_the_benchmark(api, out, capsys):
+    code, error, _ = fetch(out, capsys, "ffffffff", extra=["--benchmark", DATASET])
+    assert code == 2 and DATASET in error
+
+
+def test_run_groups_of_two_benchmarks_are_refused_before_any_download(api, out, capsys):
+    api.world[f"/run-groups/{RERUN}"]["dataset_id"] = "00000000-0000-0000-0000-000000000000"
+    code, error, _ = fetch(out, capsys, EARLY, RERUN)
+    assert code == 2 and "one benchmark" in error
+    assert api.downloads() == []
+
+
+def test_failed_job_without_a_trial_is_a_failed_execution_carrying_the_job_reason(api, out, capsys):
+    _, _, index = fetch(out, capsys, EARLY)
+    no_trial = execution(index, "31b273d6")
+    assert no_trial["task_id"] == TASK_FAILED_THEN_PASSED
+    assert (no_trial["outcome"], no_trial["trial_id"], no_trial["reward"], no_trial["passed"]) == (
+        "failed",
+        None,
+        None,
+        False,
+    )
+    assert "environment_image_unavailable" in no_trial["platform_signal"]
+    assert no_trial["error_excerpt"].startswith("pinchbench-grader:0.1.0: tagging")
+
+
+def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
+    _, _, index = fetch(out, capsys, EARLY, RERUN, LATE)
+    assert len(index["executions"]) == 8
+    assert not [e for e in index["executions"] if e["job_id"].startswith("eb9b5c4f")]
+    assert TASK_NEVER_PASSED in index["tasks"]
+
+
+@pytest.mark.parametrize(
+    "change, outcome",
+    [
+        ({"exception_type": "RewardFileNotFoundError"}, "failed"),
+        ({"attempt_outcome": "failed"}, "failed"),
+        (
+            {
+                "reward": None,
+                "rewards": [
+                    {
+                        "dimension": "reward",
+                        "value": None,
+                        "status": "errored",
+                        "error": "judge",
+                        "attempts": None,
+                        "kind": None,
+                    }
+                ],
+            },
+            "failed",
+        ),
+        ({"reward": None, "rewards": []}, "failed"),
+        (
+            {
+                "reward": 0.0,
+                "score_reason": "no_answer",
+                "rewards": [
+                    {
+                        "dimension": "reward",
+                        "value": 0.0,
+                        "status": "scored",
+                        "error": None,
+                        "attempts": None,
+                        "kind": None,
+                    }
+                ],
+            },
+            "scored",
+        ),
+    ],
+)
+def test_outcome_follows_the_trial_fields(api, out, capsys, change, outcome):
+    api.world[f"/trials/{TRIAL_RERUN_PASS}"].update(change)
+    _, _, index = fetch(out, capsys, RERUN)
+    rerun = execution(index, "9485df73")
+    assert rerun["outcome"] == outcome and rerun["passed"] is False
+    if "score_reason" in change:
+        assert "no_answer" in rerun["platform_signal"]
+
+
+def test_any_reward_above_zero_passes_unless_the_caller_raises_the_bar(api, out, capsys):
+    _, _, index = fetch(out, capsys, RERUN)
+    assert (execution(index, "9485df73")["reward"], execution(index, "9485df73")["passed"]) == (0.78, True)
+    assert index["pass_bar"] is None
+    _, _, index = fetch(out, capsys, RERUN, extra=["--pass-at", "1.0"])
+    assert execution(index, "9485df73")["passed"] is False and index["pass_bar"] == 1.0
+    _, _, index = fetch(out, capsys, RERUN)
+    assert index["pass_bar"] == 1.0, "a rerun without the argument keeps the bar the folder was built with"
+
+
+def test_archive_rows_are_never_requested_and_are_listed_with_their_size(api, out, capsys):
+    row = dict(WORLD[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"][0])
+    api.world[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"] += [
+        {**row, "path": "outputs.tar.gz", "size_bytes": 5_000_000_000, "previewable": False, "downloadable": False},
+        {**row, "path": "trial/workspace/data.zip", "size_bytes": 77, "downloadable": True},
+        {**row, "path": "trial/core.bin", "size_bytes": 99_000_000, "previewable": False, "downloadable": False},
+    ]
+    code, _, index = fetch(out, capsys, EARLY)
+    files = execution(index, "36b2c522")["files"]
+    assert code == 0
+    assert {(o["path"], o["size_bytes"], o["reason"]) for o in files["omitted"]} == {
+        ("outputs.tar.gz", 5_000_000_000, "archive"),
+        ("trial/workspace/data.zip", 77, "archive"),
+        ("trial/core.bin", 99_000_000, "not_downloadable"),
+    }
+    assert not [key for key in api.downloads() if "tar.gz" in key or "data.zip" in key or "core.bin" in key]
+    assert not list((out / files["dir"]).rglob("*.gz")) and not list((out / files["dir"]).rglob("*.zip"))
+
+
+def test_truncated_listing_is_completed_one_directory_at_a_time(api, out, capsys):
+    route = f"/trials/{TRIAL_PASSED_ONCE}/files"
+    result, reward = listed(route, "result.json"), listed(route, "verifier/reward.json")
+    trial_dir = reward["path"].split("/")[0]
+    api.world[route] = {"files": [result], "truncated": True, "directories": []}
+    api.world[request_key(route, {"directory": ""})] = {
+        "files": [result],
+        "truncated": False,
+        "directories": [trial_dir],
+    }
+    api.world[request_key(route, {"directory": trial_dir})] = {
+        "files": [],
+        "truncated": False,
+        "directories": [f"{trial_dir}/verifier"],
+    }
+    api.world[request_key(route, {"directory": f"{trial_dir}/verifier"})] = {
+        "files": [reward],
+        "truncated": False,
+        "directories": [],
+    }
+    code, _, index = fetch(out, capsys, EARLY)
+    files = execution(index, "36b2c522")["files"]
+    assert code == 0 and files["count"] == 2 and files["complete"] is True
+    assert json.loads((out / files["dir"] / reward["path"]).read_text()) == {"reward": 1.0}
+
+
+def test_a_directory_the_platform_cannot_list_in_full_is_named(api, out, capsys):
+    route = f"/trials/{TRIAL_PASSED_ONCE}/files"
+    result = listed(route, "result.json")
+    api.world[route] = {"files": [result], "truncated": True, "directories": []}
+    api.world[request_key(route, {"directory": ""})] = {"files": [result], "truncated": True, "directories": []}
+    _, _, index = fetch(out, capsys, EARLY)
+    assert {"path": "/", "size_bytes": None, "reason": "listing_cut"} in execution(index, "36b2c522")["files"][
+        "omitted"
+    ]
+
+
+def test_a_path_that_leaves_the_trial_folder_is_refused(api, out, capsys):
+    route = f"/trials/{TRIAL_PASSED_ONCE}/files"
+    row = dict(WORLD[route]["files"][0])
+    api.world[route]["files"].append({**row, "path": "../../escaped.txt"})
+    _, _, index = fetch(out, capsys, EARLY)
+    assert ("../../escaped.txt", "unsafe_path") in {
+        (o["path"], o["reason"]) for o in execution(index, "36b2c522")["files"]["omitted"]
+    }
+    assert not (out / "escaped.txt").exists() and not (out.parent / "escaped.txt").exists()
+
+
+def test_unreadable_run_group_says_not_found_or_not_readable(api, out, capsys):
+    api.world[f"/run-groups/{EARLY}"] = {"__status__": 404}
+    code, error, _ = fetch(out, capsys, EARLY)
+    assert code == 2 and "not found or is not readable with this key" in error and EARLY in error
+
+
+def test_dropped_download_leaves_that_execution_incomplete_and_the_next_run_finishes_it(api, out, capsys):
+    dropped = request_key(f"/trials/{TRIAL_PASSED_ONCE}/files/download", {"path": "result.json"})
+    api.world[dropped] = {"__drop__": True}
+    code, summary, index = fetch(out, capsys, EARLY)
+    assert code == 1 and summary["incomplete"] == [execution(index, "36b2c522")["execution_id"]]
+    assert execution(index, "36b2c522")["files"]["complete"] is False
+    assert not (out / execution(index, "36b2c522")["files"]["dir"] / "result.json").exists()
+    api.world[dropped] = WORLD[dropped]
+    before = len(api.downloads())
+    code, _, index = fetch(out, capsys, EARLY)
+    assert code == 0 and execution(index, "36b2c522")["files"]["complete"] is True
+    assert {key.split("/")[2] for key in api.downloads()[before:]} == {TRIAL_PASSED_ONCE}
+
+
+def test_only_get_requests_are_sent_and_each_carries_the_key(api, out, capsys):
+    fetch(out, capsys, EARLY)
+    assert {method for method, _, _ in api.requests} == {"GET"}
+    assert {auth for _, _, auth in api.requests} == {"Bearer ge-sk-test-user"}
+    sent = len(api.requests)
+    with pytest.raises(ValueError, match="only reads"):
+        ra_fetch.Api.from_env().request("POST", f"/run-groups/{EARLY}/cancel")
+    assert len(api.requests) == sent
+    assert "ge-sk-test-user" not in (out / "run.json").read_text()
+
+
+def test_tasks_are_filed_under_their_primary_capability_or_unclassified(api, out, capsys):
+    api.world[f"/tasks/{TASK_FAILED_THEN_PASSED}"]["capabilities"] = []
+    _, _, index = fetch(out, capsys, EARLY)
+    assert index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"] == "unclassified"
+    labels = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
+    assert len(labels) > 1
+    assert index["tasks"][TASK_PASSED_ONCE]["capability_label"] == next(c["label"] for c in labels if c["primary"])
+
+
+def test_single_job_is_indexed_without_run_groups(api, out, capsys):
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    code = ra_fetch.main(["--job", job_id, "--out", str(out), "--json"])
+    index = json.loads((out / "run.json").read_text())
+    assert code == 0 and index["mode"] == "job" and index["run_groups"] == []
+    (only,) = index["executions"]
+    assert (only["task_id"], only["outcome"], only["reward"], only["passed"]) == (TASK_PASSED_ONCE, "scored", 1.0, True)
+    assert (out / only["files"]["dir"] / "result.json").is_file()
+
+
+def test_platform_strings_cannot_steer_where_files_are_written(api, out, capsys):
+    api.world[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"][0]["key"] = "../../outside"
+    api.world[f"/tasks/{TASK_PASSED_ONCE}"]["name"] = "../../../escape"
+    _, _, index = fetch(out, capsys, EARLY)
+    task = index["tasks"][TASK_PASSED_ONCE]
+    assert "/" not in task["capability_key"] and ".." not in task["capability_key"]
+    assert "/" not in task["slug"] and not task["slug"].startswith(".")
+    assert (out / execution(index, "36b2c522")["files"]["dir"]).resolve().is_relative_to(out.resolve())
+
+
+def test_an_id_that_is_not_a_uuid_is_refused(api, out, capsys):
+    job_route = next(key for key in WORLD if key.startswith("/jobs/36b2c522"))
+    api.world[job_route]["trial_ids"] = ["../../../../etc"]
+    code, error, _ = fetch(out, capsys, EARLY)
+    assert code == 2 and "not an id" in error
+    assert api.downloads() == []
+
+
+def test_a_listed_file_the_platform_refuses_to_serve_is_left_out_with_its_size(api, out, capsys):
+    route = f"/trials/{TRIAL_PASSED_ONCE}/files"
+    row = dict(listed(route, "result.json"))
+    api.world[route]["files"].append({**row, "path": "trial/workspace/company_expenses.xlsx", "size_bytes": 4321})
+    code, _, index = fetch(out, capsys, EARLY)
+    files = execution(index, "36b2c522")["files"]
+    assert code == 0 and files["complete"] is True
+    assert {
+        "path": "trial/workspace/company_expenses.xlsx",
+        "size_bytes": 4321,
+        "reason": "refused_by_platform",
+    } in files["omitted"]
+
+
+def test_a_key_file_with_more_than_one_line_is_refused_without_printing_the_key(
+    api, out, capsys, tmp_path, monkeypatch
+):
+    key_file = tmp_path / "two-lines.key"
+    key_file.write_text("ge-sk-secret-value\nsecond line\n", encoding="utf-8")
+    monkeypatch.setenv("RUN_ANALYSIS_API_KEY_FILE", str(key_file))
+    code, printed, _ = fetch(out, capsys, EARLY)
+    assert code == 2 and "one line" in str(printed) and "ge-sk-secret-value" not in str(printed)
+
+
+def test_a_lineage_spread_over_two_pages_indexes_every_attempt(api, out, capsys):
+    _, _, one_page = fetch(out / "one", capsys, EARLY)
+    whole = api.world[f"/run-groups/{EARLY}/lineage?limit=200"]
+    api.world[f"/run-groups/{EARLY}/lineage?limit=200"] = {
+        **whole,
+        "items": whole["items"][:2],
+        "next_cursor": "page-2",
+    }
+    api.world[request_key(f"/run-groups/{EARLY}/lineage", {"limit": "200", "cursor": "page-2"})] = {
+        **whole,
+        "items": whole["items"][2:],
+        "next_cursor": None,
+    }
+    code, _, two_pages = fetch(out / "two", capsys, EARLY)
+    ids = [{e["execution_id"] for e in index["executions"]} for index in (one_page, two_pages)]
+    assert code == 0 and len(whole["items"]) > 2 and ids[0] == ids[1] and ids[0]
+
+
+@pytest.mark.parametrize("kind", ["dataset_id", "custom_benchmark_id"])
+def test_short_id_resolves_from_a_later_page_and_from_a_custom_benchmark(api, out, capsys, kind):
+    route = f"/run-groups?dataset_id={DATASET}&limit=100&offset=0"
+    groups = api.world[route]["items"]
+    later = next(g for g in groups if g["group_id"] == EARLY)
+    rest = [g for g in groups if g is not later]
+    pages = [
+        {"items": rest, "total": len(groups), "limit": 100, "offset": 0},
+        {"items": [later], "total": len(groups), "limit": 100, "offset": len(rest)},
+    ]
+    if kind == "custom_benchmark_id":
+        api.world[route] = {"items": [], "total": 0, "limit": 100, "offset": 0}
+        for g in groups:
+            g["custom_benchmark_id"], g["dataset_id"] = g["dataset_id"], None
+    for page in pages:
+        api.world[request_key("/run-groups", {kind: DATASET, "limit": "100", "offset": str(page["offset"])})] = page
+    code, _, index = fetch(out, capsys, EARLY[:8], extra=["--benchmark", DATASET])
+    assert code == 0 and index["run_groups"][0]["group_id"] == EARLY
+
+
+def test_a_job_argument_that_is_not_a_uuid_is_refused_before_any_request(api, out, capsys):
+    code = ra_fetch.main(["--job", "../run-groups/x", "--out", str(out), "--json"])
+    assert code == 2 and "not an id" in capsys.readouterr().err
+    assert [key for _, key, _ in api.requests if key.startswith("/jobs")] == []
+
+
+#: A completed round as `GET /rounds/{id}` answered live on 2026-10-08 (fields and their
+#: order recorded then); its two members are trials this recorded world already holds.
+ROUND = "6d7db5e0-3754-4812-89b2-0ecae5c16d59"
+TRIAL_RERUN_JOB = "9485df73-7b2b-4ad5-b293-815a70814391"
+
+
+def round_world(api):
+    """Add the round to the stub's world and return its route."""
+    route = f"/rounds/{ROUND}"
+    api.world[route] = {
+        "round_id": ROUND,
+        "dataset_id": DATASET,
+        "config_digest": "sha256:836436ca7c2b2282cbe7a34208cc88cce684f97afb15515a8196ae991287e6d3",
+        "round_pool": "community",
+        "round_number": 1,
+        "revision": 1,
+        "membership_digest": "sha256:34b846c85590368a05de82fedc6e4c57d4dae0f59554bc25275ff49e77d27164",
+        "completed_at": "2026-10-01T17:41:59.542503Z",
+        "incomplete_since": None,
+        "registered_at": "2026-10-08T17:10:35.526697Z",
+        "members": [
+            {
+                "trial_id": TRIAL_PASSED_ONCE,
+                "task_id": TASK_PASSED_ONCE,
+                "job_id": "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2",
+                "run_group_id": EARLY,
+            },
+            {
+                "trial_id": TRIAL_RERUN_PASS,
+                "task_id": TASK_FAILED_THEN_PASSED,
+                "job_id": TRIAL_RERUN_JOB,
+                "run_group_id": RERUN,
+            },
+        ],
+    }
+    return route
+
+
+def test_a_round_indexes_one_execution_per_member_and_records_its_revision(api, out, capsys):
+    """2026-10-08: `--round` reads the members, not run groups, and keeps the round's revision."""
+    round_world(api)
+
+    code = ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"])
+    summary = json.loads(capsys.readouterr().out)
+    index = json.loads((out / "run.json").read_text())
+
+    assert code == 0 and summary["unreadable"] == 0
+    assert index["mode"] == "round" and index["run_groups"] == []
+    assert index["round"]["revision"] == 1 and index["round"]["round_id"] == ROUND
+    assert index["benchmark"] == {"kind": "dataset", "id": DATASET}
+    assert sorted(e["trial_id"] for e in index["executions"]) == sorted([TRIAL_PASSED_ONCE, TRIAL_RERUN_PASS])
+    assert {e["run_group_id"] for e in index["executions"]} == {EARLY, RERUN}
+
+
+def test_a_round_member_whose_files_are_refused_is_marked_unreadable(api, out, capsys):
+    """Another contributor's run answers 404 for its files; the fetch finishes and says so."""
+    round_world(api)
+    api.world[f"/trials/{TRIAL_RERUN_PASS}/files"] = {"__status__": 404}
+
+    code = ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"])
+    summary = json.loads(capsys.readouterr().out)
+    index = json.loads((out / "run.json").read_text())
+
+    assert code == 0 and summary["unreadable"] == 1 and summary["incomplete"] == []
+    refused = next(e for e in index["executions"] if e["trial_id"] == TRIAL_RERUN_PASS)
+    assert refused["files"]["unreadable"] is True and refused["files"]["count"] == 0
+
+
+def test_several_jobs_are_indexed_as_one_set_of_tasks(api, out, capsys):
+    """ge-analyze (2026-10-10): a My-tasks selection names one job per task; each is read,
+    a repeat counts once, and run.json keeps the jobs it was given."""
+    first, second = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2", "5bef910c-d54e-4c0f-90ff-376a59d11110"
+
+    code = ra_fetch.main(["--job", first, "--job", second, "--job", first, "--out", str(out), "--json"])
+
+    index = json.loads((out / "run.json").read_text())
+    assert code == 0 and index["mode"] == "job"
+    assert index["job_ids"] == [first, second]
+    assert {e["task_id"] for e in index["executions"]} == {TASK_PASSED_ONCE, TASK_NEVER_PASSED}
