@@ -132,7 +132,8 @@ opens files read-only and offers no save, pick, bulk edit, run or pull request.
 ## Pull requests
 
 **Open pull request** (**Push edits to GitHub**, beside a link to the last pull, once one exists) asks `POST
-/custom-benchmarks/{id}/prompts/pull-request/start` for GitHub's sign-in URL; its state
+/custom-benchmarks/{id}/prompts/pull-request/start` for GitHub's sign-in URL, which returns
+to the page's own callback (`callback`, see `okf/architectures/repo-sources.md`); its state
 is `pr.<benchmark id>.<expiry>.<mac>`, an HMAC over the caller and the benchmark, so
 only that caller can complete it for that benchmark. GitHub returns to `/github/callback`,
 which sees the `pr.` state and posts the code to `POST .../prompts/pull-request`.
