@@ -85,6 +85,48 @@ describe("GitHub callback", () => {
     ).toBeDisabled();
   });
 
+  it("pushes a benchmark's pull request when the state names one, not a connection", async () => {
+    const benchmark = "6d0c1a52-3f9e-4c47-9a40-6f0f6b1f2a11";
+    search.value = new URLSearchParams(`code=c0de&state=pr.${benchmark}.1.mac`);
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        number: 7,
+        url: "https://github.com/davidbzyk/code_review_private/pull/7",
+        branch: "ge/prompts/6d0c1a52-1234567",
+        commit: "c".repeat(40),
+        files: ["src/plugin/skills/review-orchestrator/SKILL.md"],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GithubCallbackPage />);
+
+    const link = await screen.findByRole("link", { name: "Pull request #7" });
+    expect(link).toHaveAttribute("href", "https://github.com/davidbzyk/code_review_private/pull/7");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      apiUrl(`/custom-benchmarks/${benchmark}/prompts/pull-request`),
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      code: "c0de",
+      state: `pr.${benchmark}.1.mac`,
+    });
+    expect(screen.getByRole("link", { name: "Back to the benchmark's prompts" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${benchmark}?view=prompts`,
+    );
+  });
+
+  it("refuses a pull-request state whose benchmark is not an id, and calls nothing", async () => {
+    search.value = new URLSearchParams("code=c0de&state=pr.../../repo-sources.1.mac");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GithubCallbackPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("not a pull request sign-in");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("says so when GitHub returned no sign-in, and calls nothing", async () => {
     search.value = new URLSearchParams("setup_action=install");
     const fetchMock = vi.fn();

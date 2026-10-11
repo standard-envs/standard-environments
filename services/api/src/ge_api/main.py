@@ -55,6 +55,7 @@ from ge_api.routers import (
     orgs,
     owned_run_deletion,
     people,
+    prompt_workspaces,
     repo_sources,
     review,
     rounds,
@@ -561,6 +562,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)
     app.include_router(repo_sources.router)
+    app.include_router(prompt_workspaces.router)
     app.include_router(rounds.router)
     app.include_router(analyses.router)
     app.include_router(analyses.legacy_router)

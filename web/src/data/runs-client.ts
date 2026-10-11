@@ -70,6 +70,7 @@ export const RUN_PARAM = {
   status: "status",
   taskId: "task_id",
   dataset: "dataset",
+  customBenchmark: "custom_benchmark",
   grouped: "grouped",
   gradedOnly: "graded_only",
   agent: "agent",
@@ -346,6 +347,7 @@ export interface RunQuery {
   readonly status?: RunStatus | readonly RunStatus[];
   readonly taskId?: string;
   readonly dataset?: string;
+  readonly customBenchmark?: string;
   readonly grouped?: boolean;
   readonly gradedOnly?: boolean;
   readonly agent?: string;
@@ -487,6 +489,9 @@ export function runQueryString(query: RunQuery): string {
   for (const status of [query.status ?? []].flat()) params.append(RUN_PARAM.status, status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
   if (query.dataset) params.set(RUN_PARAM.dataset, query.dataset);
+  if (query.customBenchmark) {
+    params.set(RUN_PARAM.customBenchmark, query.customBenchmark);
+  }
   if (query.grouped !== undefined) {
     params.set(RUN_PARAM.grouped, String(query.grouped));
   }
@@ -564,6 +569,7 @@ export function fetchActiveRuns(
   const active: RunQuery = {
     taskId: query.taskId,
     dataset: query.dataset,
+    customBenchmark: query.customBenchmark,
     grouped: query.grouped,
     submittedBy: query.submittedBy,
     q: query.q,

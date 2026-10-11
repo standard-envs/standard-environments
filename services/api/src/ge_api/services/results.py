@@ -958,6 +958,7 @@ async def ingest_job_result(
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
+    slot_task_id: UUID | None = None,
     gateway_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
@@ -973,6 +974,7 @@ async def ingest_job_result(
     ``resolve_task_by_digest`` defaults to the historical ingest behavior.
     Draft-gate callers disable it because identical Harbor bytes do not make an
     unminted draft revision the same subject as an immutable ``Task`` row.
+    ``slot_task_id`` is the run-group member a draft revision ran for, if any.
     """
     # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
     # sidecars travel separately in private typed candidates so a mapping cannot
@@ -1228,7 +1230,8 @@ async def ingest_job_result(
                         _task_id_overrides.get(trial_id)
                         if _task_id_overrides is not None and trial_id is not None
                         else None
-                    ),
+                    )
+                    or slot_task_id,
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
                     _gateway_usage=gateway_usage,

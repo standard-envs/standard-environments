@@ -1055,6 +1055,15 @@ class RunSkillOverlayRead(BaseModel):
     manifest_digest: str
 
 
+class RunGroupTaskDraft(BaseModel):
+    """The draft revision that runs in one member's slot of a run group."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: UUID
+    expected_revision_id: UUID
+
+
 class RunGroupLaunchRequest(BaseModel):
     """One exact run intent applied to every selected task."""
 
@@ -1092,6 +1101,10 @@ class RunGroupLaunchRequest(BaseModel):
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     #: Skill folders every agent runs with in place of the task image's own.
     skill_overlay_id: UUID | None = None
+    #: Member task id -> the caller's draft revision that runs in its slot instead.
+    task_drafts: dict[UUID, RunGroupTaskDraft] = Field(
+        default_factory=dict, max_length=RUN_GROUP_SUBSET_LIMIT
+    )
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -3274,6 +3287,59 @@ class DatasetLeaderboardRow(BaseModel):
     latest_analysis_id: UUID | None = Field(
         default=None,
         description="The round's newest published analysis, if it has one.",
+    )
+
+
+class CustomBenchmarkRoundRead(BaseModel):
+    """One private round: a run group's attempt at one target configuration."""
+
+    group_id: UUID
+    group_submitted_at: datetime
+    configuration: DatasetLeaderboardConfigurationRead
+    round_number: int = Field(ge=1)
+    score: float = Field(description="Mean reward over the tasks scored so far.")
+    best_grade: float
+    task_count: int = Field(ge=1, description="Tasks the run group selected.")
+    covered_tasks: int = Field(ge=0)
+    complete: bool = Field(description="False while the round is in progress.")
+    completed_at: datetime
+    full_marks_tasks: int = Field(
+        ge=0, description="Tasks whose reward is 1.0 or more."
+    )
+    cost_usd: float | None = None
+    cost_covered_tasks: int = Field(ge=0)
+    cost_per_full_marks_task: float | None = None
+    reward_per_dollar: float | None = None
+    input_tokens: int | None = Field(default=None, description="Includes cache.")
+    cache_tokens: int | None = None
+    output_tokens: int | None = None
+    token_covered_tasks: int = Field(ge=0)
+    cache_ratio: float | None = None
+    runtime_seconds: float | None = None
+    runtime_covered_tasks: int = Field(ge=0)
+    attempt_count: int = Field(ge=1)
+    retry_rate: float
+    timeout_trials: int = Field(ge=0)
+    timeout_rate: float
+    error_trials: int = Field(
+        ge=0, description="Per target configuration in the group."
+    )
+    error_rate: float
+
+
+class CustomBenchmarkUnattributedFailuresRead(BaseModel):
+    """Failed trials of a group that never resolved a configuration."""
+
+    group_id: UUID
+    failed_trials: int = Field(ge=1)
+
+
+class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
+    """A page of a custom benchmark's rounds, with its failures no round claims."""
+
+    benchmark_id: UUID
+    unattributed_failures: list[CustomBenchmarkUnattributedFailuresRead] = Field(
+        default_factory=list
     )
 
 

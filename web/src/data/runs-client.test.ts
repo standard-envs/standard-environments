@@ -421,4 +421,25 @@ describe("fetchActiveRuns", () => {
     expect(lastRequestUrl()).toContain("/runs/active?dataset=apex-agents");
     expect(lastRequestUrl()).toContain("grouped=false");
   });
+
+  it("forwards a custom benchmark scope", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+
+    await fetchActiveRuns({ customBenchmark: "5d0c1e2f-0000-4000-8000-00000000c0de" });
+
+    expect(lastRequestUrl()).toContain(
+      "/runs/active?custom_benchmark=5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+  });
+});
+
+describe("runQueryString", () => {
+  it("names a custom benchmark and leaves grouped unset", () => {
+    const query = new URLSearchParams(
+      runQueryString({ customBenchmark: "5d0c1e2f-0000-4000-8000-00000000c0de" }),
+    );
+
+    expect(query.get("custom_benchmark")).toBe("5d0c1e2f-0000-4000-8000-00000000c0de");
+    expect(query.has("grouped")).toBe(false);
+  });
 });

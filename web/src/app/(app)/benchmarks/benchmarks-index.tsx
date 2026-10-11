@@ -14,7 +14,6 @@ import {
   type DatasetLeaderboardContributor,
   type DatasetLeaderboardProgress,
   type CompletionJudge,
-  type RoundJudge,
   type RoundCompletion,
   type RoundRegrade,
   knownLicense,
@@ -38,7 +37,7 @@ import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 import { formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
-import { frozenValuesLabel } from "./completed-runs-table";
+import { frozenSuffix, judgesText, optionsText } from "./leaderboard-cells";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -311,10 +310,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
                 const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
                 const extraAttempts = row.attemptCount - row.taskCount;
-                const options = Object.entries(row.configuration.agentOptions)
-                  .sort(([left], [right]) => left.localeCompare(right))
-                  .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-                  .join(", ") || "default";
+                const options = optionsText(row.configuration.agentOptions);
                 return (
                   <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
@@ -379,20 +375,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
-/** A round's frozen model values after its name, e.g. " · temperature 0.6 · cache_type_kv q8_0";
-    they are what tells two rounds on one model apart. */
-function frozenSuffix(configuration: {
-  readonly modelParameters?: Readonly<Record<string, number>> | null;
-  readonly modelLoadSettings?: Readonly<Record<string, string | readonly string[]>> | null;
-}): string {
-  return [
-    ...frozenValuesLabel(configuration.modelParameters ?? {}),
-    ...frozenValuesLabel(configuration.modelLoadSettings ?? {}),
-  ]
-    .map((label) => ` · ${label}`)
-    .join("");
-}
-
 /** Each contributor with their task count, largest share first, as the API orders them. */
 function contributorsText(contributors: readonly DatasetLeaderboardContributor[]): string {
   return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
@@ -420,16 +402,6 @@ type CompleteRoundState =
       readonly regradeFailures: readonly string[];
     }
   | { readonly step: "refused" | "failed"; readonly message: string };
-
-/** Each judge of a round with the tasks it graded, most first. */
-function judgesText(judges: readonly RoundJudge[]): string {
-  return judges
-    .map((judge) => {
-      const quantization = judge.modelQuantization ? ` · ${judge.modelQuantization}` : "";
-      return `${judge.backend}/${judge.model}${quantization} · ${judge.effort} (${judge.trialCount})`;
-    })
-    .join(", ");
-}
 
 /** "N task(s)" for a confirm or success line. */
 function taskCount(count: number): string {

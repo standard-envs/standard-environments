@@ -3588,6 +3588,12 @@ class JobService:
                     else self._services.settings.bundle_root
                 ),
                 resolve_task_by_digest=resolve_task_by_digest,
+                # A run-group child running a draft in a member's slot is that member's.
+                slot_task_id=(
+                    job.task_id
+                    if job.kind == HARBOR_RUN_KIND and not resolve_task_by_digest
+                    else None
+                ),
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=model_identity[0] if model_identity else None,
                 canonical_model_provider=(

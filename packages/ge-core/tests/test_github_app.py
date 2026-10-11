@@ -1,5 +1,6 @@
 """The GitHub App client against bodies recorded from GitHub on 2026-10-09."""
 
+import base64
 import json
 from pathlib import Path
 
@@ -13,9 +14,14 @@ from ge_core.github_app import (
     GithubApp,
     GithubAppConfig,
     GithubAuthorizationFailed,
+    GithubBranchExists,
     GithubFileMissing,
     GithubInstallationGone,
+    GithubNotFastForward,
+    GithubWriteRefused,
     app_jwt,
+    check_pull_state,
+    pull_state,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github-app-2026-10-09"
@@ -304,3 +310,179 @@ async def test_can_read_follows_the_id_not_a_login_someone_else_may_now_hold() -
 
     assert await app.can_read("t", "davidbzyk/Ollama", 130847618) is True
     assert await app.can_read("t", "davidbzyk/Ollama", 9999999999) is False
+
+
+#: The 2026-10-11 probe: a branch, two commits and a draft pull request on
+#: code_review_private, then closed and deleted.
+WRITES = Path(__file__).parent / "fixtures" / "github-app-2026-10-11"
+REPO = "davidbzyk/code_review_private"
+GIT = f"/repos/{REPO}/git"
+BENCHMARK = "6d0c1a52-3f9e-4c47-9a40-6f0f6b1f2a11"
+
+
+def probed(name: str) -> dict:
+    """One body recorded by the 2026-10-11 pull-request probe."""
+    return json.loads((WRITES / f"{name}.json").read_text())
+
+
+def test_a_pull_state_names_its_benchmark_and_only_its_user_completes_it() -> None:
+    """The state binds the user and the benchmark; another user, a changed benchmark
+    or an expired state is refused."""
+    state = pull_state(CONFIG, "dev-contributor", BENCHMARK, now=1_000)
+    assert state.startswith(f"pr.{BENCHMARK}.")
+    assert check_pull_state(CONFIG, "dev-contributor", state, now=1_000) == BENCHMARK
+    other = BENCHMARK.replace("6d0c", "7e1d")
+    for user, forged, now in (
+        ("dev-stranger", state, 1_000),
+        ("dev-contributor", state.replace(BENCHMARK, other), 1_000),
+        ("dev-contributor", state, 1_000 + 16 * 60),
+        ("dev-contributor", "1.abc", 1_000),
+    ):
+        with pytest.raises(GithubAuthorizationFailed):
+            check_pull_state(CONFIG, user, forged, now=now)
+
+
+SESSION = {
+    "POST /login/oauth/access_token": (200, recorded("oauth_access_token")),
+    "GET /user": (200, recorded("user")),
+    "DELETE /applications/Iv23liTEST/token": (204, {}),
+}
+
+
+async def test_a_user_session_revokes_its_token_even_when_the_work_fails() -> None:
+    """The token lives for the block only: it is revoked on success and on error."""
+    seen: list[httpx.Request] = []
+    app = github(SESSION, seen)
+    async with app.user_session("code") as user:
+        assert user.user_id == recorded("user")["id"]
+        token = user.token
+    with pytest.raises(RuntimeError):
+        async with app.user_session("code"):
+            raise RuntimeError("push failed")
+    revokes = [r for r in seen if r.method == "DELETE"]
+    assert len(revokes) == 2
+    assert json.loads(revokes[0].content) == {"access_token": token}
+
+
+async def _chunks(*parts: bytes):
+    """*parts* as an async stream, the way the CAS hands a file over."""
+    for part in parts:
+        yield part
+
+
+async def test_a_commit_is_written_blob_tree_commit_branch_then_pull() -> None:
+    """Each write sends GitHub's shape and returns the sha or pull GitHub answered."""
+    seen: list[httpx.Request] = []
+    app = github(
+        {
+            f"POST {GIT}/blobs": (201, probed("git_blob_created")),
+            f"POST {GIT}/trees": (201, probed("git_tree_created")),
+            f"POST {GIT}/commits": (201, probed("git_commit_created")),
+            f"POST {GIT}/refs": (201, probed("git_ref_created")),
+            f"POST /repos/{REPO}/pulls": (201, probed("pull_created")),
+        },
+        seen,
+    )
+    text = b"# ge probe\n" * 1000 + b"tail"
+    blob = await app.create_blob(
+        "t", REPO, _chunks(text[:7], text[7:4001], text[4001:])
+    )
+    assert blob == probed("git_blob_created")["sha"]
+    sent = json.loads(b"".join([part async for part in seen[0].stream]))
+    assert sent["encoding"] == "base64"
+    assert base64.b64decode(sent["content"]) == text
+
+    tree = await app.create_tree(
+        "t", REPO, "b" * 40, {"ge-probe/README.md": (blob, "100644")}
+    )
+    assert tree == probed("git_tree_created")["sha"]
+    assert json.loads(seen[1].content) == {
+        "base_tree": "b" * 40,
+        "tree": [
+            {
+                "path": "ge-probe/README.md",
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob,
+            }
+        ],
+    }
+    commit = await app.create_commit("t", REPO, "Edit prompts", tree, "c" * 40)
+    assert commit == probed("git_commit_created")["sha"]
+    assert json.loads(seen[2].content) == {
+        "message": "Edit prompts",
+        "tree": tree,
+        "parents": ["c" * 40],
+    }
+    await app.create_branch("t", REPO, "ge/prompts/x", commit)
+    assert json.loads(seen[3].content) == {
+        "ref": "refs/heads/ge/prompts/x",
+        "sha": commit,
+    }
+    pull = await app.open_pull("t", REPO, "ge/prompts/x", "main", "Title", "Body")
+    assert (pull.number, pull.url, pull.state) == (
+        4,
+        "https://github.com/davidbzyk/code_review_private/pull/4",
+        "open",
+    )
+
+
+async def test_reads_of_a_branch_commit_and_pull_answer_as_recorded() -> None:
+    """A missing branch reads None; a commit gives its tree; a closed pull says so."""
+    commit = probed("git_commit")
+    app = github(
+        {
+            f"GET {GIT}/ref/heads/main": (200, probed("git_ref")),
+            f"GET {GIT}/ref/heads/gone": (404, probed("git_ref_not_found")),
+            f"GET {GIT}/commits/{commit['sha']}": (200, commit),
+            f"GET /repos/{REPO}/pulls/4": (200, probed("pull_closed")),
+        },
+        [],
+    )
+    assert (
+        await app.branch_head("t", REPO, "main") == probed("git_ref")["object"]["sha"]
+    )
+    assert await app.branch_head("t", REPO, "gone") is None
+    assert await app.commit_tree("t", REPO, commit["sha"]) == commit["tree"]["sha"]
+    pull = await app.pull("t", REPO, 4)
+    assert (pull.state, pull.merged) == ("closed", False)
+
+
+async def test_moving_a_branch_only_fast_forwards() -> None:
+    """GitHub's 422 "not a fast forward" is raised as such; nothing forces."""
+    seen: list[httpx.Request] = []
+    app = github(
+        {
+            f"PATCH {GIT}/refs/heads/ge/prompts/x": (
+                422,
+                probed("git_ref_not_fast_forward"),
+            )
+        },
+        seen,
+    )
+    with pytest.raises(GithubNotFastForward):
+        await app.move_branch("t", REPO, "ge/prompts/x", "d" * 40)
+    assert json.loads(seen[0].content) == {"sha": "d" * 40, "force": False}
+
+
+async def test_an_existing_branch_and_a_refused_write_are_named() -> None:
+    """A taken branch name, and a 403 or 404 on a write, raise their own errors."""
+    app = github(
+        {
+            f"POST {GIT}/refs": (422, probed("git_ref_exists")),
+            f"POST {GIT}/blobs": (
+                403,
+                {"message": "Resource not accessible by integration"},
+            ),
+            f"POST {GIT}/trees": (404, {"message": "Not Found"}),
+        },
+        [],
+    )
+    with pytest.raises(GithubBranchExists):
+        await app.create_branch("t", REPO, "ge/prompts/x", "d" * 40)
+    with pytest.raises(
+        GithubWriteRefused, match="cannot write to davidbzyk/code_review"
+    ):
+        await app.create_blob("t", REPO, _chunks(b"x"))
+    with pytest.raises(GithubWriteRefused):
+        await app.create_tree("t", REPO, "b" * 40, {"a.md": ("e" * 40, "100644")})

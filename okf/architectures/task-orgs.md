@@ -20,6 +20,9 @@ verified:
     at: "2026-10-11T06:24:40Z"
     details: "Credential check (2026-10-11): draft file writes run the upload credential check. The rest of the note was not re-read."
     method: "Read the added sentence against authoring.write_draft_file (check_written_files); test_a_written_file_holding_a_credential_is_refused."
+  - by: "claude/benchmark-prompts-workspace"
+    at: "2026-10-11T18:00:00Z"
+    method: "Attestation only: services/authoring.py adds read_bundle_text, which reads one file of a stored bundle as UTF-8 for the prompt workspace and writes nothing, so no org rule here changes; searched the body for authoring writes and the draft save path."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-11T00:00:00Z"
