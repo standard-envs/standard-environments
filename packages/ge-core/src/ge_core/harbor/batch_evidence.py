@@ -202,12 +202,15 @@ def strict_tree_digest(
     max_bytes: int | None = None,
     max_entries: int | None = None,
     max_manifest_bytes: int | None = None,
+    internal_symlinks: bool = False,
 ) -> str:
+    """Digest of *root*'s canonical layer manifest; `tree_entries` sets the rules."""
     entries = tree_entries(
         root,
         max_bytes=max_bytes,
         max_entries=max_entries,
         max_manifest_bytes=max_manifest_bytes,
+        internal_symlinks=internal_symlinks,
     )
     return digest_bytes(encode_layer_manifest(entries))
 

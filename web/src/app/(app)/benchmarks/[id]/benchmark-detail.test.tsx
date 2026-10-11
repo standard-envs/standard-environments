@@ -344,6 +344,33 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByTestId("task-selection").textContent).not.toContain(task(1).id);
   });
 
+  it("keeps a blocked pick out of the launch after paging away from its row", async () => {
+    const blockedNow = {
+      ...task(1),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    let firstPage = [task(1), task(2)];
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
+      items: (query?.offset ?? 0) === 0 ? firstPage : [task(51)],
+      total: 120, limit: 50, offset: query?.offset ?? 0,
+    }));
+    const user = userEvent.setup();
+    const { client } = renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+    firstPage = [blockedNow, task(2)];
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    await user.click(corpusPageButton("Next page"));
+    await screen.findByRole("checkbox", { name: "Select Task 51" });
+
+    const launch = screen.getByTestId("task-selection").textContent ?? "";
+    expect(launch).toContain(task(2).id);
+    expect(launch).not.toContain(task(1).id);
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+  });
+
   it("keeps optional metadata available without crowding the default table", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({

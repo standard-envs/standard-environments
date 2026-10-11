@@ -182,6 +182,18 @@ function BenchmarkDetailForDataset({
   });
 
   const page = tasks.data;
+  // Blocked ids across every page visited; the latest read of a page replaces what it said before.
+  const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());
+  const [blockedFrom, setBlockedFrom] = useState({ page, datasetId });
+  if (page !== blockedFrom.page || datasetId !== blockedFrom.datasetId) {
+    setBlockedFrom({ page, datasetId });
+    const next = new Set(datasetId === blockedFrom.datasetId ? blockedSeen : []);
+    for (const task of page?.items ?? []) {
+      if (isSelectable(task)) next.delete(task.id);
+      else next.add(task.id);
+    }
+    if (next.size !== blockedSeen.size || [...next].some((id) => !blockedSeen.has(id))) setBlockedSeen(next);
+  }
   useEffect(() => {
     for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
   }, [page]);
@@ -206,8 +218,7 @@ function BenchmarkDetailForDataset({
   /* The header checkbox can only ever emit a subset of rendered IDs (ticket
      172); "Select entire benchmark" is the one control allowed to emit "all". */
   // A picked task that became unrunnable stays ticked so it can be unticked, but never reaches the launch.
-  const blockedPageIds = new Set((page?.items ?? []).filter((task) => !isSelectable(task)).map((task) => task.id));
-  const launchTaskIds = [...selectedTaskIds].filter((id) => !blockedPageIds.has(id));
+  const launchTaskIds = [...selectedTaskIds].filter((id) => !blockedSeen.has(id));
   const launchTaskCount = wholeBenchmarkSelected ? totalTaskCount : launchTaskIds.length;
   const taskSelection = wholeBenchmarkSelected
     ? ({ mode: "all" } as const)
@@ -222,7 +233,7 @@ function BenchmarkDetailForDataset({
 
   const rows = page?.items.map((task) => ({ task })) ?? [];
   // A whole-benchmark launch would include a task known to be blocked, so the control is withheld.
-  const pageHasBlockedTask = rows.some(({ task }) => !isSelectable(task));
+  const pageHasBlockedTask = blockedSeen.size > 0;
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {

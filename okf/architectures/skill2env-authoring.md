@@ -31,8 +31,13 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/task-set-table"
-    at: "2026-10-11T00:30:00Z"
+    at: "2026-10-11T01:40:00Z"
     method: "Attestation only (shared task table, 2026-10-10): web/src/data/client.ts and dataset-client.ts add an optional run_readiness to the task read and CorpusTask. Searched the body for taskReadWireSchema, CorpusTask and run_readiness; no claim names them. Not re-read otherwise."
+    status: pass
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): jobs.py's regrade route and bounded_tree_digest changed; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route, no longer served and CATALOG_FRESH; no claim rests on the changed code. Not re-read otherwise."
     status: pass
   - by: claude/security-gaps
     at: '2026-10-10T23:33:14Z'

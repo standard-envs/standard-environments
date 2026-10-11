@@ -7543,6 +7543,118 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
     assert route.secret_ref == lifecycle.secret_ref(route.job_id)
 
 
+async def test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A credentialed judge cloned the self-hosted agent's route, so a stale endpoint
+    refused the regrade though grading never calls the agent's model."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="self-hosted-agent"
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    # No endpoint serves this alias any more: re-admitting it would refuse.
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model="sh-1a2b3c4d-nemotron",
+        judge_model=None,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    assert await session.get(JobGatewayRoute, UUID(response.json()["job_id"])) is None
+
+
+async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A judge credential replaces the verifier's gateway env, so a
+    kept codex judge needs no clone of the hosted agent route, nor a gateway."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-agent-codex-judge"
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="codex")]
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        judge_model=None,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    credential = await _openai_key(client)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": credential},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert await session.get(JobGatewayRoute, UUID(response.json()["job_id"])) is None
+
+
+async def test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """PinchBench codebase-navigation: `npm install` left `node_modules/.bin`
+    links, and the regrade refused its retained outputs as invalid."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="npm-workspace"
+    )
+    modules = trial_dir / "artifacts" / "workspace" / "node_modules"
+    (modules / "mocha" / "bin").mkdir(parents=True)
+    (modules / "mocha" / "bin" / "_mocha").write_text("#!/usr/bin/env node\n")
+    (modules / ".bin").mkdir()
+    (modules / ".bin" / "_mocha").symlink_to("../mocha/bin/_mocha")
+
+    accepted = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert accepted.status_code == 202, accepted.text
+    replacement = await session.get(JobSubmission, accepted.json()["job_id"])
+    assert replacement is not None
+    assert replacement.source_evidence_digest == bounded_tree_digest(trial_dir)
+
+
+async def test_a_regrade_refuses_a_workspace_link_leaving_the_trial(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A link out of the trial would let the grader read the host: still refused."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="escaping-link"
+    )
+    (trial_dir / "artifacts" / "host").symlink_to("/etc")
+
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "retained agent outputs are invalid" in refused.text
+
+
 async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(
     client, api_app, session, task, tmp_path, fake_catalogs
 ) -> None:
@@ -8302,6 +8414,50 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
         f"/trials/{trial.trial_id}/retry-grading",
         json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
         headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+@pytest.mark.parametrize("local_oidc", [False, True])
+async def test_a_non_owner_cannot_regrade_keeping_a_platform_billed_judge(
+    client, api_app, session, users, task, tmp_path, local_oidc
+) -> None:
+    """A kept billed judge takes `_regrade_source_judge_route`, which
+    needs the same owner check as a switch to one."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-judge-kept"
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="openai/cheaperinference/glm-5.3-flash")
+    ]
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model="cheaperinference/glm-5.3-flash",
+        judge_model="cheaperinference/glm-5.3-flash",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
 
     assert response.status_code == 409, response.text
