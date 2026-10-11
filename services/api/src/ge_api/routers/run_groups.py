@@ -42,7 +42,6 @@ from ge_api.schemas import (
     RunGroupOperatorRetryRequest,
     RunGroupOperatorRetryStateRead,
     RunGroupRead,
-    RunGroupRerunRequest,
     RunGroupResultRecoveryRead,
     RunGroupSubmitRequest,
     require_one_task_source,
@@ -74,20 +73,20 @@ from ge_api.services.run_group_retries import (
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
-    ComparisonRerun,
     PreparedRunGroup,
     RunGroupCohortIneligible,
+    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     cancel_run_group,
     comparison_group_count,
     finalize_run_group,
+    launch_record,
     list_run_groups,
     prepare_run_group,
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
-    rerun_request,
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
@@ -188,7 +187,7 @@ async def read_run_group_lane_readiness(
 
 
 @contextmanager
-def _http_refusals(prefix: str = "") -> Iterator[None]:
+def http_refusals(prefix: str = "") -> Iterator[None]:
     """Map a launch refusal to the status the single-group route has always sent;
     `prefix` names the compared version a comparison refusal came from."""
     try:
@@ -209,6 +208,10 @@ def _http_refusals(prefix: str = "") -> Iterator[None]:
     ) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=f"{prefix}{exc}"
+        ) from exc
+    except RunGroupForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=f"{prefix}{exc}"
         ) from exc
     except CredentialForbidden as exc:
         raise HTTPException(
@@ -426,8 +429,8 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    with _http_refusals():
-        return await _submit(
+    with http_refusals():
+        return await submit_group(
             principal,
             session,
             services,
@@ -440,55 +443,7 @@ async def create_run_group(
         )
 
 
-@router.post(
-    "/{group_id}/rerun",
-    response_model=RunGroupRead,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Run a group's launch again over its source's current tasks",
-)
-async def rerun_run_group(
-    group_id: UUID,
-    principal: CurrentUser,
-    session: DbSession,
-    services: CoreServices,
-    settings: ApiConfig,
-    catalogs: ModelCatalogs,
-    harness_registry: HarnessRegistry,
-    body: RunGroupRerunRequest,
-    image_publisher: ImagePublisher,
-    image_liveness: ImageLivenessDep,
-) -> RunGroupRead:
-    """A new group from the stored launch over its source's current tasks; a comparison
-    sibling reruns the whole comparison, linked again, and answers with its new self."""
-    with _http_refusals():
-        submit = await rerun_request(session, group_id, principal, body.idempotency_key)
-        if isinstance(submit, ComparisonRerun):
-            compared = await _submit_comparison(
-                principal,
-                session,
-                services,
-                settings,
-                catalogs,
-                harness_registry,
-                submit.request,
-                image_publisher,
-                image_liveness,
-            )
-            return compared.groups[submit.position]
-        return await _submit(
-            principal,
-            session,
-            services,
-            settings,
-            catalogs,
-            harness_registry,
-            submit,
-            image_publisher,
-            image_liveness,
-        )
-
-
-async def _submit(
+async def submit_group(
     principal: Principal,
     session: AsyncSession,
     services: Services,
@@ -605,8 +560,8 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
-    with _http_refusals():
-        return await _submit_comparison(
+    with http_refusals():
+        return await submit_comparison(
             principal,
             session,
             services,
@@ -619,7 +574,7 @@ async def create_run_group_comparison(
         )
 
 
-async def _submit_comparison(
+async def submit_comparison(
     principal: Principal,
     session: AsyncSession,
     services: Services,
@@ -680,7 +635,7 @@ async def _submit_comparison(
         requested = {
             harness: newest[harness] for harness in harnesses if harness in newest
         } | dict(sibling.run.harness_versions)
-        with _http_refusals(f"compared version {index}: "):
+        with http_refusals(f"compared version {index}: "):
             versions = await freeze_launch_versions(
                 session,
                 targets=harnesses,
@@ -755,7 +710,7 @@ async def _submit_comparison(
     for index, (sibling, entry, versions) in enumerate(
         zip(siblings, prepared, frozen, strict=True), start=1
     ):
-        with _http_refusals(f"compared version {index}: "):
+        with http_refusals(f"compared version {index}: "):
             group, children = await _fan_out_group(
                 session=session,
                 principal=principal,
@@ -771,7 +726,7 @@ async def _submit_comparison(
                 credential_preflight=credential_preflight,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
-        group.launch_request = body.runs[index - 1].model_dump(mode="json")
+        group.launch_request = launch_record(body.selection.mode, body.runs[index - 1])
         created.append(group)
         jobs.extend(children)
     await enforce_ceiling(

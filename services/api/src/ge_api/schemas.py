@@ -1120,7 +1120,8 @@ def require_one_task_source(
 
 
 class BenchmarkRoundTaskRead(BaseModel):
-    """One task version a round ran; `key` is its `org/name`, which rounds share."""
+    """One task version a round ran, keyed by `task_id`; `key` is its `org/name`, which
+    lines rounds up across versions."""
 
     key: str
     task_id: UUID
@@ -1145,12 +1146,15 @@ class BenchmarkRoundColumnRead(BaseModel):
 
 
 class BenchmarkRoundCellRead(BaseModel):
-    """One task's mean reward under one config, over its scored trials."""
+    """One task version's mean reward under one config, over its scored trials."""
 
-    task_key: str
+    task_id: UUID
     config_digest: str
-    mean_reward: float
+    #: None when every trial of the cell scored nothing.
+    mean_reward: float | None
     trial_count: int
+    #: Trials that ran but scored nothing.
+    error_count: int = 0
     #: The task's highest mean in this round, ties all marked.
     best: bool = False
 
@@ -1160,6 +1164,8 @@ class BenchmarkRoundRead(BaseModel):
 
     group_id: UUID
     created_at: datetime
+    #: Every task the round ran; `tasks` holds the first `MAX_ROUND_TASKS` of them.
+    task_count: int
     tasks: list[BenchmarkRoundTaskRead]
     columns: list[BenchmarkRoundColumnRead]
     cells: list[BenchmarkRoundCellRead]

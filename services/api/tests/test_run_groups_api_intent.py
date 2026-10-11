@@ -2114,6 +2114,20 @@ async def test_a_replayed_comparison_returns_the_same_groups(
     assert await _group_count(session) == 2
 
 
+async def _finish(session, group: dict) -> None:
+    """Every child job of *group* finished, so Run again may start."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [UUID(child["job_id"]) for child in group["children"]]
+            )
+        )
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.commit()
+
+
 async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
     client, session, users, fake_catalogs
 ) -> None:
@@ -2133,7 +2147,20 @@ async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
-    _, second = created.json()["groups"]
+    first, second = created.json()["groups"]
+    running = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-early"},
+        headers=as_user(USER),
+    )
+    # One sibling done is not enough: the comparison reruns whole.
+    await _finish(session, second)
+    half = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-half"},
+        headers=as_user(USER),
+    )
+    await _finish(session, first)
 
     again = await client.post(
         f"/run-groups/{second['group_id']}/rerun",
@@ -2146,6 +2173,8 @@ async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
         headers=as_user(USER),
     )
 
+    assert running.status_code == 409 and half.status_code == 409, half.text
+    assert "still going" in half.json()["detail"]
     assert again.status_code == 202, again.text
     rerun = again.json()
     assert rerun["comparison_id"] not in (None, created.json()["comparison_id"])
@@ -2177,6 +2206,7 @@ async def test_run_again_of_a_dataset_subset_runs_the_same_tasks(
         headers=as_user(USER),
     )
     assert first.status_code == 202, first.text
+    await _finish(session, first.json())
 
     again = await client.post(
         f"/run-groups/{first.json()['group_id']}/rerun",

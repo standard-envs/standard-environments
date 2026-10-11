@@ -315,6 +315,7 @@ const roundsWireSchema = z.object({
     z.object({
       group_id: z.string(),
       created_at: z.string(),
+      task_count: z.number().int(),
       tasks: z.array(
         z.object({
           key: z.string(),
@@ -338,10 +339,11 @@ const roundsWireSchema = z.object({
       ),
       cells: z.array(
         z.object({
-          task_key: z.string(),
+          task_id: z.string(),
           config_digest: z.string(),
-          mean_reward: z.number(),
+          mean_reward: z.number().nullable(),
           trial_count: z.number().int(),
+          error_count: z.number().int(),
           best: z.boolean(),
         }),
       ),
@@ -368,19 +370,25 @@ export interface RoundColumn {
   readonly best: boolean;
 }
 
-/** One run group over the benchmark: the versions it ran and each config's scores. */
+/** One task version's mean under one config; null when its trials scored nothing. */
+export interface RoundCell {
+  readonly taskId: string;
+  readonly configDigest: string;
+  readonly meanReward: number | null;
+  readonly trialCount: number;
+  readonly errorCount: number;
+  readonly best: boolean;
+}
+
+/** One run group over the benchmark: the versions it ran and each config's scores;
+ * `tasks` holds the first rows of `taskCount`, and column means cover every task. */
 export interface BenchmarkRound {
   readonly groupId: string;
   readonly createdAt: string;
+  readonly taskCount: number;
   readonly tasks: readonly { key: string; taskId: string; version: number; digest: string }[];
   readonly columns: readonly RoundColumn[];
-  readonly cells: readonly {
-    taskKey: string;
-    configDigest: string;
-    meanReward: number;
-    trialCount: number;
-    best: boolean;
-  }[];
+  readonly cells: readonly RoundCell[];
 }
 
 /** The benchmark's newest rounds, newest first. */
@@ -396,6 +404,7 @@ export async function fetchBenchmarkRounds(
   return wire.rounds.map((round) => ({
     groupId: round.group_id,
     createdAt: round.created_at,
+    taskCount: round.task_count,
     tasks: round.tasks.map((task) => ({
       key: task.key,
       taskId: task.task_id,
@@ -420,10 +429,11 @@ export async function fetchBenchmarkRounds(
       best: column.best,
     })),
     cells: round.cells.map((cell) => ({
-      taskKey: cell.task_key,
+      taskId: cell.task_id,
       configDigest: cell.config_digest,
       meanReward: cell.mean_reward,
       trialCount: cell.trial_count,
+      errorCount: cell.error_count,
       best: cell.best,
     })),
   }));

@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 from ge_api.db.tables import CustomBenchmark
 from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
 from ge_api.schemas import (
-    BenchmarkRoundsRead,
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkTaskRead,
@@ -22,7 +21,6 @@ from ge_api.schemas import (
     TaxonomyRegistryRead,
     TaxonomyTermRead,
 )
-from ge_api.services.benchmark_rounds import MAX_ROUNDS, benchmark_rounds
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -258,25 +256,6 @@ async def list_benchmark_tasks(
         limit=limit,
         offset=offset,
     )
-
-
-@router.get(
-    "/{benchmark_id}/rounds",
-    response_model=BenchmarkRoundsRead,
-    responses=_ERRORS,
-    summary="A custom benchmark's runs side by side, one column per config",
-)
-async def read_benchmark_rounds(
-    benchmark_id: UUID,
-    principal: CurrentUser,
-    session: DbSession,
-    limit: Annotated[int, Query(ge=1, le=MAX_ROUNDS)] = MAX_ROUNDS,
-) -> BenchmarkRoundsRead:
-    """The newest run groups over the benchmark, each task's mean reward per config."""
-    try:
-        return await benchmark_rounds(session, principal, benchmark_id, limit=limit)
-    except CustomBenchmarkNotFound as exc:
-        raise http_error(exc) from exc
 
 
 @router.put(

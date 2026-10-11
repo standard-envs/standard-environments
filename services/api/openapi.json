@@ -2220,7 +2220,7 @@
         "type": "object"
       },
       "BenchmarkRoundCellRead": {
-        "description": "One task's mean reward under one config, over its scored trials.",
+        "description": "One task version's mean reward under one config, over its scored trials.",
         "properties": {
           "best": {
             "default": false,
@@ -2231,12 +2231,25 @@
             "title": "Config Digest",
             "type": "string"
           },
-          "mean_reward": {
-            "title": "Mean Reward",
-            "type": "number"
+          "error_count": {
+            "default": 0,
+            "title": "Error Count",
+            "type": "integer"
           },
-          "task_key": {
-            "title": "Task Key",
+          "mean_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Reward"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
             "type": "string"
           },
           "trial_count": {
@@ -2245,7 +2258,7 @@
           }
         },
         "required": [
-          "task_key",
+          "task_id",
           "config_digest",
           "mean_reward",
           "trial_count"
@@ -2363,6 +2376,10 @@
             "title": "Group Id",
             "type": "string"
           },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
           "tasks": {
             "items": {
               "$ref": "#/components/schemas/BenchmarkRoundTaskRead"
@@ -2374,6 +2391,7 @@
         "required": [
           "group_id",
           "created_at",
+          "task_count",
           "tasks",
           "columns",
           "cells"
@@ -2382,7 +2400,7 @@
         "type": "object"
       },
       "BenchmarkRoundTaskRead": {
-        "description": "One task version a round ran; `key` is its `org/name`, which rounds share.",
+        "description": "One task version a round ran, keyed by `task_id`; `key` is its `org/name`, which\nlines rounds up across versions.",
         "properties": {
           "digest": {
             "title": "Digest",
@@ -22146,17 +22164,22 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "No custom benchmark with this id that the caller owns"
-          },
-          "409": {
-            "description": "The benchmark is archived or the change conflicts"
+            "description": "No custom benchmark with this id the caller owns"
           },
           "422": {
-            "description": "A field names a value the benchmark cannot hold"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "A custom benchmark's runs side by side, one column per config",
         "tags": [
+          "run-groups",
           "custom-benchmarks"
         ]
       }

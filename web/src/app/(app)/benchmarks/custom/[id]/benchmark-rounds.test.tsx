@@ -31,6 +31,7 @@ function column(harness: string, model: string, overrides: Partial<RoundColumn> 
 const LATEST: BenchmarkRound = {
   groupId: "g2",
   createdAt: "2026-10-11T10:00:00Z",
+  taskCount: 2,
   tasks: [
     { key: "acme/a", taskId: "a2", version: 2, digest: "sha256:a2" },
     { key: "acme/b", taskId: "b1", version: 1, digest: "sha256:b1" },
@@ -40,10 +41,10 @@ const LATEST: BenchmarkRound = {
     column("claude-code", "sonnet", { meanReward: 0.25, scoredTaskCount: 2 }),
   ],
   cells: [
-    { taskKey: "acme/a", configDigest: "sha256:codex", meanReward: 1, trialCount: 1, best: true },
-    { taskKey: "acme/a", configDigest: "sha256:claude-code", meanReward: 0, trialCount: 1, best: false },
-    { taskKey: "acme/b", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
-    { taskKey: "acme/b", configDigest: "sha256:claude-code", meanReward: 0.5, trialCount: 1, best: true },
+    { taskId: "a2", configDigest: "sha256:codex", meanReward: 1, trialCount: 1, errorCount: 0, best: true },
+    { taskId: "a2", configDigest: "sha256:claude-code", meanReward: 0, trialCount: 1, errorCount: 0, best: false },
+    { taskId: "b1", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, errorCount: 0, best: true },
+    { taskId: "b1", configDigest: "sha256:claude-code", meanReward: 0.5, trialCount: 1, errorCount: 0, best: true },
   ],
 };
 
@@ -58,8 +59,8 @@ const EARLIER: BenchmarkRound = {
   ],
   columns: [column("codex", "gpt-5.4", { meanReward: 0.5, scoredTaskCount: 2, best: true })],
   cells: [
-    { taskKey: "acme/a", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
-    { taskKey: "acme/b", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, best: true },
+    { taskId: "a1", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, errorCount: 0, best: true },
+    { taskId: "b1", configDigest: "sha256:codex", meanReward: 0.5, trialCount: 1, errorCount: 0, best: true },
   ],
 };
 
@@ -155,6 +156,50 @@ it("retries a failed Run again under its key, and a new round or click gets a ne
   expect(keys[2]![0]).toBe("g1");
   expect(keys[2]![1]).toMatch(/^rerun:g1:/);
   expect(keys[3]![1]).not.toBe(keys[2]![1]);
+});
+
+it("never compares a round with itself", async () => {
+  const newest: BenchmarkRound = { ...LATEST, groupId: "g3", createdAt: "2026-10-12T10:00:00Z" };
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([
+    newest,
+    LATEST,
+    EARLIER,
+  ]);
+  const user = userEvent.setup();
+  renderRounds();
+
+  await user.selectOptions(await screen.findByLabelText("Compare with"), "g2");
+  await user.selectOptions(screen.getByLabelText("Round"), "g2");
+
+  // The comparison moves to the round before the one now shown.
+  expect(screen.getByLabelText("Compare with")).toHaveValue("g1");
+  expect(screen.getByRole("table", { name: "Round scores" })).toHaveTextContent("changed from v1");
+});
+
+it("gives two versions of one task their own rows, named by version", async () => {
+  const both: BenchmarkRound = {
+    ...LATEST,
+    taskCount: 5,
+    tasks: [
+      { key: "acme/a", taskId: "a1", version: 1, digest: "sha256:a1" },
+      { key: "acme/a", taskId: "a2", version: 2, digest: "sha256:a2" },
+    ],
+    cells: [
+      { taskId: "a1", configDigest: "sha256:codex", meanReward: 0.25, trialCount: 1, errorCount: 0, best: true },
+      { taskId: "a2", configDigest: "sha256:codex", meanReward: null, trialCount: 0, errorCount: 2, best: false },
+    ],
+  };
+  vi.spyOn(customBenchmarksApi, "fetchBenchmarkRounds").mockResolvedValue([both]);
+
+  renderRounds();
+
+  const table = await screen.findByRole("table", { name: "Round scores" });
+  const first = within(table).getByText("acme/a@v1").closest("tr")!;
+  const second = within(table).getByText("acme/a@v2").closest("tr")!;
+  expect(first).toHaveTextContent("0.25");
+  expect(second).not.toHaveTextContent("0.25");
+  expect(within(second).getByTitle("0 scored trials, 2 scored nothing")).toBeInTheDocument();
+  expect(screen.getByText(/Showing the first 2 of 5 tasks/)).toBeInTheDocument();
 });
 
 it("says when the benchmark has no rounds yet", async () => {

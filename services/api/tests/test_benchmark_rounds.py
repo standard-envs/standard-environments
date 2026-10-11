@@ -23,6 +23,9 @@ from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
+
+ADMIN = "dev-admin"
 
 
 def _digest(seed: str) -> str:
@@ -103,6 +106,63 @@ async def _score(
     await session.flush()
 
 
+async def _member(session, benchmark_id: UUID, like: Task, version: int = 1) -> Task:
+    """A version of *like*'s lineage added to the benchmark's end, as an owner adds one;
+    version 1 is a new task, a higher one the next version of *like* itself."""
+    task = Task(
+        org=like.org,
+        name=like.name if version > 1 else f"{like.name}-added-{uuid4().hex[:6]}",
+        version=version,
+        digest=_digest(f"member-{uuid4()}"),
+        archive_digest=_digest("member-archive"),
+        contributor_id=OWNER,
+        title="Member",
+        state=ReviewState.ACCEPTED,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        forked_from_digest=like.forked_from_digest,
+    )
+    session.add(task)
+    await session.flush()
+    last = await session.scalar(
+        sa.select(sa.func.max(CustomBenchmarkTask.ordinal)).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark_id,
+            ordinal=(last or 0) + 1,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    return task
+
+
+async def _finish(session, group: dict) -> None:
+    """Every child job of *group* finished, so Run again may start."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [UUID(child["job_id"]) for child in group["children"]]
+            )
+        )
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.commit()
+
+
+async def _rerun(client, group: dict, key: str, user: str = OWNER):
+    """POST Run again for *group* under *key* as *user*."""
+    return await client.post(
+        f"/run-groups/{group['group_id']}/rerun",
+        json={"idempotency_key": key},
+        headers=as_user(user),
+    )
+
+
 async def _jobs(group: dict) -> dict[UUID, UUID]:
     """Each task's child job in a launched group."""
     return {
@@ -157,14 +217,15 @@ async def test_rounds_line_up_each_config_per_task_with_the_best_marked(
         "effort": "high",
     }
     best = {
-        (cell["task_key"], cell["config_digest"])
+        (cell["task_id"], cell["config_digest"])
         for cell in round_["cells"]
         if cell["best"]
     }
     assert best == {
-        (f"{forks[0].org}/{forks[0].name}", columns["codex"]["config_digest"]),
-        (f"{forks[1].org}/{forks[1].name}", columns["claude-code"]["config_digest"]),
+        (str(forks[0].task_id), columns["codex"]["config_digest"]),
+        (str(forks[1].task_id), columns["claude-code"]["config_digest"]),
     }
+    assert round_["task_count"] == 2
 
 
 async def test_rounds_are_the_owners_alone(client, session, users) -> None:
@@ -211,6 +272,7 @@ async def test_run_again_replays_the_launch_over_the_benchmark_now(
         .values(task_id=edited.task_id, task_digest=edited.digest)
     )
     await session.commit()
+    await _finish(session, first)
 
     again = await client.post(
         f"/run-groups/{first['group_id']}/rerun",
@@ -238,15 +300,16 @@ async def test_run_again_of_a_whole_benchmark_runs_all_of_it(
     """A group that ran every member runs every member again, added ones included."""
     benchmark_id, forks = await _custom_benchmark(session, count=1)
     first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-all")
+    added = await _member(session, benchmark_id, forks[0])
+    await _finish(session, first)
 
-    again = await client.post(
-        f"/run-groups/{first['group_id']}/rerun",
-        json={"idempotency_key": "rerun-all-again"},
-        headers=as_user(OWNER),
-    )
+    again = await _rerun(client, first, "rerun-all-again")
 
     assert again.status_code == 202, again.text
-    assert again.json()["selected_task_count"] == len(forks)
+    assert {child["task_id"] for child in again.json()["children"]} == {
+        str(forks[0].task_id),
+        str(added.task_id),
+    }
 
 
 async def test_run_again_refuses_a_run_from_before_launches_were_kept(
@@ -351,7 +414,16 @@ async def test_a_config_that_scored_fewer_tasks_is_never_best_overall(
         for cell in round_["cells"]
         if cell["config_digest"] == columns["claude-code"]["config_digest"]
     ]
-    assert [cell["task_key"] for cell in errored] == [f"{forks[0].org}/{forks[0].name}"]
+    cells = {cell["task_id"]: cell for cell in errored}
+    assert cells[str(forks[0].task_id)]["mean_reward"] == 1.0
+    assert cells[str(forks[1].task_id)] | {"best": False} == {
+        "task_id": str(forks[1].task_id),
+        "config_digest": columns["claude-code"]["config_digest"],
+        "mean_reward": None,
+        "trial_count": 0,
+        "error_count": 1,
+        "best": False,
+    }
 
 
 async def test_ties_are_all_best_and_a_cell_means_its_trials(
@@ -394,6 +466,7 @@ async def test_run_again_refuses_when_none_of_its_tasks_is_left(
         )
     )
     await session.commit()
+    await _finish(session, first)
 
     refused = await client.post(
         f"/run-groups/{first['group_id']}/rerun",
@@ -413,7 +486,10 @@ async def test_run_again_refuses_a_stored_launch_the_form_no_longer_takes(
     first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-stale")
     stored = await session.get(RunGroup, UUID(first["group_id"]))
     assert stored is not None and stored.launch_request is not None
-    stored.launch_request = {**stored.launch_request, "retired_field": True}
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {**stored.launch_request["run"], "retired_field": True},
+    }
     await session.commit()
 
     refused = await client.post(
@@ -424,3 +500,159 @@ async def test_run_again_refuses_a_stored_launch_the_form_no_longer_takes(
 
     assert refused.status_code == 409, refused.text
     assert "no longer fits the launch form" in refused.json()["detail"]
+
+
+async def test_a_subset_that_held_every_member_stays_a_subset(
+    client, session, users
+) -> None:
+    """The launch's own selection mode decides: a subset naming every member then
+    reruns those tasks only, not a member added since."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(fork.task_id) for fork in forks]},
+        "rerun-every-subset",
+    )
+    await _member(session, benchmark_id, forks[0])
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-every-subset-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(fork.task_id) for fork in forks
+    ]
+
+
+async def test_a_retried_rerun_replays_before_members_are_read(
+    client, session, users
+) -> None:
+    """A retry under the same key returns the group the first request made, even
+    once the tasks it ran have left the benchmark."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-replay",
+    )
+    await _finish(session, first)
+    again = await _rerun(client, first, "rerun-replay-again")
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == forks[0].task_id
+        )
+    )
+    await session.commit()
+
+    retried = await _rerun(client, first, "rerun-replay-again")
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["group_id"] == again.json()["group_id"]
+
+
+async def test_run_again_waits_for_every_task_to_finish(client, session, users) -> None:
+    """A run with a task still going is refused, so no paid work starts twice."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-running")
+
+    refused = await _rerun(client, first, "rerun-running-again")
+
+    assert refused.status_code == 409, refused.text
+    assert "still going" in refused.json()["detail"]
+
+
+async def test_only_the_submitter_reruns_a_run_with_stored_credentials(
+    client, session, users
+) -> None:
+    """An admin may read another user's run, but its stored credentials are the
+    submitter's, so the admin's Run again is refused with the reason."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-credentialed")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {**stored.launch_request["run"], "credential_id": str(uuid4())},
+    }
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-admin", user=ADMIN)
+
+    assert refused.status_code == 403, refused.text
+    assert "only they can run it again" in refused.json()["detail"]
+
+
+async def test_rounds_show_only_the_groups_the_caller_may_read(
+    client, session, users
+) -> None:
+    """An admin's run over the owner's benchmark is the admin's, so the owner's
+    rounds leave it out while the admin's include it."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    owned = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-owner")
+    response = await client.post(
+        "/run-groups",
+        json=_request(benchmark_id, {"mode": "all"}, "rounds-admin"),
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 202, response.text
+    await session.commit()
+
+    owner_view = await _rounds(client, benchmark_id)
+    admin_view = await client.get(
+        f"/custom-benchmarks/{benchmark_id}/rounds", headers=as_user(ADMIN)
+    )
+
+    assert [round_["group_id"] for round_ in owner_view] == [owned["group_id"]]
+    assert len(admin_view.json()["rounds"]) == 2
+
+
+async def test_two_versions_of_one_task_keep_their_own_cells(
+    client, session, users
+) -> None:
+    """Rows are task versions: two versions of one `org/name` in one round keep their
+    own cells, sharing only the key that lines rounds up."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    second = await _member(session, benchmark_id, forks[0], version=2)
+    await session.commit()
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-versions")
+    jobs = await _jobs(group)
+    codex = _config("codex", "gpt-5.4")
+    await _score(session, jobs[forks[0].task_id], forks[0], codex, 1.0)
+    await _score(session, jobs[second.task_id], second, codex, 0.0)
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+
+    assert [task["key"] for task in round_["tasks"]] == [
+        f"{forks[0].org}/{forks[0].name}"
+    ] * 2
+    means = {cell["task_id"]: cell["mean_reward"] for cell in round_["cells"]}
+    assert means == {str(forks[0].task_id): 1.0, str(second.task_id): 0.0}
+
+
+async def test_a_rounds_task_rows_are_capped_while_its_means_cover_every_task(
+    client, session, users, monkeypatch
+) -> None:
+    """Past the row cap a round lists its first tasks and their cells, says how many it
+    ran, and still means every task's cell into its columns."""
+    from ge_api.services import benchmark_rounds
+
+    monkeypatch.setattr(benchmark_rounds, "MAX_ROUND_TASKS", 1)
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-capped")
+    jobs = await _jobs(group)
+    codex = _config("codex", "gpt-5.4")
+    await _score(session, jobs[forks[0].task_id], forks[0], codex, 1.0)
+    await _score(session, jobs[forks[1].task_id], forks[1], codex, 0.0)
+    await session.commit()
+
+    [round_] = await _rounds(client, benchmark_id)
+
+    assert round_["task_count"] == 2
+    assert [task["task_id"] for task in round_["tasks"]] == [str(forks[0].task_id)]
+    assert [cell["task_id"] for cell in round_["cells"]] == [str(forks[0].task_id)]
+    [column] = round_["columns"]
+    assert column["mean_reward"] == 0.5 and column["scored_task_count"] == 2

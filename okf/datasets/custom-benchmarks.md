@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T17:09:58.720397+00:00"
+timestamp: "2026-10-11T17:45:23.251882+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T17:45:23Z"
+    details: "Review round 1 (2026-10-11): rounds aggregate in SQL per task version with a 200-row cap and run-group visibility; rerun replays first, keeps the launch's selection mode, refuses a credentialed run to anyone but its submitter and a run still going."
+    method: "Read both paragraphs against services/benchmark_rounds.py (_trials, _cells, _round, MAX_ROUND_TASKS) and services/run_groups.py (rerun_request, _still_running, _rerun_selection, launch_record); the new tests in test_benchmark_rounds.py fail on d40ae5fbb."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T17:09:58Z"
     details: "Review fixes (2026-10-11): best overall needs the most scored tasks; a comparison sibling reruns the whole comparison; a stale stored launch is refused."
@@ -254,25 +259,34 @@ A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 20
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private.
 
-`GET /custom-benchmarks/{id}/rounds` (owner only, the newest 20 groups) lines a
+`GET /custom-benchmarks/{id}/rounds` (owner only, the newest 20 groups the caller
+may read: their own, or any for an admin, as a run-group read) lines a
 benchmark's run groups up as rounds (`services/benchmark_rounds.py`). Each group is
 one round; each `trials.evaluation_config_digest` its current-execution trials
 carry is one column, labelled by harness, model and effort, with the judge shown
-beside it and never part of the key. Each task, keyed by `org/name` so a series
-spans versions, gets its mean reward per column over its authoritative scored
-trials (`pick_reward`), and each column a mean over the tasks it scored; the
+beside it and never part of the key. Each task version is a row, keyed by its task
+id, so two versions of one task keep their own cells; its `org/name` lines rounds up
+across versions. A cell is aggregated in SQL per group, task version and config: the
+mean reward over its authoritative scored trials (the `pick_reward` rule), the scored
+trial count, and the count that scored nothing. A round returns its first 200 task
+rows in run order (`MAX_ROUND_TASKS`) with their cells, and `task_count` says how
+many it ran; each column's mean still covers every task it scored. The
 highest cell per task and the highest column mean are marked best, ties all
 marked. Only a column that scored as many tasks as any other can be best overall, so
 a target missing on a task, or whose trial errored there, does not win on a mean over
 fewer tasks. The page's Rounds tab shows it (ui-lab-consoles.md).
 
 `POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
-stores its launch (`run_groups.launch_request`, the request's `run` part), and the
-rerun submits it again as a new group through the same steps as `POST /run-groups`,
-under the caller's `idempotency_key`. A group that ran all of its source runs all
-of it again; a dataset subset runs the same task ids; a custom benchmark subset
-runs the current member of each `org/name` it ran, so an edited task runs at its
-new version. A comparison sibling reruns the whole comparison, linked again
+stores its launch (`run_groups.launch_request`: the selection mode and the request's
+`run` part), and the rerun submits it again as a new group through the same steps
+as `POST /run-groups`, under the caller's `idempotency_key`. A retry under a key that
+already made a group answers with that group before anything else is read. A launch
+that selected all of its source runs all of it again, members added since included;
+a dataset subset runs the same task ids; a custom benchmark subset, even one that
+named every member, runs the current member of each `org/name` it ran, so an edited
+task runs at its new version. A run that stored credentials is rerun by its
+submitter only (403 for anyone else), and none is rerun while a task of it, or of a
+comparison sibling, is still going (409). A comparison sibling reruns the whole comparison, linked again
 (run-submission.md). A group launched before the column existed, or whose stored
 launch the launch form no longer accepts, is refused (409).
 

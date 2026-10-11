@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   fetchBenchmarkRounds,
   type BenchmarkRound,
+  type RoundCell,
   type RoundColumn,
   type RoundJudge,
 } from "@/data/custom-benchmarks-client";
@@ -87,11 +88,11 @@ export function BenchmarkRounds({
     );
   const current = all.find((round) => round.groupId === picked) ?? all[0]!;
   const index = all.indexOf(current);
-  // The round before this one, unless the reader picked another or none.
+  // The round before this one, unless the reader picked another or none; never itself.
   const compared =
     against === "none"
       ? undefined
-      : (all.find((round) => round.groupId === against) ?? all[index + 1]);
+      : (all.find((round) => round.groupId === against && round !== current) ?? all[index + 1]);
   const judges = [...new Set(current.columns.map((column) => judgeLabel(column.judge)))];
   const best = current.columns.filter((column) => column.best);
 
@@ -160,6 +161,12 @@ export function BenchmarkRounds({
           {best.map((column) => `${columnLabel(column)} (${score(column.meanReward)})`).join(", ")}
         </p>
       ) : null}
+      {current.taskCount > current.tasks.length ? (
+        <p className="font-mono text-[11px] text-muted">
+          Showing the first {current.tasks.length} of {current.taskCount} tasks; the means cover
+          all of them.
+        </p>
+      ) : null}
       <RoundTable round={current} compared={compared} />
     </section>
   );
@@ -170,10 +177,27 @@ function roundName(round: BenchmarkRound, number: number): string {
   return `Round ${number} · ${formatRelative(round.createdAt)}`;
 }
 
-/** One round's grid, each cell beside the compared round's same config and task. */
+/** A round's cells by task version and config, built once for the grid's lookups. */
+function cellIndex(round: BenchmarkRound | undefined): Map<string, RoundCell> {
+  return new Map(
+    (round?.cells ?? []).map((cell) => [`${cell.taskId} ${cell.configDigest}`, cell]),
+  );
+}
+
+/** How many of a round's listed tasks share each `org/name`. */
+function keyCounts(round: BenchmarkRound | undefined): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const task of round?.tasks ?? []) counts.set(task.key, (counts.get(task.key) ?? 0) + 1);
+  return counts;
+}
+
+/** One round's grid, each cell beside the compared round's same config and task: the
+ * same version when it ran there, else that `org/name`'s only version. */
 function RoundTable({ round, compared }: { round: BenchmarkRound; compared?: BenchmarkRound }) {
-  const cell = (source: BenchmarkRound | undefined, key: string, digest: string) =>
-    source?.cells.find((entry) => entry.taskKey === key && entry.configDigest === digest);
+  const cells = cellIndex(round);
+  const earlierCells = cellIndex(compared);
+  const shared = keyCounts(round);
+  const earlierShared = keyCounts(compared);
   const earlierColumn = (digest: string) =>
     compared?.columns.find((column) => column.configDigest === digest);
   return (
@@ -195,20 +219,27 @@ function RoundTable({ round, compared }: { round: BenchmarkRound; compared?: Ben
         </thead>
         <tbody>
           {round.tasks.map((task) => {
-            const earlier = compared?.tasks.find((entry) => entry.key === task.key);
+            const earlier =
+              compared?.tasks.find((entry) => entry.taskId === task.taskId) ??
+              (earlierShared.get(task.key) === 1
+                ? compared?.tasks.find((entry) => entry.key === task.key)
+                : undefined);
             const changed = earlier !== undefined && earlier.digest !== task.digest;
             return (
-              <tr key={task.key} className="border-b border-border-soft">
+              <tr key={task.taskId} className="border-b border-border-soft">
                 <td className="px-3.5 py-2.5 font-mono text-[12px]">
                   {task.key}
+                  {(shared.get(task.key) ?? 0) > 1 ? `@v${task.version}` : null}
                   <span className="ml-2 text-[10.5px] text-faint">v{task.version}</span>
                   {changed ? (
                     <span className="ml-1 text-[10.5px] text-warn">changed from v{earlier.version}</span>
                   ) : null}
                 </td>
                 {round.columns.map((column) => {
-                  const now = cell(round, task.key, column.configDigest);
-                  const then = cell(compared, task.key, column.configDigest);
+                  const now = cells.get(`${task.taskId} ${column.configDigest}`);
+                  const then = earlier
+                    ? earlierCells.get(`${earlier.taskId} ${column.configDigest}`)
+                    : undefined;
                   return (
                     <td
                       key={column.configDigest}
@@ -218,7 +249,12 @@ function RoundTable({ round, compared }: { round: BenchmarkRound; compared?: Ben
                           : "px-3.5 py-2.5 font-mono text-muted"
                       }
                       aria-label={now?.best ? "best for this task" : undefined}
-                      title={now ? `${now.trialCount} scored trial${now.trialCount === 1 ? "" : "s"}` : undefined}
+                      title={
+                        now
+                          ? `${now.trialCount} scored trial${now.trialCount === 1 ? "" : "s"}` +
+                            (now.errorCount ? `, ${now.errorCount} scored nothing` : "")
+                          : undefined
+                      }
                     >
                       {score(now?.meanReward)}
                       <Delta now={now?.meanReward} then={then?.meanReward} />
