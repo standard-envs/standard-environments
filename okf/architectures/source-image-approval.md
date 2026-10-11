@@ -49,11 +49,11 @@ ID and digest. Creation evidence binds the stored archive and originating job,
 and grants no runtime-validation status. Missing or invalid evidence requires
 revalidation before external work; edits and forks invalidate the receipt. This execution exception does not approve
 publication or sharing. A contributed private, shared or collaborative version is admitted the same
-way once its author trusts it (`POST /tasks/{task_id}/trust`, `ge push --trust`): the receipt binds
-the exact digest, needs the server schema check and a local gate document with nop 0.0 and oracle
-1.0 (the author's attestation, not re-run by the server; the source approval and the isolated
-builder carry the safety), and stops admitting while the version holds any wider visibility. Anyone the version is
-visible to may then run it through the isolated builder. An admin benchmark import both publishes and accepts: `benchmark_reference`
+way, with no receipt, once it passes the server schema check: admission binds the exact digest,
+the source approval and the isolated builder carry the safety, and it stops while the version holds
+any wider visibility. Anyone the version is visible to may run it through the isolated builder. A
+trust receipt (`POST /tasks/{task_id}/trust`, `ge push --trust`) only records the author's local
+gate scores (nop 0.0, oracle 1.0) and admits nothing more. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
 An environment-image catalog row cannot approve or replace a dependency.
 

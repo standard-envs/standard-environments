@@ -22,7 +22,7 @@ stock `harbor run`.
 | `ge auth --url <site>/api/ge` | Store a platform API key (`ge-sk-...`, issued by an admin), mode 0600 | — |
 | `ge push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `ge push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
-| `ge push --trust <dir>...` | Also trust each private version for on-demand image builds, after a clean local nop/oracle gate | `harbor run -a nop`, `harbor run -a oracle` |
+| `ge push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |
 
 `ge run` forwards unrecognised flags straight to `harbor run` except `--yes`.
 That flag grants task-controlled host-environment access, so use Harbor directly

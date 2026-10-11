@@ -192,8 +192,6 @@ class RunReadinessRead(BaseModel):
     runnable: bool
     admission: RunAdmission
     reason: str | None = None
-    #: Whether this version's author could trust it (`POST /tasks/{id}/trust`).
-    can_trust: bool = False
 
 
 def _readiness_required(schema: dict[str, Any]) -> None:

@@ -35,6 +35,11 @@ verified:
     details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router and the threat-model row names session finalize among the checked paths; nothing this note describes changed."
     method: "Read the main.py diff (one router include) and the threat-model row; Skill2Env intake and mint are unchanged."
     status: pass
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    method: "web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."

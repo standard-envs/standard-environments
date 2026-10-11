@@ -577,8 +577,8 @@ def push(
         False,
         "--trust",
         help=(
-            "After upload, trust each private version so it builds its images on "
-            "demand. Runs the local nop and oracle gate first; both must pass."
+            "After upload, record each private version's local nop and oracle "
+            "scores as a trust receipt; both must pass. Running does not need it."
         ),
     ),
     judge: str | None = typer.Option(
