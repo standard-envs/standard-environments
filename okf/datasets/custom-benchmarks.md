@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T21:23:41.295918+00:00"
+timestamp: "2026-10-11T22:16:03.257010+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T22:16:03Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
+    method: "Read against services/run_group_reruns.rerun_request (the replay query), run_groups.launch_record and routers/run_groups submit_group and submit_comparison; test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun covers it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T21:23:41Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a task that left is left out even beside a version the run also ran, and that a run of its submitter's task drafts is the submitter's alone to rerun."
@@ -314,7 +319,10 @@ as `POST /run-groups` (`services/run_group_reruns.py`). The caller's
 `idempotency_key` (not blank, 422) is bound to the run or comparison it reruns
 before it is stored (`rerun-<sha256 of the source id and key>`), so a retry under it
 answers with that rerun before anything else is read, the same key on another run
-reruns that run, and a key a first launch used never answers with that launch. A launch
+reruns that run, and a key a first launch used never answers with that launch. A rerun's
+stored launch carries `rerun_of` (the run or comparison it reran), which only the server
+writes, and only a group carrying it replays: a first launch that happens to sit under a
+rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
 that selected all of its source runs all of it again, members added since included;
 a dataset subset runs the same task ids; a custom benchmark subset, even one that
 named every member, runs one member per task it ran: that version while it is still

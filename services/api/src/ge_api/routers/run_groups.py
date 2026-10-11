@@ -454,8 +454,10 @@ async def submit_group(
     body: RunGroupSubmitRequest,
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
+    rerun_of: UUID | None = None,
 ) -> RunGroupRead:
-    """Prepare, check and fan out one group, or replay the one its key already made."""
+    """Prepare, check and fan out one group, or replay the one its key already made;
+    *rerun_of* marks it as Run again's rerun of that group."""
     prepared = await prepare_run_group(session, principal, body)
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
@@ -503,6 +505,8 @@ async def submit_group(
         resolved_sandboxes=resolved,
         credential_preflight=credential_preflight,
     )
+    if rerun_of is not None:
+        group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)
     await enforce_ceiling(
         services.meter,
         user_id=principal.user_id,
@@ -588,8 +592,10 @@ async def submit_comparison(
     body: RunGroupComparisonSubmitRequest,
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
+    rerun_of: UUID | None = None,
 ) -> RunGroupComparisonRead:
-    """Prepare, check and fan out every sibling of one comparison, or replay them."""
+    """Prepare, check and fan out every sibling of one comparison, or replay them;
+    *rerun_of* marks them as Run again's rerun of that comparison."""
     siblings = _comparison_siblings(body)
     prepared = [
         await prepare_run_group(session, principal, sibling) for sibling in siblings
@@ -745,7 +751,9 @@ async def submit_comparison(
                 credential_preflight=credential_preflight,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
-        group.launch_request = launch_record(body.selection.mode, body.runs[index - 1])
+        group.launch_request = launch_record(
+            body.selection.mode, body.runs[index - 1], rerun_of
+        )
         created.append(group)
         jobs.extend(children)
     await enforce_ceiling(

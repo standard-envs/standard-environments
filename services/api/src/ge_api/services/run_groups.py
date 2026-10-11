@@ -1154,9 +1154,13 @@ class RunGroupForbidden(RuntimeError):
     """The caller may read the group but may not do what it asked with it."""
 
 
-def launch_record(mode: str, run: RunGroupLaunchRequest) -> dict[str, Any]:
-    """What a group stores of its launch for Run again: the selection mode and run."""
-    return {"selection_mode": mode, "run": run.model_dump(mode="json")}
+def launch_record(
+    mode: str, run: RunGroupLaunchRequest, rerun_of: UUID | None = None
+) -> dict[str, Any]:
+    """What a group stores of its launch for Run again: the selection mode and run,
+    and for a rerun the run or comparison it reran, which only the server writes."""
+    record = {"selection_mode": mode, "run": run.model_dump(mode="json")}
+    return record if rerun_of is None else {**record, "rerun_of": str(rerun_of)}
 
 
 async def read_run_groups(

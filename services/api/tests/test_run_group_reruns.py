@@ -537,3 +537,43 @@ async def test_a_subset_rerun_leaves_out_a_version_that_left_beside_one_it_also_
     assert [child["task_id"] for child in again.json()["children"]] == [
         str(second.task_id)
     ]
+
+
+async def test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun(
+    client, session, users
+) -> None:
+    """A first launch may sit under the key a rerun is stored under: Run again replays
+    only a group marked as that source's rerun, and no caller can write the mark."""
+    from ge_api.services.run_group_reruns import _rerun_key
+
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    source = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "source",
+    )
+    crafted = _request(
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[1].task_id)]},
+        _rerun_key(UUID(source["group_id"]), "again"),
+    )
+    unrelated = await client.post("/run-groups", json=crafted, headers=as_user(OWNER))
+    marked = await client.post(
+        "/run-groups",
+        json={**crafted, "idempotency_key": "marked", "rerun_of": source["group_id"]},
+        headers=as_user(OWNER),
+    )
+    await _finish(session, source)
+
+    again = await _rerun(client, source, "again")
+    genuine = await _rerun(client, source, "another")
+    replayed = await _rerun(client, source, "another")
+
+    assert unrelated.status_code == 202, unrelated.text
+    assert marked.status_code == 422
+    # The key is taken by a different launch, which is said, never passed off as done.
+    assert again.status_code == 409, again.text
+    assert genuine.status_code == 202, genuine.text
+    assert replayed.json()["group_id"] == genuine.json()["group_id"]
+    assert replayed.json()["group_id"] != unrelated.json()["group_id"]

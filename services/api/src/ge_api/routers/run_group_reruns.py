@@ -66,6 +66,7 @@ async def rerun_run_group(
                 submit.request,
                 image_publisher,
                 image_liveness,
+                rerun_of=submit.rerun_of,
             )
             return compared.groups[submit.position]
         return await submit_group(
@@ -78,4 +79,5 @@ async def rerun_run_group(
             submit,
             image_publisher,
             image_liveness,
+            rerun_of=group_id,
         )

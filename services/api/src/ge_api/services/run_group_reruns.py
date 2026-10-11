@@ -42,10 +42,12 @@ _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 @dataclass(frozen=True)
 class ComparisonRerun:
-    """A rerun of a comparison sibling: every sibling again, and which one was asked."""
+    """A rerun of a comparison sibling: every sibling again, which one was asked, and
+    the comparison it reruns."""
 
     request: RunGroupComparisonSubmitRequest
     position: int
+    rerun_of: UUID
 
 
 @dataclass(frozen=True)
@@ -74,13 +76,16 @@ async def rerun_request(
             )
         )
     position = siblings.index(group)
-    key = _rerun_key(group.comparison_id or group.group_id, idempotency_key)
-    # A retried request replays before anything mutable, such as members, is read.
+    scope = group.comparison_id or group.group_id
+    key = _rerun_key(scope, idempotency_key)
+    # A retried request replays before anything mutable, such as members, is read. Only
+    # this source's own rerun replays: a first launch may sit under any key it chose.
     keyed = key if group.comparison_id is None else f"{key}:{position}"
     replayed = await session.scalar(
         sa.select(RunGroup.group_id).where(
             RunGroup.submitted_by == principal.user_id,
             RunGroup.idempotency_key == keyed,
+            RunGroup.launch_request["rerun_of"].astext == str(scope),
         )
     )
     if replayed is not None:
@@ -140,12 +145,13 @@ async def rerun_request(
             runs=runs,
         ),
         position=position,
+        rerun_of=scope,
     )
 
 
 def _rerun_key(scope: UUID, idempotency_key: str) -> str:
     """The key a rerun is stored under: the caller's key bound to the run or comparison
-    it reruns, so it replays only that rerun and never names a first launch."""
+    it reruns, so one key reruns two sources as two launches."""
     bound = hashlib.sha256(f"{scope}:{idempotency_key}".encode()).hexdigest()
     return f"rerun-{bound}"
 
