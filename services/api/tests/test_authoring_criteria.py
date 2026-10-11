@@ -1062,3 +1062,42 @@ type = "binary"
     )
 
     assert [c.id for c in projection.criteria] == ["g02"]
+
+
+def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
+    """`rewardkit tests/rubric` reads tests/rubric/reward.toml for its aggregation."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("tests/rubric/reward.toml", '[scoring]\naggregation = "all_pass"\n'),
+            ("tests/rubric/recall/judge.toml", rubric),
+        ]
+    )
+
+    assert projection.aggregation == "all_pass"
+
+
+def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:
+    """A rubric saved with Windows line endings is parsed like any other, and the
+    editor's header split still finds each criterion."""
+    from ge_api.services.authoring_criteria import (
+        _judge_block,
+        project_criteria_sources,
+    )
+
+    source = (
+        '[judge]\r\ntimeout = 600\r\n\r\n[[criterion]]\r\nname = "g01"\r\n'
+        'description = "First"\r\n\r\n[[criterion]]  # second\r\nname = "g02"\r\n'
+        'description = "Second"\r\n'
+    )
+
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", source)])
+    start, end = _judge_block(source, "g01")
+
+    assert [c.id for c in projection.criteria] == ["g01", "g02"]
+    assert "g02" not in source[start:end]

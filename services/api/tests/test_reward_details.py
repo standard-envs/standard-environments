@@ -370,6 +370,15 @@ def test_programmatic_checks_sharing_a_name_keep_the_judge_rows() -> None:
     ]
 
 
+def test_an_explicit_empty_criterion_id_is_rejected_not_renamed() -> None:
+    """RewardKit writes `id = ""` as given; only a missing id falls back to the name."""
+    with pytest.raises(ValueError, match="criterion id must be a non-empty string"):
+        _parse_reward_details(
+            {"recall": {"criteria": [{"id": "", "name": "g01", "value": 1.0}]}},
+            scrub=Scrubber(),
+        )
+
+
 def test_rewardkit_metadata_is_scrubbed_and_bounded() -> None:
     secret = "sk-proj-" + "CriterionMetadata9" * 2
     oversized = f"metadata-{secret}-" + "x" * 20_000

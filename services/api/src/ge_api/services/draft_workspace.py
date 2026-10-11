@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -26,6 +25,7 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.authoring_criteria import (
     CriteriaProjection,
+    criteria_dimensions,
     is_criteria_source,
     project_criteria_sources,
 )
@@ -51,19 +51,12 @@ class DraftWorkspace:
 
 
 def _criterion_paths(entries: tuple[AuthoringTreeEntry, ...]) -> list[str]:
-    directories = {entry.path for entry in entries if entry.directory}
-    dimensions = {
-        parts[1]
-        for path in directories
-        if len(parts := PurePosixPath(path).parts) == 2
-        and parts[0] == "tests"
-        and not parts[1].startswith((".", "__"))
-    }
+    dimensions = criteria_dimensions(entry.path for entry in entries if entry.directory)
     selected: list[str] = []
     total = 0
     for entry in entries:
         path = entry.path
-        if entry.directory or not path.startswith("tests/"):
+        if entry.directory:
             continue
         if not is_criteria_source(path, dimensions):
             continue

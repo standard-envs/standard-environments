@@ -23,6 +23,7 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.authoring_criteria import (
     CriteriaProjection,
+    criteria_dimensions,
     is_criteria_source,
     project_criteria_sources,
 )
@@ -88,25 +89,33 @@ def _read_text(path: TaskPath, *, label: str) -> str:
 
 
 def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
-    """The criteria source files under tests/, as (path, text)."""
-    tests = root / "tests"
-    if not tests.is_dir() or tests.is_symlink():
-        return []
+    """The criteria source files under tests/ and each steps/<step>/tests/, as
+    (path, text)."""
+    roots = [root / "tests"]
+    steps = root / "steps"
+    if steps.is_dir() and not steps.is_symlink():
+        roots.extend(
+            sorted(
+                (step / "tests" for step in steps.iterdir() if step.is_dir()),
+                key=lambda tests: tests.as_posix(),
+            )
+        )
     candidates: list[TaskPath] = []
-    for candidate in tests.rglob("*"):
-        candidates.append(candidate)
-        if len(candidates) > MAX_TREE_ENTRIES:
-            raise AuthoringValidationError("task tests contain too many entries")
-    candidates.sort(key=lambda candidate: candidate.relative_to(tests).as_posix())
+    for tests in roots:
+        if not tests.is_dir() or tests.is_symlink():
+            continue
+        for candidate in tests.rglob("*"):
+            candidates.append(candidate)
+            if len(candidates) > MAX_TREE_ENTRIES:
+                raise AuthoringValidationError("task tests contain too many entries")
+    candidates.sort(key=lambda candidate: candidate.relative_to(root).as_posix())
     if any(candidate.is_symlink() for candidate in candidates):
         raise AuthoringValidationError("task tests contain a symbolic link")
-    dimensions = {
-        candidate.name
+    dimensions = criteria_dimensions(
+        candidate.relative_to(root).as_posix()
         for candidate in candidates
-        if candidate.parent == tests
-        and candidate.is_dir()
-        and not candidate.name.startswith((".", "__"))
-    }
+        if candidate.is_dir()
+    )
     sources: list[tuple[str, str]] = []
     total = 0
     for candidate in candidates:
@@ -160,6 +169,11 @@ WORKSPACE_FILES: tuple[str, ...] = (
     "tests/reward.toml",
     "tests/*/*.toml",
     "tests/*/*/*.toml",
+    "steps/*/tests/*.py",
+    "steps/*/tests/*/*.py",
+    "steps/*/tests/reward.toml",
+    "steps/*/tests/*/*.toml",
+    "steps/*/tests/*/*/*.toml",
     *DIGEST_FILES,
 )
 

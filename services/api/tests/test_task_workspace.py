@@ -477,6 +477,40 @@ async def test_a_rubric_folder_run_by_rewardkit_lists_its_judge_criteria(
     assert criteria[0]["path"] == "tests/rubric/recall/judge.toml"
 
 
+async def test_a_steps_rubric_is_listed_under_its_step(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """A multi-step task keeps its rubric in a step's tests/, as the code-review team
+    tasks do; its dimension carries the step, as the step's grades do."""
+    root = write_bundle(tmp_path / "step-rubric")
+    rubric = root / "steps" / "validator" / "tests" / "rubric" / "recall" / "judge.toml"
+    rubric.parent.mkdir(parents=True)
+    rubric.write_text(
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "pr-720-g01"\n'
+        'description = "Empty mirror list passes installation"\n'
+        'type = "binary"\nweight = 1.0\n'
+    )
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    criteria = response.json()["criteria"]["criteria"]
+    assert [(c["id"], c["dimension"]) for c in criteria] == [
+        ("pr-720-g01", "validator/recall")
+    ]
+
+
 class _TaskSession:
     """The two session reads `read_task_workspace` makes, without a database."""
 

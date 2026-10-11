@@ -143,7 +143,9 @@ def parse_reward_details(
                     raise InvalidRewardDetails("reward criterion must be an object")
                 # RewardKit writes `id` only when a criterion sets one, and always its
                 # `name` (unique within a reward); a score with neither is skipped.
-                criterion_id = criterion.get("id") or criterion.get("name")
+                criterion_id = criterion.get("id")
+                if criterion_id is None:
+                    criterion_id = criterion.get("name")
                 if criterion_id is None:
                     continue
                 if not isinstance(criterion_id, str) or not criterion_id:
