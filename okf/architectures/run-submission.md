@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T20:14:31.830828+00:00"
+timestamp: "2026-10-11T21:45:14.603480+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:14Z"
+    details: "Upload sessions review (2026-10-11): the session passage says finalize publishes only the staged version it read back, staged copies stay until the task is indexed, a missing skipped file is refused by name, the CLI keeps a session active and re-reads an old target, sends only files from its own list, and packs a task whose list is over the bridge cap."
+    method: "Read each sentence against services/upload_sessions (_finalize, _read_back, _drop_staged, upload_targets limit), routers/uploads, cli _push (upload, _Session, _own_file, _upload_packed, _resumable) and web api-transport; test_upload_sessions, cli test_push and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T20:14:31Z"
     details: "Upload sessions cap (2026-10-11): the session paragraph says an open at the cap replaces only a session idle for ten minutes and is otherwise refused (429), what counts as activity, that DELETE /uploads/{id} and a refused finalize end a session, and that ge push cancels on failure."
@@ -967,13 +972,18 @@ most 8, a regular file at the archive root, a member name that is not UTF-8, a m
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 `ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
-crosses the web tier. `POST /uploads` takes the task's file list (path, sha256, size,
+crosses the web tier; a task whose file list is over the bridge's 1 MiB cap for a key's
+request (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
 executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
 path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
 open per user. At the cap a further open replaces a session with no activity for ten
 minutes, longest idle first, so an interrupted push never locks its owner out; activity is
-the client reading targets or sending a file through the API (`last_active_at`), so a
-session whose single file is still streaming to a signed URL past ten minutes counts as idle.
+the client reading targets or sending a file through the API (`last_active_at`). Bytes
+sent to a signed URL never reach the API, so between chunks `ge push` reads one target
+(`limit=1`) once four minutes have passed without a request; a client that does not would
+count as idle after ten minutes on one file.
+A session whose row a request holds locked, as a finalize does while it reads files back,
+counts as in use whatever its last activity, and the open does not wait for it.
 With none idle the open is refused (429), so a push still going is never cut off. One
 caller's opens are serialized on their user row (a no-key lock) so the cap holds across API
 processes; the caller's expired sessions are deleted on their next open).
@@ -985,15 +995,25 @@ A file is skipped only when it is in one of the caller's own five newest version
 pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`,
 bound to the file's exact size by `x-goog-content-length-range`); a
 store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
-body to staging and is refused where the store signs. The CLI sends 8 MiB chunks and, after
+body to staging and is refused where the store signs (the bridge streams that PUT as an
+upload route, under the same slots). The CLI sends 8 MiB chunks and, after
 a dropped request, asks the session its offset and carries on; the platform key never goes
-to storage. `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
+to storage. A signed start URL lasts 15 minutes, so a file reached more than ten minutes
+after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
+sends the file its own list holds at the target's ordinal and refuses a target naming
+another path or size, so the platform never chooses which local file is sent.
+`POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
 staged ones from staging and skipped ones from their content address, refusing any whose
 sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
 same pass, publishes the staged files, writes the layer manifest and then runs the same
 credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
 as it does (201, or 200 when already indexed; a repeated finalize answers with the same
-task and size).
+task and size). The client can still write a staged file while finalize runs, so finalize
+publishes the version it read back and no other (`publish_staged(version=...)`): a file
+written again in between is refused (422) and its digest key is never written. Staged
+copies stay until the task is indexed and are then deleted, so a finalize that failed
+partway on a storage error runs again over the same files. A skipped file whose stored
+copy is missing is refused by name (422), also on a store that finds that only on read.
 
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`

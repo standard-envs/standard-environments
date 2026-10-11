@@ -234,10 +234,8 @@ async def test_a_second_finalize_answers_with_the_same_task(
 async def test_sessions_are_capped_owned_and_listed_files_checked(
     client, session, users, tmp_path: Path
 ) -> None:
-    """Two open sessions per user. A third is refused while both were active in the
-    last ten minutes, and replaces one idle longer, so a push still going is never cut
-    off and one that never finalized cannot lock its owner out. Another user's session
-    reads as not found; an unsafe path or a list without task.toml is refused."""
+    """Two open sessions per user: a third is refused while both are active and
+    replaces one idle ten minutes; a stranger's is not found; bad lists are refused."""
     root = write_bundle(tmp_path / "bundle")
     first, second = await _open(client, root), await _open(client, root)
     busy = await _open(client, root)
@@ -493,3 +491,204 @@ async def test_an_open_upload_is_cancelled_by_its_owner_alone(
     assert reopened.status_code == 201, reopened.text
     assert done.status_code == 201, done.text
     assert finalized.status_code == 404
+
+
+async def test_a_file_rewritten_while_finalize_checks_it_is_never_published(
+    client, session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """The client can still write a staged file after finalize read it back, so only
+    the version read is published: a swap is refused and the digest holds nothing."""
+    import io
+
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    targets = await _send(client, root, session_id)
+    victim = next(t for t in targets if t["path"] == "instruction.md")
+    digest = next(f["digest"] for f in _files(root) if f["path"] == victim["path"])
+    name = f"{UUID(session_id).hex}-{victim['ordinal']}"
+    publish = bundle_storage.publish_staged
+
+    async def swapped(staged: str, **kwargs):
+        """Rewrite the file the moment before it is published, as a racing client."""
+        if staged == name:
+            await bundle_storage.put_staged(
+                name, io.BytesIO(b"x" * victim["size"]), size=victim["size"]
+            )
+        return await publish(staged, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "publish_staged", swapped)
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert done.status_code == 422, done.text
+    assert (
+        "instruction.md: the upload changed while it was being checked"
+        in (done.json()["detail"])
+    )
+    assert not await bundle_storage.exists(digest)
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+
+
+async def test_a_finalize_that_failed_partway_runs_again_and_then_drops_its_copies(
+    client, session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """Staged copies stay until the task is indexed, so a finalize the store failed
+    after some files were published finds them again; a finished one leaves none."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+    publish = bundle_storage.publish_staged
+    calls = []
+
+    async def failing_once(staged: str, **kwargs):
+        """Publish, but fail the second file's publish the first time round."""
+        calls.append(staged)
+        if len(calls) == 2:
+            raise ConnectionError("storage is briefly away")
+        return await publish(staged, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "publish_staged", failing_once)
+    with pytest.raises(ConnectionError):
+        await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+    await session.rollback()
+    again = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert again.status_code == 201, again.text
+    staged = [p.name for p in bundle_storage._root.glob("tmp/upload-*")]
+    assert staged == []
+
+
+async def test_a_skipped_file_gone_from_storage_is_refused_not_an_error(
+    client, session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """A store that reads lazily finds a missing object at the first read, after it
+    was opened; finalize answers with the file's name and why."""
+    root = write_bundle(tmp_path / "bundle")
+    first = await _push(client, root)
+    (root / "instruction.md").write_text("A new instruction.\n")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+
+    class Lazy:
+        """A reader whose object turns out to be missing when first read."""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            """Fail as a ranged read of a missing object does."""
+            raise FileNotFoundError("no object")
+
+    monkeypatch.setattr(bundle_storage, "open_reader", lambda *a, **k: Lazy())
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert first.status_code == 201 and opened.json()["needed_count"] == 1
+    assert done.status_code == 422, done.text
+    assert (
+        "kept from your earlier version is missing from storage"
+        in (done.json()["detail"])
+    )
+
+
+async def test_one_target_can_be_read_alone(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A client mid-upload reads a single target, which is cheap to sign and counts
+    as activity; the page still says where the next one starts."""
+    root = write_bundle(tmp_path / "bundle")
+    session_id = (await _open(client, root)).json()["session_id"]
+
+    one = await client.get(
+        f"/uploads/{session_id}/targets",
+        params={"start": 1, "limit": 1},
+        headers=as_user(OWNER),
+    )
+    none = await client.get(
+        f"/uploads/{session_id}/targets",
+        params={"limit": 0},
+        headers=as_user(OWNER),
+    )
+
+    assert one.status_code == 200, one.text
+    assert [item["ordinal"] for item in one.json()["items"]] == [1]
+    assert one.json()["next_start"] == 2
+    assert none.status_code == 422
+
+
+def test_the_upload_routes_document_their_answers_under_their_own_names(
+    api_app,
+) -> None:
+    """Each route's refusals are in its OpenAPI entry, and no operation id is one
+    another route already has, which a generated client would silently merge."""
+    paths = api_app.openapi()["paths"]
+    operations = [
+        operation["operationId"]
+        for path in paths.values()
+        for operation in path.values()
+    ]
+    finalize = paths["/uploads/{session_id}/finalize"]["post"]["responses"]
+
+    assert len(operations) == len(set(operations))
+    assert {"200", "201", "404", "409", "422", "429"} <= set(finalize)
+    assert "429" in paths["/uploads"]["post"]["responses"]
+    assert "404" in paths["/uploads/{session_id}"]["delete"]["responses"]
+
+
+async def test_an_idle_looking_session_a_finalize_holds_is_not_replaced(
+    isolated_engine, tmp_path: Path
+) -> None:
+    """A long finalize sends the API nothing for minutes yet holds its session's row;
+    an open at the cap takes that as in use and answers at once, without waiting."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.schemas import UploadSessionCreate
+    from ge_api.services.upload_sessions import (
+        MAX_OPEN_SESSIONS,
+        UploadSessionLimit,
+        open_session,
+    )
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.ports.identity import Principal, Role
+
+    caller = Principal(user_id="finalizing", role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    body = UploadSessionCreate(files=_files(write_bundle(tmp_path / "bundle")))
+    storage = LocalFileStorage(tmp_path / "cas")
+    async with factory() as seed:
+        seed.add(User(user_id=caller.user_id, role=Role.CONTRIBUTOR, display_name="F"))
+        await seed.flush()
+        for _ in range(MAX_OPEN_SESSIONS):
+            await open_session(seed, storage, caller, body)
+        await seed.execute(
+            sa.update(UploadSession).values(
+                last_active_at=datetime.now(UTC) - timedelta(minutes=11)
+            )
+        )
+        await seed.commit()
+
+    mine = UploadSession.owner_id == caller.user_id
+    async with factory() as finalizing, factory() as opener:
+        await finalizing.execute(sa.select(UploadSession).where(mine).with_for_update())
+        with pytest.raises(UploadSessionLimit):
+            await asyncio.wait_for(
+                open_session(opener, storage, caller, body), timeout=5
+            )
+        await opener.rollback()
+        await finalizing.rollback()
+        # With the rows free again, both are simply idle and one gives way.
+        await open_session(opener, storage, caller, body)
+
+    async with factory() as check:
+        held = await check.scalar(
+            sa.select(sa.func.count()).select_from(UploadSession).where(mine)
+        )
+    assert held == MAX_OPEN_SESSIONS

@@ -151,15 +151,21 @@ const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** True when *path* is one of `UPLOAD_ROUTES`; `proxy.ts`'s matcher skips exactly these. */
+/** Routes whose PUT streams one task file of an upload session: only a store that signs
+ *  no upload URL (a local one) names them; on GCS a file never comes this way. */
+const UPLOAD_PUT_ROUTES = [/^uploads\/[^/]+\/files\/\d+$/];
+
+/** True when *path* is an upload route of either method; `proxy.ts`'s matcher skips exactly these. */
 export function isUploadRoute(path: string[]): boolean {
   const route = path.join("/");
-  return UPLOAD_ROUTES.some((upload) => upload.test(route));
+  return [...UPLOAD_ROUTES, ...UPLOAD_PUT_ROUTES].some((upload) => upload.test(route));
 }
 
-/** True when *request* is a POST to one of `UPLOAD_ROUTES`. */
+/** True when *request* is a POST to one of `UPLOAD_ROUTES` or a PUT to one of `UPLOAD_PUT_ROUTES`. */
 function isUpload(request: Request, path: string[]): boolean {
-  return request.method === "POST" && isUploadRoute(path);
+  const route = path.join("/");
+  const routes = { POST: UPLOAD_ROUTES, PUT: UPLOAD_PUT_ROUTES }[request.method] ?? [];
+  return routes.some((upload) => upload.test(route));
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */

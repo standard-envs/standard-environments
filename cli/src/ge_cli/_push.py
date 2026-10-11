@@ -12,8 +12,9 @@ import io
 import json
 import os
 import tarfile
+import time
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,12 @@ _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 #: Failed requests in a row one file's upload survives before the push gives up.
 _UPLOAD_ATTEMPTS = 4
+#: A signed upload target lasts 15 minutes; one older than this is asked for again.
+_TARGET_FRESH_SECONDS = 600.0
+#: The platform takes an upload with no request for ten minutes as abandoned.
+_QUIET_SECONDS = 240.0
+#: The web bridge takes no larger request from an API key, bar a packed upload.
+_LIST_BYTES = 1024 * 1024
 
 
 class PushRefused(ValueError):
@@ -372,6 +379,32 @@ def _task_name(task_dir: Path) -> str | None:
     return name if isinstance(name, str) else None
 
 
+class _Session:
+    """One open upload session, and when this push last spoke to the platform."""
+
+    def __init__(self, login: Login, client: httpx.Client, url: str, task: str):
+        """The session at *url*, opened just now for the task named *task*."""
+        self._login, self._client, self.url, self._task = login, client, url, task
+        self._spoke = time.monotonic()
+
+    def targets(self, start: int, limit: int | None = None) -> dict[str, Any]:
+        """A page of upload targets from ordinal *start*, at most *limit* of them."""
+        params = {"start": start} | ({} if limit is None else {"limit": limit})
+        page = self._client.get(
+            f"{self.url}/targets", params=params, headers=self._login.headers
+        )
+        if page.status_code != 200:
+            raise PushRefused(f"{self._task}: upload refused: {_detail(page)}")
+        self._spoke = time.monotonic()
+        return dict(page.json())
+
+    def alive(self) -> None:
+        """Read one target when the platform has heard nothing for a while, so a
+        long file sent straight to storage does not look like an abandoned push."""
+        if time.monotonic() - self._spoke > _QUIET_SECONDS:
+            self.targets(0, limit=1)
+
+
 def upload(
     login: Login,
     client: httpx.Client,
@@ -380,46 +413,92 @@ def upload(
 ) -> dict[str, Any]:
     """Upload *task_dir* through an upload session: list its files, send the ones the
     server lacks straight to storage, then finalize; returns the finalize response."""
+    files = file_list(task_dir)
+    listing = json.dumps(
+        {"task": _task_name(task_dir), "files": files, "allow": allow or []}
+    ).encode()
+    if len(listing) > _LIST_BYTES:
+        # A list the bridge would refuse goes as one packed upload instead.
+        return _upload_packed(login, client, task_dir, allow)
     opened = client.post(
         f"{login.url}/uploads",
-        headers=login.headers,
-        json={
-            "task": _task_name(task_dir),
-            "files": file_list(task_dir),
-            "allow": allow or [],
-        },
+        headers={**login.headers, "Content-Type": "application/json"},
+        content=listing,
     )
     if opened.status_code != 201:
         raise PushRefused(f"{task_dir.name}: upload refused: {_detail(opened)}")
-    session = f"{login.url}/uploads/{opened.json()['session_id']}"
+    url = f"{login.url}/uploads/{opened.json()['session_id']}"
+    session = _Session(login, client, url, task_dir.name)
     try:
         start: int | None = 0
         while start is not None:
-            page = client.get(
-                f"{session}/targets", params={"start": start}, headers=login.headers
-            )
-            if page.status_code != 200:
-                raise PushRefused(f"{task_dir.name}: upload refused: {_detail(page)}")
-            for target in page.json()["items"]:
-                _send(login, client, task_dir / target["path"], target)
-            start = page.json().get("next_start")
-        done = client.post(f"{session}/finalize", headers=login.headers)
+            page = session.targets(start)
+            read = time.monotonic()
+            for target in page["items"]:
+                if time.monotonic() - read > _TARGET_FRESH_SECONDS:
+                    target = session.targets(int(target["ordinal"]), limit=1)["items"][
+                        0
+                    ]
+                path = task_dir / _own_file(files, target)
+                _send(login, client, path, target, session.alive)
+            start = page.get("next_start")
+        done = client.post(f"{url}/finalize", headers=login.headers)
         if done.status_code not in (200, 201):
             raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
-        return done.json()
+        return dict(done.json())
     except BaseException:
         # A failed or interrupted push frees its slot at once; a finalized session
         # answers not found and is left alone, as is a platform that cannot be reached.
         with suppress(httpx.HTTPError):
-            client.delete(session, headers=login.headers)
+            client.delete(url, headers=login.headers)
         raise
 
 
+def _upload_packed(
+    login: Login, client: httpx.Client, task_dir: Path, allow: list[str] | None
+) -> dict[str, Any]:
+    """POST the task as one packed bundle to `/bundles`, which a task with too many
+    files for a session's list still uses; its bytes pass through the web tier."""
+    response = client.post(
+        f"{login.url}/bundles",
+        headers=login.headers,
+        params={"allow": allow or []},
+        files={
+            "bundle": (f"{task_dir.name}.tar.gz", pack(task_dir), "application/gzip")
+        },
+    )
+    if response.status_code not in (200, 201):
+        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")
+    return dict(response.json())
+
+
+def _own_file(files: list[dict[str, Any]], target: dict[str, Any]) -> str:
+    """The path this push listed at the target's ordinal. A target naming any other
+    path or size is refused: the platform never chooses which local file is sent."""
+    ordinal = target.get("ordinal")
+    listed = (
+        files[ordinal]
+        if isinstance(ordinal, int) and 0 <= ordinal < len(files)
+        else None
+    )
+    if (
+        listed is None
+        or target.get("path") != listed["path"]
+        or target.get("size") != listed["size"]
+    ):
+        raise PushRefused("the platform named a file this push did not list")
+    return str(listed["path"])
+
+
 def _send(
-    login: Login, client: httpx.Client, path: Path, target: dict[str, Any]
+    login: Login,
+    client: httpx.Client,
+    path: Path,
+    target: dict[str, Any],
+    alive: Callable[[], None] = lambda: None,
 ) -> None:
     """Send one file to its target: an API PUT carrying the key, or a signed
-    resumable upload that never sees it."""
+    resumable upload that never sees it and calls *alive* between chunks."""
     url = str(target["url"])
     if target["protocol"] == "put":
         if not url.startswith("/uploads/"):
@@ -448,15 +527,22 @@ def _send(
         raise PushRefused(
             f"{path.name}: storage refused the upload: {_detail(started)}"
         )
-    _resumable(client, location, path, size)
+    _resumable(client, location, path, size, alive)
 
 
-def _resumable(client: httpx.Client, location: str, path: Path, size: int) -> None:
+def _resumable(
+    client: httpx.Client,
+    location: str,
+    path: Path,
+    size: int,
+    alive: Callable[[], None] = lambda: None,
+) -> None:
     """PUT *path* to a resumable session a chunk at a time; after a dropped request
     ask the session how much it holds and carry on from there."""
     offset, failures = 0, 0
     with path.open("rb") as handle:
         while True:
+            alive()
             handle.seek(offset)
             chunk = handle.read(UPLOAD_CHUNK_BYTES)
             span = (

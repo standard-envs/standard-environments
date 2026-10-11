@@ -332,6 +332,51 @@ async def test_sweep_staging_warns_of_no_refusal_when_an_object_is_already_gone(
     assert "stale staging objects" not in caplog.text
 
 
+async def test_a_staged_upload_written_again_after_it_was_read_is_never_published(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """The client can write its staging object until the session ends, so publish
+    copies the version that was read back and refuses when that one is gone."""
+    storage, _ = _storage(storage_case, tmp_path)
+    good, bad = b"verified bytes", b"swapped bytes!"
+    digest = digest_bytes(good)
+    await storage.put_staged("s1-0", io.BytesIO(good), size=len(good))
+    read = storage.open_staged("s1-0")
+    with read.stream as stream:
+        assert stream.read() == good
+
+    await storage.put_staged("s1-0", io.BytesIO(bad), size=len(bad))
+    with pytest.raises(CorruptObject, match="changed after it was read"):
+        await storage.publish_staged(
+            "s1-0", version=read.version, digest=digest, size=len(good), md5=""
+        )
+    # Dropping the version that was read leaves the newer one, and nothing published.
+    await storage.drop_staged("s1-0", version=read.version)
+
+    assert not await storage.exists(digest)
+    with storage.open_staged("s1-0").stream as stream:
+        assert stream.read() == bad
+
+
+async def test_a_staged_read_started_before_a_rewrite_never_mixes_the_two(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """A read under way keeps to the version it opened: the old bytes on a local
+    store, and not found on GCS, which drops a replaced generation."""
+    storage, _ = _storage(storage_case, tmp_path)
+    await storage.put_staged("s1-0", io.BytesIO(b"first"), size=5)
+    read = storage.open_staged("s1-0")
+
+    await storage.put_staged("s1-0", io.BytesIO(b"other"), size=5)
+
+    with read.stream as stream:
+        if storage_case == "local":
+            assert stream.read() == b"first"
+        else:
+            with pytest.raises(FileNotFoundError):
+                stream.read()
+
+
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
     """Local sweep staging removes stale temp files."""
     from datetime import timedelta

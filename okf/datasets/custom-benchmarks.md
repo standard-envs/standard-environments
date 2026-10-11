@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T16:00:00Z"
+timestamp: "2026-10-11T21:45:15.009921+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:15Z"
+    details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
+    method: "Read against services/upload_sessions._finalize and routers/bundles, both calling follow_pushed_version; test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version covers the session route. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
     details: "Round 16: the private save's assurance for unchanged inherited files is qualified. The rest of the note was not re-read."
@@ -245,10 +250,11 @@ it still uses. The draft's base moves to the new version, so the same draft save
 again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
-A push of the owner's next version (`POST /bundles`, which `ge push` calls) is followed
+A push of the owner's next version (`ge push`: an upload session's
+`POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
 indexing, in the same transaction and so under ingest's identity lock, once the old version
-is superseded, whatever that version's visibility. Only the push route calls it: repository
+is superseded, whatever that version's visibility. Only those two push routes call it: repository
 imports and dataset publication index without following, and an import replaces its own
 benchmark whole. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,

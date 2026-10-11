@@ -1,14 +1,13 @@
-"""Task uploads that skip the web tier: the client sends a file list, puts each file
-the caller's own versions do not hold straight into object storage, then finalizes;
-finalize reads every file back, checks it and indexes the task as `POST /bundles`."""
+"""Task uploads that skip the web tier: the client lists a task's files and sends those
+its own versions lack straight to object storage; finalize checks and indexes them."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import IO
+from typing import NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -66,6 +65,8 @@ from ge_core.storage_stream import (
     TooLarge,
 )
 
+logger = logging.getLogger(__name__)
+
 #: How long a client has to send its files and finalize.
 SESSION_TTL = timedelta(hours=24)
 #: Open sessions one user may hold, across every API process.
@@ -75,6 +76,8 @@ MAX_OPEN_SESSIONS = 2
 IDLE_AFTER = timedelta(minutes=10)
 #: Upload targets one page signs.
 TARGET_PAGE = 100
+#: Staged copies deleted at once after a finalize.
+_DROP_BATCH = 16
 #: The caller's newest versions of the pushed task whose files are skipped.
 SKIP_VERSIONS = 5
 
@@ -121,20 +124,24 @@ async def open_session(
             UploadSession.expires_at <= now,
         )
     )
-    held = list(
-        await session.execute(
-            sa.select(UploadSession.session_id, UploadSession.last_active_at)
-            .where(
-                UploadSession.owner_id == principal.user_id,
-                UploadSession.finalized_at.is_(None),
-            )
+    unfinalized = sa.and_(
+        UploadSession.owner_id == principal.user_id,
+        UploadSession.finalized_at.is_(None),
+    )
+    held = await session.scalar(
+        sa.select(sa.func.count()).select_from(UploadSession).where(unfinalized)
+    )
+    # At the cap only sessions idle past `IDLE_AFTER` give way, longest idle first. One
+    # a request holds locked (a finalize reading files back) is in use, so not idle.
+    idle = list(
+        await session.scalars(
+            sa.select(UploadSession.session_id)
+            .where(unfinalized, UploadSession.last_active_at <= now - IDLE_AFTER)
             .order_by(UploadSession.last_active_at, UploadSession.session_id)
+            .with_for_update(skip_locked=True)
         )
     )
-    # At the cap only sessions idle past `IDLE_AFTER` give way, longest idle first: an
-    # interrupted push must not lock its owner out, nor a new one cut off a live one.
-    over = len(held) - MAX_OPEN_SESSIONS + 1
-    idle = [session_id for session_id, active in held if now - active >= IDLE_AFTER]
+    over = (held or 0) - MAX_OPEN_SESSIONS + 1
     if over > len(idle):
         raise UploadSessionLimit(
             f"at most {MAX_OPEN_SESSIONS} uploads open at once, and each of yours was "
@@ -142,10 +149,7 @@ async def open_session(
         )
     if over > 0:
         await session.execute(
-            sa.delete(UploadSession).where(
-                UploadSession.session_id.in_(idle[:over]),
-                UploadSession.finalized_at.is_(None),
-            )
+            sa.delete(UploadSession).where(UploadSession.session_id.in_(idle[:over]))
         )
     row = UploadSession(
         owner_id=principal.user_id,
@@ -278,8 +282,10 @@ async def upload_targets(
     session_id: UUID,
     *,
     start: int,
+    limit: int = TARGET_PAGE,
 ) -> UploadTargetPage:
-    """Signed targets for the needed files from ordinal *start*, a page at a time."""
+    """Signed targets for up to *limit* needed files from ordinal *start*; a client
+    mid-upload reads one to show it is still going."""
     row = await _owned_session(session, principal, session_id)
     row.last_active_at = datetime.now(UTC)
     files = list(
@@ -291,10 +297,10 @@ async def upload_targets(
                 UploadSessionFile.ordinal >= start,
             )
             .order_by(UploadSessionFile.ordinal)
-            .limit(TARGET_PAGE + 1)
+            .limit(limit + 1)
         )
     )
-    page = files[:TARGET_PAGE]
+    page = files[:limit]
     urls = await asyncio.gather(
         *(
             storage.upload_url(staged_name(row.session_id, f.ordinal), size=f.size)
@@ -316,7 +322,7 @@ async def upload_targets(
             )
             for file, url in zip(page, urls, strict=True)
         ],
-        next_start=files[TARGET_PAGE].ordinal if len(files) > TARGET_PAGE else None,
+        next_start=files[limit].ordinal if len(files) > limit else None,
     )
 
 
@@ -403,17 +409,29 @@ async def _finalize(
     )
     scans = member_scan(key_prefix, row.allow)
     flagged: set[str] = set()
+    staged: dict[str, str] = {}
     for file in files:
         name = staged_name(row.session_id, file.ordinal)
-        md5, scanned = await asyncio.to_thread(
+        read = await asyncio.to_thread(
             _read_back, storage, file, name, scans(file.path, file.size)
         )
-        if scanned:
+        if read.flagged:
             flagged.add(file.path)
-        if file.needed:
+        if read.version is None:
+            continue
+        # The client can still write its staging object, so only the version read
+        # back is published; the copy stays until the task is indexed, for a retry.
+        try:
             await storage.publish_staged(
-                name, digest=file.digest, size=file.size, md5=md5
+                name,
+                version=read.version,
+                digest=file.digest,
+                size=file.size,
+                md5=read.md5,
             )
+        except CorruptObject as exc:
+            raise UploadRefused(_changed(file)) from exc
+        staged[name] = read.version
     entries = _layer_entries(files)
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE
@@ -431,7 +449,39 @@ async def _finalize(
     row.task_id = result.task.task_id
     row.finalized_at = datetime.now(UTC)
     await session.commit()
+    await _drop_staged(storage, staged)
     return result
+
+
+async def _drop_staged(storage: ObjectStorage, staged: dict[str, str]) -> None:
+    """Delete an indexed upload's staged copies; one that fails is left to the sweep."""
+    names = list(staged)
+    failed = 0
+    for at in range(0, len(names), _DROP_BATCH):
+        outcomes = await asyncio.gather(
+            *(
+                storage.drop_staged(name, version=staged[name])
+                for name in names[at : at + _DROP_BATCH]
+            ),
+            return_exceptions=True,
+        )
+        failed += sum(isinstance(outcome, Exception) for outcome in outcomes)
+    if failed:
+        logger.warning("left %d staged upload files for the staging sweep", failed)
+
+
+def _changed(file: UploadSessionFile) -> str:
+    """The refusal for a staged file written again while finalize was reading it."""
+    return f"{file.path}: the upload changed while it was being checked; push again"
+
+
+class _ReadBack(NamedTuple):
+    """One file as finalize read it: its MD5, whether the scan flagged it, and the
+    staged version read (None for a file the caller already held)."""
+
+    md5: str
+    flagged: bool
+    version: str | None
 
 
 async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
@@ -450,16 +500,16 @@ async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
 
 def _read_back(
     storage: ObjectStorage, file: UploadSessionFile, name: str, scan: MemberScan
-) -> tuple[str, bool]:
-    """Stream one file through *scan*, refusing bytes that differ from the list;
-    returns the staged copy's MD5 and whether the scan flagged it (blocking)."""
-    opener: Callable[[], IO[bytes]] = (
-        (lambda: storage.open_staged(name))
-        if file.needed
-        else (lambda: storage.open_reader(file.digest, expected_size=file.size))
-    )
+) -> _ReadBack:
+    """Stream one file through *scan*, staged or already held, refusing bytes that
+    differ from the list (blocking)."""
+    version: str | None = None
     try:
-        source = opener()
+        if file.needed:
+            opened = storage.open_staged(name)
+            source, version = opened.stream, opened.version
+        else:
+            source = storage.open_reader(file.digest, expected_size=file.size)
     except FileNotFoundError as exc:
         raise UploadNotSent(f"{file.path} was not uploaded") from exc
     hashing = HashingReader(source, md5=True)
@@ -471,12 +521,20 @@ def _read_back(
                     break
     except CorruptObject as exc:
         raise UploadRefused(f"{file.path}: stored bytes differ: {exc}") from exc
+    except FileNotFoundError as exc:
+        # A store that reads lazily finds a missing or replaced object only here.
+        if file.needed:
+            raise UploadRefused(_changed(file)) from exc
+        raise UploadNotSent(
+            f"{file.path}: the copy kept from your earlier version is missing from "
+            "storage; report this"
+        ) from exc
     if hashing.size != file.size or hashing.digest != file.digest:
         raise UploadRefused(
             f"{file.path}: the uploaded bytes are not the listed "
             f"{file.size} bytes at {file.digest}"
         )
-    return hashing.md5_base64, scan.close()
+    return _ReadBack(hashing.md5_base64, scan.close(), version)
 
 
 def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:

@@ -334,9 +334,9 @@ describe("API-key bridge (TM-01)", () => {
       await new Response(init?.body).arrayBuffer();
       return new Response("{}", { status: 200 });
     });
-    const send = (path: string[], bytes: number, length = true) => forwardApiKeyRequest(
+    const send = (path: string[], bytes: number, length = true, method = "POST") => forwardApiKeyRequest(
       new Request(`https://ge.test/api/ge/${path.join("/")}`, {
-        method: "POST",
+        method,
         headers: {
           authorization: "Bearer ge-sk-0123456789ab.secret",
           ...(length ? { "content-length": String(bytes) } : {}),
@@ -352,6 +352,32 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(["bundles"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill2env", "sources", "upload"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill-overlays"], 2 * 1024 * 1024)).status).toBe(200);
+    // An upload session's file, which a local store takes through the API, streams as an
+    // upload; its file list does not, so `ge push` packs a task whose list is larger.
+    const file = ["uploads", "s1", "files", "3"];
+    expect((await send(file, 2 * 1024 * 1024, true, "PUT")).status).toBe(200);
+    expect((await send(file, 2 * 1024 * 1024, true, "POST")).status).toBe(413);
+    expect((await send(["uploads"], 2 * 1024 * 1024)).status).toBe(413);
+    expect((await send(["uploads", "s1", "finalize"], 2 * 1024 * 1024)).status).toBe(413);
+  });
+
+  it("counts an upload session's file against the same upload slots", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response(null, { status: 204 });
+    });
+    const file = () => forwardApiKeyRequest(
+      new Request("https://ge.test/api/ge/uploads/s1/files/0", {
+        method: "PUT", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
+      }),
+      ["uploads", "s1", "files", "0"], configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const pending = [file(), file()];
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+    expect((await file()).status).toBe(429);
+    holds.forEach((release) => release());
+    await Promise.all(pending);
   });
 
   it("leaves other API-key mutations alone while uploads are in flight", async () => {

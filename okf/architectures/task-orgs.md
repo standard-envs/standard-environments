@@ -11,6 +11,11 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:15Z"
+    details: "Upload sessions review (2026-10-11): the index_prepared_bundle caller row names the upload session finalize beside POST /bundles."
+    method: "Read against services/upload_sessions._finalize, which calls index_prepared_bundle under routers/bundles.ingest_refusals. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:24:40Z"
     details: "Credential check (2026-10-11): draft file writes run the upload credential check. The rest of the note was not re-read."
@@ -50,7 +55,7 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
-| `index_prepared_bundle` (`POST /bundles`/`ge push`, repository imports, forks, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` shows its message |
+| `index_prepared_bundle` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `ge push` uses; repository imports, forks, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 

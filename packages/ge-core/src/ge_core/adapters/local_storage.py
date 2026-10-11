@@ -30,7 +30,9 @@ import stat
 import tarfile
 import tempfile
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 from types import TracebackType
@@ -46,7 +48,11 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     selected_entries,
 )
-from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.ports.storage import (
+    StagedObject,
+    StoredObject,
+    enforce_materialisation_logical_size,
+)
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,
@@ -113,6 +119,11 @@ class _HashingWriter:
         tb: TracebackType | None,
     ) -> None:
         self._handle.close()
+
+
+def _file_version(status: os.stat_result) -> str:
+    """Which file a staged path held: a write puts a new file there, so a new inode."""
+    return f"{status.st_ino}-{status.st_mtime_ns}"
 
 
 def _sha256_file(path: Path) -> str:
@@ -698,27 +709,49 @@ class LocalFileStorage:
         """Write *size* bytes of *reader* as staging object *name*."""
         await asyncio.to_thread(self._put_staged_sync, name, reader, size)
 
-    def open_staged(self, name: str) -> BinaryIO:
-        """The staged file, read as it is."""
-        return self._staged_path(name).open("rb")
+    def open_staged(self, name: str) -> StagedObject:
+        """The staged file as it is now; a later write puts another file there."""
+        stream = self._staged_path(name).open("rb")
+        return StagedObject(stream, _file_version(os.fstat(stream.fileno())))
 
     async def publish_staged(
-        self, name: str, *, digest: str, size: int, md5: str
+        self, name: str, *, version: str, digest: str, size: int, md5: str
     ) -> StoredObject:
-        """Move the staged file to *digest*'s path, or drop it when one is there."""
+        """Link the staged file that was read to *digest*'s path, if none is there."""
         del md5
         staged, target = self._staged_path(name), self._path_for(digest)
 
         def publish() -> None:
-            """Rename into place; content addressing makes an existing copy equal."""
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                staged.unlink()
-            else:
-                os.replace(staged, target)
+            """Claim whichever file is staged now by a second name, and keep it only if
+            it is the one that was read: a staged file is replaced, never rewritten."""
+            claim = staged.with_name(f"{staged.name}.{uuid.uuid4().hex}.claim")
+            try:
+                os.link(staged, claim)
+            except FileNotFoundError as exc:
+                raise CorruptObject("the staged upload is gone") from exc
+            try:
+                if _file_version(claim.stat()) != version:
+                    raise CorruptObject("the staged upload changed after it was read")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not target.exists():
+                    os.replace(claim, target)
+            finally:
+                claim.unlink(missing_ok=True)
 
         await asyncio.to_thread(publish)
         return StoredObject(digest=digest, size_bytes=size)
+
+    async def drop_staged(self, name: str, *, version: str) -> None:
+        """Delete the staged file when it is still the one that was read."""
+        staged = self._staged_path(name)
+
+        def drop() -> None:
+            """Unlink *staged* unless a later write put another file there."""
+            with suppress(FileNotFoundError):
+                if _file_version(staged.stat()) == version:
+                    staged.unlink()
+
+        await asyncio.to_thread(drop)
 
 
 # --- layers: per-file content addressing (SPEC 12, D23, ticket 005) --------

@@ -1525,16 +1525,20 @@ async def test_a_staged_upload_publishes_to_its_digest_and_leaves_no_copy() -> N
     digest = digest_of(data)
 
     await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
-    with storage.open_staged("s1-0") as staged:
-        assert staged.read() == data
+    staged = storage.open_staged("s1-0")
+    with staged.stream as stream:
+        assert stream.read() == data
     md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
     stored = await storage.publish_staged(
-        "s1-0", digest=digest, size=len(data), md5=md5
+        "s1-0", version=staged.version, digest=digest, size=len(data), md5=md5
     )
+    kept = "staging/uploads/s1-0" in bucket.objects
+    await storage.drop_staged("s1-0", version=staged.version)
 
     assert stored.digest == digest
     assert bucket.objects[key_for(digest)].data == data
-    assert "staging/uploads/s1-0" not in bucket.objects
+    # The copy outlives the publish, so a finalize that fails later can run again.
+    assert kept and "staging/uploads/s1-0" not in bucket.objects
     with pytest.raises(FileNotFoundError):
         storage.open_staged("s1-0")
     with pytest.raises(CorruptObject):

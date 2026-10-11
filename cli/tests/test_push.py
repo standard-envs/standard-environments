@@ -1235,3 +1235,149 @@ def test_an_odd_upload_target_is_refused_before_anything_is_sent(tmp_path, targe
     ):
         _push._send(login, client, path, target)
     assert sent == []
+
+
+class _Platform:
+    """A fake platform and signed store for `_push.upload`, with a clock tests move."""
+
+    def __init__(self, monkeypatch, *, tamper=None, seconds_per_chunk: float = 0.0):
+        """Answer one upload session; *tamper* edits a target before it is served."""
+        self.now = 0.0
+        self.calls: list[tuple[str, str, dict]] = []
+        self.files: list[dict] = []
+        self._tamper = tamper or (lambda target: target)
+        self._chunk_seconds = seconds_per_chunk
+        monkeypatch.setattr(_push.time, "monotonic", lambda: self.now)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """One request to the platform or to the signed store."""
+        path, params = request.url.path, dict(request.url.params)
+        self.calls.append((request.method, path, params))
+        if request.url.host == "gcs.test":
+            if request.method == "POST":
+                location = f"https://gcs.test/session{path}"
+                return httpx.Response(201, headers={"Location": location})
+            self.now += self._chunk_seconds
+            span = request.headers["content-range"]
+            done = span.split(" ")[1].split("/")[0].split("-")[1]
+            if int(done) + 1 == int(span.rpartition("/")[2]):
+                return httpx.Response(200)
+            return httpx.Response(308, headers={"Range": f"bytes=0-{done}"})
+        if path.endswith("/uploads"):
+            self.files = json.loads(request.read())["files"]
+            return httpx.Response(201, json={"session_id": "s1"})
+        if path.endswith("/targets"):
+            start, limit = int(params["start"]), int(params.get("limit", 100))
+            signed = len([c for c in self.calls if c[1].endswith("/targets")])
+            items = [
+                self._tamper(
+                    {
+                        "ordinal": ordinal,
+                        "path": file["path"],
+                        "size": file["size"],
+                        "protocol": "gcs-resumable",
+                        "url": f"https://gcs.test/signed-{signed}/{ordinal}",
+                    }
+                )
+                for ordinal, file in enumerate(self.files)
+            ][start : start + limit]
+            return httpx.Response(200, json={"items": items, "next_start": None})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(201, json={"created": True})
+
+    def upload(self, task: Path) -> dict:
+        """Run `_push.upload` for *task* against this platform."""
+        with httpx.Client(transport=httpx.MockTransport(self.handle)) as client:
+            return _push.upload(_push.Login(url=URL, key=KEY), client, task)
+
+    def seen(self, method: str, ending: str) -> list[dict]:
+        """The query of each *method* call whose path ends in *ending*, in order."""
+        return [q for m, path, q in self.calls if m == method and path.endswith(ending)]
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda target: {**target, "path": "../../.ssh/id_rsa"},
+        lambda target: {**target, "size": target["size"] + 1},
+        lambda target: {**target, "ordinal": 999},
+    ],
+)
+def test_a_target_this_push_did_not_list_is_refused_and_nothing_is_sent(
+    tmp_path, monkeypatch, tamper
+):
+    """Which local file goes to a target is this push's own list at that ordinal: a
+    platform naming another path or size gets no bytes and the session is cancelled."""
+    platform = _Platform(monkeypatch, tamper=tamper)
+
+    with pytest.raises(_push.PushRefused, match="did not list"):
+        platform.upload(make_task(tmp_path / "t"))
+
+    assert [c for c in platform.calls if "gcs.test" in c[1] or "signed" in c[1]] == []
+    assert len(platform.seen("DELETE", "/uploads/s1")) == 1
+
+
+def test_a_target_signed_long_ago_is_asked_for_again_before_its_file_is_sent(
+    tmp_path, monkeypatch
+):
+    """A signed start URL lasts 15 minutes and a page holds a hundred of them, so a
+    file reached after ten goes to a target read then, never to the page's old one."""
+    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 1024 * 1024)
+    # Each file takes eleven minutes to send, so every later target is stale.
+    platform = _Platform(monkeypatch, seconds_per_chunk=660.0)
+
+    platform.upload(make_task(tmp_path / "t"))
+
+    starts = [path for method, path, _ in platform.calls if method == "POST"]
+    signed = [path for path in starts if path.startswith("/signed-")]
+    count = len(platform.files)
+    assert count > 1
+    # The first file uses the page (the first targets read); each later one its own.
+    assert signed == [f"/signed-{n + 1}/{n}" for n in range(count)]
+    assert platform.seen("GET", "/targets")[1:] == [
+        {"start": str(n), "limit": "1"} for n in range(1, count)
+    ]
+
+
+def test_a_long_file_keeps_its_session_active_while_it_goes_to_storage(
+    tmp_path, monkeypatch
+):
+    """Bytes sent to a signed URL never reach the platform, which takes ten quiet
+    minutes as an abandoned push: between chunks the push reads one target."""
+    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
+    task = make_task(tmp_path / "t")
+    # Five minutes a chunk: every chunk after the first follows a quiet spell.
+    platform = _Platform(monkeypatch, seconds_per_chunk=300.0)
+
+    platform.upload(task)
+
+    order = [
+        "alive" if query.get("limit") == "1" and query["start"] == "0" else method
+        for method, path, query in platform.calls
+        if path.endswith("/targets") or path.startswith("/session")
+    ]
+    first_file = order[1 : order.index("GET", 1) if "GET" in order[1:] else None]
+    assert first_file[:4] == ["PUT", "alive", "PUT", "alive"]
+
+
+def test_a_file_list_too_long_for_the_bridge_goes_as_one_packed_upload(
+    tmp_path, monkeypatch, login
+):
+    """The bridge takes no request over 1 MiB from a key except a packed upload, so
+    a task with that many files is pushed the packed way and stays pushable."""
+    task = make_task(tmp_path / "t")
+    monkeypatch.setattr(_push, "_LIST_BYTES", 64)
+    body = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    body |= {"state": "draft", "visibility": "private"}
+    body |= {"contributor_id": "dev-contributor"}
+    seen = mock_platform(
+        monkeypatch, lambda _: httpx.Response(201, json={"task": body, "created": True})
+    )
+
+    result = runner.invoke(app, ["push", str(task)])
+
+    assert result.exit_code == 0, result.output
+    assert seen.opens == []
+    (packed,) = [r for r in seen if r.url.path.endswith("/bundles")]
+    assert b"application/gzip" in packed.read()

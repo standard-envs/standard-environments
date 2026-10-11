@@ -68,13 +68,23 @@ class FakeObject:
 class FakeBlob:
     """One fake GCS object: its bytes, metadata and generation."""
 
-    def __init__(self, bucket: FakeBucket, name: str) -> None:
-        """A blob named *name* in *bucket*."""
+    def __init__(
+        self, bucket: FakeBucket, name: str, generation: int | None = None
+    ) -> None:
+        """A blob named *name* in *bucket*, pinned to *generation* when one is given."""
         self._bucket = bucket
         self.name = name
         self.chunk_size: int | None = None
         # As on a real handle: known once this handle uploads, reloads or is listed.
-        self._generation: int | None = None
+        self._generation: int | None = generation
+
+    def _pinned(self) -> FakeObject:
+        """The stored object, or not found once it is no longer this handle's
+        generation, as a read or copy naming a generation answers."""
+        obj = self._bucket.objects.get(self.name)
+        if obj is None or self._generation not in (None, obj.generation):
+            raise FileNotFoundError(self.name)
+        return obj
 
     @property
     def size(self) -> int | None:
@@ -176,9 +186,7 @@ class FakeBlob:
             bucket.rewrite_calls.append(
                 {"source": source.name, "target": self.name, "token": token}
             )
-            obj = bucket.objects.get(source.name)
-            if obj is None:
-                raise FileNotFoundError(source.name)
+            obj = source._pinned()
             if if_generation_match == 0 and self.name in bucket.objects:
                 assert bucket.precondition_error is not None
                 raise bucket.precondition_error
@@ -253,10 +261,20 @@ class FakeBlob:
         finally:
             bucket._leave_remote()
 
-    def open(self, mode: str, **kwargs: Any) -> io.BytesIO:
-        """`Blob.open("rb")`: the object's bytes as a stream."""
+    def open(self, mode: str, **kwargs: Any) -> Any:
+        """`Blob.open("rb")`: a stream that reads this handle's generation only."""
         assert mode == "rb"
-        return io.BytesIO(self._download("open", kwargs))
+        blob = self
+
+        class Reader(io.BytesIO):
+            """The bytes as they were at open, re-checked on each read."""
+
+            def read(self, size: int | None = -1) -> bytes:
+                """Read on, unless the generation was replaced meanwhile."""
+                blob._pinned()
+                return super().read(size)
+
+        return Reader(self._download("open", kwargs))
 
     def download_as_bytes(self, **kwargs: Any) -> bytes:
         self._bucket.download_as_bytes_calls += 1
@@ -308,8 +326,7 @@ class FakeBlob:
             failure = bucket._next_failure("delete")
             if failure is not None:
                 raise failure
-            if self.name not in bucket.objects:
-                raise FileNotFoundError(self.name)
+            self._pinned()
             del bucket.objects[self.name]
         finally:
             bucket._leave_remote()
@@ -421,8 +438,8 @@ class FakeBucket:
         self._generation = 0
         self._lock = threading.Lock()
 
-    def blob(self, name: str) -> FakeBlob:
-        return FakeBlob(self, name)
+    def blob(self, name: str, generation: int | None = None) -> FakeBlob:
+        return FakeBlob(self, name, generation)
 
     def list_blobs(
         self,

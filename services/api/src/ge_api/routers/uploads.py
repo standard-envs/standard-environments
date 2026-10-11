@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, status
@@ -20,6 +20,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.bundle_stream import staged_upload
 from ge_api.services.upload_sessions import (
+    TARGET_PAGE,
     UploadSessionLimit,
     UploadSessionNotFound,
     close_session,
@@ -31,6 +32,29 @@ from ge_api.services.upload_sessions import (
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 
 router = APIRouter(prefix="/uploads", tags=["bundles"])
+
+_REFUSALS = {
+    404: "No open upload of the caller's has this id",
+    409: "The task's org or its open draft refuses the push",
+    422: "The list or the uploaded bytes are refused, with the reason",
+    429: "Too many uploads open or in flight; retry after the stated seconds",
+}
+
+
+def _refusals(*codes: int) -> dict[int | str, dict[str, Any]]:
+    """The route's refusals for its OpenAPI entry, each a `detail` string."""
+    detail = {
+        "type": "object",
+        "properties": {"detail": {"type": "string"}},
+        "required": ["detail"],
+    }
+    return {
+        code: {
+            "description": _REFUSALS[code],
+            "content": {"application/json": {"schema": detail}},
+        }
+        for code in codes
+    }
 
 
 @contextmanager
@@ -53,6 +77,7 @@ def _session_errors() -> Iterator[None]:
     response_model=UploadSessionRead,
     status_code=status.HTTP_201_CREATED,
     summary="Open a task upload from its file list",
+    responses=_refusals(422, 429),
 )
 async def create_upload(
     body: UploadSessionCreate,
@@ -70,6 +95,7 @@ async def create_upload(
     "/{session_id}/targets",
     response_model=UploadTargetPage,
     summary="Where to send the upload's missing files",
+    responses=_refusals(404),
 )
 async def list_targets(
     session_id: UUID,
@@ -77,11 +103,12 @@ async def list_targets(
     session: DbSession,
     storage: Storage,
     start: Annotated[int, Query(ge=0, le=MAX_BUNDLE_ENTRIES)] = 0,
+    limit: Annotated[int, Query(ge=1, le=TARGET_PAGE)] = TARGET_PAGE,
 ) -> UploadTargetPage:
     """Signed resumable-start URLs, or API PUT paths on a store that signs nothing."""
     with _session_errors():
         return await upload_targets(
-            session, storage, principal, session_id, start=start
+            session, storage, principal, session_id, start=start, limit=limit
         )
 
 
@@ -89,8 +116,9 @@ async def list_targets(
     "/{session_id}/files/{ordinal}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Send one file through the API, where the store signs no upload URL",
+    responses=_refusals(404, 422, 429),
 )
-async def put_file(
+async def put_upload_file(
     session_id: UUID,
     ordinal: Annotated[int, Path(ge=0, le=MAX_BUNDLE_ENTRIES)],
     request: Request,
@@ -113,6 +141,13 @@ async def put_file(
     response_model=BundleIngestResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Verify the upload's files and index the task",
+    responses={
+        200: {
+            "model": BundleIngestResponse,
+            "description": "Already finalized: the same task again",
+        },
+        **_refusals(404, 409, 422, 429),
+    },
 )
 async def finalize_upload(
     session_id: UUID,
@@ -142,6 +177,7 @@ async def finalize_upload(
     "/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Cancel an open upload, freeing its slot",
+    responses=_refusals(404),
 )
 async def cancel_upload(
     session_id: UUID, principal: Contributor, session: DbSession

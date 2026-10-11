@@ -4,6 +4,7 @@ import asyncio
 import base64
 import gzip
 import hashlib
+import io
 import logging
 import os
 import shutil
@@ -49,7 +50,11 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     selected_entries,
 )
-from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.ports.storage import (
+    StagedObject,
+    StoredObject,
+    enforce_materialisation_logical_size,
+)
 from ge_core.storage_stream import (
     SMALL_OBJECT_BYTES,
     STREAM_CHUNK_BYTES,
@@ -225,6 +230,35 @@ def _prepare_layer_entry(target: Path, entry: LayerEntry) -> tuple[Path, Path] |
 def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
     os.replace(staged, output)
     output.chmod(mode)
+
+
+class _OneGeneration(io.RawIOBase):
+    """Reads one generation of a staging object; once the object is replaced that
+    generation is gone, which a read reports as `FileNotFoundError`."""
+
+    def __init__(self, source: Any, name: str) -> None:
+        """Read from *source*, a blob reader pinned to one generation of *name*."""
+        super().__init__()
+        self._source = source
+        self._name = name
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the pinned generation; 0 at its end."""
+        try:
+            data = self._source.read(len(target))
+        except (NotFound, FileNotFoundError) as exc:
+            raise FileNotFoundError(f"{self._name} was replaced while read") from exc
+        target[: len(data)] = data
+        return len(data)
+
+    def close(self) -> None:
+        """Close the blob reader with this one."""
+        self._source.close()
+        super().close()
 
 
 class GcsStorage:
@@ -1125,11 +1159,13 @@ class GcsStorage:
             headers,
         )
 
-    def _staged_blob(self, name: str) -> Any:
-        """Staging object *name*, under the swept `staging/` prefix."""
+    def _staged_blob(self, name: str, version: str | None = None) -> Any:
+        """Staging object *name* under the swept `staging/` prefix, at generation
+        *version* when one is given."""
         if not name or not name.replace("-", "").isalnum():
             raise ValueError(f"staging name must be letters, digits and dashes: {name}")
-        return self._bucket.blob(f"staging/uploads/{name}")
+        generation = None if version is None else int(version)
+        return self._bucket.blob(f"staging/uploads/{name}", generation=generation)
 
     async def upload_url(
         self, name: str, *, size: int, expires_seconds: int = 900
@@ -1165,24 +1201,30 @@ class GcsStorage:
         if hashing.size != size or trailing:
             raise CorruptObject("stream length does not match its declared size")
 
-    def open_staged(self, name: str) -> BinaryIO:
-        """The staging object as a blocking stream, a chunk per request."""
+    def open_staged(self, name: str) -> StagedObject:
+        """The staging object's current generation as a stream, a chunk per request."""
         blob = self._staged_blob(name)
         try:
             blob.reload(timeout=_TIMEOUT)
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"nothing staged as {name}") from exc
-        return cast(
-            "BinaryIO", blob.open("rb", chunk_size=STREAM_CHUNK_BYTES, retry=None)
-        )
+        # The reloaded handle carries its generation, so every chunk is read from it.
+        source = blob.open("rb", chunk_size=STREAM_CHUNK_BYTES, retry=None)
+        stream = cast("BinaryIO", _OneGeneration(source, name))
+        return StagedObject(stream, str(blob.generation))
 
     async def publish_staged(
-        self, name: str, *, digest: str, size: int, md5: str
+        self, name: str, *, version: str, digest: str, size: int, md5: str
     ) -> StoredObject:
-        """Rewrite the verified staging object to its content address, then drop it."""
-        staging = self._staged_blob(name)
+        """Rewrite generation *version* of the staging object to its content address:
+        the client can still write the object, so the one read back is named."""
+        staging = self._staged_blob(name, version)
         try:
             await self._publish_staged(staging, digest, size, md5)
-        finally:
-            await self._delete_staging(staging)
+        except (NotFound, FileNotFoundError) as exc:
+            raise CorruptObject("the staged upload changed after it was read") from exc
         return StoredObject(digest=digest, size_bytes=size)
+
+    async def drop_staged(self, name: str, *, version: str) -> None:
+        """Delete generation *version* of the staging object; a refusal is logged."""
+        await self._delete_staging(self._staged_blob(name, version))
