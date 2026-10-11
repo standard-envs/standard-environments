@@ -293,12 +293,7 @@ def test_criterion_identity_is_never_scrubbed_or_invented() -> None:
 
     assert (
         _parse_reward_details(
-            {
-                "mean_score": {
-                    "score": 1.0,
-                    "criteria": [{"name": "unnamed", "value": 1}],
-                }
-            },
+            {"mean_score": {"score": 1.0, "criteria": [{"value": 1}]}},
             scrub=Scrubber(),
         )
         == []
@@ -311,6 +306,40 @@ def test_criterion_identity_is_never_scrubbed_or_invented() -> None:
     )
     assert secret not in (first.reasoning or "")
     assert len((first.reasoning or "").encode()) <= 8_192
+
+
+def test_rewardkit_0_1_8_names_identify_criteria_without_an_id() -> None:
+    """rewardkit 0.1.8 writes `id` only when a criterion sets one and always writes
+    its `name`, so a judge rubric's criteria arrive keyed by name."""
+    rows = _parse_reward_details(
+        {
+            "recall": {
+                "score": 0.0,
+                "criteria": [
+                    {
+                        "name": "pr-720-g01",
+                        "value": 0.0,
+                        "raw": "no",
+                        "weight": 1.0,
+                        "description": "Empty mirror list passes installation",
+                        "reasoning": "No finding discusses a whitespace-only list.",
+                    }
+                ],
+                "kind": "agent",
+                "judge": {"agent": "claude-code", "model": "claude-haiku-5-5"},
+            }
+        },
+        scrub=Scrubber(),
+    )
+
+    [row] = rows
+    assert (row.dimension, row.criterion_id, row.criterion_name) == (
+        "recall",
+        "pr-720-g01",
+        "pr-720-g01",
+    )
+    assert (row.score, row.passed, row.raw) == (0.0, False, "no")
+    assert row.reasoning == "No finding discusses a whitespace-only list."
 
 
 def test_rewardkit_metadata_is_scrubbed_and_bounded() -> None:

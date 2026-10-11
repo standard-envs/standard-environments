@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from threading import Lock
 from uuid import UUID
 from weakref import WeakKeyDictionary
@@ -24,6 +23,7 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.authoring_criteria import (
     CriteriaProjection,
+    is_criteria_source,
     project_criteria_sources,
 )
 from ge_api.services.bundles import harbor_content_digest
@@ -113,15 +113,7 @@ def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
         if not candidate.is_file():
             continue
         path = candidate.relative_to(root).as_posix()
-        parts = PurePosixPath(path).parts
-        is_python = path.endswith(".py") and (
-            (not dimensions and len(parts) == 2)
-            or (len(parts) == 3 and parts[1] in dimensions)
-        )
-        is_toml = path == "tests/reward.toml" or (
-            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
-        )
-        if not (is_python or is_toml):
+        if not is_criteria_source(path, dimensions):
             continue
         if len(sources) >= MAX_CRITERION_FILES:
             raise AuthoringValidationError("task has too many criterion files")
@@ -166,7 +158,8 @@ WORKSPACE_FILES: tuple[str, ...] = (
     "tests/*.py",
     "tests/*/*.py",
     "tests/reward.toml",
-    "tests/*/rubric.toml",
+    "tests/*/*.toml",
+    "tests/*/*/*.toml",
     *DIGEST_FILES,
 )
 

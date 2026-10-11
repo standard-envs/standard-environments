@@ -26,6 +26,7 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.authoring_criteria import (
     CriteriaProjection,
+    is_criteria_source,
     project_criteria_sources,
 )
 from ge_api.services.bundles import BundleError, task_toml_app_slugs
@@ -64,15 +65,7 @@ def _criterion_paths(entries: tuple[AuthoringTreeEntry, ...]) -> list[str]:
         path = entry.path
         if entry.directory or not path.startswith("tests/"):
             continue
-        parts = PurePosixPath(path).parts
-        is_python = path.endswith(".py") and (
-            (not dimensions and len(parts) == 2)
-            or (len(parts) == 3 and parts[1] in dimensions)
-        )
-        is_toml = path == "tests/reward.toml" or (
-            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
-        )
-        if not (is_python or is_toml):
+        if not is_criteria_source(path, dimensions):
             continue
         if entry.size_bytes is None:
             raise AuthoringValidationError(f"draft file {path} has no size")

@@ -141,9 +141,9 @@ def parse_reward_details(
             for criterion in criteria:
                 if not isinstance(criterion, Mapping):
                     raise InvalidRewardDetails("reward criterion must be an object")
-                criterion_id = criterion.get("id")
-                # RewardKit permits Score.id=None. Such a score has no durable
-                # identity and therefore cannot participate in calibration.
+                # RewardKit writes `id` only when a criterion sets one, and always its
+                # `name` (unique within a reward); a score with neither is skipped.
+                criterion_id = criterion.get("id") or criterion.get("name")
                 if criterion_id is None:
                     continue
                 if not isinstance(criterion_id, str) or not criterion_id:

@@ -5,7 +5,7 @@ import json
 import math
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal, cast
@@ -338,7 +338,8 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     aggregation = scoring.get("aggregation", "weighted_mean")
     if aggregation not in _AGGREGATIONS:
         raise ValueError("judge rubric is invalid")
-    dimension = path.removeprefix("tests/").split("/", 1)[0]
+    # The dimension is the rubric's folder, as RewardKit names it.
+    dimension = PurePosixPath(path).parent.name
     projected: list[CriterionProjection] = []
     for item in criterion_tables:
         if not isinstance(item, Mapping):
@@ -437,13 +438,31 @@ def _aggregation(value: object) -> Aggregation:
     return cast(Aggregation, value)
 
 
+def is_criteria_source(path: str, dimensions: Collection[str]) -> bool:
+    """Whether a tests/ file is one RewardKit reads for criteria: a Python check,
+    tests/reward.toml, or a dimension folder TOML under tests/ or a rubric folder."""
+    parts = PurePosixPath(path).parts
+    if path.endswith(".py"):
+        return (not dimensions and len(parts) == 2) or (
+            len(parts) == 3 and parts[1] in dimensions
+        )
+    if not path.endswith(".toml"):
+        return False
+    return (
+        path == "tests/reward.toml"
+        or (len(parts) == 3 and parts[1] in dimensions)
+        or len(parts) == 4
+    )
+
+
 def project_criteria_sources(
     sources: list[tuple[str, str]],
 ) -> CriteriaProjection:
     criteria: list[CriterionProjection] = []
     try:
         for path, source in sources:
-            if path.endswith(".toml"):
+            # RewardKit reads a TOML as a rubric only when it holds criteria.
+            if path.endswith(".toml") and _CRITERION_HEADER.search(source):
                 criteria.extend(_judge_criteria(source, path))
         for path, source in sources:
             if path.endswith(".py"):
@@ -487,15 +506,7 @@ async def read_draft_criteria(
     for entry in entries:
         if entry.directory or not entry.path.startswith("tests/"):
             continue
-        parts = PurePosixPath(entry.path).parts
-        is_python = entry.path.endswith(".py") and (
-            (not dimensions and len(parts) == 2)
-            or (len(parts) == 3 and parts[1] in dimensions)
-        )
-        is_toml = entry.path == "tests/reward.toml" or (
-            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
-        )
-        if not (is_python or is_toml):
+        if not is_criteria_source(entry.path, dimensions):
             continue
         file = await read_draft_file(
             session,
