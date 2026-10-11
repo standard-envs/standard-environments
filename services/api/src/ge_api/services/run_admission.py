@@ -12,10 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Skill2EnvTaskOrigin, Task, ValidityGateResult
 from ge_api.schemas import RunAdmission, RunReadinessRead
 from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, owner_trusted_tasks
+from ge_core.harbor.image_sources import POLICY as ON_DEMAND
 from ge_core.models.review import ReviewState
-
-#: The only `runtime_image_policy` value; such a version builds its images on demand.
-ON_DEMAND = "on_demand"
 
 
 def source_build_admitted(state: ReviewState, trusted_runtime: bool) -> bool:

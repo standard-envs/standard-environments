@@ -20,8 +20,8 @@ from ge_api.services.authoring import (
 # across modules (ingest and cli_run_artifacts import results._read_trial_results).
 from ge_api.services.bundles import _write_gate, lock_task_identity
 from ge_api.services.custom_benchmarks import repoint_members
-from ge_api.services.forks import inherit_image_bindings
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
+from ge_api.services.task_images import inherit_image_bindings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
