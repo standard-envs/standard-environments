@@ -51,6 +51,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import (
+    Analysis,
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
@@ -2822,11 +2823,22 @@ class JobService:
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
-        """Fresh read of the durable owner row; a missing row is not a suspension."""
-        if job.submitted_by is None:
-            return False
-        owner = await session.get(User, job.submitted_by, populate_existing=True)
-        return owner is not None and not owner.is_active
+        """Fresh read of the durable owner rows, and of a plugin run's launcher, whose
+        click it is though the credential's owner pays; a missing row is not one."""
+        owners = [job.submitted_by]
+        if job.kind == PLUGIN_RUN_KIND:
+            owners.append(
+                await session.scalar(
+                    sa.select(Analysis.submitted_by).where(
+                        Analysis.job_id == job.job_id
+                    )
+                )
+            )
+        for user_id in filter(None, owners):
+            owner = await session.get(User, user_id, populate_existing=True)
+            if owner is not None and not owner.is_active:
+                return True
+        return False
 
     _GATEWAY_LAUNCH_RETRY_LIMIT = 5
 

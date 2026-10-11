@@ -9,7 +9,7 @@ from harbor_fixtures import job_result
 from test_job_submission import CONTRIBUTOR, FakeRunner, make_service
 
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
-from ge_api.db.tables import Analysis, JobSubmission, PluginSettings
+from ge_api.db.tables import Analysis, JobSubmission, PluginSettings, User
 from ge_api.services.analyses import target_spec
 from ge_api.services.credentials import register_credential
 from ge_api.services.plugin_runs import launch_plugin_run
@@ -202,3 +202,26 @@ async def test_a_launch_queued_before_a_plugin_update_names_the_version_it_ran(
     assert row is not None and row.producer == f"run-analysis@{shipped}"
     assert ran is not None
     assert ran.harbor_job_config[PLUGIN_RUN_CONFIG_KEY]["version"] == shipped
+
+
+async def test_a_launcher_suspended_before_the_claim_stops_the_run(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The run is billed to the admin who owns the credential, but a launcher who is
+    suspended after clicking stops it as a suspended owner would: nothing launches."""
+    service, runner, analysis, _ = await _launched(
+        session, bundle_storage, tmp_path, monkeypatch
+    )
+    job = await session.get(JobSubmission, analysis.job_id)
+    launcher = await session.get(User, CONTRIBUTOR.user_id)
+    assert job is not None and launcher is not None
+    job.submitted_by = "dev-admin"
+    launcher.is_active = False
+    await session.commit()
+
+    await drive(service)
+
+    row = await session.get(Analysis, analysis.analysis_id, populate_existing=True)
+    assert runner.submissions == []
+    assert row is not None and row.status == AnalysisStatus.FAILED
+    assert row.error is not None and "suspended" in row.error
