@@ -457,7 +457,7 @@ def project_criteria_sources(
     try:
         for path, source in sources:
             # RewardKit reads a TOML as a rubric only when it holds criteria.
-            if path.endswith(".toml") and _CRITERION_HEADER.search(source):
+            if path.endswith(".toml") and _RUBRIC_MARKER.search(source):
                 criteria.extend(_judge_criteria(source, path))
         for path, source in sources:
             if path.endswith(".py"):
@@ -520,6 +520,8 @@ async def read_draft_criteria(
 
 
 _CRITERION_HEADER = re.compile(r"(?m)^\[\[criterion\]\]\s*$")
+#: Any spelling of a criterion table TOML accepts: spaced, commented, or inline.
+_RUBRIC_MARKER = re.compile(r"(?m)^\s*(\[\[\s*criterion\s*\]\]|criterion\s*=)")
 _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
 
 

@@ -978,3 +978,22 @@ weight = 1.0
     assert [(c.id, c.dimension) for c in projection.criteria] == [
         ("pr-720-g01", "recall")
     ]
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["[[criterion]]  # first golden issue", "[[ criterion ]]"],
+)
+def test_a_rubric_header_with_spacing_or_a_comment_is_still_read(header: str) -> None:
+    """RewardKit parses the TOML, so a commented or spaced header is still a rubric."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    source = (
+        f'[judge]\ntimeout = 600\n\n{header}\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", source)])
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [("g01", "recall")]
+
