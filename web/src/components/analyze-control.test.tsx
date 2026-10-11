@@ -368,3 +368,20 @@ it("turns a running analysis into its report once it publishes (CI review, PR 81
     vi.useRealTimers();
   }
 });
+
+it("launches with the credential the user picked (CI review, PR 819)", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await screen.findByRole("option", { name: "Anthropic key" });
+  await user.selectOptions(screen.getByLabelText("credential"), "cred-ant");
+  await user.click(screen.getByRole("button", { name: "Launch analysis" }));
+
+  expect(launch).toHaveBeenCalledWith(
+    { kind: "run_group", groupId: GROUP_ID },
+    expect.objectContaining({ agent: "claude-code", credentialId: "cred-ant" }),
+  );
+});

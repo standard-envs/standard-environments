@@ -81,3 +81,29 @@ it("carries a refused launch's message and code", async () => {
 
   await expect(refused).rejects.toMatchObject({ message: "No credential.", code: "no_credential" });
 });
+
+it("names each target kind on the list route, and posts a chosen credential (CI review, PR 819)", async () => {
+  const roundId = "0f6c8a32-2b41-4c55-9d7e-3a1f2e4b5c6d";
+  const groupId = "5b1e9d7a-3c42-4f8e-a6d1-2e9b7c4f0a13";
+  expect(targetQuery({ kind: "round", roundId }).toString()).toBe(`round_id=${roundId}`);
+  expect(targetQuery({ kind: "run_group", groupId }).toString()).toBe(`group_id=${groupId}`);
+
+  const fetch = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  await fetchAnalyses({ kind: "run_group", groupId });
+  expect(String((fetch.mock.calls[0] as unknown[])[0])).toBe(`/api/ge/analyses?group_id=${groupId}`);
+
+  fetch.mockResolvedValue(
+    new Response(JSON.stringify(wire({ target_kind: "run_group", round_id: null, group_id: groupId, status: "queued" })), {
+      status: 202,
+    }),
+  );
+  await launchAnalysis({ kind: "run_group", groupId }, { agent: "codex", model: "m", credentialId: "cred-oai" });
+  const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({
+    group_id: groupId,
+    agent: "codex",
+    model: "m",
+    credential_id: "cred-oai",
+  });
+});
