@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib
-import io
 import math
 import threading
 import time
@@ -249,32 +248,14 @@ class FakeBlob:
             failure = bucket._next_failure("download")
             if failure is not None:
                 raise failure
-            try:
-                data = bucket.objects[self.name].data
-                start = kwargs.get("start")
-                end = kwargs.get("end")
-                if start is not None or end is not None:
-                    return data[start or 0 : None if end is None else end + 1]
-                return data
-            except KeyError as exc:
-                raise FileNotFoundError(self.name) from exc
+            data = self._pinned().data
+            start = kwargs.get("start")
+            end = kwargs.get("end")
+            if start is not None or end is not None:
+                return data[start or 0 : None if end is None else end + 1]
+            return data
         finally:
             bucket._leave_remote()
-
-    def open(self, mode: str, **kwargs: Any) -> Any:
-        """`Blob.open("rb")`: a stream that reads this handle's generation only."""
-        assert mode == "rb"
-        blob = self
-
-        class Reader(io.BytesIO):
-            """The bytes as they were at open, re-checked on each read."""
-
-            def read(self, size: int | None = -1) -> bytes:
-                """Read on, unless the generation was replaced meanwhile."""
-                blob._pinned()
-                return super().read(size)
-
-        return Reader(self._download("open", kwargs))
 
     def download_as_bytes(self, **kwargs: Any) -> bytes:
         self._bucket.download_as_bytes_calls += 1
@@ -439,6 +420,7 @@ class FakeBucket:
         self._lock = threading.Lock()
 
     def blob(self, name: str, generation: int | None = None) -> FakeBlob:
+        """A handle on *name*, pinned to *generation* when one is given."""
         return FakeBlob(self, name, generation)
 
     def list_blobs(

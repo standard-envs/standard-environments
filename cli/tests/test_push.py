@@ -1381,3 +1381,44 @@ def test_a_file_list_too_long_for_the_bridge_goes_as_one_packed_upload(
     assert seen.opens == []
     (packed,) = [r for r in seen if r.url.path.endswith("/bundles")]
     assert b"application/gzip" in packed.read()
+
+
+def test_a_dropped_offset_query_is_asked_again_within_the_same_budget(
+    tmp_path, monkeypatch
+):
+    """After a dropped chunk the push asks the session what it holds; when that
+    request drops too it is asked again, and four failures in a row end the push."""
+    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abcdefgh")
+    spans: list[str] = []
+    drops = {"bytes 4-7/8": 1, "bytes */8": 1}
+
+    def storage(request: httpx.Request) -> httpx.Response:
+        """A session that drops the second chunk once, then the offset query once."""
+        span = request.headers["content-range"]
+        spans.append(span)
+        if drops.get(span):
+            drops[span] -= 1
+            raise httpx.ReadError("connection reset")
+        if span == "bytes */8":
+            return httpx.Response(308, headers={"Range": "bytes=0-3"})
+        if span == "bytes 4-7/8":
+            return httpx.Response(200)
+        return httpx.Response(308, headers={"Range": "bytes=0-3"})
+
+    with httpx.Client(transport=httpx.MockTransport(storage)) as client:
+        _push._resumable(client, "https://gcs.test/s", path, 8)
+        drops.update({"bytes 0-3/8": 9, "bytes */8": 9})
+        with pytest.raises(_push.PushRefused, match="kept failing"):
+            _push._resumable(client, "https://gcs.test/s", path, 8)
+
+    assert spans[:6] == [
+        "bytes 0-3/8",
+        "bytes 4-7/8",
+        "bytes */8",
+        "bytes */8",
+        "bytes 4-7/8",
+        "bytes 0-3/8",
+    ]
+    assert len(spans) == 5 + _push._UPLOAD_ATTEMPTS

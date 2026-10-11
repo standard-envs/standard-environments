@@ -539,12 +539,13 @@ def _resumable(
 ) -> None:
     """PUT *path* to a resumable session a chunk at a time; after a dropped request
     ask the session how much it holds and carry on from there."""
-    offset, failures = 0, 0
+    offset, failures, ask = 0, 0, False
     with path.open("rb") as handle:
         while True:
             alive()
             handle.seek(offset)
-            chunk = handle.read(UPLOAD_CHUNK_BYTES)
+            # After a failed request the next one only asks what the session holds.
+            chunk = b"" if ask else handle.read(UPLOAD_CHUNK_BYTES)
             span = (
                 f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
                 if chunk
@@ -562,11 +563,8 @@ def _resumable(
                 failures += 1
                 if failures >= _UPLOAD_ATTEMPTS:
                     raise PushRefused(f"{path.name}: storage kept failing; push again")
-                response = client.put(
-                    location, content=b"", headers={"Content-Range": f"bytes */{size}"}
-                )
-                if response.status_code in (200, 201):
-                    return
+                ask = True
+                continue
             if response.status_code != 308:
                 raise PushRefused(f"{path.name}: storage refused: {_detail(response)}")
             # A 308 names what the session holds, "bytes=0-N"; none means nothing yet.
@@ -574,7 +572,7 @@ def _resumable(
             persisted = int(held.rpartition("-")[2]) + 1 if held else 0
             if persisted > offset:
                 failures = 0
-            offset = persisted
+            offset, ask = persisted, False
 
 
 def trust(

@@ -575,9 +575,11 @@ async def test_a_skipped_file_gone_from_storage_is_refused_not_an_error(
         """A reader whose object turns out to be missing when first read."""
 
         def __enter__(self):
+            """Enter as an open stream does."""
             return self
 
         def __exit__(self, *exc) -> None:
+            """Close nothing."""
             return None
 
         def read(self, size: int = -1) -> bytes:
@@ -692,3 +694,187 @@ async def test_an_idle_looking_session_a_finalize_holds_is_not_replaced(
             sa.select(sa.func.count()).select_from(UploadSession).where(mine)
         )
     assert held == MAX_OPEN_SESSIONS
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda files: [*files, files[0]], "names a path twice"),
+        (
+            lambda files: [*files, {**files[0], "path": "task.toml/inner"}],
+            "is nested below a file",
+        ),
+        (lambda files: [*files, {**files[0], "path": "/etc/passwd"}], "unsafe path"),
+        (lambda files: [*files, {**files[0], "path": "a\\b"}], "unsafe path"),
+        (lambda files: [*files, {**files[0], "path": "."}], "unsafe path"),
+        (lambda files: [*files, {**files[0], "path": "a/./b"}], "unsafe path"),
+        (lambda files: [*files, {**files[0], "path": "a\x00b"}], "unsafe path"),
+        (lambda files: [*files, {**files[0], "path": "x" * 4097}], None),
+    ],
+)
+async def test_a_file_list_a_tar_could_not_hold_is_refused_at_open(
+    client, session, users, tmp_path: Path, change, reason
+) -> None:
+    """The list is held to the path rules a packed bundle's members are: each bad
+    list is refused before anything is recorded or sent."""
+    files = change(_files(write_bundle(tmp_path / "bundle")))
+
+    refused = await client.post(
+        "/uploads", json={"files": files}, headers=as_user(OWNER)
+    )
+
+    assert refused.status_code == 422, refused.text
+    if reason is not None:
+        assert reason in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(UploadSession)) == 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("cap", "body", "reason"),
+    [
+        ("MAX_BUNDLE_ENTRIES", {}, "more than 2 entries"),
+        ("MAX_BUNDLE_DECOMPRESSED_BYTES", {}, "unpacks past 2 bytes"),
+        ("MAX_TREE_ENTRIES", {}, "more than 2 entries with its folders"),
+        (None, {"allow": ["*"] * 5000}, "allow"),
+    ],
+)
+async def test_a_file_list_past_a_bundle_cap_is_refused_at_open(
+    client, session, users, tmp_path: Path, monkeypatch, cap, body, reason
+) -> None:
+    """The counts and sizes a packed bundle is held to bound the list too, as do the
+    limits on `allow` globs."""
+    import ge_api.services.upload_sessions as sessions
+
+    if cap is not None:
+        monkeypatch.setattr(sessions, cap, 2)
+    files = _files(write_bundle(tmp_path / "bundle"))
+
+    refused = await client.post(
+        "/uploads", json={"files": files, **body}, headers=as_user(OWNER)
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert reason in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(UploadSession)) == 0
+    )
+
+
+async def test_a_skipped_file_deleted_from_storage_is_named_as_missing(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A file the caller was told to skip, whose stored copy has gone, is refused as
+    missing from storage, never as a file the caller failed to upload."""
+    root = write_bundle(tmp_path / "bundle")
+    first = await _push(client, root)
+    kept = next(f for f in _files(root) if f["path"] == "environment/Dockerfile")
+    (root / "instruction.md").write_text("A new instruction.\n")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+    await bundle_storage.delete(kept["digest"])
+
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert first.status_code == 201
+    assert done.status_code == 422, done.text
+    assert (
+        "environment/Dockerfile: the copy kept from your earlier version"
+        in (done.json()["detail"])
+    )
+
+
+async def test_small_files_are_read_back_together_and_a_large_one_alone(
+    client, session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """Waits on storage overlap for small files, so a task of many files finalizes
+    sooner; a file past the small size streams by itself, and both paths check bytes."""
+    import threading
+    import time
+
+    import ge_api.services.upload_sessions as sessions
+
+    opening = threading.Lock()
+    active, peaks = [0], [0]
+    real = bundle_storage.open_staged
+
+    def counted(name: str):
+        """Open the staged file slowly, recording how many opens overlap."""
+        with opening:
+            active[0] += 1
+            peaks[-1] = max(peaks[-1], active[0])
+        time.sleep(0.05)
+        try:
+            return real(name)
+        finally:
+            with opening:
+                active[0] -= 1
+
+    monkeypatch.setattr(bundle_storage, "open_staged", counted)
+    root = write_bundle(tmp_path / "bundle")
+    together = await _push(client, root)
+    peaks.append(0)
+    monkeypatch.setattr(sessions, "_SMALL_FILE_BYTES", 0)
+    alone = await _push(client, root, user=OTHER)
+    # The streamed path checks bytes too: a changed file sent as other bytes is refused.
+    (root / "instruction.md").write_text("Changed.\n")
+    bad = await _open(client, root)
+    bad_id = bad.json()["session_id"]
+    page = await client.get(f"/uploads/{bad_id}/targets", headers=as_user(OWNER))
+    for target in page.json()["items"]:
+        await client.put(
+            target["url"], content=b"y" * target["size"], headers=as_user(OWNER)
+        )
+    refused = await client.post(f"/uploads/{bad_id}/finalize", headers=as_user(OWNER))
+
+    assert together.status_code == 201, together.text
+    # The same bytes from another user are the same task again (200), read back first.
+    assert alone.status_code == 200, alone.text
+    assert peaks[0] > 1 and peaks[1] == 1
+    assert (
+        refused.status_code == 422 and "are not the listed" in refused.json()["detail"]
+    )
+
+
+async def test_a_file_put_is_refused_where_it_has_no_place(
+    client, session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """The API takes a file only for the caller's own open session, for a file it
+    needs, and only on a store that signs no upload URL."""
+    root = write_bundle(tmp_path / "bundle")
+    first = await _push(client, root)
+    (root / "instruction.md").write_text("A new instruction.\n")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    targets = await _send(client, root, session_id)
+    needed = targets[0]["ordinal"]
+    skipped = next(n for n in range(len(_files(root))) if n != needed)
+
+    async def put(ordinal: int, user: str = OWNER):
+        """PUT one byte as *user* to the session's file *ordinal*."""
+        return await client.put(
+            f"/uploads/{session_id}/files/{ordinal}",
+            content=b"x",
+            headers=as_user(user),
+        )
+
+    stranger = await put(needed, OTHER)
+    unneeded = await put(skipped)
+
+    async def signed(name: str, *, size: int, expires_seconds: int = 900) -> str:
+        """Sign as GCS does, so the store takes the bytes itself."""
+        return f"https://storage.test/{name}"
+
+    monkeypatch.setattr(bundle_storage, "upload_url", signed)
+    signing = await put(needed)
+    monkeypatch.undo()
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+    finalized = await put(needed)
+
+    assert first.status_code == 201 and len(targets) == 1
+    assert (stranger.status_code, unneeded.status_code) == (404, 404)
+    assert signing.status_code == 422 and "signed URL" in signing.json()["detail"]
+    assert done.status_code == 201, done.text
+    assert finalized.status_code == 404

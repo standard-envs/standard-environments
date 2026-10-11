@@ -233,32 +233,33 @@ def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
 
 
 class _OneGeneration(io.RawIOBase):
-    """Reads one generation of a staging object; once the object is replaced that
-    generation is gone, which a read reports as `FileNotFoundError`."""
+    """Reads one generation of a staging object a range at a time; once the object is
+    replaced that generation is gone, which a read reports as `FileNotFoundError`."""
 
-    def __init__(self, source: Any, name: str) -> None:
-        """Read from *source*, a blob reader pinned to one generation of *name*."""
+    def __init__(self, fetch: Callable[[int, int], bytes], size: int) -> None:
+        """Read *size* bytes through *fetch*, which is bound to the generation."""
         super().__init__()
-        self._source = source
-        self._name = name
+        self._fetch = fetch
+        self._size = size
+        self._offset = 0
+        self._buffer = b""
 
     def readable(self) -> bool:
         """This reader only reads."""
         return True
 
     def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
-        """Fill *target* from the pinned generation; 0 at its end."""
-        try:
-            data = self._source.read(len(target))
-        except (NotFound, FileNotFoundError) as exc:
-            raise FileNotFoundError(f"{self._name} was replaced while read") from exc
-        target[: len(data)] = data
-        return len(data)
-
-    def close(self) -> None:
-        """Close the blob reader with this one."""
-        self._source.close()
-        super().close()
+        """Fill *target* from the next fetched range; 0 at the end."""
+        if not self._buffer:
+            if self._offset >= self._size:
+                return 0
+            end = min(self._offset + STREAM_CHUNK_BYTES, self._size)
+            self._buffer = self._fetch(self._offset, end - 1)
+            self._offset += len(self._buffer)
+        count = min(len(target), len(self._buffer))
+        target[:count] = self._buffer[:count]
+        self._buffer = self._buffer[count:]
+        return count
 
 
 class GcsStorage:
@@ -868,6 +869,11 @@ class GcsStorage:
     def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
         """One ranged read, retried on transient provider errors (blocking)."""
         blob = self._bucket.blob(key)
+        return self._fetch_blob_range(blob, f"object for {digest}", start, end)
+
+    def _fetch_blob_range(self, blob: Any, what: str, start: int, end: int) -> bytes:
+        """One ranged read of *blob*, at its generation when the handle names one,
+        retried on transient provider errors (blocking)."""
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 return cast(
@@ -879,7 +885,7 @@ class GcsStorage:
             except RequestRangeNotSatisfiable:
                 return b""
             except (NotFound, FileNotFoundError) as exc:
-                raise FileNotFoundError(f"no object for {digest}") from exc
+                raise FileNotFoundError(f"no {what}") from exc
             except _TRANSIENT:
                 if attempt + 1 == _MAX_ATTEMPTS:
                     raise
@@ -1204,14 +1210,23 @@ class GcsStorage:
     def open_staged(self, name: str) -> StagedObject:
         """The staging object's current generation as a stream, a chunk per request."""
         blob = self._staged_blob(name)
-        try:
-            blob.reload(timeout=_TIMEOUT)
-        except (NotFound, FileNotFoundError) as exc:
-            raise FileNotFoundError(f"nothing staged as {name}") from exc
-        # The reloaded handle carries its generation, so every chunk is read from it.
-        source = blob.open("rb", chunk_size=STREAM_CHUNK_BYTES, retry=None)
-        stream = cast("BinaryIO", _OneGeneration(source, name))
-        return StagedObject(stream, str(blob.generation))
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                blob.reload(timeout=_TIMEOUT, retry=None)
+                break
+            except (NotFound, FileNotFoundError) as exc:
+                raise FileNotFoundError(f"nothing staged as {name}") from exc
+            except _TRANSIENT:
+                if attempt + 1 == _MAX_ATTEMPTS:
+                    raise
+                time.sleep(0.05 * (2**attempt))
+        # The reloaded handle carries its generation, so every range is read from it.
+        what = f"staged upload {name} at the version first read"
+        reader = _OneGeneration(
+            lambda start, end: self._fetch_blob_range(blob, what, start, end),
+            int(blob.size or 0),
+        )
+        return StagedObject(cast("BinaryIO", reader), str(blob.generation))
 
     async def publish_staged(
         self, name: str, *, version: str, digest: str, size: int, md5: str

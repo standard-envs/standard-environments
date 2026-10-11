@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T21:45:14.603480+00:00"
+timestamp: "2026-10-11T22:43:00.014507+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T22:43:00Z"
+    details: "Upload sessions third review (2026-10-11): the session passage says how finalize groups its read-back, that every refusal ends the session, that a NUL in a path is refused, and that the CLI asks the session again after a dropped request."
+    method: "Read each sentence against services/upload_sessions (_finalize, _batches, _fetch, _check, _publish, finalize), bundle_stream.unsafe_path and cli _push._resumable; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T21:45:14Z"
     details: "Upload sessions review (2026-10-11): the session passage says finalize publishes only the staged version it read back, staged copies stay until the task is indexed, a missing skipped file is refused by name, the CLI keeps a session active and re-reads an old target, sends only files from its own list, and packs a task whose list is over the bridge cap."
@@ -967,7 +972,7 @@ special file is refused by name, and so is a bundle that unpacks past
 (100,000) members, each one counted, the archive root and repeated paths included. Since
 2026-10-08 it also refuses tar extended headers (PAX or GNU long name) past 1 MiB before
 tarfile reads them: global PAX headers summed over the upload, a member's own summed and at
-most 8, a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, and a tree that lists more than the reader's
+most 8, a regular file at the archive root, a member name that is not UTF-8 or holds a NUL, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
@@ -1001,7 +1006,9 @@ a dropped request, asks the session its offset and carries on; the platform key 
 to storage. A signed start URL lasts 15 minutes, so a file reached more than ten minutes
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
 sends the file its own list holds at the target's ordinal and refuses a target naming
-another path or size, so the platform never chooses which local file is sent.
+another path or size, so the platform never chooses which local file is sent. After a failed
+request it asks the session what it holds before sending again, and four failed requests in
+a row, chunks or questions, end the push.
 `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
 staged ones from staging and skipped ones from their content address, refusing any whose
 sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
@@ -1014,6 +1021,11 @@ written again in between is refused (422) and its digest key is never written. S
 copies stay until the task is indexed and are then deleted, so a finalize that failed
 partway on a storage error runs again over the same files. A skipped file whose stored
 copy is missing is refused by name (422), also on a store that finds that only on read.
+The read-back takes files in order: those of at most 1 MiB are fetched from storage eight
+at a time and then hashed and scanned one at a time (the scan has one time budget), a larger
+file streams by itself, and a group's publishes run together, so a task of many small files
+does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
+for the task's org or an open draft included: a session is one push.
 
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`

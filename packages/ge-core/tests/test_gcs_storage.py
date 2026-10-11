@@ -1543,3 +1543,24 @@ async def test_a_staged_upload_publishes_to_its_digest_and_leaves_no_copy() -> N
         storage.open_staged("s1-0")
     with pytest.raises(CorruptObject):
         await storage.put_staged("s1-1", io.BytesIO(data), size=len(data) + 1)
+
+
+async def test_a_staged_read_back_survives_a_transient_storage_error(
+    monkeypatch,
+) -> None:
+    """One 503 or reset on the metadata read or on a range does not fail the read
+    back: both are tried again, as every other read of the store is."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    data = b"staged bytes\n"
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+    bucket.failures["reload"] = [google_exception("ServiceUnavailable", "try again")]
+    bucket.failures["download"] = [_connection_reset(), _read_timeout()]
+
+    with storage.open_staged("s1-0").stream as stream:
+        read = stream.read()
+
+    assert read == data
+    assert bucket.failures == {"reload": [], "download": []}

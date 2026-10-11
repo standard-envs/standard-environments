@@ -162,6 +162,20 @@ def _count_folders(collected: _Collected, path: str) -> None:
         )
 
 
+def unsafe_path(raw: str) -> bool:
+    """Whether *raw* is anything but a plain relative path in its canonical spelling:
+    empty, absolute, holding a backslash or a NUL, or with a `.` or `..` part."""
+    path = PurePosixPath(raw)
+    return (
+        not path.parts
+        or "\\" in raw
+        or "\x00" in raw
+        or path.is_absolute()
+        or path.as_posix() != raw
+        or any(part in {"", ".", ".."} for part in path.parts)
+    )
+
+
 def _member_path(name: str) -> str | None:
     """The member's canonical relative path, None for the archive root itself."""
     raw = name.removeprefix("./").rstrip("/")
@@ -171,13 +185,7 @@ def _member_path(name: str) -> str | None:
         raw.encode()
     except UnicodeEncodeError:
         raise UploadRefused(f"bundle member name is not UTF-8: {name!r}") from None
-    path = PurePosixPath(raw)
-    if (
-        "\\" in raw
-        or path.is_absolute()
-        or path.as_posix() != raw
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
+    if unsafe_path(raw):
         raise UploadRefused(f"bundle member has an unsafe path: {name!r}")
     return raw
 

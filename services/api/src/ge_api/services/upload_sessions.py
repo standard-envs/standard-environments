@@ -4,10 +4,13 @@ its own versions lack straight to object storage; finalize checks and indexes th
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import NamedTuple
+from typing import IO, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -32,6 +35,7 @@ from ge_api.services.bundle_stream import (
     MemberScan,
     StreamedBundle,
     UploadRefused,
+    unsafe_path,
 )
 from ge_api.services.bundles import (
     BundleError,
@@ -78,6 +82,10 @@ IDLE_AFTER = timedelta(minutes=10)
 TARGET_PAGE = 100
 #: Staged copies deleted at once after a finalize.
 _DROP_BATCH = 16
+#: A file of at most this size is fetched whole for its read-back; a larger one streams.
+_SMALL_FILE_BYTES = STREAM_CHUNK_BYTES
+#: Small files fetched at once, and files published at once, by one finalize.
+_READ_TOGETHER = 8
 #: The caller's newest versions of the pushed task whose files are skipped.
 SKIP_VERSIONS = 5
 
@@ -145,7 +153,8 @@ async def open_session(
     if over > len(idle):
         raise UploadSessionLimit(
             f"at most {MAX_OPEN_SESSIONS} uploads open at once, and each of yours was "
-            "active in the last 10 minutes; finish or cancel one first"
+            f"active in the last {IDLE_AFTER // timedelta(minutes=1)} minutes; finish "
+            "or cancel one first"
         )
     if over > 0:
         await session.execute(
@@ -198,16 +207,11 @@ def _check_files(body: UploadSessionCreate) -> None:
     if len(paths) != len(body.files):
         raise UploadRefused("the file list names a path twice")
     for ref in body.files:
-        path = PurePosixPath(ref.path)
-        if (
-            len(ref.path.encode()) > MAX_MEMBER_PATH_BYTES
-            or "\\" in ref.path
-            or path.is_absolute()
-            or path.as_posix() != ref.path
-            or any(part in {"", ".", ".."} for part in path.parts)
-        ):
+        if len(ref.path.encode()) > MAX_MEMBER_PATH_BYTES or unsafe_path(ref.path):
             raise UploadRefused(f"bundle member has an unsafe path: {ref.path!r}")
-        folders = {parent.as_posix() for parent in path.parents} - {"."}
+        folders = {parent.as_posix() for parent in PurePosixPath(ref.path).parents} - {
+            "."
+        }
         if folders & paths:
             raise UploadRefused(f"{ref.path} is nested below a file")
         listed |= folders | {ref.path}
@@ -364,7 +368,9 @@ async def finalize(
     try:
         return await _finalize(session, storage, principal, row, key_prefix)
     except (UploadRefused, BundleError, LegacyTarballBundle, TooLarge):
-        # These bytes are refused for good, so the session ends and frees its slot.
+        # Reviewed: every refusal ends the session, also one a later change could clear
+        # (an org not yet joined, an open draft). A session is one push: `ge push`
+        # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
         await session.execute(
             sa.delete(UploadSession).where(
@@ -410,28 +416,39 @@ async def _finalize(
     scans = member_scan(key_prefix, row.allow)
     flagged: set[str] = set()
     staged: dict[str, str] = {}
-    for file in files:
-        name = staged_name(row.session_id, file.ordinal)
-        read = await asyncio.to_thread(
-            _read_back, storage, file, name, scans(file.path, file.size)
-        )
-        if read.flagged:
-            flagged.add(file.path)
-        if read.version is None:
-            continue
-        # The client can still write its staging object, so only the version read
-        # back is published; the copy stays until the task is indexed, for a retry.
-        try:
-            await storage.publish_staged(
-                name,
-                version=read.version,
-                digest=file.digest,
-                size=file.size,
-                md5=read.md5,
+    for batch in _batches(files):
+        names = [staged_name(row.session_id, file.ordinal) for file in batch]
+        # Storage waits overlap; a file past the small size is alone and streams.
+        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
+        sources = _all(
+            await asyncio.gather(
+                *(
+                    asyncio.to_thread(opener, storage, file, name)
+                    for file, name in zip(batch, names, strict=True)
+                ),
+                return_exceptions=True,
             )
-        except CorruptObject as exc:
-            raise UploadRefused(_changed(file)) from exc
-        staged[name] = read.version
+        )
+        # One at a time: scanning is the processor's work, under one time budget.
+        reads = [
+            await asyncio.to_thread(_check, source, file, scans(file.path, file.size))
+            for file, source in zip(batch, sources, strict=True)
+        ]
+        flagged |= {
+            file.path for file, read in zip(batch, reads, strict=True) if read.flagged
+        }
+        sent = [
+            (file, name, read)
+            for file, name, read in zip(batch, names, reads, strict=True)
+            if read.version is not None
+        ]
+        _all(
+            await asyncio.gather(
+                *(_publish(storage, file, name, read) for file, name, read in sent),
+                return_exceptions=True,
+            )
+        )
+        staged |= {name: read.version for _, name, read in sent if read.version}
     entries = _layer_entries(files)
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE
@@ -470,20 +487,6 @@ async def _drop_staged(storage: ObjectStorage, staged: dict[str, str]) -> None:
         logger.warning("left %d staged upload files for the staging sweep", failed)
 
 
-def _changed(file: UploadSessionFile) -> str:
-    """The refusal for a staged file written again while finalize was reading it."""
-    return f"{file.path}: the upload changed while it was being checked; push again"
-
-
-class _ReadBack(NamedTuple):
-    """One file as finalize read it: its MD5, whether the scan flagged it, and the
-    staged version read (None for a file the caller already held)."""
-
-    md5: str
-    flagged: bool
-    version: str | None
-
-
 async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
     """A finalized session's task again, as an ingest of bytes already indexed."""
     task = None if row.task_id is None else await session.get(Task, row.task_id)
@@ -498,43 +501,134 @@ async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
     return IngestResult(task, task.digest, task.archive_digest, size or 0, False, gate)
 
 
-def _read_back(
-    storage: ObjectStorage, file: UploadSessionFile, name: str, scan: MemberScan
-) -> _ReadBack:
-    """Stream one file through *scan*, staged or already held, refusing bytes that
-    differ from the list (blocking)."""
-    version: str | None = None
+def _batches(files: Sequence[UploadSessionFile]) -> Iterator[list[UploadSessionFile]]:
+    """The files in order, grouped for the read-back: up to `_READ_TOGETHER` small
+    ones together, and each larger file by itself."""
+    batch: list[UploadSessionFile] = []
+    for file in files:
+        if file.size > _SMALL_FILE_BYTES:
+            if batch:
+                yield batch
+            yield [file]
+            batch = []
+            continue
+        batch.append(file)
+        if len(batch) == _READ_TOGETHER:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+def _all[T](outcomes: Sequence[T | BaseException]) -> list[T]:
+    """The gathered results, or the first failure in file order, raised."""
+    results: list[T] = []
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+        results.append(outcome)
+    return results
+
+
+def _changed(file: UploadSessionFile) -> str:
+    """The refusal for a staged file written again while finalize was reading it."""
+    return f"{file.path}: the upload changed while it was being checked; push again"
+
+
+def _gone(file: UploadSessionFile) -> UploadNotSent:
+    """The refusal for a file with nothing to read back: never sent, or a copy the
+    caller was told to skip that storage no longer holds."""
+    if file.needed:
+        return UploadNotSent(f"{file.path} was not uploaded")
+    return UploadNotSent(
+        f"{file.path}: the copy kept from your earlier version is missing from "
+        "storage; report this"
+    )
+
+
+class _Source(NamedTuple):
+    """One file opened for its read-back: its bytes, and the staged version they are
+    (None for a file the caller already held)."""
+
+    stream: IO[bytes]
+    version: str | None
+
+
+class _ReadBack(NamedTuple):
+    """One file as finalize read it: its MD5, whether the scan flagged it, and the
+    staged version read (None for a file the caller already held)."""
+
+    md5: str
+    flagged: bool
+    version: str | None
+
+
+def _open(storage: ObjectStorage, file: UploadSessionFile, name: str) -> _Source:
+    """Open one file for its read-back, staged or already held (blocking)."""
     try:
         if file.needed:
             opened = storage.open_staged(name)
-            source, version = opened.stream, opened.version
-        else:
-            source = storage.open_reader(file.digest, expected_size=file.size)
+            return _Source(opened.stream, opened.version)
+        held = storage.open_reader(file.digest, expected_size=file.size)
+        return _Source(held, None)
     except FileNotFoundError as exc:
-        raise UploadNotSent(f"{file.path} was not uploaded") from exc
-    hashing = HashingReader(source, md5=True)
+        raise _gone(file) from exc
+
+
+@contextmanager
+def _read_errors(file: UploadSessionFile) -> Iterator[None]:
+    """A read's storage failures as the file's own refusal."""
     try:
-        with source:
-            while chunk := hashing.read(STREAM_CHUNK_BYTES):
-                scan.feed(chunk)
-                if hashing.size > file.size:
-                    break
+        yield
     except CorruptObject as exc:
         raise UploadRefused(f"{file.path}: stored bytes differ: {exc}") from exc
     except FileNotFoundError as exc:
         # A store that reads lazily finds a missing or replaced object only here.
-        if file.needed:
-            raise UploadRefused(_changed(file)) from exc
-        raise UploadNotSent(
-            f"{file.path}: the copy kept from your earlier version is missing from "
-            "storage; report this"
-        ) from exc
+        raise (UploadRefused(_changed(file)) if file.needed else _gone(file)) from exc
+
+
+def _fetch(storage: ObjectStorage, file: UploadSessionFile, name: str) -> _Source:
+    """A small file read whole, one byte past its listed size at most, so that its
+    wait on storage overlaps other files' (blocking)."""
+    source = _open(storage, file, name)
+    held, wanted = io.BytesIO(), file.size + 1
+    with _read_errors(file), source.stream as stream:
+        while held.tell() < wanted and (chunk := stream.read(wanted - held.tell())):
+            held.write(chunk)
+    held.seek(0)
+    return _Source(held, source.version)
+
+
+def _check(source: _Source, file: UploadSessionFile, scan: MemberScan) -> _ReadBack:
+    """Hash and scan one opened file, refusing bytes that differ from the list
+    (blocking)."""
+    hashing = HashingReader(source.stream, md5=True)
+    with _read_errors(file), source.stream:
+        while chunk := hashing.read(STREAM_CHUNK_BYTES):
+            scan.feed(chunk)
+            if hashing.size > file.size:
+                break
     if hashing.size != file.size or hashing.digest != file.digest:
         raise UploadRefused(
             f"{file.path}: the uploaded bytes are not the listed "
             f"{file.size} bytes at {file.digest}"
         )
-    return _ReadBack(hashing.md5_base64, scan.close(), version)
+    return _ReadBack(hashing.md5_base64, scan.close(), source.version)
+
+
+async def _publish(
+    storage: ObjectStorage, file: UploadSessionFile, name: str, read: _ReadBack
+) -> None:
+    """Publish the staged version that was read back and no other: the client can
+    still write its staging object, and the copy stays until the task is indexed."""
+    if read.version is None:
+        return
+    try:
+        await storage.publish_staged(
+            name, version=read.version, digest=file.digest, size=file.size, md5=read.md5
+        )
+    except CorruptObject as exc:
+        raise UploadRefused(_changed(file)) from exc
 
 
 def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:

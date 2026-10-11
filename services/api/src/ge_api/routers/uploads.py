@@ -36,13 +36,13 @@ router = APIRouter(prefix="/uploads", tags=["bundles"])
 _REFUSALS = {
     404: "No open upload of the caller's has this id",
     409: "The task's org or its open draft refuses the push",
-    422: "The list or the uploaded bytes are refused, with the reason",
     429: "Too many uploads open or in flight; retry after the stated seconds",
 }
 
 
 def _refusals(*codes: int) -> dict[int | str, dict[str, Any]]:
-    """The route's refusals for its OpenAPI entry, each a `detail` string."""
+    """The route's refusals for its OpenAPI entry, each a `detail` string; a 422 is
+    left as documented, since it is that or a validation error's list."""
     detail = {
         "type": "object",
         "properties": {"detail": {"type": "string"}},
@@ -77,7 +77,7 @@ def _session_errors() -> Iterator[None]:
     response_model=UploadSessionRead,
     status_code=status.HTTP_201_CREATED,
     summary="Open a task upload from its file list",
-    responses=_refusals(422, 429),
+    responses=_refusals(429),
 )
 async def create_upload(
     body: UploadSessionCreate,
@@ -116,7 +116,7 @@ async def list_targets(
     "/{session_id}/files/{ordinal}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Send one file through the API, where the store signs no upload URL",
-    responses=_refusals(404, 422, 429),
+    responses=_refusals(404, 429),
 )
 async def put_upload_file(
     session_id: UUID,
@@ -146,7 +146,7 @@ async def put_upload_file(
             "model": BundleIngestResponse,
             "description": "Already finalized: the same task again",
         },
-        **_refusals(404, 409, 422, 429),
+        **_refusals(404, 409, 429),
     },
 )
 async def finalize_upload(

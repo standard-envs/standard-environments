@@ -34190,19 +34190,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The list or the uploaded bytes are refused, with the reason"
+            "description": "Validation Error"
           },
           "429": {
             "content": {
@@ -34337,19 +34329,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The list or the uploaded bytes are refused, with the reason"
+            "description": "Validation Error"
           },
           "429": {
             "content": {
@@ -34453,19 +34437,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The list or the uploaded bytes are refused, with the reason"
+            "description": "Validation Error"
           },
           "429": {
             "content": {
