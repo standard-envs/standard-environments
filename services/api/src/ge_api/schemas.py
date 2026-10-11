@@ -892,6 +892,8 @@ class OrgRead(BaseModel):
 class OrgsRead(BaseModel):
     """The caller's orgs, and the GitHub Organizations their grants could link."""
 
+    # Review note (PR 811): unpaged on purpose. A user belongs to a handful of orgs,
+    # each with its invited members; paging can be added beside this list later.
     orgs: list[OrgRead]
     github_organizations: list[str]
 

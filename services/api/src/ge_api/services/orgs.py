@@ -164,6 +164,8 @@ async def _claim(
                             forks.forked_from_digest.is_not(None),
                         ),
                     ),
+                    # Review note (PR 811): runs only on the first claim of an unused
+                    # org, so no org-led draft index is kept for it.
                     sa.exists().where(
                         TaskDraft.org == org,
                         TaskDraft.contributor_id != user_id,

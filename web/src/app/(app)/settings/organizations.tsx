@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import type { Org } from "@/data/orgs-client";
 import { useOrgChanges, useOrgs } from "@/data/orgs-hooks";
@@ -139,7 +140,7 @@ function OrgCard({
       <ul className="divide-y divide-border text-[12px]">
         {org.members.map((member) => (
           <li key={member.userId} className="flex flex-wrap items-center gap-4 py-2">
-            <span className="font-medium">{member.displayName ?? member.userId}</span>
+            <span className={member.displayName ? "font-medium" : "text-faint"}>{member.displayName ?? UNNAMED}</span>
             {member.email ? <span className="text-faint">{member.email}</span> : null}
             <span className="text-faint">{member.viaGithub ? "member through GitHub" : member.role}</span>
             {owner && !member.viaGithub && member.userId !== identity.userId ? (
@@ -148,7 +149,7 @@ function OrgCard({
                 size="sm"
                 disabled={changes.removeMember.isPending}
                 onClick={() => changes.removeMember.mutate({ org: org.name, userId: member.userId })}
-                aria-label={`Remove ${member.displayName ?? member.userId} from ${org.name}`}
+                aria-label={`Remove ${member.displayName ?? UNNAMED} from ${org.name}`}
               >
                 Remove
               </Button>

@@ -121,6 +121,23 @@ describe("Organizations", () => {
     expect(within(card).queryByRole("button", { name: /Remove/ })).toBeNull();
   });
 
+  it("labels a member with no saved name Unnamed, never by their account id", async () => {
+    const mine = org({
+      members: [
+        { user_id: ME, display_name: "Me", email: null, role: "owner", via_github: false },
+        { user_id: "user_01HXYZOPAQUE", display_name: null, email: null, role: "member", via_github: false },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ orgs: [mine], github_organizations: [] })));
+    mount();
+
+    const card = await screen.findByRole("article", { name: "Org general-environments" });
+
+    expect(within(card).getByText("Unnamed")).toBeInTheDocument();
+    expect(within(card).queryByText(/user_01HXYZOPAQUE/)).toBeNull();
+    expect(within(card).getByRole("button", { name: "Remove Unnamed from general-environments" })).toBeInTheDocument();
+  });
+
   it("creates and links an org from a connected GitHub organization", async () => {
     const created = org({ name: "acme-inc", display_name: "Acme-Inc" });
     const fetchMock = vi
