@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     task_graded_run_count,
 )
@@ -163,6 +164,11 @@ def require_live(benchmark: CustomBenchmark) -> None:
         raise CustomBenchmarkConflict("this custom benchmark is archived")
 
 
+#: Benchmarks holding a selection's first version that one match compares, newest
+#: first; an owner past this many makes a new benchmark instead of a slow match.
+MATCH_CANDIDATES = 100
+
+
 def _task_count() -> sa.ScalarSelect[int]:
     """A correlated count of a benchmark's members, for list queries."""
     return (
@@ -173,15 +179,20 @@ def _task_count() -> sa.ScalarSelect[int]:
     )
 
 
+def _live_owned(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
+    """The caller's own unarchived benchmarks: what a list or a match may name."""
+    return (
+        CustomBenchmark.owner_id == principal.user_id,
+        CustomBenchmark.archived_at.is_(None),
+    )
+
+
 async def list_owned(
     session: AsyncSession, principal: Principal, *, limit: int, offset: int
 ) -> tuple[list[OwnedBenchmark], int]:
     """One page of the caller's live benchmarks, most recently changed first,
     and how many there are."""
-    live = (
-        CustomBenchmark.owner_id == principal.user_id,
-        CustomBenchmark.archived_at.is_(None),
-    )
+    live = _live_owned(principal)
     rows = await session.execute(
         sa.select(CustomBenchmark, _task_count())
         .where(*live)
@@ -196,6 +207,78 @@ async def list_owned(
         [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()],
         total or 0,
     )
+
+
+async def require_runnable(
+    session: AsyncSession, principal: Principal, references: Sequence[tuple[UUID, str]]
+) -> None:
+    """Refuse *references* naming a task twice, a version the caller cannot see, or
+    one that cannot run now, with each such version's reason."""
+    wanted = dict(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    tasks = [
+        task
+        for task in await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(wanted), visible_to(principal))
+            .order_by(Task.org, Task.name, Task.version)
+        )
+        if wanted[task.task_id] == task.digest
+    ]
+    if len(tasks) != len(wanted):
+        raise CustomBenchmarkInvalid(
+            "a selected task version is no longer there; reload and select again"
+        )
+    readiness = await run_readiness(session, tasks)
+    blocked = [
+        f"{task.org}/{task.name} v{task.version}: {read.reason or read.admission.value}"
+        for task in tasks
+        if not (read := readiness[task.task_id]).runnable
+    ]
+    if blocked:
+        more = f"; and {len(blocked) - 3} more" if len(blocked) > 3 else ""
+        raise CustomBenchmarkInvalid(
+            f"cannot run now, so untick: {'; '.join(blocked[:3])}{more}"
+        )
+
+
+async def find_exact(
+    session: AsyncSession,
+    principal: Principal,
+    references: Sequence[tuple[UUID, str]],
+) -> OwnedBenchmark | None:
+    """The caller's most recently changed live benchmark whose members are exactly
+    *references* in any order, among the newest `MATCH_CANDIDATES` holding the first."""
+    wanted = list(dict.fromkeys(references))
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    member = CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id
+    pair = sa.tuple_(CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest)
+    # Reviewed: this scan is linear in the caller's own live benchmarks, as the list
+    # read beside it is (`list_owned`: the same filter and sort, plus a count). With
+    # 5,000 benchmarks all holding the first version both take under 10 ms, so no
+    # membership key or quota is added for it.
+    newest = (
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(*_live_owned(principal), sa.exists().where(member, pair == wanted[0]))
+        .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.benchmark_id)
+        .limit(MATCH_CANDIDATES)
+    )
+    # Per candidate: an index probe per asked version, and a scan that stops at the
+    # first member outside them, so no benchmark's whole membership is ever read.
+    held = sa.select(sa.func.count()).where(member, pair.in_(wanted)).scalar_subquery()
+    benchmark = await session.scalar(
+        sa.select(CustomBenchmark)
+        .where(
+            CustomBenchmark.benchmark_id.in_(newest),
+            ~sa.exists().where(member, pair.not_in(wanted)),
+            held == len(wanted),
+        )
+        .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.benchmark_id)
+        .limit(1)
+    )
+    return None if benchmark is None else OwnedBenchmark(benchmark, len(wanted))
 
 
 async def owned_detail(

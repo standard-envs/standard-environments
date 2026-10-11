@@ -10436,6 +10436,26 @@
         "title": "LaunchOptionRead",
         "type": "object"
       },
+      "MatchedBenchmarkRead": {
+        "description": "The caller's live benchmark holding exactly the asked versions, or none.",
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomBenchmarkRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "benchmark"
+        ],
+        "title": "MatchedBenchmarkRead",
+        "type": "object"
+      },
       "McpToolIn": {
         "properties": {
           "description": {
@@ -11128,6 +11148,7 @@
         "description": "An exact portfolio version selected for benchmark membership.",
         "properties": {
           "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
             "type": "string"
           },
@@ -22646,6 +22667,41 @@
           }
         },
         "summary": "Create a private custom benchmark",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/match": {
+      "post": {
+        "description": "Exact membership in any order, so a selection reuses the benchmark it made;\na version that cannot run now is refused with its reason (422).",
+        "operationId": "matchBenchmark",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendOwnedTasks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchedBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "My live benchmark holding exactly these task versions",
         "tags": [
           "custom-benchmarks"
         ]

@@ -35,6 +35,11 @@ verified:
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
     method: "web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."
     status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T16:46:01Z"
+    details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
+    method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+    status: pass
   - by: "claude/github-callback-origin"
     at: "2026-10-11T23:30:00Z"
     method: "Attestation only (GitHub callback per origin, 2026-10-11): services/api/openapi.json adds an optional callback query parameter to GET /repo-sources/github/start and POST /custom-benchmarks/{benchmark_id}/prompts/pull-request/start. Searched the body for callback, github/start, pull-request/start, redirect_uri and authorize; the one match is lock callbacks, and no passage describes those routes. Not re-read otherwise."

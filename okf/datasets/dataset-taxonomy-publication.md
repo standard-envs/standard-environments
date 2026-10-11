@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-11T01:40:00Z"
+timestamp: "2026-10-11T16:46:01.265834+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -39,6 +39,11 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence mapping run_readiness into CorpusTask.runReadiness still holds."
     method: "web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence mapping run_readiness into CorpusTask.runReadiness still holds."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T16:46:01Z"
+    details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
+    method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:49:50Z"

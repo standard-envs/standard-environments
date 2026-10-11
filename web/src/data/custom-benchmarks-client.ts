@@ -301,6 +301,49 @@ export async function setCustomBenchmarkOrder(
   });
 }
 
+/** One exact owned task version, as a benchmark holds it. */
+export interface TaskVersionRef {
+  readonly taskId: string;
+  readonly digest: string;
+}
+
+/** Appends the caller's own exact versions in order; members already held stay put. */
+export async function appendOwnedTasks(
+  benchmarkId: string,
+  tasks: readonly TaskVersionRef[],
+  signal?: AbortSignal,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/tasks/append`, {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          tasks: tasks.map((task) => ({ task_id: task.taskId, digest: task.digest })),
+        }),
+      }),
+    ),
+  );
+}
+
+/** The caller's live benchmark holding exactly *selection*, in any order, or null; the
+ * server matches the whole member set in one query. */
+export async function findExactBenchmark(
+  selection: readonly TaskVersionRef[],
+  signal?: AbortSignal,
+): Promise<CustomBenchmark | null> {
+  const { benchmark } = z.object({ benchmark: benchmarkWireSchema.nullable() }).parse(
+    await fetchCustomBenchmarkJson("/custom-benchmarks/match", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        tasks: selection.map((task) => ({ task_id: task.taskId, digest: task.digest })),
+      }),
+    }),
+  );
+  return benchmark === null ? null : benchmarkFromWire(benchmark);
+}
+
 /* ── forks ─────────────────────────────────────────────────────────────── */
 
 const forkResultWireSchema = z.object({
