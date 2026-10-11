@@ -59,6 +59,7 @@ from ge_api.routers import (
     repo_sources,
     review,
     rounds,
+    run_group_reruns,
     run_groups,
     run_purge,
     runs,
@@ -561,6 +562,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
+    app.include_router(run_group_reruns.router)
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)
     app.include_router(repo_sources.router)

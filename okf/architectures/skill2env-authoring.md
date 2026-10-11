@@ -35,6 +35,11 @@ verified:
     details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router and the threat-model row names session finalize among the checked paths; nothing this note describes changed."
     method: "Read the main.py diff (one router include) and the threat-model row; Skill2Env intake and mint are unchanged."
     status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:21Z"
+    details: "Run again (2026-10-11): attestation only. main.py mounts the rerun router and test_migrations names the new head 7c2e4b9d1f30; nothing this note states about Skill2Env changes."
+    method: "Searched the note for main.py and migration; not otherwise re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/client.ts and dataset-client.ts drop can_trust/canTrust from run readiness; searched the body for run_readiness, trust and canTrust, and it names none."

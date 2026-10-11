@@ -433,6 +433,130 @@ def test_missing_trial_is_not_yet_available(tmp_path: Path) -> None:
     }
 
 
+class _ForeignStat:
+    """A stat result whose owner is another uid; every other field is the real one."""
+
+    def __init__(self, real: os.stat_result) -> None:
+        """Wrap *real*, reporting the next uid up as its owner."""
+        self._real = real
+        self.st_uid = real.st_uid + 1
+
+    def __getattr__(self, name: str) -> object:
+        """Every field but `st_uid`, from the real result."""
+        return getattr(self._real, name)
+
+
+class _ForeignOwnerOs:
+    """`os` as native_tail sees it when Harbor's non-root agent user wrote every file
+    and directory: `fstat` reports another owner, and `fchmod` is refused."""
+
+    def __init__(self, *, chmod_refused: bool = False) -> None:
+        """When *chmod_refused*, `fchmod` fails as it does on another user's file."""
+        self._chmod_refused = chmod_refused
+
+    def __getattr__(self, name: str) -> object:
+        """Every other `os` function, unchanged."""
+        return getattr(os, name)
+
+    def fstat(self, descriptor: int) -> _ForeignStat:
+        """The descriptor's stat, owned by another uid."""
+        return _ForeignStat(os.fstat(descriptor))
+
+    def fchmod(self, descriptor: int, mode: int) -> None:
+        """Change the mode, or refuse as the kernel does for a non-owner."""
+        if self._chmod_refused:
+            raise PermissionError("not the file's owner")
+        os.fchmod(descriptor, mode)
+
+
+def _as_another_uid(
+    monkeypatch: pytest.MonkeyPatch, *, chmod_refused: bool = False
+) -> None:
+    """Make every file and directory read as written by another uid, as when Harbor
+    runs the agent as a task's non-root `[agent] user` and the tailer runs as root."""
+    monkeypatch.setattr(
+        native_tail_module, "os", _ForeignOwnerOs(chmod_refused=chmod_refused)
+    )
+
+
+def test_codex_session_written_by_a_non_root_agent_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent user creates the session directories and file, so neither is owned by
+    the tailer; ownership is no part of what makes the read safe."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "live") + "\n")
+    _as_another_uid(monkeypatch)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert [step["message"] for step in result.projection.steps] == ["live"]
+
+
+def test_claude_code_transcript_written_by_a_non_root_agent_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """claude-code tees its stream into `agent/claude-code.txt` as the task's agent."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    init = {"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}
+    transcript.write_text(json.dumps(init) + "\n")
+    _as_another_uid(monkeypatch)
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="claude-code")
+
+    assert result.projection.agent["model_name"] == "claude-haiku-5-5"
+
+
+def test_verifier_stdout_written_by_another_user_is_tailed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task's verifier user writes its stdout the same way."""
+    trial = tmp_path / "task__trial"
+    (trial / "verifier").mkdir(parents=True)
+    (trial / "verifier" / "test-stdout.txt").write_text("grading\n")
+    _as_another_uid(monkeypatch)
+
+    result = RawTextNativeTailer().tail_verifier(
+        trial, last_step_id=0, agent_name=RAW_AGENT
+    )
+
+    assert result.projection.steps[-1]["message"] == "grading\n"
+
+
+def test_a_group_writable_file_of_another_user_is_tightened_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0664 log from the agent user is narrowed like the tailer's own would be."""
+    previous = os.umask(0o002)
+    try:
+        trial, native = _native_trial(tmp_path)
+        native.write_text(_message("user", "group") + "\n")
+    finally:
+        os.umask(previous)
+    _as_another_uid(monkeypatch)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "group"
+    assert native.stat().st_mode & 0o022 == 0
+
+
+def test_a_group_writable_file_the_tailer_cannot_narrow_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-root tailer cannot fchmod another user's 0664 log, so it is not read."""
+    previous = os.umask(0o002)
+    try:
+        trial, native = _native_trial(tmp_path)
+        native.write_text(_message("user", "group") + "\n")
+    finally:
+        os.umask(previous)
+    _as_another_uid(monkeypatch, chmod_refused=True)
+
+    with pytest.raises(TailLimitError, match="safe regular file"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
 def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> None:
     previous = os.umask(0o002)
     try:

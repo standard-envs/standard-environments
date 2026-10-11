@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T17:58:09.645526+00:00"
+timestamp: "2026-10-11T20:02:21.091000+00:00"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -21,6 +21,11 @@ verified:
     at: "2026-10-11T17:58:09Z"
     details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
     method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:21Z"
+    details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."
+    method: "Searched the note; not otherwise re-read."
     status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
@@ -145,7 +150,13 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
-(tickets 181, 414). Most harness logs never echo the prompt they were started
+(tickets 181, 414). The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
+only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
+does not require the tailer to own the file or its directories, and neither does the live read of
+`verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's
+`[agent] user` (the code-review tasks use `reviewer`) and chowns its logs only after the agent
+exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
+file" until the run ended. Most harness logs never echo the prompt they were started
 with, so the preview used to open on the agent's first message. Since ticket 446
 the watcher reads `task.path` from the trial `config.json` it already validates
 and the publisher puts that task's `instruction.md` first, as `user` step 1,

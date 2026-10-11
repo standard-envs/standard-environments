@@ -1,0 +1,83 @@
+"""Run again: a finished run group's launch submitted again as a new group."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, status
+
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    HarnessRegistry,
+    ImageLivenessDep,
+    ImagePublisher,
+    ModelCatalogs,
+)
+
+# Reviewed: a route reusing a peer router's submit flow is how this API shares one
+# (rounds.py, forks.py, tasks.py do); a rerun must submit exactly as a launch does.
+from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_group
+from ge_api.schemas import RunGroupRead, RunGroupRerunRequest
+from ge_api.services.run_group_reruns import (
+    ComparisonRerun,
+    RerunReplay,
+    rerun_request,
+)
+from ge_api.services.run_groups import read_run_group
+
+router = APIRouter(tags=["run-groups"])
+
+
+@router.post(
+    "/run-groups/{group_id}/rerun",
+    response_model=RunGroupRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run a group's launch again over its source's current tasks",
+)
+async def rerun_run_group(
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    body: RunGroupRerunRequest,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+) -> RunGroupRead:
+    """A new group from the stored launch over its source's current tasks; a comparison
+    sibling reruns the whole comparison, linked again, and answers with its new self."""
+    with http_refusals():
+        submit = await rerun_request(session, group_id, principal, body.idempotency_key)
+        if isinstance(submit, RerunReplay):
+            return await read_run_group(session, submit.group_id, principal)
+        if isinstance(submit, ComparisonRerun):
+            compared = await submit_comparison(
+                principal,
+                session,
+                services,
+                settings,
+                catalogs,
+                harness_registry,
+                submit.request,
+                image_publisher,
+                image_liveness,
+                rerun_of=submit.rerun_of,
+            )
+            return compared.groups[submit.position]
+        return await submit_group(
+            principal,
+            session,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            submit,
+            image_publisher,
+            image_liveness,
+            rerun_of=group_id,
+        )

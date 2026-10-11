@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T21:45:15.009921+00:00"
+timestamp: "2026-10-11T22:16:03.257010+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -24,6 +24,21 @@ verified:
     at: "2026-10-11T21:45:15Z"
     details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
     method: "Read against services/upload_sessions._finalize and routers/bundles, both calling follow_pushed_version; test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version covers the session route. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T22:16:03Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
+    method: "Read against services/run_group_reruns.rerun_request (the replay query), run_groups.launch_record and routers/run_groups submit_group and submit_comparison; test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a task that left is left out even beside a version the run also ran, and that a run of its submitter's task drafts is the submitter's alone to rerun."
+    method: "Read the sentences against services/run_group_reruns._rerun_selection and rerun_request; test_run_group_reruns covers both. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph before Run scores says how a rerun replays a group over the benchmark's members now: one member per task it ran, the bound key, who may rerun, when it is refused, and that a stored launch names its task drafts again."
+    method: "Read the paragraph against services/run_group_reruns.py and services/run_groups.launch_record; test_run_group_reruns covers each rule. The Run scores section and the rest of the note were not re-read."
     status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T19:14:48Z"
@@ -322,6 +337,35 @@ route's sameness check includes the map, so a committed arm and an edited arm ar
 distinct siblings. A group retry copies the source's `draft_revision_runs` row, and
 the worker's ingest stamps such a job's trials with the slot's task id
 (`slot_task_id`), because the draft's digest names no task row.
+
+`POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
+stores its launch (`run_groups.launch_request`: the selection mode and the request's
+`run` part), and the rerun submits it again as a new group through the same steps
+as `POST /run-groups` (`services/run_group_reruns.py`). The caller's
+`idempotency_key` (not blank, 422) is bound to the run or comparison it reruns
+before it is stored (`rerun-<sha256 of the source id and key>`), so a retry under it
+answers with that rerun before anything else is read, the same key on another run
+reruns that run, and a key a first launch used never answers with that launch. A rerun's
+stored launch carries `rerun_of` (the run or comparison it reran), which only the server
+writes, and only a group carrying it replays: a first launch that happens to sit under a
+rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
+that selected all of its source runs all of it again, members added since included;
+a dataset subset runs the same task ids; a custom benchmark subset, even one that
+named every member, runs one member per task it ran: that version while it is still
+a member, else the newest member of its `org/name`, so an edited task runs at its new
+version and a second version of the name never widens the run. A task that left is
+left out, also when the name's newest member is one the run ran too (it stands for
+itself only), and the rerun is refused only when none is left. A run that stored
+credentials, was given one it did not name (`agent_credential_id`,
+`judge_credential_id` on the group), or ran its submitter's task drafts is rerun by
+its submitter only (403 for anyone else), and none is rerun while a task of it, or of a comparison sibling, has no final
+status yet (the runner's terminal status lands before results are ingested) or awaits
+the automatic retry decision (409). A trial's standalone regrade is not awaited: it
+runs no agent. A stored launch that named `task_drafts` names them again, so it is
+refused once a draft has moved past the revision it ran. A comparison sibling reruns
+the whole comparison, linked again (run-submission.md). A group launched before the
+column existed, or whose stored launch the launch form no longer accepts, is refused
+(409). The per-task grid of rounds is not built: Run scores below is the scores read.
 
 ## Run scores
 

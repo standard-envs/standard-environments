@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T17:58:09.444652+00:00"
+timestamp: "2026-10-11T20:02:20.886647+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -22,6 +22,11 @@ verified:
     at: "2026-10-11T17:58:09Z"
     details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
     method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): attestation only. Searched this note for rerun, launch and run group submission; it describes the workflows, which a rerun starts through the same submit path as a launch, so no claim here moves."
+    method: "Searched the note; not otherwise re-read."
     status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"

@@ -15066,6 +15066,23 @@
         "title": "RunGroupRead",
         "type": "object"
       },
+      "RunGroupRerunRequest": {
+        "additionalProperties": false,
+        "description": "Run a finished group's launch again; the same key replays the same rerun.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 190,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "RunGroupRerunRequest",
+        "type": "object"
+      },
       "RunGroupResultRecoveryRead": {
         "properties": {
           "group_id": {
@@ -28950,6 +28967,60 @@
           }
         },
         "summary": "Read finished results again for runs whose result processing failed",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/rerun": {
+      "post": {
+        "description": "A new group from the stored launch over its source's current tasks; a comparison\nsibling reruns the whole comparison, linked again, and answers with its new self.",
+        "operationId": "rerunRunGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupRerunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run a group's launch again over its source's current tasks",
         "tags": [
           "run-groups"
         ]

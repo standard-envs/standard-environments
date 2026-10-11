@@ -3,7 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
-import { datasetSource } from "@/data/run-groups-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import {
+  customBenchmarkSource,
+  datasetSource,
+  type BenchmarkSource,
+} from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
 import { formatViewerTime } from "@/lib/utils";
@@ -102,12 +107,13 @@ function renderTable(
     defaultOptions: { queries: { retry: false } },
   }),
   initialGroupId?: string,
+  source: BenchmarkSource = datasetSource(DATASET_ID),
 ) {
   render(
     <QueryClientProvider client={queryClient}>
       <RunGroupsTable
         devUserId="dev-contributor"
-        source={datasetSource(DATASET_ID)}
+        source={source}
         initialGroupId={initialGroupId}
       />
     </QueryClientProvider>,
@@ -1865,4 +1871,112 @@ it("states the concurrency cap in task units next to the trial cap (Codex, PR 43
   expect(
     await screen.findByText("1 of 3 tasks running · at most 2 trials at once"),
   ).toBeInTheDocument();
+});
+
+it("runs a finished group again under one key, and offers no Run again while it runs", async () => {
+  const finished = groupWire();
+  const done = {
+    ...finished,
+    children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
+    progress: { ...finished.progress, queued_count: 0, running_count: 0 },
+  };
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ ...done, group_id: UNNAMED_ID }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(pageResponse(done));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Started a new run");
+  const [url, init] = fetchMock.mock.calls.find(([, call]) => call?.method === "POST")!;
+  expect(url).toBe(apiUrl(`/run-groups/${GROUP_ID}/rerun`));
+  expect(JSON.parse(String(init!.body))).toEqual({
+    idempotency_key: expect.stringMatching(new RegExp(`^rerun:${GROUP_ID}:`)),
+  });
+});
+
+it("marks a custom benchmark's run scores stale after a rerun from its Runs list", async () => {
+  const finished = groupWire();
+  const done = {
+    ...finished,
+    children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
+    progress: { ...finished.progress, queued_count: 0, running_count: 0 },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? new Response(JSON.stringify({ ...done, group_id: UNNAMED_ID }), {
+              status: 202,
+              headers: { "content-type": "application/json" },
+            })
+          : pageResponse(done),
+      ),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const roundsKey = customBenchmarkKeys.rounds("dev-contributor", DATASET_ID);
+  client.setQueryData(roundsKey, []);
+  renderTable(client, undefined, customBenchmarkSource(DATASET_ID));
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Started a new run");
+  expect(client.getQueryState(roundsKey)?.isInvalidated).toBe(true);
+});
+
+it("says a comparison sibling's Run again reruns the whole comparison", async () => {
+  const finished = groupWire();
+  const sibling = {
+    ...finished,
+    comparison_id: "c0ffee00-0000-4000-8000-000000000001",
+    children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
+    progress: { ...finished.progress, queued_count: 0, running_count: 0 },
+  };
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ ...sibling, group_id: UNNAMED_ID }), {
+            status: 202,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(sibling),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  const button = screen.getByRole("button", { name: "Run comparison again" });
+  expect(button).toHaveAttribute("title", expect.stringContaining("every version"));
+  fireEvent.click(button);
+
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Started the whole comparison again",
+  );
+  const [, init] = fetchMock.mock.calls.find(([, call]) => call?.method === "POST")!;
+  expect(JSON.parse(String(init!.body))).toEqual({
+    idempotency_key: expect.stringMatching(/^rerun:c0ffee00-0000-4000-8000-000000000001:/),
+  });
+});
+
+it("offers no Run again while a group still has a task running", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
 });

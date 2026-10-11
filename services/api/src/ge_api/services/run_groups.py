@@ -971,6 +971,7 @@ async def finalize_run_group(
         sandbox_region=snapshot.sandbox_region,
         sandbox_machine_type=snapshot.sandbox_machine_type,
         sandbox_provisioning_model=snapshot.sandbox_provisioning_model,
+        launch_request=launch_record(body.selection.mode, body.run),
     )
     # A one-target child carries only its own harness's version.
     frozen_versions = {
@@ -1147,6 +1148,19 @@ async def read_run_group(
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
+
+
+class RunGroupForbidden(RuntimeError):
+    """The caller may read the group but may not do what it asked with it."""
+
+
+def launch_record(
+    mode: str, run: RunGroupLaunchRequest, rerun_of: UUID | None = None
+) -> dict[str, Any]:
+    """What a group stores of its launch for Run again: the selection mode and run,
+    and for a rerun the run or comparison it reran, which only the server writes."""
+    record = {"selection_mode": mode, "run": run.model_dump(mode="json")}
+    return record if rerun_of is None else {**record, "rerun_of": str(rerun_of)}
 
 
 async def read_run_groups(
