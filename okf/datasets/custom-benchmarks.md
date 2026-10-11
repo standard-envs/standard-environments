@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T02:37:10.013261+00:00"
+timestamp: "2026-10-11T03:09:17.157401+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T03:09:17Z"
+    details: "Push image bindings (2026-10-11): the Private saves paragraph says a push carries the image bindings its new version still names before repointing."
+    method: "Read the sentence against index_prepared_bundle's repoint block (inherit_image_bindings with the new runtime references) and test_a_push_carries_the_images_its_new_version_still_names."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T02:37:10Z"
     details: "Push-only repoint (2026-10-11): the Private saves sentence says only POST /bundles repoints, at any visibility, and imports and publication do not."
@@ -189,6 +194,8 @@ A push of the owner's next version (`POST /bundles`, which `ge push` calls) repo
 the same way, inside ingest's identity lock, once the old version is superseded, whatever
 that version's visibility. Repository imports and dataset publication index through the
 same function without repointing: an import replaces its own benchmark whole.
+Like a save, the push first binds the new version to the superseded one's images it still
+names (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
 
 ## Runs
 

@@ -823,6 +823,16 @@ async def index_prepared_bundle(
             and previous is not None
             and previous.contributor_id == principal.user_id
         ):
+            # As a saved edit does: images the new version still names stay bound, so
+            # a repointed benchmark runs the digests it ran before (forks import us).
+            from ge_api.services.forks import inherit_image_bindings
+
+            await inherit_image_bindings(
+                session,
+                previous.task_id,
+                task.task_id,
+                references=task.runtime_image_references or [],
+            )
             await repoint_members(session, principal.user_id, previous, task)
 
     gate = await _write_gate(session, task, metadata)

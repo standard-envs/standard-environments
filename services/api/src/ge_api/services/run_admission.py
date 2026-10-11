@@ -105,11 +105,15 @@ async def run_readiness(
                 "refuses an on-demand build that is not accepted or trusted",
             )
         elif task.visibility in TRUSTABLE_VISIBILITY and task.task_id in schema_valid:
+            # Trust's bundle check is left to the call: it reads the bundle against
+            # the approved bases as they stand then, which an index-time flag would let
+            # go stale, and a list read stays free of storage reads (launches check it).
             read = RunReadinessRead(
                 runnable=False,
                 admission=RunAdmission.NEEDS_TRUST,
                 reason="it builds its images on demand: its author trusts this "
-                "version with ge push --trust, or it passes review",
+                "version with ge push --trust, which also checks its image sources "
+                "against the approved bases, or it passes review",
                 can_trust=True,
             )
         elif task.visibility in TRUSTABLE_VISIBILITY:

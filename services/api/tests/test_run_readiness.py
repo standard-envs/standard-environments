@@ -276,3 +276,71 @@ async def test_a_version_that_failed_the_schema_check_is_not_offered_trust(
     readiness = await _readiness(client, task["task_id"])
     assert (readiness["runnable"], readiness["can_trust"]) == (False, False)
     assert "schema check" in readiness["reason"]
+
+
+async def test_an_accepted_on_demand_version_reads_runnable(
+    client, session, users, tmp_path
+) -> None:
+    """Review acceptance admits a source build, as the launch does."""
+    import sqlalchemy as sa
+
+    task = await _upload(client, _on_demand(tmp_path / "task"))
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task["task_id"])
+        .values(state=ReviewState.ACCEPTED)
+    )
+    await session.flush()
+
+    readiness = await _readiness(client, task["task_id"])
+    assert (readiness["runnable"], readiness["admission"]) == (
+        True,
+        RunAdmission.ACCEPTED,
+    )
+
+
+async def test_a_push_carries_the_images_its_new_version_still_names(
+    client, session, users, tmp_path
+) -> None:
+    """A repointed benchmark runs the digests it ran before: the pushed version keeps
+    the superseded one's bindings for references it still names."""
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    root = write_bundle(tmp_path / "task")
+    first = await _upload(client, root)
+    row = await session.get(Task, first["task_id"])
+    assert row is not None and row.runtime_image_references
+    kept = row.runtime_image_references[0]
+    image = EnvironmentImage(
+        reference=kept,
+        repository=f"us-docker.pkg.dev/ge/central/{kept.split(':')[0]}",
+        registry_host="us-docker.pkg.dev",
+        tag="1",
+        resolved_digest="sha256:" + "e" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.IMPORTED,
+    )
+    session.add(image)
+    await session.flush()
+    session.add(TaskEnvironmentImage(task_id=row.task_id, image_id=image.image_id))
+    await session.flush()
+
+    (root / "instruction.md").write_text("Do the thing, carefully.\n")
+    second = await _upload(client, root)
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, [kept], task_id=second["task_id"]
+    )
+    assert kept in mapping and missing == []
+
+
+def test_the_published_schema_requires_readiness_on_every_task_read() -> None:
+    """Every task response fills it, so generated clients may rely on it."""
+    from ge_api.schemas import TaskDetail, TaskRead
+
+    for model in (TaskRead, TaskDetail):
+        schema = model.model_json_schema(mode="serialization")
+        assert "run_readiness" in schema["required"]
+        assert "anyOf" not in schema["properties"]["run_readiness"]

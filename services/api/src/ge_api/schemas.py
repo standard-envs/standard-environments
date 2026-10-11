@@ -195,7 +195,23 @@ class RunReadinessRead(BaseModel):
     can_trust: bool = False
 
 
+def _readiness_required(schema: dict[str, Any]) -> None:
+    """Publish `run_readiness` as required and non-null: every task response fills it
+    (`task_reads`); only the row-to-model step before that leaves it unset."""
+    field = schema["properties"]["run_readiness"]
+    (present,) = [
+        option for option in field.pop("anyOf") if option.get("type") != "null"
+    ]
+    field.pop("default", None)
+    field.update(present)
+    schema.setdefault("required", []).append("run_readiness")
+
+
 class TaskRead(ORMModel):
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_extra=_readiness_required
+    )
+
     task_id: UUID
     org: str
     name: str
@@ -236,9 +252,8 @@ class TaskRead(ORMModel):
     created_at: datetime
     superseded_by_task_id: UUID | None
     author_run_status: AuthoredRunStatus | None = None
-    #: Whether this version may run; every task read fills it (`task_reads`). Kept
-    #: optional: reads such as `SubmissionDetail.model_validate` build a TaskRead from
-    #: the row before `task_read` fills it, and a required field would refuse them.
+    #: Whether this version may run: unset only between the row and `task_reads`,
+    #: which fills it on every response, so the published schema requires it.
     run_readiness: RunReadinessRead | None = None
 
     @property

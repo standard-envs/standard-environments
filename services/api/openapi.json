@@ -16897,14 +16897,7 @@
             "$ref": "#/components/schemas/TaskProvenance"
           },
           "run_readiness": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunReadinessRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/RunReadinessRead"
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
@@ -17001,7 +16994,8 @@
           "has_golden_trajectory",
           "app_slugs",
           "created_at",
-          "superseded_by_task_id"
+          "superseded_by_task_id",
+          "run_readiness"
         ],
         "title": "TaskDetail",
         "type": "object"
@@ -17398,14 +17392,7 @@
             "$ref": "#/components/schemas/TaskProvenance"
           },
           "run_readiness": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunReadinessRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/RunReadinessRead"
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
@@ -17492,7 +17479,8 @@
           "has_golden_trajectory",
           "app_slugs",
           "created_at",
-          "superseded_by_task_id"
+          "superseded_by_task_id",
+          "run_readiness"
         ],
         "title": "TaskRead",
         "type": "object"
