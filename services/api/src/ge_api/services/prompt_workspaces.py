@@ -1261,8 +1261,9 @@ async def push_pull_request(
             for target, source in mirrored.items():
                 files[target] = (files[source][0], modes.get(target, files[source][1]))
             written = pending + sorted(mirrored)
-            # An update builds on the branch tip, keeping commits others pushed there;
-            # a path the last push wrote that is no longer edited takes main's copy.
+            # An update builds on the branch tip, keeping others' commits to other paths
+            # (a pending path takes the owner's latest edit); a path the last push wrote
+            # that is no longer edited takes main's copy.
             if current is not None:
                 for path in sorted(set(workspace.pr_paths or []) - set(written)):
                     entry = at_head.get(path)

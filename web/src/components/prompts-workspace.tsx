@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -9,6 +9,7 @@ import {
   clearPromptPicks,
   discardPromptFile,
   editInstructions,
+  PromptFileNotText,
   savePromptFile,
   savePromptPicks,
   startPullRequest,
@@ -47,6 +48,17 @@ export function PromptsWorkspace({
 }) {
   const listing = usePromptListing(devUserId, benchmarkId);
   const [open, setOpen] = useState<readonly string[]>([]);
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
+  /** Records whether the editor of *path* holds unsaved text. */
+  const markDirty = useCallback((path: string, unsaved: boolean) => {
+    setDirty((current) => {
+      if (current.has(path) === unsaved) return current;
+      const next = new Set(current);
+      if (unsaved) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
 
@@ -84,7 +96,7 @@ export function PromptsWorkspace({
             <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
               Pick prompts
             </button>
-            <PullRequestButton benchmarkId={benchmarkId} listing={data} />
+            <PullRequestButton benchmarkId={benchmarkId} listing={data} unsaved={dirty.size > 0} />
           </>
         )}
       </div>
@@ -119,6 +131,7 @@ export function PromptsWorkspace({
                 edited={isEdited(data, path)}
                 readOnly={readOnly}
                 onClose={() => toggleOpen(path)}
+                onDirtyChange={markDirty}
               />
             ))
           )}
@@ -250,6 +263,7 @@ function PromptEditor({
   edited,
   readOnly,
   onClose,
+  onDirtyChange,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
@@ -257,6 +271,8 @@ function PromptEditor({
   readonly edited: boolean;
   readonly readOnly: boolean;
   readonly onClose: () => void;
+  /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
+  readonly onDirtyChange: (path: string, dirty: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const file = usePromptFile(devUserId, benchmarkId, path);
@@ -283,6 +299,12 @@ function PromptEditor({
       setDraft(null);
     },
   });
+  const dirty = draft !== null;
+  useEffect(() => {
+    onDirtyChange(path, dirty);
+    return () => onDirtyChange(path, false);
+  }, [dirty, onDirtyChange, path]);
+  const notText = file.error instanceof PromptFileNotText;
   const text = draft ?? file.data ?? "";
   const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
   const busy = save.isPending || discard.isPending;
@@ -294,7 +316,7 @@ function PromptEditor({
           {path}
         </span>
         {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        {readOnly ? null : (
+        {readOnly || notText ? null : (
           <>
             <button
               type="button"
@@ -331,17 +353,19 @@ function PromptEditor({
           overwrite it.
         </p>
       ) : null}
-      <textarea
-        aria-label={`Edit ${path}`}
-        className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
-        value={text}
-        readOnly={readOnly}
-        disabled={file.isPending || busy}
-        onChange={(event) => {
-          if (draft === null) setDraftBase(file.data ?? "");
-          setDraft(event.target.value);
-        }}
-      />
+      {notText ? null : (
+        <textarea
+          aria-label={`Edit ${path}`}
+          className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
+          value={text}
+          readOnly={readOnly}
+          disabled={file.isPending || busy}
+          onChange={(event) => {
+            if (draft === null) setDraftBase(file.data ?? "");
+            setDraft(event.target.value);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -579,7 +603,6 @@ function ancestorsOf(path: string): string[] {
   return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-/** The repository tree, to pick the skill folders and files this benchmark edits. */
 /** Edits whose file the listing no longer shows; each still reaches a pull until discarded. */
 function UnlistedEdits({
   benchmarkId,
@@ -614,7 +637,7 @@ function UnlistedEdits({
               {file.path}
             </span>
             <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
-              {file.changedUpstream ? "no longer in the repository" : "not picked"}
+              {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
             </span>
             {readOnly ? null : (
               <button
@@ -639,6 +662,7 @@ function UnlistedEdits({
   );
 }
 
+/** The repository tree, to pick the skill folders and files this benchmark edits. */
 function PromptPicker({
   benchmarkId,
   devUserId,
@@ -772,9 +796,12 @@ function PromptPicker({
 function PullRequestButton({
   benchmarkId,
   listing,
+  unsaved,
 }: {
   readonly benchmarkId: string;
   readonly listing: PromptListing;
+  /** An open editor holds text the push would leave behind (and the redirect would drop). */
+  readonly unsaved: boolean;
 }) {
   const start = useMutation({
     mutationFn: () => startPullRequest(benchmarkId),
@@ -791,13 +818,14 @@ function PullRequestButton({
       <button
         type="button"
         className={BUTTON}
-        disabled={start.isPending}
+        disabled={start.isPending || unsaved}
         title="Commits every edited skill, template and instruction under your GitHub account: to the open pull request, or a new one"
         onClick={() => start.mutate()}
       >
         {/* A merged or closed pull gets a new one on the next push, so no number here. */}
         {pull ? "Push edits to GitHub" : "Open pull request"}
       </button>
+      {unsaved ? <span className="text-warn">Save or discard unsaved edits first.</span> : null}
       {start.error ? (
         <span role="alert" className="text-err">
           {start.error.message}

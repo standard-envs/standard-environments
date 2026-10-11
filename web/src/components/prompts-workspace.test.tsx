@@ -153,6 +153,38 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   );
 });
 
+it("holds the GitHub redirect while an editor has unsaved text", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "more");
+
+  expect(screen.getByRole("button", { name: "Open pull request" })).toBeDisabled();
+  expect(screen.getByText(/Save or discard unsaved edits/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open pull request" })).toBeEnabled());
+});
+
+it("opens a binary file read-only instead of decoding it as text", async () => {
+  const binary = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]);
+  const answer = vi.mocked(fetch).getMockImplementation();
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input).includes("/prompts/files/") && (init?.method ?? "GET") === "GET"
+      ? new Response(binary)
+      : answer!(input, init),
+  );
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  expect(await screen.findByText(/not UTF-8 text/)).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: `Save ${SKILL}` })).not.toBeInTheDocument();
+});
+
 it("replaces text in the selected tasks and lists the ones left alone", async () => {
   const user = userEvent.setup();
   renderWorkspace();
@@ -260,7 +292,7 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
 
   const stray = await screen.findByRole("region", { name: "Edits not in this listing" });
   expect(within(stray).getByText(gone)).toBeInTheDocument();
-  expect(within(stray).getByText(/no longer in the repository/)).toBeInTheDocument();
+  expect(within(stray).getByText(/gone or changed in the repository/)).toBeInTheDocument();
   await user.click(within(stray).getByRole("button", { name: `Discard ${gone}` }));
 
   await waitFor(() =>

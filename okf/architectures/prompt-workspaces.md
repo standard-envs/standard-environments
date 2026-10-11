@@ -154,9 +154,10 @@ step and the repository's staleness test passes. Picks keep the manifest's mirro
 the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
 pull request, deleting the branch again if GitHub refuses the pull. While that pull is
-open, a later push commits onto the branch tip, so commits others pushed there stay, and
-a path the last push wrote (`pr_paths`) that is no longer edited goes back to its
-content at the pull's base. Once the pull is closed or merged, the next push starts a
+open, a later push commits onto the branch tip, so commits others pushed to other paths
+stay (a pending path takes the workspace's content, the owner's latest edit), and a path
+the last push wrote (`pr_paths`) that is no longer edited goes back to its content on
+`main` now, not at the pull's base, so the pull never reverts a change `main` made since. Once the pull is closed or merged, the next push starts a
 new branch and pull. The workspace keeps the pull's number, link, branch and base commit
 (`pr_*` columns). A 403 or 404 on a write answers 409 "the GitHub App or your account
 cannot write to …", and nothing points at the objects already written.

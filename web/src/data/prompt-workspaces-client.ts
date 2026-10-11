@@ -206,7 +206,21 @@ export async function fetchPromptFile(
       response.status,
     );
   }
-  return response.text();
+  try {
+    // Strict, so a binary file is refused rather than saved back with replacement characters.
+    return new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer());
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new PromptFileNotText(path);
+  }
+}
+
+/** A prompt file whose bytes are not UTF-8, so the text editor must not open it. */
+export class PromptFileNotText extends Error {
+  constructor(readonly path: string) {
+    super(`${path} is not UTF-8 text, so it is not edited here.`);
+    this.name = "PromptFileNotText";
+  }
 }
 
 /** Saves *text* as the workspace's content of *path*. */
