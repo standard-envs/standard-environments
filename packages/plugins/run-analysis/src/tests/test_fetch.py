@@ -588,3 +588,82 @@ def test_a_renamed_slug_never_collides_with_another_tasks_natural_slug():
 
     slugs = [task["slug"] for task in tasks.values()]
     assert len(set(slugs)) == len(slugs), slugs
+
+
+def test_a_job_two_lineage_slots_share_is_read_once_with_each_trial_its_own_model():
+    """A run group's job holds every target's trial, and each target's slot names it:
+    its trials are indexed once, each under the agent and model that ran it."""
+    group, job_id, task_id = (
+        "11111111-0000-0000-0000-000000000001",
+        "22222222-0000-0000-0000-000000000002",
+        "33333333-0000-0000-0000-000000000003",
+    )
+    trial_a, trial_b = "44444444-0000-0000-0000-000000000004", "55555555-0000-0000-0000-000000000005"
+    responses = {
+        f"/run-groups/{group}/lineage": {
+            "items": [
+                {"job_id": job_id, "task_id": task_id, "target_ordinal": 0, "sample_ordinal": 0, "attempt_number": 0},
+                {"job_id": job_id, "task_id": task_id, "target_ordinal": 1, "sample_ordinal": 0, "attempt_number": 0},
+            ]
+        },
+        f"/jobs/{job_id}": {
+            "job_id": job_id,
+            "task_id": task_id,
+            "status": "succeeded",
+            "trial_ids": [trial_a, trial_b],
+        },
+        f"/trials/{trial_a}": {"trial_id": trial_a, "agent_name": "codex", "model_name": "gpt-6-luna", "rewards": []},
+        f"/trials/{trial_b}": {
+            "trial_id": trial_b,
+            "agent_name": "claude-code",
+            "model_name": "claude-sonnet-5-5",
+            "rewards": [],
+        },
+        f"/tasks/{task_id}": {"org": "acme", "name": "widget", "capabilities": []},
+    }
+
+    class Recorded:
+        """Serves each path's recorded body."""
+
+        def json(self, path, **_):
+            """The body recorded for *path*."""
+            return responses[path]
+
+    targets = [
+        {"harness": "codex", "model_name": "gpt-6-luna"},
+        {"harness": "claude-code", "model_name": "claude-sonnet-5-5"},
+    ]
+    found = {"group_id": group, "targets": targets, "dataset_id": "d1", "created_at": "2026-10-11T00:00:00Z"}
+    index = ra_fetch.build_index(Recorded(), [found], [], None)
+
+    ran = sorted((e["trial_id"], e["harness"], e["model"]) for e in index["executions"])
+    assert ran == [(trial_a, "codex", "gpt-6-luna"), (trial_b, "claude-code", "claude-sonnet-5-5")]
+
+
+def test_a_draft_run_in_a_job_selection_is_left_out_and_named():
+    """A draft's run has no stored task to file it under: it is named, the rest analyzed."""
+    draft, job_id, task_id = (
+        "66666666-0000-0000-0000-000000000006",
+        "77777777-0000-0000-0000-000000000007",
+        "88888888-0000-0000-0000-000000000008",
+    )
+    trial_d, trial_j = "99999999-0000-0000-0000-000000000009", "aaaaaaaa-0000-0000-0000-00000000000a"
+    responses = {
+        f"/jobs/{draft}": {"job_id": draft, "task_id": None, "status": "succeeded", "trial_ids": [trial_d]},
+        f"/jobs/{job_id}": {"job_id": job_id, "task_id": task_id, "status": "succeeded", "trial_ids": [trial_j]},
+        f"/trials/{trial_d}": {"trial_id": trial_d, "agent_name": "codex", "model_name": "gpt-6-luna", "rewards": []},
+        f"/trials/{trial_j}": {"trial_id": trial_j, "agent_name": "codex", "model_name": "gpt-6-luna", "rewards": []},
+        f"/tasks/{task_id}": {"org": "acme", "name": "widget", "capabilities": []},
+    }
+
+    class Recorded:
+        """Serves each path's recorded body."""
+
+        def json(self, path, **_):
+            """The body recorded for *path*."""
+            return responses[path]
+
+    index = ra_fetch.build_index(Recorded(), [], [draft, job_id], None)
+
+    assert [e["job_id"] for e in index["executions"]] == [job_id]
+    assert index["jobs_without_task"] == [draft]

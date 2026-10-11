@@ -15,6 +15,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -272,16 +273,29 @@ def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar:
     executions: list[dict[str, Any]] = []
     task_ids: list[str] = []
     for group in groups:
-        for row in lineage(api, group["group_id"]):
+        rows = lineage(api, group["group_id"])
+        shared = Counter(row["job_id"] for row in rows)
+        read: set[str] = set()
+        for row in rows:
             task_ids.append(row["task_id"])
+            if row["job_id"] in read:
+                continue
+            read.add(row["job_id"])
             targets = group["targets"]
             target = targets[row["target_ordinal"]] if row["target_ordinal"] < len(targets) else None
             job = api.json(f"/jobs/{uid(row['job_id'], 'job')}")
             uid(row["task_id"], "task")
-            executions += job_executions(api, job, bar, group_id=group["group_id"], row=row, target=target)
+            # A job several slots name holds all their trials: each keeps its own agent and model.
+            slot = {"row": row, "target": target} if shared[row["job_id"]] == 1 else {}
+            executions += job_executions(api, job, bar, group_id=group["group_id"], **slot)
     not_run: list[str] = []
+    without_task: list[str] = []
     for job_id in dict.fromkeys(job_ids):
         job = api.json(f"/jobs/{uid(job_id, 'job')}")
+        if job.get("task_id") is None:
+            # A draft's run has no stored task to file its analysis under.
+            without_task.append(job_id)
+            continue
         ran = job_executions(api, job, bar)
         if not ran:
             # A selection may name a job that never ran (cancelled before a trial); the rest still count.
@@ -298,6 +312,7 @@ def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar:
         "mode": "job" if job_ids else "groups",
         "job_ids": list(dict.fromkeys(job_ids)),
         "jobs_not_run": not_run,
+        "jobs_without_task": without_task,
         "benchmark": first
         and {
             "kind": "dataset" if first["dataset_id"] else "custom_benchmark",
