@@ -87,4 +87,7 @@ degrades to "there is no agent side" rather than being weakened. See
 
 ## Runner preparation (2026-10-01)
 
+Readiness computed before publication trust is attached cannot remain cached after
+the verifier changes. This affects image selection, not agent/grader VM isolation.
+
 Both phases now select verified provider-specific runner publications through the Temporal preparation workflow. Image recovery does not share agent and grader VMs or their credentials; GCP still creates each phase separately.

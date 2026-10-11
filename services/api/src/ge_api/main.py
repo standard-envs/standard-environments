@@ -55,6 +55,7 @@ from ge_api.routers import (
     orgs,
     owned_run_deletion,
     people,
+    prompt_workspaces,
     repo_sources,
     review,
     rounds,
@@ -103,7 +104,10 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.temporal_control import (
+    TemporalDatasetWorkflowClient,
+    configure_runner_publications,
+)
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_object_storage, build_services
@@ -210,6 +214,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             core_settings, api_settings, artifact_storage
         )
         app.state.original_artifact_storage = original_artifact_storage
+        configure_runner_publications(app.state.services)
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,
             secret_store=app.state.services.secrets,
@@ -559,6 +564,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)
     app.include_router(repo_sources.router)
+    app.include_router(prompt_workspaces.router)
     app.include_router(rounds.router)
     app.include_router(analyses.router)
     app.include_router(analyses.legacy_router)

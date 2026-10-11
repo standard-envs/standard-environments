@@ -1126,6 +1126,10 @@ new launch default. When that strict identity is unresolved, the table still sho
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
 
+## Custom benchmark runs
+
+`GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. Only the benchmark's owner or an admin may use it: a non-owner gets 404, a visitor 401, and naming `dataset` as well is 422.
+
 ## Execution lane registry
 
 Execution lanes come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`):

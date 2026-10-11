@@ -20,6 +20,10 @@ verified:
     at: "2026-10-11T02:58:20Z"
     details: "ge-analyze (2026-10-10): the bridge and proxy now also skip POST /analyses, the generic analysis upload, so the paragraph names five upload routes."
     method: "ge-analyze (2026-10-10): read the upload paragraph against UPLOAD_ROUTES in web/src/lib/api-transport.ts, the proxy matcher and proxy.test.ts."
+  - by: "claude/benchmark-all-runs"
+    at: "2026-10-11T12:00:00Z"
+    details: "Attestation only (custom benchmark runs filter, 2026-10-11): web/src/data/runs-client.ts gained a customBenchmark query key; it lists the file as a resource but claims nothing about runs queries."
+    method: "Searched this note for runs-client and run query parameters; only the resource listing names the file, and the auth headers it describes are unchanged."
     status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"

@@ -1,0 +1,168 @@
+---
+type: architecture
+title: "Prompt workspaces on repository benchmarks"
+description: "Editing a repository benchmark's skill, template and instruction prompts on the platform, and running the edits against the committed prompts as one comparison."
+status: draft
+tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
+sources:
+  - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
+  - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
+  - resource: "web/src/components/prompts-workspace.tsx"
+verified:
+  - by: "claude/benchmark-prompts-workspace"
+    at: "2026-10-11T22:00:00Z"
+    method: "Pull requests (2026-10-11): the Pull requests section read against push_pull_request and _pull_link in services/prompt_workspaces.py, the start and push routes, GithubApp.user_session and the git write methods in ge_core/github_app.py, and the callback page; test_prompt_pull_requests_api.py (14 tests: edits already on main, a refused revoke, file modes, others' commits and discarded edits, a pull GitHub refuses) and the write tests in test_github_app.py pass against bodies recorded from code_review_private that day. Pick prompts and task exclusion (2026-10-11): the picks paragraph and the Run section's exclusion read against set_picks, clear_picks, prompt_tree and open_repo in services/prompt_workspaces.py, the routes, the 20261011_prompt_picks migration and prompts-workspace.tsx; the three picker API tests and two component tests pass. Earlier: written with the code from services/prompt_workspaces.py, routers/prompt_workspaces.py, prompt_workspace_schemas.py, db/tables/prompt_workspaces.py, the 20261011_prompt_workspaces migration, ge_core/repo_manifest.py and the web files listed; test_prompt_workspaces_api.py (35 tests), test_repo_manifest.py, prompts-workspace.test.tsx and prompt-workspaces-client.test.ts pass. Not yet walked in a browser: the walk needs a repository connected to a local stack."
+    status: pass
+stale_after: "2027-04-01"
+related:
+  - "okf/architectures/repo-sources.md"
+  - "okf/architectures/repo-imports.md"
+  - "okf/datasets/custom-benchmarks.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/routers/prompt_workspaces.py"
+  - "services/api/src/ge_api/prompt_workspace_schemas.py"
+  - "services/api/src/ge_api/db/tables/prompt_workspaces.py"
+  - "services/api/migrations/versions/20261011_prompt_workspaces.py"
+  - "services/api/migrations/versions/20261011_prompt_picks.py"
+  - "services/api/migrations/versions/20261011_prompt_pull_requests.py"
+  - "services/api/tests/test_prompt_pull_requests_api.py"
+  - "web/src/app/(app)/github/callback/page.tsx"
+  - "services/api/tests/test_prompt_workspaces_api.py"
+  - "web/src/components/prompts-workspace.tsx"
+  - "web/src/components/prompts-workspace.test.tsx"
+  - "web/src/data/prompt-workspaces-client.ts"
+  - "web/src/data/prompt-workspaces-client.test.ts"
+  - "web/src/data/prompt-workspaces-hooks.ts"
+  - "web/src/data/prompt-workspaces.test-support.ts"
+---
+
+A benchmark that a repository keeps (`okf/architectures/repo-imports.md`) has a
+Prompts tab on `/benchmarks/custom/{id}`. Its owner opens the repository's prompt
+files, edits them on the platform, and runs the edits against the committed prompts
+as one linked comparison, then opens a pull request that carries them to the
+repository under the owner's GitHub account. Edits stay on the platform until then.
+
+## What is listed
+
+`ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
+skills, and `files`, other prompt paths or globs such as a generator's template
+(`ge_core/repo_manifest.py`). `GET /custom-benchmarks/{id}/prompts` reads the tree at
+the benchmark's imported commit once, through the source's access check, and returns
+each skill folder with its files, the template files no skill folder holds, and each
+member task's `instruction.md`. Without `[prompts]` only the instructions are listed.
+
+The owner may pick the prompts instead (Pick prompts on the tab). `GET
+/custom-benchmarks/{id}/prompts/tree` lists the commit's folders and files; `PUT
+.../prompts/picks` stores `skills` (folders) and `files` (paths or globs) on the workspace
+(`picked_skills`, `picked_files`), each refused with 422 unless the commit has it; and
+`DELETE .../prompts/picks` returns to `ge.toml`. Picks replace the manifest's `[prompts]`
+for every read, save and overlay build, and the listing says which applies (`picked`). A
+skills entry holding `SKILL.md` is one skill; any other is a folder of skills,
+whose child folders count only when they hold `SKILL.md` (an unrelated sibling folder
+is skipped rather than failing the overlay build). Each list, declared or picked, holds
+at most `MAX_PROMPT_PATHS` (200) entries, which bounds a listing's matching work. A
+picked `SKILL.md` file stands for its skill folder, so its edits run instead of only
+reaching the pull request; picks stored before this read the same way. Changing or
+clearing the picks drops the cached committed overlay, so the next run builds it from
+the new picks. The listing returns the applied roots unexpanded (`roots`), and the
+picker starts from them, so a picked folder of skills or a glob stays one pick; a glob
+has no tree row, so the picker lists it apart to be unticked. A skill edit
+reaches every task in the run through its overlay; a picked file outside a skill folder is
+not run, since no generator runs here, and only goes into the pull request.
+`files` globs match folder by folder: `**` spans any number of folders, and other
+parts go through `fnmatchcase`, so a repository's pattern cannot make the match
+backtrack without bound. Each file is marked when the workspace holds an edit, and
+"changed upstream" when the edit was made from content the imported commit no longer
+has. Each task carries its draft, the draft's current revision, and the paths besides
+the instruction where the draft differs from the task (`other_changes`). An edit whose
+file the listing no longer shows (a later import removed it, or it is no longer picked)
+is listed under `unlisted`, marked changed upstream when its file is gone, and the tab
+shows it with Discard, since it would otherwise still reach a pull request.
+
+## Where edits live
+
+A `prompt_workspaces` row per benchmark holds the workspace. A skill or template edit
+is a `prompt_workspace_files` row naming the CAS digest of the file's whole content;
+`PUT /custom-benchmarks/{id}/prompts/files/{path}` stores it, capped at the draft file
+size (2 MiB, 413 above), `GET` streams the edit or the committed blob, and `DELETE`
+discards it. An instruction has one store: the task's draft, recorded in
+`prompt_workspace_drafts`, so the same routes on an `instruction.md` path write, read
+and reset a draft revision. When a new import moves the benchmark's members, skill and
+template edits stay, and each drafted task's draft is remade on its new version with
+the same instruction text. Only the owner or an admin reaches a workspace; anyone else
+gets 404, and a lost GitHub grant answers 409 with the reason. Disconnecting the
+repository keeps the workspace; its `import_id` is set null with the source's imports.
+
+`POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
+the selected tasks' instructions, all or none. A task the edit leaves alone (no match,
+already ending with the text, a replace whose new text equals the old, or an append
+or replace that would grow it past the file cap in UTF-8 bytes,
+sized before the string is built) is listed with the reason. The route holds one of
+the caller's upload slots, as the file and overlay routes do, because each task's
+bundle is read and rewritten.
+
+## Running the edits
+
+`POST /custom-benchmarks/{id}/prompts/overlays` builds two skill overlays from whole
+skill folders: the committed files, streamed from GitHub, and the same folders with
+the workspace's edits, streamed from the CAS. Both are the benchmark owner's. The
+edited id equals the committed one when no skill file is edited, and both are null
+when the manifest declares no skills. Run in the tab builds them, then opens the run
+launcher with `promptArms`: each launched version runs twice, as Committed prompts
+(the committed overlay) and Edited prompts (the edited overlay plus `task_drafts`, the
+drafts that run in their members' slots; see `okf/datasets/custom-benchmarks.md`).
+The listing carries each edit's content digest; arms built before an edit or discard are
+dropped with "Edits changed since the arms were built", so a launch never runs stale
+prompts. An editor holding an unsaved draft says so when its file changes underneath
+(a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
+pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
+Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
+save from another tab raises that warning before Save. The arms' key includes the imported commit, so a newer import
+drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
+launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
+its reason, until a skill file or an instruction is edited and one task is included;
+template edits are not run, since no generator runs on the platform. The arm summary
+names any draft that changes files besides its instruction. Each version runs twice, so
+the launcher refuses more than two versions with prompt arms. A launch switches the page
+to Run scores. On an archived benchmark, or for a caller without write access, the tab
+opens files read-only and offers no save, pick, bulk edit, run or pull request.
+
+## Pull requests
+
+**Open pull request** (**Push edits to GitHub**, beside a link to the last pull, once one exists) asks `POST
+/custom-benchmarks/{id}/prompts/pull-request/start` for GitHub's sign-in URL; its state
+is `pr.<benchmark id>.<expiry>.<mac>`, an HMAC over the caller and the benchmark, so
+only that caller can complete it for that benchmark. GitHub returns to `/github/callback`,
+which sees the `pr.` state and posts the code to `POST .../prompts/pull-request`.
+
+That route exchanges the code for a user token with `GithubApp.user_session`, which
+revokes the token when the push ends, however it ends; nothing stores it. A refused
+revoke is logged rather than raised, since the work is already on GitHub and the token
+expires within 8 hours. The token
+writes as the owner, so GitHub allows only what both the App (contents and pull
+requests: write) and the owner may do. The push refuses a GitHub account other than the
+one that connected the repository, and refuses with the paths when `main`'s copy of an
+edited file differs from the one the edit started from. An edit `main` already holds (its pull merged)
+has landed: it is neither a conflict nor pushed again, and when every edit has landed
+the push answers that there is nothing left to commit. It then creates a blob per
+edited skill or template file (streamed from the CAS) and per edited instruction (at
+`<task folder>/instruction.md`), one tree on the commit the branch started from, and one
+commit; each file takes its mode from `main` (or the imported tree for a file `main`
+lacks), so an executable stays one and a chmod made on `main` is not undone.
+`ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
+of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
+edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every
+matching folder on `main` whose copy of that skill has its own `SKILL.md`, so the pull keeps the evals in
+step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
+the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
+The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
+pull request, deleting the branch again if GitHub refuses the pull. While that pull is
+open, a later push commits onto the branch tip, so commits others pushed to other paths
+stay (a pending path takes the workspace's content, the owner's latest edit), and a path
+the last push wrote (`pr_paths`) that is no longer edited goes back to its content on
+`main` now, not at the pull's base, so the pull never reverts a change `main` made since. Once the pull is closed or merged, the next push starts a
+new branch and pull. The workspace keeps the pull's number, link, branch and base commit
+(`pr_*` columns). A 403 or 404 on a write answers 409 "the GitHub App or your account
+cannot write to …", and nothing points at the objects already written.
