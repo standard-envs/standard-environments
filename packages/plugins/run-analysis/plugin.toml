@@ -29,6 +29,8 @@ folder = "/app/analysis"
 exclude = ["raw"]
 files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json"]
 dirs = ["sections"]
+# Unfinished pages the final check never read, as `ra_publish` leaves them out.
+omit_prefixes = ["draft-"]
 
 [instruction]
 # What the agent is told; {skill}, {inputs}, {out}, {model} and {target} are filled in at launch.

@@ -66,6 +66,8 @@ class ReportSpec(_Strict):
     exclude: tuple[str, ...] = ()
     files: tuple[str, ...]
     dirs: tuple[str, ...] = ()
+    #: File names starting with one of these are never recorded (a plugin's drafts).
+    omit_prefixes: tuple[str, ...] = ()
 
 
 class InstructionSpec(_Strict):

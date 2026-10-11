@@ -346,3 +346,22 @@ async def test_a_run_whose_final_check_failed_files_no_report(
 
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.manifest_digest is None
+
+
+async def test_a_draft_left_in_the_report_folder_is_not_published(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The manifest's `omit_prefixes` keep unfinished drafts out, as the CLI publisher
+    does, so the app never shows a page the final check did not read."""
+    job, analysis, lane_outputs = await _finished_run(
+        session,
+        tmp_path,
+        report={**REPORT, "sections/coding/tasks/draft-widget.md": b"# half\n"},
+    )
+
+    await _file(session, api_app, job, lane_outputs)
+
+    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
+    files = {entry.path for entry in entries if not entry.directory}
+    assert analysis.status == AnalysisStatus.READY
+    assert files == set(REPORT)

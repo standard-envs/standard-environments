@@ -141,9 +141,9 @@ def _report_paths(
             continue
         inside = path.removeprefix(base)
         top = inside.split("/", 1)[0]
-        kept = inside in found.report.files or (
-            "/" in inside and top in found.report.dirs
-        )
+        kept = (
+            inside in found.report.files or ("/" in inside and top in found.report.dirs)
+        ) and not PurePosixPath(inside).name.startswith(found.report.omit_prefixes)
         entry = tree.file(path)
         if kept and entry is not None:
             report[inside] = entry
