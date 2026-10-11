@@ -278,3 +278,51 @@ async def test_an_overlong_allow_glob_is_refused(
     assert refused.status_code == 422, refused.text
     assert "allow globs" in refused.json()["detail"]
     assert await _task_count(session) == 0
+
+
+async def test_a_spent_budget_stops_further_archives_from_being_opened(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the upload's budget is spent, each later archive is a finding unopened,
+    not one more read and open."""
+    from ge_core import secret_scan
+
+    monkeypatch.setattr(
+        upload_secrets,
+        "InspectionBudget",
+        lambda: InspectionBudget(bytes_left=secret_scan._ARCHIVE_OPEN_BYTES + 1000),
+    )
+    for name in ("a", "b", "c"):
+        (bundle_dir / "environment" / f"{name}.tar.gz").write_bytes(
+            _tar_gz({"one.txt": b"1"})
+        )
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert "environment/b.tar.gz: archive expands past" in detail
+    assert "environment/c.tar.gz: not inspected, archive expands past" in detail
+
+
+async def test_a_configured_key_prefix_is_what_uploads_are_checked_for(
+    client, api_app, session, users, bundle_dir: Path
+) -> None:
+    """A deployment's own prefix, not the default, names its platform keys."""
+    from dataclasses import replace
+
+    services = api_app.state.services
+    identity = services.settings.identity.model_copy(
+        update={"api_key_prefix": "acme-sk-"}
+    )
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"identity": identity})
+    )
+    (bundle_dir / "environment" / "key.txt").write_bytes(
+        b"acme-sk-0123456789ab.abcdefghijklmnopqrstuvwxyz\n"
+    )
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    assert "environment/key.txt: looks like a credential" in refused.json()["detail"]

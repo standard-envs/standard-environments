@@ -81,6 +81,14 @@ _MAX_NESTED_COPY_BYTES = 64 * 1024 * 1024
 _MAX_INSPECT_BYTES = 512 * 1024 * 1024
 _MAX_INSPECT_MEMBERS = 100_000
 _MAX_INSPECT_SECONDS = 120
+#: Charged before each archive is opened, so empty ones still spend the budget.
+_ARCHIVE_OPEN_BYTES = 64 * 1024
+#: Findings listed in full; the rest are counted in one last entry.
+_MAX_FINDINGS = 1000
+_MAX_FINDING_BYTES = 1024 * 1024
+_MORE = "more findings not listed: "
+#: Zip member compressions read here; others (lzma's unbounded decoder) are refused.
+_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2})
 #: A zip's central directory, read whole by ZipFile; 100,000 records with long names.
 _MAX_ZIP_DIRECTORY_BYTES = 64 * 1024 * 1024
 #: liblzma's memory for one .tar.xz: enough for xz -9's 64 MiB dictionary.
@@ -231,6 +239,20 @@ def _stream_leaks(
     return scan.close()
 
 
+def add_finding(out: list[str], finding: str) -> None:
+    """Add *finding* to *out* while it lists under `_MAX_FINDINGS` and their bytes stay
+    under `_MAX_FINDING_BYTES`; past either, one last entry counts the rest."""
+    if out and out[-1].startswith(_MORE):
+        count = int(out[-1].rpartition(" ")[2]) + 1
+        out[-1] = f"{_MORE}{count}"
+    elif len(out) >= _MAX_FINDINGS or (
+        out and sum(map(len, out)) + len(finding) > _MAX_FINDING_BYTES
+    ):
+        out.append(f"{_MORE}1")
+    else:
+        out.append(finding)
+
+
 def scan_file(
     handle: Any,
     where: str,
@@ -243,7 +265,7 @@ def scan_file(
     """One file at *where*: its name, its whole content, its members if an archive.
     Findings go to *out* as they appear, so a later refusal never hides them."""
     if secret_name(where.rpartition("!")[2]):
-        out.append(f"{where}: credential file name")
+        add_finding(out, f"{where}: credential file name")
         if budget is not None:
             budget.spend(size=size)  # the archive still decompresses what is skipped
         return
@@ -253,7 +275,7 @@ def scan_file(
         # A member's seeks re-decompress the archive around it, so copy it once, in
         # memory (the control plane writes no temp files), charged as it is copied.
         if size > (_MAX_INSPECT_BYTES if depth == 0 else _MAX_NESTED_COPY_BYTES):
-            out.append(f"{where}: archive too large to inspect")
+            add_finding(out, f"{where}: archive too large to inspect")
             if budget is not None:
                 budget.spend(size=size)
             return
@@ -263,7 +285,7 @@ def scan_file(
         handle, charge = copy, None
         handle.seek(0)
     if _stream_leaks(where, handle, platform, charge):
-        out.append(f"{where}: looks like a credential")
+        add_finding(out, f"{where}: looks like a credential")
     if archive:
         handle.seek(0)
         scan_archive_file(handle, where, size, depth, platform, out, budget)
@@ -281,13 +303,14 @@ def scan_archive_file(
     """The members of the archive file at *where*, read from *handle*'s start; a
     seekable handle is read in place, any other one is copied into memory first."""
     if size > _MAX_INSPECT_BYTES:
-        out.append(f"{where}: archive too large to inspect")
+        add_finding(out, f"{where}: archive too large to inspect")
         return
     # Each shipped archive gets its own budget, shared by everything inside it.
     own = budget is None
     if budget is None:
         budget = InspectionBudget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
     try:
+        budget.spend(size=_ARCHIVE_OPEN_BYTES)
         inner = (
             handle if handle.seekable() else io.BytesIO(b"".join(_chunks(handle, None)))
         )
@@ -295,7 +318,7 @@ def scan_archive_file(
     except OverBudget as exc:
         if not own:
             raise
-        out.append(f"{where}: {exc}")
+        add_finding(out, f"{where}: {exc}")
 
 
 def _scan_archive(
@@ -309,7 +332,7 @@ def _scan_archive(
     """Every member of the tar or zip at *rel*; one we cannot read through is refused,
     keeping what it already showed."""
     if depth > _MAX_DEPTH:
-        out.append(f"{rel}: archive nested too deep to inspect")
+        add_finding(out, f"{rel}: archive nested too deep to inspect")
         return
     try:
         if rel.lower().endswith(".zip"):
@@ -322,7 +345,13 @@ def _scan_archive(
                 infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
                 for info in infos:
                     budget.spend(members=1)
-                    if not info.is_dir():
+                    if info.compress_type not in _ZIP_METHODS:
+                        add_finding(
+                            out,
+                            f"{rel}!{info.filename}: compression method "
+                            f"{info.compress_type} is not inspected",
+                        )
+                    elif not info.is_dir():
                         with archive.open(info) as inner:
                             where = f"{rel}!{info.filename}"
                             scan_file(
@@ -359,7 +388,7 @@ def _scan_archive(
         TarHeadersTooLarge,
         lzma.LZMAError,  # past `_XZ_MEMLIMIT`, or a corrupt xz stream
     ) as exc:
-        out.append(f"{rel}: unreadable archive ({exc})")
+        add_finding(out, f"{rel}: unreadable archive ({exc})")
 
 
 def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
@@ -396,10 +425,15 @@ class _XzReader(io.RawIOBase):
         return True
 
     def readinto(self, target: Any) -> int:
-        """Fill *target* with the next decoded bytes; 0 at the stream's end."""
-        while not self._decoder.eof:
+        """Fill *target* with the next decoded bytes, stream after concatenated stream
+        as xz does; 0 at the end of the last."""
+        while True:
             data = b""
-            if self._decoder.needs_input:
+            if self._decoder.eof:
+                data = self._next_stream()
+                if not data:
+                    return 0
+            elif self._decoder.needs_input:
                 data = self._raw.read(_SCAN_BYTES)
                 if not data:
                     raise EOFError("xz stream ended before its end marker")
@@ -407,7 +441,18 @@ class _XzReader(io.RawIOBase):
             if out:
                 target[: len(out)] = out
                 return len(out)
-        return 0
+
+    def _next_stream(self) -> bytes:
+        """The next stream's first bytes past any null padding, with a fresh decoder
+        under the same limit; empty at the end of the input."""
+        data = self._decoder.unused_data.lstrip(b"\0")
+        while not data:
+            more = self._raw.read(_SCAN_BYTES)
+            if not more:
+                return b""
+            data = more.lstrip(b"\0")
+        self._decoder = lzma.LZMADecompressor(memlimit=_XZ_MEMLIMIT)
+        return data
 
 
 def _zip_records(handle: Any, budget: InspectionBudget) -> int:

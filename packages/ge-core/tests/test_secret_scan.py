@@ -196,12 +196,14 @@ def test_a_large_archive_inside_an_archive_is_refused_before_it_is_copied(
     )
 
     assert out == ["repo.tar.gz!inner.tar: archive too large to inspect"]
-    assert budget.bytes_left == secret_scan._MAX_INSPECT_BYTES - len(inner)
+    opened = secret_scan._ARCHIVE_OPEN_BYTES  # the outer archive only
+    assert budget.bytes_left == secret_scan._MAX_INSPECT_BYTES - len(inner) - opened
 
 
 def test_an_archives_bytes_are_charged_once() -> None:
     """The budget counts the bytes inspected: each member once, a nested archive's
-    own bytes once, the outer archive's packed bytes not at all, as on the CLI."""
+    own bytes once, the outer archive's packed bytes not at all, plus a fixed cost
+    for each archive opened."""
     inner = _tar({"b.txt": b"y" * 300})
     outer = _tar({"a.txt": b"x" * 100, "inner.tar": inner})
     budget = InspectionBudget()
@@ -210,7 +212,9 @@ def test_an_archives_bytes_are_charged_once() -> None:
         io.BytesIO(outer), "repo.tar", len(outer), 0, PLATFORM, [], budget
     )
 
-    assert secret_scan._MAX_INSPECT_BYTES - budget.bytes_left == 100 + len(inner) + 300
+    opened = 2 * secret_scan._ARCHIVE_OPEN_BYTES
+    spent = secret_scan._MAX_INSPECT_BYTES - budget.bytes_left
+    assert spent == 100 + len(inner) + 300 + opened
 
 
 def test_a_zip_whose_end_record_understates_its_entries_is_refused_unbuilt(
@@ -458,7 +462,8 @@ def test_a_zip_directory_is_charged_and_capped_before_zipfile_reads_it(
 
     budget = InspectionBudget()
     scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, [], budget)
-    assert secret_scan._MAX_INSPECT_BYTES - budget.bytes_left == directory
+    spent = secret_scan._MAX_INSPECT_BYTES - budget.bytes_left
+    assert spent == directory + secret_scan._ARCHIVE_OPEN_BYTES
 
     monkeypatch.setattr(secret_scan, "_MAX_ZIP_DIRECTORY_BYTES", directory - 1)
     out: list[str] = []
@@ -497,3 +502,72 @@ def test_an_xz_tar_is_read_under_a_decoder_memory_limit(
     refused: list[str] = []
     scan_archive_file(io.BytesIO(data), "a.tar.xz", len(data), 0, PLATFORM, refused)
     assert len(refused) == 1 and refused[0].startswith("a.tar.xz: unreadable archive")
+
+
+def test_findings_past_the_caps_are_counted_not_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paths can repeat a long ancestry per finding, so past the count or byte cap the
+    rest are one counted entry."""
+    monkeypatch.setattr(secret_scan, "_MAX_FINDINGS", 3)
+    data = _tar({f"d{index}/.env": b"" for index in range(5)})
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, out)
+
+    assert out[:3] == [
+        f"a.tar!d{index}/.env: credential file name" for index in range(3)
+    ]
+    assert out[3:] == ["more findings not listed: 2"]
+
+    monkeypatch.setattr(secret_scan, "_MAX_FINDING_BYTES", 40)
+    capped: list[str] = []
+    scan_archive_file(io.BytesIO(data), "a.tar", len(data), 0, PLATFORM, capped)
+    assert capped == [
+        "a.tar!d0/.env: credential file name",
+        "more findings not listed: 4",
+    ]
+
+
+def test_a_zip_member_in_an_unbounded_compression_is_refused_unread() -> None:
+    """lzma's zip decoder takes its memory from the member's own header, so such a
+    member is a finding rather than opened."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_LZMA) as archive:
+        archive.writestr("notes.txt", b"hello")
+    data = buffer.getvalue()
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "d.zip", len(data), 0, PLATFORM, out)
+
+    assert out == ["d.zip!notes.txt: compression method 14 is not inspected"]
+
+
+def test_every_archive_opened_spends_the_budget() -> None:
+    """An empty archive has no member or header to charge, so opening one costs a
+    fixed amount; many of them exhaust the budget and its deadline is checked."""
+    data = _tar({})
+    budget = InspectionBudget(bytes_left=3 * secret_scan._ARCHIVE_OPEN_BYTES)
+
+    with pytest.raises(OverBudget, match="expands past"):
+        for _ in range(4):
+            scan_archive_file(
+                io.BytesIO(data), "e.tar", len(data), 0, PLATFORM, [], budget
+            )
+
+
+def test_concatenated_xz_streams_are_read_as_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """xz decodes stream after stream (padding between allowed), so a tar split
+    across streams is read whole."""
+    import lzma
+
+    tar = _tar({"a.txt": b"x" * 20_000, ".netrc": b"x"})
+    half = len(tar) // 2
+    data = lzma.compress(tar[:half]) + b"\0" * 4 + lzma.compress(tar[half:])
+    out: list[str] = []
+
+    scan_archive_file(io.BytesIO(data), "a.tar.xz", len(data), 0, PLATFORM, out)
+
+    assert out == ["a.tar.xz!.netrc: credential file name"]

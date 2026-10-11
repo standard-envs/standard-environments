@@ -15,6 +15,7 @@ from ge_core.secret_scan import (
     InspectionBudget,
     LeakScan,
     OverBudget,
+    add_finding,
     allow_matcher,
     platform_key,
     scan_archive_file,
@@ -86,26 +87,31 @@ def _reasons(
     every archive in the upload shares one inspection budget."""
     platform = platform_key(key_prefix)
     budget = InspectionBudget()
+    spent: str | None = None  # once the budget runs out, no further archive is opened
     out: list[str] = []
     for entry in streamed.entries:
         if entry.directory or entry.digest is None:
             continue
         path, size = entry.path, entry.size or 0
         if secret_name(path):
-            out.append(f"{path}: credential file name")
+            add_finding(out, f"{path}: credential file name")
             continue
         if path in streamed.flagged:
-            out.append(f"{path}: looks like a credential")
-        if path.lower().endswith(ARCHIVE_SUFFIXES):
+            add_finding(out, f"{path}: looks like a credential")
+        if path.lower().endswith(ARCHIVE_SUFFIXES) and spent is not None:
+            add_finding(out, f"{path}: not inspected, {spent}")
+        elif path.lower().endswith(ARCHIVE_SUFFIXES):
             raw = _StoredObject(storage, entry.digest, size)
             with io.BufferedReader(raw, buffer_size=STREAM_CHUNK_BYTES) as handle:
                 try:
                     scan_archive_file(handle, path, size, 0, platform, out, budget)
                 except OverBudget as exc:
-                    out.append(f"{path}: {exc}")
+                    spent = str(exc)
+                    add_finding(out, f"{path}: {exc}")
         # A task.toml past the parse cap is refused by name when it is parsed.
         if path == "task.toml" and 0 < size <= SMALL_OBJECT_BYTES:
-            out += toml_secrets(storage.read_range(entry.digest, 0, size - 1))
+            for reason in toml_secrets(storage.read_range(entry.digest, 0, size - 1)):
+                add_finding(out, reason)
     return out
 
 

@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T03:18:45.134325+00:00"
+timestamp: "2026-10-11T03:36:13.764789+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T03:36:13Z"
+    details: "Upload check rewritten (2026-10-11): the credential-check paragraph is now a budget list and a parsing paragraph, adding the per-archive cost, the stop once spent, refused zip compressions, multi-stream xz and the findings cap, and saying plainly that nested tar headers have the upload's 1 MiB cap."
+    method: "Read the new text against secret_scan (InspectionBudget, add_finding, scan_file, scan_archive_file, _scan_archive, _zip_records, _open_tar, _XzReader, _has_jwt) and upload_secrets._reasons and check_upload_secrets at this branch's head."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T03:18:45Z"
     details: "Scan bounds (2026-10-11): the upload paragraph adds the 120-second budget, tar header and zip directory bytes charged, the 64 MiB directory cap and the 80 MiB xz decoder limit."
@@ -818,25 +823,37 @@ most 8, a regular file at the archive root, a member name that is not UTF-8, a m
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
 Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
-from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`):
-a credential file name, bytes that look like a credential (scanned as they stream, and inside
-`.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole, all of an upload's
-archives sharing one inspection budget of 512 MiB unpacked, 100,000 members and 120 seconds
-(tar extended headers and zip directories count as bytes), each byte
-inspected charged once (a member skipped after a finding, or one tarfile skips as unsupported, still charged in full), a zip's
-central-directory records counted before its directory is built (a directory that is not
-records, or one past 64 MiB, is refused), a `.tar.xz` decoded with liblzma held to 80 MiB, its folders counted as
-members and its members read in file order, an archive inside an archive copied into memory up
-to 64 MiB and past that a finding, and tar extended headers capped at 1 MiB as the upload's
-own are), a platform key under
-this deployment's prefix, and a literal value under a sensitive `task.toml` key (one past
-the 2 MiB parse cap is not read; the parse refuses it by name). Any finding
-that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512 characters,
-matched as one compiled pattern) names refuses the upload with a 422
-listing the findings, so nothing is indexed. The byte check uses the scrubber's shapes except
-its PEM and JWT forms, whose search time grows with the square of a hostile input: a PEM key's
-BEGIN line alone is a finding, and a JWT must start a run of token characters. The stored files stay in the CAS unreferenced, as
-after any other refusal. Forks and drafts derive a new
+from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`).
+It finds a credential file name, bytes that look like a credential, a platform key under this
+deployment's prefix, and a literal value under a sensitive `task.toml` key (a `task.toml` past
+the 2 MiB parse cap is not read; the parse refuses it by name). File bytes are scanned as they
+stream in; `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` and `.zip` files are opened and their
+members scanned, read back by range and never copied whole.
+
+All of an upload's archives share one inspection budget, and running out of it is a finding:
+
+- 512 MiB of bytes, each inspected byte charged once: member bytes as read (a member skipped
+  after a finding, or skipped by tarfile as unsupported, charged in full), tar extended
+  headers, zip central directories, a nested archive's bytes as it is copied, and 64 KiB for
+  each archive opened;
+- 100,000 members, zip folders included, and three levels of nesting;
+- 120 seconds of wall-clock time;
+- once the budget is spent, each later archive is a finding without being opened.
+
+Parsing is bounded too. A zip's central-directory records are counted before ZipFile builds
+them, and a directory that is not records, or is past 64 MiB, is refused; members are read in
+file order, and a member compressed other than stored, deflate or bzip2 is a finding, not
+opened. A tar's extended headers are capped at 1 MiB each, the same cap the upload's own tar
+headers have. A `.tar.xz` is decoded stream after stream with liblzma held to 80 MiB. An
+archive inside an archive is copied into memory up to 64 MiB, and past that it is a finding.
+Findings are listed up to 1,000 or 1 MiB of text, and the rest are counted in one last entry.
+
+Any finding that no repeatable `allow` query glob (`ge push --allow`, at most 64 of at most 512
+characters, matched as one compiled pattern) names refuses the upload with a 422 listing the
+findings, so nothing is indexed. The byte check uses the scrubber's shapes except its PEM and
+JWT forms, whose search time grows with the square of a hostile input: a PEM key's BEGIN line
+alone is a finding, and a JWT is found at each word boundary by a linear search. The stored
+files stay in the CAS unreferenced, as after any other refusal. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static
