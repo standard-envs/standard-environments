@@ -222,7 +222,8 @@ def python_surface(path: str) -> str | None:
         return "cli/tests"
     parts = Path(path).parts
     if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
-        # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit beside it.
+        # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit
+        # beside it.
         return f"packages/plugins/{parts[2]}/tests"
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
@@ -280,7 +281,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
-                # A plugin's prompts are Markdown; its suite checks the evals that bake them in.
+                # A plugin's prompts are Markdown; its suite checks the evals that
+                # bake them in.
                 python_roots.append(python_surface(path) or "cli/tests")
             continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:

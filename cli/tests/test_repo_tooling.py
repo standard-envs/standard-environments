@@ -360,8 +360,9 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
 def test_pre_push_code_review_plugin_markdown_still_runs_cli_tests(
     tmp_path: Path,
 ):
-    """A prompt (SKILL.md) in the code-review plugin runs the temp-folder guard on its code
-    blocks, and the plugin's own suite, which fails when its evals were not regenerated."""
+    """A prompt (SKILL.md) in the code-review plugin runs the temp-folder guard on
+    its code blocks, and the plugin's own suite, which fails when its evals were not
+    regenerated."""
     calls, _output = _hook_make_calls_for_change(
         tmp_path,
         "packages/plugins/code-review/src/plugin/skills/review-tests/SKILL.md",
