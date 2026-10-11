@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T11:56:22.941301+00:00"
+timestamp: "2026-10-11T16:57:21.932801+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T16:57:21Z"
+    details: "Rounds read and Run again (2026-10-11): two paragraphs on GET /custom-benchmarks/{id}/rounds and POST /run-groups/{id}/rerun."
+    method: "Read both paragraphs against services/benchmark_rounds.py, routers/custom_benchmarks.py and routers/run_groups.py; test_benchmark_rounds covers both. The rest of the note was not re-read."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T04:02:25Z"
     details: "Push follow moved (2026-10-11): the Private saves paragraph names follow_pushed_version, run by the push route after indexing, and says another org member's push moves nobody else's benchmark."
@@ -243,6 +248,24 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private.
+
+`GET /custom-benchmarks/{id}/rounds` (owner only, the newest 20 groups) lines a
+benchmark's run groups up as rounds (`services/benchmark_rounds.py`). Each group is
+one round; each `trials.evaluation_config_digest` its current-execution trials
+carry is one column, labelled by harness, model and effort, with the judge shown
+beside it and never part of the key. Each task, keyed by `org/name` so a series
+spans versions, gets its mean reward per column over its authoritative scored
+trials (`pick_reward`), and each column a mean over the tasks it scored; the
+highest cell per task and the highest column mean are marked best, ties all
+marked. The page's Rounds tab shows it (ui-lab-consoles.md).
+
+`POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
+stores its launch (`run_groups.launch_request`, the request's `run` part), and the
+rerun submits it again as a new group through the same steps as `POST /run-groups`,
+under the caller's `idempotency_key`. A group that ran all of its source runs all
+of it again; a dataset subset runs the same task ids; a custom benchmark subset
+runs the current member of each `org/name` it ran, so an edited task runs at its
+new version. A group launched before the column existed is refused (409).
 
 ## Where it shows
 

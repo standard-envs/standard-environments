@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T16:57:22Z"
+    details: "Attestation only (Run again, 2026-10-11): test_migrations.py allows run_groups.launch_request in the category-B no-JSONB check; nothing this note describes changed."
+    method: "Read the test_migrations.py diff: one docstring entry and one (run_groups, launch_request) row."
+    status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'
     method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'
