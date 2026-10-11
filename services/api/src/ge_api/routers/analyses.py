@@ -9,6 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from ge_api.analysis_targets import ANALYZE_PLUGIN
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     ApiConfig,
@@ -326,7 +327,7 @@ async def read_launch_options(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
-    plugin: Annotated[str, Query(min_length=1, max_length=63)] = "run-analysis",
+    plugin: Annotated[str, Query(min_length=1, max_length=63)] = ANALYZE_PLUGIN,
 ) -> PluginLaunchOptionsRead:
     """The plugin's targets and, when the caller may not launch it, why."""
     try:

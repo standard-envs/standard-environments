@@ -21,6 +21,12 @@ class AnalysisStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Review (Sonnet, 2026-10-11), by design: Analyze is this plugin's own control, so the
+# button names it rather than picking a plugin by target kind. A second plugin ships its
+# own control and label; the plugin's settings and targets stay data in its manifest.
+ANALYZE_PLUGIN = "run-analysis"
+
+
 class PluginLaunch(StrEnum):
     """Who may launch a plugin from the app (`plugin_settings.launch`)."""
 

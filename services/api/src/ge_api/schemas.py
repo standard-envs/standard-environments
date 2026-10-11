@@ -45,7 +45,12 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.analysis_targets import (
+    ANALYZE_PLUGIN,
+    AnalysisStatus,
+    AnalysisTarget,
+    PluginLaunch,
+)
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -3690,7 +3695,7 @@ class PluginRunLaunch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    plugin: str = Field(default="run-analysis", min_length=1, max_length=63)
+    plugin: str = Field(default=ANALYZE_PLUGIN, min_length=1, max_length=63)
     round_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
