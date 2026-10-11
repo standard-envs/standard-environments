@@ -184,7 +184,10 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     // A launched analysis fills when its job publishes; until then, check back.
     refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
   });
-  const [selected, setSelected] = useState<string | null>(null);
+  // The open file belongs to one analysis; navigating to another opens its entry file.
+  const [opened, setOpened] = useState<{ analysisId: string; path: string } | null>(null);
+  const selected = opened?.analysisId === analysisId ? opened.path : null;
+  const setSelected = (next: string) => setOpened({ analysisId, path: next });
   const path = selected ?? analysis.data?.entryFile ?? null;
   const ready = analysis.data?.status === "ready";
   const file = useQuery({

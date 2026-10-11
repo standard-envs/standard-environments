@@ -41,7 +41,7 @@ verified:
     method: "ge-analyze launch: read the sentence against _active_launch and test_a_filled_launch_still_holds_its_target_until_its_job_ends; the rest was not re-read."
     status: pass
   - by: "claude/ge-analyze-web"
-    at: "2026-10-11T11:55:54Z"
+    at: "2026-10-11T12:05:46Z"
     details: "ge-analyze web (PR 819 round 2): the web paragraph names the finished-status run lookup, the 200-task refusal, the roster's credentials, the exact job set for other analyses, and the clash-suffixed task report."
     method: "ge-analyze web: read the web paragraph against analyze-control.tsx, task-suggestions.tsx, analysis-view.tsx and their tests; the rest was not re-read."
     status: pass
@@ -51,7 +51,7 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-web"
-    at: "2026-10-11T11:17:29Z"
+    at: "2026-10-11T12:05:46Z"
     details: "ge-analyze web (2026-10-11): the analysis page reads every target kind and shows queued and failed launches; Analyze sits on the leaderboard, run groups, the task page, My tasks and My benchmarks, and the task page shows the newest suggestions."
     method: "ge-analyze web (2026-10-11): read the new paragraph against analysis-view.tsx, analyze-control.tsx, task-suggestions.tsx and the pages that mount them; the rest was not re-read."
     status: pass
@@ -998,7 +998,8 @@ of the caller's, from `GET /runs?task_id=&submitted_by=` with the finished statu
 none is named and left out, and more than 200 tasks, the launch's job cap, is refused before the
 dialog), and on each My benchmarks card (the newest of the benchmark's 20 latest run groups with
 no run still active). The dialog offers the credentials the roster lists for the chosen harness.
-A jobs analysis lists as "other analyses" only those of the same job set. The task page folds
+A jobs analysis lists as "other analyses" only those of the same job set, and a run's Analyze
+control links and waits on only those. The task page folds
 the newest `ready` analysis of its run above the task definition, opening the plugin's report
 for that task (`sections/*/tasks/<slug>.md`, or `<slug>-<first 8 of the task id>.md` when the
 plugin suffixed a clashing name) or the summary when there is none.

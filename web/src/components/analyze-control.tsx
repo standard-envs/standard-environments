@@ -12,6 +12,7 @@ import {
   fetchAnalysisLaunchOptions,
   launchAnalysis,
   MAX_ANALYSIS_JOBS,
+  readsSameJobs,
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
@@ -50,10 +51,11 @@ export function AnalyzeButton({
   const [launched, setLaunched] = useState<Analysis | null>(null);
   return (
     <>
-      {/* A caller with no list of its own (the leaderboard) still links what it launched. */}
+      {/* A caller with no list of its own (the leaderboard) still links what it launched;
+          nothing refreshes it, so it names no running state. */}
       {launched && !onLaunched ? (
         <Link href={`/benchmarks/analyses/${launched.analysisId}`} className="font-mono text-[11px] text-accent underline">
-          Analyzing…
+          Launched analysis
         </Link>
       ) : null}
       <Button variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
@@ -70,6 +72,11 @@ export function AnalyzeButton({
   );
 }
 
+/** Whether *entry* analyzed *target* itself, not a larger job set that includes it. */
+function ownTarget(entry: Analysis, target: AnalysisTarget): boolean {
+  return target.kind !== "jobs" || readsSameJobs(entry, target.jobIds);
+}
+
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running. */
 export function AnalyzeControl({ target, label = "Analyze" }: { target: AnalysisTarget; label?: string }) {
@@ -79,8 +86,12 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
   const analyses = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyses(target, signal),
+    // A jobs list holds every analysis naming any of these jobs; this target's are the same set.
+    select: (entries: Analysis[]) => entries.filter((entry) => ownTarget(entry, target)),
     refetchInterval: (query) =>
-      (query.state.data as Analysis[] | undefined)?.[0]?.status === "queued" ? 5000 : false,
+      (query.state.data as Analysis[] | undefined)?.find((entry) => ownTarget(entry, target))?.status === "queued"
+        ? 5000
+        : false,
   });
   const newest = analyses.data?.[0];
   // A newer launch that failed or still runs does not hide the last report.

@@ -269,10 +269,26 @@ it("keeps a bare button's launch linked after its dialog closes", async () => {
   await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
   await user.click(await screen.findByRole("button", { name: "Close" }));
 
-  expect(screen.getByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+  // The bare button holds no list to refresh, so its link claims no running state.
+  expect(screen.getByRole("link", { name: "Launched analysis" })).toHaveAttribute(
     "href",
     "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
   );
+});
+
+it("reads only analyses of the same job set as a jobs target's own", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    analysis({ targetKind: "jobs", groupId: null, jobIds: ["job-a", "job-b"], status: "queued" }),
+    analysis({ analysisId: "179903d5-2ce0-48b3-a5c6-ba039bd1941c", targetKind: "jobs", groupId: null, jobIds: ["job-a"] }),
+  ]);
+  renderWith(<AnalyzeControl target={{ kind: "jobs", jobIds: ["job-a"] }} />);
+
+  expect(await screen.findByRole("link", { name: "View analysis" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
+  );
+  expect(screen.queryByRole("link", { name: "Analyzing…" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Analyze" })).toBeEnabled();
 });
 
 it("drops the last selection's note when the selection changes", async () => {

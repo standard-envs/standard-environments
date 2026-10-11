@@ -236,4 +236,22 @@ describe("AnalysisView", () => {
     const links = within(nav).getAllByRole("link").map((link) => link.getAttribute("href"));
     expect(links).toEqual(["/benchmarks/analyses/11111111-1111-4111-8111-111111111111"]);
   });
+
+  it("opens the next analysis on its own entry file, not the last one's section", async () => {
+    const user = userEvent.setup();
+    const view = renderView();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByText("tool api use"));
+    await user.click(within(nav).getAllByRole("button", { name: "Summary" })[1]);
+    await screen.findByText("One task never passed.");
+    const other = { ...DETAIL, analysisId: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", files: [file("SUMMARY.md")] };
+    vi.mocked(analysesApi.fetchAnalysis).mockResolvedValue(other);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockClear();
+
+    view.rerender(<AnalysisView analysisId={other.analysisId} />);
+
+    await screen.findByText(/Of 147 tasks, 138 passed/);
+    const paths = vi.mocked(analysesApi.fetchAnalysisFile).mock.calls.filter(([id]) => id === other.analysisId);
+    expect(paths.map(([, path]) => path)).toEqual(["SUMMARY.md"]);
+  });
 });
