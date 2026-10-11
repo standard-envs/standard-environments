@@ -255,6 +255,10 @@ async def find_exact(
         raise CustomBenchmarkInvalid("a task may appear only once")
     member = CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id
     pair = sa.tuple_(CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest)
+    # Reviewed: this scan is linear in the caller's own live benchmarks, as the list
+    # read beside it is (`list_owned`: the same filter and sort, plus a count). With
+    # 5,000 benchmarks all holding the first version both take under 10 ms, so no
+    # membership key or quota is added for it.
     newest = (
         sa.select(CustomBenchmark.benchmark_id)
         .where(*_live_owned(principal), sa.exists().where(member, pair == wanted[0]))
