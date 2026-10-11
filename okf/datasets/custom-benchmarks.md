@@ -19,7 +19,7 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): the Runs paragraph adds that the owner can run an analysis in the app under the same owner-only rule."
     method: "ge-analyze launch (2026-10-10): read the sentence against launch_analysis's resolve_target call and test_a_launch_queues_a_job_with_the_plugin_skill_and_a_generated_task; the rest was not re-read."
     status: pass

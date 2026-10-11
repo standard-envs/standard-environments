@@ -26,7 +26,7 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): the secret transport paragraph adds SecretPayload.agent_secret_env, put in the agent channel and every scrubber and dropped on the grader phase."
     method: "ge-analyze launch (2026-10-10): read against gcp_batch_runner.py's payload, gcp_batch/runner.py _build_spec and test_a_jobs_own_agent_secrets_reach_only_the_agent_phase; the rest was not re-read."
     status: pass

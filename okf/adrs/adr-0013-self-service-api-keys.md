@@ -22,7 +22,7 @@ sources:
   - "infra/main-vm/compose.yaml"
 verified:
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): decision 7 records the job's own key: platform-issued for the submitter outside the cap and rate, a day's expiry, revoked on every job end, operator audit rows."
     method: "ge-analyze launch (2026-10-10): read decision 7 against issue_job_key, _allocate and revoke_job_key in services/api_keys.py and test_the_job_gets_its_own_key_and_loses_it_when_it_ends."
     status: pass

@@ -36,27 +36,27 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T07:40:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (PR 817 round 2): a run group with a run still going is refused for launch and upload, and a jobs launch grades only an analysis of the same job set."
     method: "ge-analyze launch (2026-10-11): read the two sentences against resolve_target's _group_in_flight check, _previous in analysis_launch.py and their tests; the rest was not re-read."
     status: pass
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T07:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (Codex and a security review, PR 817): the launch picks an allowed lane, checks the model against the credential's catalog, fills only while its job runs and records the revision read; a failed launch's error is its launcher's; the round route lists only ready analyses."
     method: "ge-analyze launch (2026-10-11): read the launch paragraph against analysis_lane, launch_analysis, _queued_launch, _read_revision, _error in routers/analyses.py and the round list route, with each change's test; the rest was not re-read."
     status: pass
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T06:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (gitar, PR 817): the generated analysis task gives its agent two hours (ANALYSIS_AGENT_TIMEOUT_SEC) instead of the scaffold's ten minutes."
     method: "ge-analyze launch (2026-10-11): read the launch sentence against _store_task and _analysis_timeout in analysis_launch.py and the launch test's task.toml assertion; the rest was not re-read."
     status: pass
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T05:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch review (2026-10-10): the leaderboard links only a ready analysis, and a second launch of a queued target returns the first."
     method: "ge-analyze launch review (2026-10-10): read both sentences against dataset_leaderboard's latest_analysis subquery, _active_launch and their two tests; the rest was not re-read."
     status: pass
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): a new paragraph says how POST /analyses/launch runs the plugin in the app: its refusals, the generated CAS task with the plugin's cas: skill, the queued row, the launch= upload that fills it, and failed on a job that ended unfilled."
     method: "ge-analyze launch (2026-10-10): read the paragraph against services/analysis_launch.py, routers/analyses.py and tests/test_analysis_launch_api.py; the rest of the note was not re-read."
     status: pass

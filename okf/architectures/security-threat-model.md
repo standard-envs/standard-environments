@@ -83,7 +83,7 @@ generated:
   at: "2026-10-05T17:41:55Z"
 verified:
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): a new section states the in-app analysis key: a full, unscoped user key in the agent's secret channel only, scrubbed, never given to a grader, a day's expiry, revoked on every job end, and readable by a prompt-injected agent for the job's life."
     method: "ge-analyze launch (2026-10-10): read the section against JobSpec.agent_secret_env, scrub_materials, store._job_ended and the two launch tests; the rest of the note was not re-read."
     status: pass

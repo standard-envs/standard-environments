@@ -7,7 +7,7 @@ timestamp: "2026-10-08T18:54:43Z"
 tags: [workos, identity, security, migrations]
 verified:
   - by: "claude/ge-analyze-launch"
-    at: "2026-10-11T04:00:00Z"
+    at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): the API key audit paragraph names a ge_analyze job's own key as an operator-actor source."
     method: "ge-analyze launch (2026-10-10): read against issue_job_key and revoke_job_key in services/api_keys.py; searched the rest for schema-head and API-key claims, none moved."
     status: pass
