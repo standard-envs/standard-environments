@@ -3784,9 +3784,19 @@ class PluginSettingsWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     launch: PluginLaunch = PluginLaunch.EVERYONE
+    #: The run form's resolved one-target request in `POST /jobs` terms: `exact`
+    #: sends `targets`, else `agents` and `models`; `picked_model` reopens the picker.
     agent: str | None = Field(default=None, min_length=1, max_length=200)
     model: str | None = Field(default=None, min_length=1, max_length=200)
+    exact: bool = False
+    picked_model: str | None = Field(default=None, min_length=1, max_length=200)
     credential_id: UUID | None = None
+    gateway: Literal["litellm"] | None = None
+    agent_options: dict[str, LaunchOptionValue] = Field(
+        default_factory=dict, max_length=16
+    )
+    harness_version: str | None = Field(default=None, min_length=1, max_length=64)
+    compaction: bool | None = None
 
 
 class PluginSettingsRead(PluginSettingsWrite):

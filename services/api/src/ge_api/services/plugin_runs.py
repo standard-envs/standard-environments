@@ -4,8 +4,10 @@ an analysis and the `plugin_run` job that writes it."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -16,9 +18,9 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
     CompletedRound,
-    JobCredential,
     JobSubmission,
     PluginSettings,
+    User,
     UserCredential,
 )
 from ge_api.schemas import SandboxSelection
@@ -32,29 +34,27 @@ from ge_api.services.authoring import store_task_scaffold
 from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialUnusable,
-    credential_health,
     read_credential,
-    select_credentials_for_job,
 )
+from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     JobSubmissionRefused,
-    estimate_task_job_usd,
+    PluginRunSubject,
     request_job_cancellation,
-    sandbox_columns,
-    validate_models_for_selected_credential,
+    submit_task_job,
 )
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.sandbox import resolve_sandbox
-from ge_api.settings import CredentialModelCatalog
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.bundle import task_reference
 from ge_core.config import Settings
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.task import ReviewState
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
+from ge_core.ports.meter import SpendRefused
+from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretStore
-from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     PLUGIN_RUN_CONFIG_KEY,
     RUN_TASK_ORG,
@@ -108,7 +108,9 @@ def _refusal(row: PluginSettings | None, principal: Principal) -> str | None:
         return "off"
     if launch == PluginLaunch.ADMINS and not principal.is_admin:
         return "admins_only"
-    if row is None or not (row.agent and row.model and row.credential_id):
+    if row is None or not (
+        row.agent and row.model and (row.credential_id or row.gateway)
+    ):
         return "not_set_up"
     return None
 
@@ -117,6 +119,8 @@ logger = logging.getLogger(__name__)
 
 #: What a launcher hears about an unusable analysis credential they do not own.
 _UNUSABLE = "the analysis credential is not usable; an admin must replace it"
+#: What a launcher hears when the run itself is refused; admins see the reason.
+_NOT_LAUNCHED = "the analysis run could not be launched; ask an admin"
 
 _REFUSALS = {
     "off": "an admin has switched this plugin off",
@@ -143,12 +147,11 @@ async def save_settings(
     name: str,
     *,
     launch: PluginLaunch,
-    agent: str | None,
-    model: str | None,
-    credential_id: UUID | None,
+    pick: PluginPick,
 ) -> PluginSettings:
     """An admin's settings for *name*; the credential must be their own, since runs
     are submitted as its owner."""
+    credential_id = pick.credential_id
     load(settings, name)
     if credential_id is not None:
         await read_credential(
@@ -159,13 +162,35 @@ async def save_settings(
         row = PluginSettings(plugin=name)
         session.add(row)
     row.launch = launch
-    row.agent = agent
-    row.model = model
+    row.agent = pick.agent
+    row.model = pick.model
     row.credential_id = credential_id
+    row.gateway = pick.gateway
+    row.agent_options = dict(pick.agent_options)
+    row.harness_version = pick.harness_version
+    row.compaction = pick.compaction
+    row.exact = pick.exact
+    row.picked_model = pick.picked_model
     row.updated_by = principal.user_id
     row.updated_at = datetime.now(UTC)
     await session.flush()
     return row
+
+
+@dataclass(frozen=True)
+class PluginPick:
+    """The run form's one-target pick an admin saves for a plugin, in `POST /jobs`
+    terms: harness, model id, its route, and its launch options."""
+
+    agent: str | None
+    model: str | None
+    credential_id: UUID | None
+    gateway: str | None = None
+    agent_options: Mapping[str, Any] = field(default_factory=dict)
+    harness_version: str | None = None
+    compaction: bool | None = None
+    exact: bool = False
+    picked_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -189,23 +214,18 @@ def _target_ids(spec: AnalysisTargetSpec) -> list[str]:
 
 async def launch_plugin_run(
     session: AsyncSession,
-    storage: ObjectStorage,
-    settings: Settings,
+    services: Services,
+    api: ApiSettings,
     spec: AnalysisTargetSpec,
     principal: Principal,
     name: str,
     *,
-    meter: CostMeter,
-    tokens_per_trial: int,
-    usd_per_million_tokens: float,
     catalogs: ModelCatalogService | None,
-    secrets: SecretStore,
-    live_probe: bool,
-    model_catalogs: tuple[CredentialModelCatalog, ...] = (),
+    harness_registry: HarnessRegistryView | None,
 ) -> Analysis:
-    """Queue one run of plugin *name* over *spec* on the admin's agent, model and
-    credential; a launch of the same target still running is returned instead."""
-    found = load(settings, name)
+    """Queue one run of plugin *name* over *spec* on the admin's saved pick, through the
+    job builder an ordinary run uses; the same target still running is returned."""
+    found = load(services.settings, name)
     if spec.kind.value not in found.targets:
         raise PluginRunRefused(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"
@@ -214,7 +234,7 @@ async def launch_plugin_run(
     refusal = _refusal(row, principal)
     if refusal is not None:
         raise PluginRunRefused(_REFUSALS[refusal], code=refusal)
-    assert row is not None and row.agent and row.model and row.credential_id
+    assert row is not None and row.agent and row.model
     if spec.kind is AnalysisTarget.ROUND and not (
         principal.is_admin or principal.role is Role.CONTRIBUTOR
     ):
@@ -226,103 +246,66 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
-    credential = await session.get(UserCredential, row.credential_id)
-    if credential is None:
-        raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
-    if credential_health(credential) not in RUNNABLE_HEALTH:
-        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
-    try:
-        # The provider and kind the pinned agent needs, as an ordinary run's named key.
-        await select_credentials_for_job(
-            session,
-            user_id=credential.user_id,
-            agents=[row.agent],
-            agent_credential_id=credential.credential_id,
-        )
-    except CredentialUnusable as exc:
-        raise PluginRunRefused(str(exc), code="credential_unusable") from exc
-    try:
-        # The catalog check an ordinary job's model passes, before a machine starts.
-        await validate_models_for_selected_credential(
-            session,
-            models=[row.model],
-            selected={CredentialRole.AGENT: credential},
-            catalogs=model_catalogs,
-            service=catalogs,
-            agents=[row.agent],
-        )
-    except JobSubmissionRefused as exc:
-        raise PluginRunRefused(str(exc), code="model_unknown") from exc
+    payer = await _payer(session, row)
     active = await _active_launch(session, spec, principal, found.name)
     if active is not None:
         return active
-    # The estimate an ordinary one-trial job of this agent and model gets.
-    estimate = estimate_task_job_usd(
-        agents=[row.agent],
-        models=[row.model],
-        n_attempts=1,
-        tokens_per_trial=tokens_per_trial,
-        usd_per_million_tokens=usd_per_million_tokens,
+    analysis_id = uuid4()
+    instruction = found.instruction(spec.kind.value, _target_ids(spec), model=row.model)
+    stored, _ = await store_task_scaffold(
+        services.storage, run_task(found, f"{found.name}-{analysis_id}", instruction)
     )
     try:
-        # The credential's owner pays, so their ceiling decides, as for any run.
-        await enforce_ceiling(meter, user_id=credential.user_id, estimated_usd=estimate)
+        environment, sandbox = await resolve_sandbox(
+            SandboxSelection(provider=PLUGIN_RUN_LANE),
+            settings=services.settings,
+            storage=services.storage,
+            task=_RunTask(archive_digest=stored.digest),
+            session=session,
+        )
+    except JobSubmissionRefused as exc:
+        raise PluginRunRefused(str(exc), code="not_configured") from exc
+    # Review (Codex security, PR 827), the principal's call: the agent holds the admin's
+    # credential while reading launcher-written artifacts; on this internal platform
+    # that is accepted with the settings-page warning, launch open to everyone.
+    try:
+        job = await _submit(
+            session,
+            services,
+            api,
+            row,
+            payer,
+            catalogs,
+            harness_registry,
+            PluginRunSubject(
+                archive_digest=stored.digest,
+                kind=PLUGIN_RUN_KIND,
+                marker={
+                    PLUGIN_RUN_CONFIG_KEY: {
+                        "plugin": found.name,
+                        "version": found.version,
+                    }
+                },
+            ),
+            environment=environment,
+            sandbox=sandbox,
+        )
+    except CredentialUnusable as exc:
+        # The launcher does not own the credential: a fixed message, the detail logged.
+        logger.warning("plugin run credential preflight refused: %s", exc)
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
     except SpendRefused as exc:
         # The figures are the payer's balance, so the launcher sees the refusal only.
         raise PluginRunRefused(
             "the analysis credential's owner is over their spend ceiling",
             code="spend_ceiling",
         ) from exc
-    analysis_id = uuid4()
-    instruction = found.instruction(spec.kind.value, _target_ids(spec), model=row.model)
-    stored, _ = await store_task_scaffold(
-        storage, run_task(found, f"{found.name}-{analysis_id}", instruction)
-    )
-    try:
-        environment, sandbox = await resolve_sandbox(
-            SandboxSelection(provider=PLUGIN_RUN_LANE),
-            settings=settings,
-            storage=storage,
-            task=_RunTask(archive_digest=stored.digest),
-            session=session,
-        )
     except JobSubmissionRefused as exc:
-        raise PluginRunRefused(str(exc), code="not_configured") from exc
-    try:
-        # Refresh, then probe, the credential, as an ordinary job's submit does; after
-        # the duplicate and spend checks, so a repeat click never touches it again.
-        await CredentialPreflight(
-            session, secrets, user_id=credential.user_id, enabled=live_probe
-        )([credential.credential_id])
-    except CredentialUnusable as exc:
-        # The launcher does not own the credential: a fixed message, the detail logged.
-        logger.warning("plugin run credential preflight refused: %s", exc)
-        raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
-    # Review (Codex security, PR 827), the principal's call: the agent holds the admin's
-    # credential while reading launcher-written artifacts; on this internal platform
-    # that is accepted with the settings-page warning, launch open to everyone.
-    job = JobSubmission(
-        job_id=uuid4(),
-        credentials=[
-            JobCredential(role=CredentialRole.AGENT, credential_id=row.credential_id)
-        ],
-        kind=PLUGIN_RUN_KIND,
-        # A run's credential must be its submitter's: the admin who owns it pays.
-        submitted_by=credential.user_id,
-        status=RunStatus.PENDING,
-        environment=environment,
-        **sandbox_columns(sandbox),
-        harbor_job_config={
-            "n_attempts": 1,
-            "agents": [{"name": row.agent, "model_name": row.model}],
-            "tasks": [{"path": task_reference(stored.digest)}],
-            PLUGIN_RUN_CONFIG_KEY: {"plugin": found.name, "version": found.version},
-        },
-        estimated_usd=estimate,
-        max_attempts=1,
-    )
-    session.add(job)
-    await session.flush()
+        # The ordinary run's refusals can name the admin's credential: admins only.
+        logger.warning("plugin run submission refused: %s", exc)
+        raise PluginRunRefused(
+            str(exc) if principal.is_admin else _NOT_LAUNCHED, code="launch_refused"
+        ) from exc
     analysis = Analysis(
         analysis_id=analysis_id,
         target_kind=spec.kind,
@@ -343,6 +326,86 @@ async def launch_plugin_run(
     )
     await session.flush()
     return analysis
+
+
+async def _payer(session: AsyncSession, row: PluginSettings) -> str:
+    """Who a run is submitted as: the saved credential's owner, or for a gateway
+    route the admin who saved it."""
+    if row.credential_id is not None:
+        credential = await session.get(UserCredential, row.credential_id)
+        if credential is not None:
+            return credential.user_id
+    elif row.gateway is not None and row.updated_by is not None:
+        return row.updated_by
+    raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
+
+
+async def _submit(
+    session: AsyncSession,
+    services: Services,
+    api: ApiSettings,
+    row: PluginSettings,
+    payer: str,
+    catalogs: ModelCatalogService | None,
+    harness_registry: HarnessRegistryView | None,
+    subject: PluginRunSubject,
+    *,
+    environment: str,
+    sandbox: dict[str, Any],
+) -> JobSubmission:
+    """The run of *row*'s pick, made by `submit_task_job` as `POST /jobs` makes one
+    exact target, submitted as *payer*."""
+    assert row.agent and row.model
+    picked = {row.agent: row.harness_version} if row.harness_version else {}
+    versions = await freeze_launch_versions(
+        session,
+        targets=[row.agent] if row.exact or row.gateway else [],
+        agents=[] if row.exact or row.gateway else [row.agent],
+        requested=picked,
+        enabled=services.settings.harness_versions_enabled,
+        refusal=JobSubmissionRefused,
+    )
+    role = await session.scalar(sa.select(User.role).where(User.user_id == payer))
+    gateway = row.gateway == "litellm"
+    exact = row.exact or gateway
+    return await submit_task_job(
+        session,
+        subject,
+        meter=services.meter,
+        model_catalogs=api.credential_model_catalogs,
+        # As the run form sends it: one exact target (OpenRouter or gateway routes),
+        # else the agent and the catalog's Harbor model name (a native sign-in).
+        agents=[] if exact else [row.agent],
+        models=None if exact else [row.model],
+        targets=[ModelTarget(row.agent, row.model)] if exact else None,
+        model_gateway=services.model_gateway,
+        platform_gateway=services.gateway_route_lifecycle if gateway else None,
+        harness_registry=harness_registry,
+        catalogs=catalogs,
+        credential_id=row.credential_id,
+        credential_preflight=CredentialPreflight(
+            session,
+            services.secrets,
+            user_id=payer,
+            enabled=services.settings.secrets.live_probe,
+        ),
+        agent_options=row.agent_options or None,
+        compaction=(
+            {row.agent: row.compaction} if row.compaction is not None else None
+        ),
+        harness_versions=versions,
+        picked_harnesses=frozenset(picked),
+        submitted_by=payer,
+        environment=environment,
+        environment_kwargs=sandbox,
+        max_attempts=1,
+        estimated_tokens_per_trial=api.job_estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=api.job_blended_usd_per_million_tokens,
+        cheaperinference_byok_enabled=services.settings.cheaperinference_byok_enabled,
+        may_spend_platform=may_spend_platform(
+            Principal(user_id=payer, role=role or Role.CONTRIBUTOR), services.settings
+        ),
+    )
 
 
 async def _active_launch(

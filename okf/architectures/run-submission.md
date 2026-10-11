@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T19:05:00Z"
+timestamp: "2026-10-11T21:19:24Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T21:19:24Z"
+    details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
+    method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T19:05:00Z"
     details: "PR 827 review (2026-10-11): the 'In-app plugin runs' section adds per-plugin de-dup skipping cancelled runs, the launch's credential-fit, catalog and ceiling checks with the stored estimate, the round revision and plugin version taken at recording, jobs_not_run, and the filed report's credential check."
@@ -1915,18 +1920,25 @@ report folder and files, instruction template and agent time. The control-plane 
 ships the folder at `/app/packages/plugins`. A second plugin is a second folder; one
 job kind, `plugin_run`, serves them all.
 
-`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job. The job
-takes its agent, model and credential from the admin's `plugin_settings` row, runs on
-`gcpbatch`, and is submitted as the credential's owner, because `resolve_for_run` binds a
-credential to its submitter. The task is the standard scaffold with the plugin's instruction appended,
+`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job. An admin picks
+how its runs are made on Settings → Plugins with the run form's own picker (`AgentSelector`,
+one target); the page saves the request the run form would send for that pick
+(`configuredRunRequest`): a native sign-in as its agent and the catalog's Harbor model name, an
+OpenRouter or gateway pick as one exact target, with its launch options (effort among them),
+harness version and compaction. The launch passes that request to `submit_task_job` with a
+`PluginRunSubject`, the same builder `POST /jobs` uses, so the run runs on `gcpbatch` and is
+submitted as the credential's owner (for a gateway route, the admin who saved it), because
+`resolve_for_run` binds a credential to its submitter. The task is the standard scaffold with the plugin's instruction appended,
 the manifest's agent time, and its report folder collected as an artifact, minus the
 downloads the manifest's `exclude` names. Runs still going or awaiting a retry do not hold a
 launch back. A launch reads every job it names; the upload's 200-job cap does not apply.
 A second launch of the same plugin on a target whose run is still going, and not cancelled,
-returns that run's analysis. Before queuing, the launch runs the checks an ordinary run's named
-credential passes: the credential is runnable and fits the agent (`select_credentials_for_job`),
-the model is in its catalog, and the owner's ceiling admits the estimate an ordinary one-trial
-job of that agent and model gets (`estimate_task_job_usd`), which the job stores.
+returns that run's analysis; that check holds its own lock, so `submit_task_job` skips its
+per-task lock and active-job lookup for a plugin subject. Everything else is the ordinary
+run's: credential selection and its refresh and probe, the model catalog check, launch
+options, the harness-version freeze, a gateway route, the estimate and the owner's ceiling.
+A refusal the launcher cannot act on (the credential, the ceiling) reads as a fixed message,
+and the run's own refusal reason is shown to admins only.
 
 At launch the worker records the target as the launcher (`plugin_inputs.prepare_plugin_run`):
 the run-group, round, job, trial, task and file-listing routes are called as that user and

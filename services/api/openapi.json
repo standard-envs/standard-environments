@@ -11993,6 +11993,35 @@
             ],
             "title": "Agent"
           },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "compaction": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction"
+          },
           "credential_id": {
             "anyOf": [
               {
@@ -12008,6 +12037,36 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
           },
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
@@ -12025,6 +12084,19 @@
               }
             ],
             "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
           },
           "plugin": {
             "title": "Plugin",
@@ -12085,6 +12157,35 @@
             ],
             "title": "Agent"
           },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "compaction": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction"
+          },
           "credential_id": {
             "anyOf": [
               {
@@ -12096,6 +12197,36 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
           },
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
@@ -12113,6 +12244,19 @@
               }
             ],
             "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
           }
         },
         "title": "PluginSettingsWrite",

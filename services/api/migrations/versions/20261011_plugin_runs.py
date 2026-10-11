@@ -3,6 +3,7 @@ settings: who may launch it, and the agent, model and credential its runs use.""
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision = "a3f5c8e1d924"
 down_revision = "a3c8e1f0b7d2"
@@ -53,6 +54,19 @@ def upgrade() -> None:
         ),
         sa.Column("agent", sa.Text(), nullable=True),
         sa.Column("model", sa.Text(), nullable=True),
+        sa.Column("gateway", sa.Text(), nullable=True),
+        sa.Column(
+            "agent_options",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column("harness_version", sa.Text(), nullable=True),
+        sa.Column("compaction", sa.Boolean(), nullable=True),
+        sa.Column(
+            "exact", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
+        sa.Column("picked_model", sa.Text(), nullable=True),
         sa.Column(
             "credential_id",
             sa.Uuid(),

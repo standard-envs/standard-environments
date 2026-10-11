@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
@@ -122,7 +124,7 @@ class AnalysisJob(Base):
 
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
-    launch it, and the agent, model and credential its runs use."""
+    launch it, and the run form's one-target pick its runs use."""
 
     __tablename__ = "plugin_settings"
     __table_args__ = (
@@ -133,8 +135,25 @@ class PluginSettings(Base):
     launch: Mapped[PluginLaunch] = mapped_column(
         sa.Text, nullable=False, server_default=sa.text("'everyone'")
     )
+    #: The run form's resolved request: `exact` sends `targets` (agent, model), else
+    #: `agents` and `models`, as `configuredRunRequest` chose for the pick.
     agent: Mapped[str | None] = mapped_column(sa.Text)
     model: Mapped[str | None] = mapped_column(sa.Text)
+    exact: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    #: The picker's own model id (`model` may be the catalog's Harbor name instead),
+    #: so the settings page reopens on the pick.
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    #: `litellm` for a platform-gateway route, else None (a credential route).
+    gateway: Mapped[str | None] = mapped_column(sa.Text)
+    #: Launch options keyed by Harbor kwarg (effort among them), as `agent_options`.
+    agent_options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    harness_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: False switches compaction off for the agent; None is on, as on the run form.
+    compaction: Mapped[bool | None] = mapped_column(sa.Boolean)
     #: An admin's own saved credential; its runs are submitted as that admin.
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")

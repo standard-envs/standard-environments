@@ -22,11 +22,17 @@ const UNSET: pluginsApi.PluginSettings = {
   launch: "everyone",
   agent: null,
   model: null,
+  exact: false,
   credentialId: null,
+  gateway: null,
+  agentOptions: {},
+  harnessVersion: null,
+  compaction: null,
+  pickedModel: null,
   updatedAt: null,
 };
 
-it("saves who may launch a plugin and the agent, model and credential its runs use", async () => {
+it("saves who may launch a plugin, and an unpicked plugin as waiting", async () => {
   const user = userEvent.setup();
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
@@ -39,19 +45,23 @@ it("saves who may launch a plugin and the agent, model and credential its runs u
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText("Launches wait until agent, model and credential are set.")).toBeInTheDocument();
+  expect(await screen.findByText("Launches wait until a harness and model are picked.")).toBeInTheDocument();
   expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "how its runs are made" })).toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
-  await user.selectOptions(await screen.findByLabelText("credential"), CREDENTIAL_ID);
-  await user.type(screen.getByLabelText("agent"), "claude-code");
-  await user.type(screen.getByLabelText("model"), "claude-sonnet-5-5");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith("run-analysis", {
     launch: "admins",
-    agent: "claude-code",
-    model: "claude-sonnet-5-5",
-    credentialId: CREDENTIAL_ID,
+    agent: null,
+    model: null,
+    exact: false,
+    credentialId: null,
+    gateway: null,
+    agentOptions: {},
+    harnessVersion: null,
+    compaction: null,
+    pickedModel: null,
   });
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
 });

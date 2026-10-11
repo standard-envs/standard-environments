@@ -4,6 +4,7 @@ plugin's skill published with those inputs inside; at its end the analysis is fi
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from harbor_fixtures import job_result
 from test_job_submission import CONTRIBUTOR, FakeRunner, make_service
@@ -13,6 +14,7 @@ from ge_api.db.tables import Analysis, JobSubmission, PluginSettings, User
 from ge_api.services.analyses import target_spec
 from ge_api.services.credentials import register_credential
 from ge_api.services.plugin_runs import launch_plugin_run
+from ge_api.settings import get_api_settings
 from ge_core.bundle import materialise_bundle, skill_reference_parts
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
@@ -34,7 +36,7 @@ async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: AN
 
     # The live model catalog and the lane's image admission are the jobs suites'.
     monkeypatch.setattr(
-        "ge_api.services.plugin_runs.validate_models_for_selected_credential", admit
+        "ge_api.services.jobs.validate_models_for_selected_credential", admit
     )
     monkeypatch.setattr("ge_api.services.plugin_runs.resolve_sandbox", sandbox)
     source = JobSubmission(
@@ -69,17 +71,13 @@ async def _launched(session, bundle_storage, tmp_path, monkeypatch):  # noqa: AN
     await session.flush()
     analysis = await launch_plugin_run(
         session,
-        bundle_storage,
-        service._services.settings,
+        replace(service._services, storage=bundle_storage),
+        get_api_settings(),
         target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
         CONTRIBUTOR,
         "run-analysis",
-        meter=service._services.meter,
-        tokens_per_trial=100_000,
-        usd_per_million_tokens=15.0,
         catalogs=None,
-        secrets=service._services.secrets,
-        live_probe=False,
+        harness_registry=None,
     )
     await session.commit()
 

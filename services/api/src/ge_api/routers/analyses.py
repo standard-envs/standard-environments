@@ -16,6 +16,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    HarnessRegistry,
     ModelCatalogs,
     Storage,
     UploadSlot,
@@ -358,6 +359,7 @@ async def launch_analysis(
     services: CoreServices,
     settings: ApiConfig,
     catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
     body: PluginRunLaunch,
 ) -> AnalysisRead:
     """Queue the analysis and its run on the admin's agent, model and credential;
@@ -370,18 +372,13 @@ async def launch_analysis(
     try:
         row = await launch_plugin_run(
             session,
-            services.storage,
-            services.settings,
+            services,
+            settings,
             spec,
             principal,
             body.plugin,
-            meter=services.meter,
-            tokens_per_trial=settings.job_estimated_tokens_per_trial,
-            usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
             catalogs=catalogs,
-            secrets=services.secrets,
-            live_probe=services.settings.secrets.live_probe,
-            model_catalogs=tuple(settings.credential_model_catalogs),
+            harness_registry=harness_registry,
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc

@@ -12,6 +12,7 @@ from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.services import jobs as jobs_service
 from ge_api.services import plugin_runs
 from ge_api.services.plugin_runs import PLUGIN_RUN_KIND
 from ge_api.testing import as_user
@@ -20,6 +21,8 @@ from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY
 
+#: The real catalog check, kept before the autouse fixture stands it in.
+REAL_MODEL_CHECK = jobs_service.validate_models_for_selected_credential
 ADMIN = "dev-admin"
 LAB = "dev-lab"
 SANDBOX = {"project_id": "ge-test", "region": "us-central1"}
@@ -40,7 +43,7 @@ def _gcpbatch_admits_the_task(monkeypatch) -> None:  # noqa: ANN001
         return {}
 
     monkeypatch.setattr(plugin_runs, "resolve_sandbox", sandbox)
-    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+    monkeypatch.setattr(jobs_service, "validate_models_for_selected_credential", admit)
 
 
 async def _credential(client, user: str = ADMIN) -> str:  # noqa: ANN001
@@ -620,6 +623,7 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
     from ge_api.db.tables import PluginSettings, User
     from ge_api.services.analyses import target_spec
     from ge_api.services.credentials import register_credential
+    from ge_api.settings import get_api_settings
     from ge_core.models.credential import CredentialKind, CredentialProvider
     from ge_core.ports.identity import Principal, Role
 
@@ -656,31 +660,27 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
             harbor_job_config={}, submitted_by=OWNER, status=RunStatus.SUCCEEDED
         )
         session.add(source)
-    real_ceiling = plugin_runs.enforce_ceiling
+    real_scaffold = plugin_runs.store_task_scaffold
 
-    async def slow_ceiling(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+    async def slow_scaffold(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         """Hold the launch's transaction so the other click overlaps it."""
         await asyncio.sleep(0.3)
-        return await real_ceiling(*args, **kwargs)
+        return await real_scaffold(*args, **kwargs)
 
-    monkeypatch.setattr(plugin_runs, "enforce_ceiling", slow_ceiling)
+    monkeypatch.setattr(plugin_runs, "store_task_scaffold", slow_scaffold)
 
     async def click():  # noqa: ANN202
         """One launch in its own transaction, as one request runs it."""
         async with sessions() as session, session.begin():
             analysis = await plugin_runs.launch_plugin_run(
                 session,
-                services.storage,
-                services.settings,
+                services,
+                get_api_settings(),
                 target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
                 Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
                 "run-analysis",
-                meter=services.meter,
-                tokens_per_trial=100_000,
-                usd_per_million_tokens=15.0,
                 catalogs=None,
-                secrets=services.secrets,
-                live_probe=False,
+                harness_registry=None,
             )
             return analysis.analysis_id
 
@@ -692,3 +692,62 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
 
     assert first == second
     assert jobs == 1
+
+
+async def test_a_saved_pick_launches_as_the_run_form_sends_it(
+    client, session, users, monkeypatch
+) -> None:
+    """The plugin's saved pick goes through the ordinary job builder: a native codex
+    sign-in sends its agent and Harbor model name, and its effort lands on Harbor's
+    agent kwargs as a run form launch's does."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.testing import seed_cli_listing
+
+    monkeypatch.setattr(
+        jobs_service, "validate_models_for_selected_credential", REAL_MODEL_CHECK
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex api",
+            "secret": "sk-proj-" + "E7fRt2K" * 7,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    credential = await session.get(UserCredential, UUID(credential_id))
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
+    saved = await client.put(
+        "/settings/plugins/run-analysis",
+        json={
+            "launch": "everyone",
+            "agent": "codex",
+            "model": "openai/gpt-5.4-mini",
+            "credential_id": credential_id,
+            "agent_options": {"reasoning_effort": "xhigh"},
+            "picked_model": "gpt-5.4-mini",
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    job = await _job(session, OWNER)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    run = await session.get(JobSubmission, UUID(launched.json()["run_job_id"]))
+    assert run is not None and run.kind == PLUGIN_RUN_KIND and run.task_id is None
+    (agent,) = run.harbor_job_config["agents"]
+    assert (agent["name"], agent["model_name"]) == ("codex", "openai/gpt-5.4-mini")
+    assert agent["kwargs"]["reasoning_effort"] == "xhigh"
+    assert run.harbor_job_config[PLUGIN_RUN_CONFIG_KEY]["plugin"] == "run-analysis"
+    assert saved.json()["picked_model"] == "gpt-5.4-mini"

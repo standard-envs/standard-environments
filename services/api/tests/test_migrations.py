@@ -2803,6 +2803,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     * `user_cli_models.versions` and `.requested` are one user's model lists and
       pending listings for one CLI, merged whole under a row lock (principal,
       2026-10-01: one row per user per harness, versions and models as JSONB).
+    * `plugin_settings.agent_options` is a plugin's saved `POST /jobs`
+      `agent_options`, validated by the launch-option schema and replayed whole.
     """
     offenders = list(
         await session.execute(
@@ -2822,6 +2824,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        ("plugin_settings", "agent_options"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
         ("skill2env_sources", "snapshot"),
