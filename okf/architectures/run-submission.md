@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T15:16:09.810255+00:00"
+timestamp: "2026-10-11T16:22:36.308566+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T16:22:36Z"
+    details: "Round 21: .pypirc continuation lines join their option; quoted dotenv keys are checked by name; the draft editor bounds task.toml before parsing it."
+    method: "Read the sentences against secret_scan._pypirc_auth_values, _DOTENV_LINE, _template_secret and authoring._bounded_task_toml (write_draft_file, patch_draft_config, compile_draft); the continuation, quoted-key and deep-task.toml tests fail on 81d37b93c and pass."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T15:16:09Z"
     details: "Merge of main (#814): analyses of every target (round, run group, jobs) run the credential check."
@@ -923,8 +928,9 @@ as it streams in, every file of one upload sharing 120 seconds of scanning, char
 window so time waiting on the network or storage never counts, past which the upload is
 refused; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
-`${NAME}` (its key matched in any case, as Twine reads `.pypirc`, and one pair of outer
-quotes dropped, as npm reads it), a sensitive name in a dotenv template (`.env.example`,
+`${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,
+as Twine reads `.pypirc`, and one pair of outer quotes dropped, as npm reads it), a
+sensitive name, quoted or bare, in a dotenv template (`.env.example`,
 `.sample`, `.template`, `.dist`) set to anything but empty, `${NAME}` or an obvious dummy
 (`changeme`, `xxx`, `<...>`, `your-...`), and a literal string, or any list, table or other non-string value, under a
 sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
@@ -932,7 +938,8 @@ secret without holding one; a nonempty default is a literal, used whenever NAME 
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
-(strings, comments and values are skipped). A `task.toml` that is not UTF-8 or not valid
+(strings, comments and values are skipped). The draft editor applies the same bound before it
+parses a `task.toml` on a write, a settings save or a compile. A `task.toml` that is not UTF-8 or not valid
 TOML is refused too (any error tomllib raises, its integer-digit limit included), since a
 analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
 escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past

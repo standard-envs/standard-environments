@@ -85,6 +85,7 @@ from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
 
@@ -569,7 +570,15 @@ def _enforce_rewardkit_policy(entries: tuple[LayerEntry, ...], path: str) -> Non
         )
 
 
+def _bounded_task_toml(data: bytes) -> None:
+    """Refuse a task.toml past the upload bound on size or nesting before any parse,
+    which could otherwise spend unbounded memory on it."""
+    if refusal := task_toml_refusal(len(data), data):
+        raise AuthoringValidationError(refusal)
+
+
 def _enforce_task_identity(data: bytes, draft: TaskDraft) -> None:
+    _bounded_task_toml(data)
     try:
         raw = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
@@ -1329,6 +1338,7 @@ async def patch_draft_config(
         raise AuthoringValidationError(
             "task.toml contains reserved app-selection metadata; deselect apps first"
         )
+    _bounded_task_toml(file.content.encode("utf-8"))
     try:
         doc = tomlkit.parse(file.content)
     except tomlkit.exceptions.ParseError as exc:
@@ -1520,6 +1530,7 @@ async def compile_draft(
         )
     entries = list(await _manifest_entries(storage, current))
     task_data = await _read_entry(storage, tuple(entries), "task.toml")
+    _bounded_task_toml(task_data)
     if APP_SELECTION_BASE_MARKER in task_data.decode("utf-8"):
         raise AuthoringValidationError(
             "task.toml contains reserved app-selection metadata; deselect apps first"

@@ -210,3 +210,40 @@ def test_a_dotenv_template_ships_only_placeholders(line: bytes, found: bool) -> 
     scan = LeakScan("app/.env.example", PLATFORM)
     scan.feed(b"# Copy to .env\n" + line)
     assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (b"[pypi]\nusername = __token__\npassword =\n    opaque-value\n", True),
+        (b"[pypi]\npassword =\n\n    # note\n    opaque-value\n", True),
+        (b"[pypi]\npassword =\nrepository = https://upload.pypi.org\n", False),
+        (b"[pypi]\npassword = ${TWINE_PASSWORD}\n  \n", False),
+        (b"[pypi]\nusername = __token__\n    password-ish\npassword =\n", False),
+    ],
+)
+def test_a_pypirc_auth_value_includes_its_continuation_lines(
+    text: bytes, found: bool
+) -> None:
+    """ConfigParser joins deeper-indented lines into the option above them, so a
+    token on a line under an empty `password =` is that password."""
+    scan = LeakScan("home/.pypirc", PLATFORM)
+    scan.feed(text)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b"'OPENAI_API_KEY'=vendor-secret-with-no-known-prefix\n", True),
+        (b'"DB_PASSWORD" = hunter2-prod\n', True),
+        (b"'OPENAI_API_KEY'=\n", False),
+        (b"export 'API_TOKEN'=${API_TOKEN}\n", False),
+    ],
+)
+def test_a_quoted_dotenv_key_is_checked_by_its_name(line: bytes, found: bool) -> None:
+    """python-dotenv reads `'NAME'=value` as NAME, so a quoted sensitive key in a
+    template is held to the same placeholder rule."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found

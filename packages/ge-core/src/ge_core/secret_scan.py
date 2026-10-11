@@ -62,9 +62,11 @@ _UPLOAD_SHAPES = (
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
-#: One `NAME=value` line of a dotenv file, `export` allowed, `#` comments skipped.
+#: One `NAME=value` line of a dotenv file, `export` allowed, `#` comments skipped; the
+#: key is quoted or any run python-dotenv reads as one (no space, `=` or `#`).
 _DOTENV_LINE = re.compile(
-    rb"^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.]*)[ \t]*=[ \t]*([^\r\n]*)$",
+    rb"^[ \t]*(?:export[ \t]+)?('[^'\r\n]+'|\"[^\"\r\n]+\"|[^\s=#'\"]+)[ \t]*="
+    rb"[ \t]*([^\r\n]*)$",
     re.MULTILINE,
 )
 #: Values a template uses to say "put yours here"; anything else is a credential.
@@ -164,7 +166,7 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
         any(pattern.search(text) for pattern in _UPLOAD_SHAPES)
         or _has_jwt(text)
         or platform.search(text)
-        or (_CONFIG_NAMES.search(name) and _config_auth(data))
+        or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
         or (_template_name(name) and _template_secret(data))
     )
 
@@ -176,14 +178,44 @@ def _unquoted(value: str) -> str:
     return value
 
 
-def _config_auth(data: bytes) -> bool:
+def _config_auth(name: str, data: bytes) -> bool:
     """Whether a package config sets auth to anything but nothing or an environment
     placeholder, the form npm documents for a committed `.npmrc`."""
     values = (
-        _unquoted(match[1].strip().decode("latin-1"))
-        for match in _CONFIG_AUTH.finditer(data)
+        _pypirc_auth_values(data)
+        if name.endswith(".pypirc")
+        else (match[1] for match in _CONFIG_AUTH.finditer(data))
     )
-    return any(value and not _PLACEHOLDER.fullmatch(value) for value in values)
+    return any(
+        (value := _unquoted(raw.strip().decode("latin-1")))
+        and not _PLACEHOLDER.fullmatch(value)
+        for raw in values
+    )
+
+
+def _pypirc_auth_values(data: bytes) -> list[bytes]:
+    """Each `.pypirc` auth value with its continuation lines joined, as ConfigParser
+    reads it: a line indented deeper than its option continues it, in one pass."""
+    values: list[bytes] = []
+    value: list[bytes] | None = None  # the auth value being read, if any
+    indent = -1  # the current option's indent; -1 before any option
+    for line in data.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped[:1] in (b"#", b";"):
+            continue
+        depth = len(line) - len(line.lstrip())
+        if indent >= 0 and depth > indent:
+            if value is not None:
+                value.append(stripped)
+            continue
+        if value is not None:
+            values.append(b"\n".join(value))
+        match = _CONFIG_AUTH.match(line)
+        value = [match[1].strip()] if match else None
+        indent = -1 if stripped.startswith(b"[") else depth
+    if value is not None:
+        values.append(b"\n".join(value))
+    return values
 
 
 def _template_secret(data: bytes) -> bool:
@@ -192,7 +224,7 @@ def _template_secret(data: bytes) -> bool:
     for match in _DOTENV_LINE.finditer(data):
         value = _unquoted(match[2].strip().decode("latin-1"))
         if (
-            is_sensitive_key(match[1].decode("latin-1"))
+            is_sensitive_key(_unquoted(match[1].decode("latin-1")))
             and value
             and not _PLACEHOLDER.fullmatch(value)
             and not _DUMMY_VALUE.fullmatch(value)
