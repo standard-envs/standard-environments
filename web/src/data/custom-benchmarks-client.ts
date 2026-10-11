@@ -315,7 +315,7 @@ export async function appendOwnedTasks(
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
-      await benchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/tasks/append`, {
+      await fetchCustomBenchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/tasks/append`, {
         method: "POST",
         signal,
         body: JSON.stringify({
@@ -333,7 +333,7 @@ export async function findExactBenchmark(
   signal?: AbortSignal,
 ): Promise<CustomBenchmark | null> {
   const { benchmark } = z.object({ benchmark: benchmarkWireSchema.nullable() }).parse(
-    await benchmarkJson("/custom-benchmarks/match", {
+    await fetchCustomBenchmarkJson("/custom-benchmarks/match", {
       method: "POST",
       signal,
       body: JSON.stringify({

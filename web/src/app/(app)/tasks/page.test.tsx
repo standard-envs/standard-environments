@@ -37,6 +37,9 @@ vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
       <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
         Start the launch
       </button>
+      <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
+        Finish the launch
+      </button>
     </div>
   ),
 }));
@@ -990,6 +993,13 @@ describe("TasksPage", () => {
 
       await waitFor(() => expect(screen.getAllByText(/not runnable/)).toHaveLength(2));
       expect(screen.getByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
+
+      // Settled, its result stays on screen until the picks next change.
+      await user.click(screen.getByRole("button", { name: "Finish the launch" }));
+      expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeEnabled();
+      expect(screen.getByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
+      await user.click(screen.getByRole("checkbox", { name: "Select Forked one" }));
+      expect(screen.queryByTestId("run-launcher")).toBeNull();
     });
 
     it("keeps an append in flight through a refetch that drops a pick", async () => {
