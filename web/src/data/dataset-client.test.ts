@@ -8,6 +8,7 @@ import {
   fetchAllDatasetLeaderboard,
   fetchBenchmarkTaskNames,
   fetchCorpusTaskPage,
+  fetchOwnTaskPage,
   fetchPublicationTaskPage,
   fetchDataset,
   fetchDatasetFacets,
@@ -1020,6 +1021,47 @@ describe("fetchCorpusTaskPage", () => {
     await expect(
       fetchCorpusTaskPage({ offset: 0, limit: 50 }),
     ).rejects.toThrow("Corpus page does not match the requested window");
+  });
+});
+
+describe("fetchOwnTaskPage", () => {
+  it("asks for the caller's versions by provenance and fork flag, and maps readiness", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json(
+        taskPageWire(3, [taskWire({ run_readiness: { runnable: true, admission: "ok", reason: null, can_trust: false } })], 25, 50),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const page = await fetchOwnTaskPage({
+      contributorId: "dev-contributor",
+      provenance: "benchmark_reference",
+      forked: true,
+      limit: 25,
+      offset: 50,
+    });
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(
+        "/tasks?contributor_id=dev-contributor&provenance=benchmark_reference&limit=25&offset=50&forked=true",
+      ),
+      { method: "GET", signal: undefined },
+    );
+    expect(page).toMatchObject({ total: 3, limit: 25, offset: 50 });
+    expect(page.items[0]).toMatchObject({ id: TASK_ID, digest: DIGEST, runReadiness: { runnable: true } });
+  });
+
+  it("leaves the fork flag off when it is not asked, and refuses another window", async () => {
+    const fetch = vi.fn().mockResolvedValue(json(taskPageWire(1, [taskWire()], 50, 0)));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      fetchOwnTaskPage({ contributorId: "me", provenance: "contributed", limit: 50, offset: 50 }),
+    ).rejects.toThrow("Task page does not match the requested window");
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl("/tasks?contributor_id=me&provenance=contributed&limit=50&offset=50"),
+      { method: "GET", signal: undefined },
+    );
   });
 });
 

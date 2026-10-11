@@ -35,6 +35,26 @@ verified:
     details: "Run again (2026-10-11): a paragraph before Run scores says how a rerun replays a group over the benchmark's members now: one member per task it ran, the bound key, who may rerun, when it is refused, and that a stored launch names its task drafts again."
     method: "Read the paragraph against services/run_group_reruns.py and services/run_groups.launch_record; test_run_group_reruns covers each rule. The Run scores section and the rest of the note were not re-read."
     status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T19:14:48Z"
+    details: "Selection runs review round 4 (2026-10-11): the match paragraph says a task id repeats nowhere and a digest must be a sha256, both refused before any read."
+    method: "Read the sentence against routers/custom_benchmarks.OwnedTaskReference and services/custom_benchmarks.require_runnable; test_match_refuses_a_task_named_twice_or_a_malformed_digest covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T18:15:00Z"
+    details: "Selection runs review round 2 (2026-10-11): the match paragraph rewritten for the runnable check, the 100-candidate bound and the per-candidate probes."
+    method: "Read the paragraph against services/custom_benchmarks.require_runnable and find_exact and routers/custom_benchmarks.match_benchmark; test_custom_benchmarks_api covers the unrunnable and missing refusals and the candidate bound. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T17:32:51Z"
+    details: "Exact match on the server (2026-10-11): POST /custom-benchmarks/match and the three-way create lock."
+    method: "Read the paragraph against services/custom_benchmarks.find_exact (_live_owned, grouped count) and routers/custom_benchmarks.match_benchmark; test_match_names_only_a_live_benchmark_of_exactly_those_versions covers exact, subset, superset, archived and another owner."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
     details: "Round 16: the private save's assurance for unchanged inherited files is qualified. The rest of the note was not re-read."
@@ -387,9 +407,12 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
   so a fork its author shared stays listed. The header's count is the caller's own
   tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
-  forks. A create
+  forks. Selected versions from My tasks and Forks run as a custom benchmark: one
+  holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created and filled
+  through `POST /custom-benchmarks/{id}/tasks/append` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
-  the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
+  the page aborts a pending create, so it never navigates. All three create flows (New task,
+  the benchmark, and a selection's benchmark) are held while any runs.
   The create form's Repository choice lists the caller's connected repositories with
   no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
   and starts its first import. A link or start that fails keeps the form, says which
@@ -468,5 +491,18 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   the page mid-save drops the redirect; the saved version still lands in My tasks.
 
 ## Owned generated tasks
+
+`POST /custom-benchmarks/match` takes exact task versions (`task_id` and a sha256
+`digest`, each task id once; a repeat or a malformed digest is a 422 before any read) and names the caller's most recently changed live benchmark whose members are exactly
+those versions, in any order, or null. It first refuses (422) a version the caller cannot
+see, or one that cannot run now, naming it with its readiness reason (`require_runnable`), so
+a pick the browser no longer lists is checked before a run is configured over it. The match
+(`find_exact`, sharing `list_owned`'s filter) compares only the newest 100 of the caller's
+unarchived benchmarks holding the first asked version (`MATCH_CANDIDATES`); past that an
+older exact match is not found and the selection makes a new benchmark. A candidate matches
+when it holds every asked version and no other member, read by index probes and a scan that
+stops at the first other member, so a superset, a subset, an archived benchmark or another
+owner's never does and no benchmark's whole membership is read. The CLI has no selection
+run, so it has no caller.
 
 `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).

@@ -1,0 +1,83 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { vi } from "vitest";
+
+import * as authoringApi from "@/data/authoring-client";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
+import * as datasetApi from "@/data/dataset-client";
+import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import * as orgsApi from "@/data/orgs-client";
+import * as skill2envApi from "@/data/skill2env-client";
+import * as identityStore from "@/lib/identity-store";
+
+import TasksPage from "./page";
+
+/** Renders My tasks under a fresh query client, which it returns with the render. */
+export function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { retry: false },
+    },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return { client, ...render(<TasksPage />, { wrapper: Wrapper }) };
+}
+
+/** One of the caller's task versions as the task listing returns it. */
+export function ownTask(overrides: Partial<CorpusTask> = {}): CorpusTask {
+  return {
+    id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    org: "acme",
+    name: "page-zero",
+    title: "Page zero",
+    domain: "finance",
+    category: null,
+    difficulty: null,
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${"a".repeat(64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-08-21T12:00:00Z",
+    provenance: "contributed",
+    ...overrides,
+  };
+}
+
+export const EMPTY_PAGE: CorpusTaskPage = { items: [], total: 0, limit: 50, offset: 0 };
+
+/** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
+export function mockTaskLists(
+  mine: (offset: number) => CorpusTaskPage,
+  forks: CorpusTaskPage | (() => Promise<CorpusTaskPage>) = EMPTY_PAGE,
+) {
+  return vi
+    .spyOn(datasetApi, "fetchOwnTaskPage")
+    .mockImplementation(async (query) => {
+      if (!query.forked) return mine(query.offset);
+      return typeof forks === "function" ? forks() : forks;
+    });
+}
+
+/** What every My tasks render reads besides its task lists, answered as empty. */
+export function mockPageDefaults() {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
+    enabled: false,
+    default_model: "gpt-5.6-sol",
+    default_effort: "xhigh",
+    max_upload_bytes: 32 * 1024 * 1024,
+    reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
+  });
+  // Every render mounts the drafts strip's query; default it to empty so
+  // task-list tests stay about the task list.
+  vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
+}
