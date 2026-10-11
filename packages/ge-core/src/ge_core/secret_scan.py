@@ -3,10 +3,12 @@ task.toml literals. The CLI runs them before an upload and the API on what it st
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import io
 import re
 import tarfile
+import tempfile
 import tomllib
 import zipfile
 import zlib
@@ -55,6 +57,10 @@ _MAX_DEPTH = 3
 #: Per shipped archive, everything inside it together; past either, it is refused.
 _MAX_INSPECT_BYTES = 512 * 1024 * 1024
 _MAX_INSPECT_MEMBERS = 100_000
+#: A nested archive copied for scanning stays in memory up to this size.
+_SPOOL_BYTES = 16 * 1024 * 1024
+#: Handles onto an archive's members, whose backward seeks re-read that archive.
+_MEMBER_HANDLES = (tarfile.ExFileObject, zipfile.ZipExtFile)
 
 
 def key_prefix(key: str) -> str:
@@ -181,11 +187,26 @@ def scan_file(
     if secret_name(where.rpartition("!")[2]):
         out.append(f"{where}: credential file name")
         return
-    if _stream_leaks(where, handle, platform, budget):
-        out.append(f"{where}: looks like a credential")
-    if where.lower().endswith(ARCHIVE_SUFFIXES):
-        handle.seek(0)
-        scan_archive_file(handle, where, size, depth, platform, out, budget)
+    archive = where.lower().endswith(ARCHIVE_SUFFIXES)
+    with contextlib.ExitStack() as stack:
+        if (
+            archive
+            and isinstance(handle, _MEMBER_HANDLES)
+            and size <= _MAX_INSPECT_BYTES
+        ):
+            # A member's seeks re-decompress the archive around it, so copy it once.
+            copy = stack.enter_context(
+                tempfile.SpooledTemporaryFile(max_size=_SPOOL_BYTES)
+            )
+            for chunk in _chunks(handle, None):
+                copy.write(chunk)
+            copy.seek(0)
+            handle = copy
+        if _stream_leaks(where, handle, platform, budget):
+            out.append(f"{where}: looks like a credential")
+        if archive:
+            handle.seek(0)
+            scan_archive_file(handle, where, size, depth, platform, out, budget)
 
 
 def scan_archive_file(

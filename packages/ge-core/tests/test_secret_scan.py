@@ -4,6 +4,7 @@ and an archive on a seekable handle is read in place."""
 from __future__ import annotations
 
 import io
+import random
 import tarfile
 import zipfile
 
@@ -97,3 +98,42 @@ def test_a_zip_with_more_entries_than_the_budget_is_refused_before_it_is_listed(
             out,
             budget,
         )
+
+
+class _Counted(io.BytesIO):
+    """A seekable handle that counts the bytes read from it."""
+
+    def __init__(self, data: bytes) -> None:
+        """Serve *data*, counting bytes read in `total`."""
+        super().__init__(data)
+        self.total = 0
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Count, then read."""
+        data = super().read(size)
+        self.total += len(data)
+        return data
+
+
+def test_an_archive_inside_an_archive_is_read_once() -> None:
+    """A member's own seeks re-decompress its archive, so a nested zip listed in
+    reverse is copied once rather than re-read from the outer stream per entry."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as archive:
+        for index in range(50):
+            archive.writestr(f"f{index}.txt", random.Random(index).randbytes(2000))
+        archive.filelist.reverse()
+    padding = random.Random(-1).randbytes(1 << 20)
+    outer = io.BytesIO()
+    with tarfile.open(fileobj=outer, mode="w:gz") as archive:
+        for name, data in (("pad.bin", padding), ("inner.zip", inner.getvalue())):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    handle = _Counted(outer.getvalue())
+    out: list[str] = []
+
+    scan_archive_file(handle, "repo.tar.gz", len(outer.getvalue()), 0, PLATFORM, out)
+
+    assert out == []
+    assert handle.total < 4 * len(outer.getvalue())

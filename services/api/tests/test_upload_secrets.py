@@ -111,6 +111,8 @@ async def test_a_credential_refuses_the_upload_unless_its_path_is_allowed(
     refused = await _push(client, bundle_dir)
     assert refused.status_code == 422, refused.text
     assert finding in refused.json()["detail"]
+    # A ge that predates this check passes --allow only locally, so it is told to update.
+    assert "does not send --allow, so update it" in refused.json()["detail"]
     assert await _task_count(session) == 0
 
     allowed = await _push(client, bundle_dir, allow)

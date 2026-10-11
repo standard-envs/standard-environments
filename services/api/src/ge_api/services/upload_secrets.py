@@ -111,6 +111,7 @@ async def check_upload_secrets(
     if refused := [reason for reason in reasons if not allowed(reason, patterns)]:
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "
-            "with ge push --allow): " + "; ".join(refused[:10])
+            "with ge push --allow; a ge from before the server check does not send "
+            "--allow, so update it): " + "; ".join(refused[:10])
         )
     return [reason for reason in reasons if allowed(reason, patterns)]
