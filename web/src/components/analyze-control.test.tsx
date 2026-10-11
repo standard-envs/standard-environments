@@ -1,0 +1,167 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as analysesApi from "@/data/analyses-client";
+import * as client from "@/data/client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import * as runsApi from "@/data/runs-client";
+
+import { AnalyzeBenchmark, AnalyzeControl, AnalyzeTasks } from "./analyze-control";
+
+const GROUP_ID = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
+
+afterEach(() => vi.restoreAllMocks());
+
+/** An analysis as the client maps one, overridden per test. */
+function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.Analysis {
+  return {
+    analysisId: "d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
+    targetKind: "run_group",
+    roundId: null,
+    roundRevision: null,
+    currentRevision: null,
+    stale: false,
+    groupId: GROUP_ID,
+    jobIds: [],
+    status: "ready",
+    jobId: null,
+    agent: null,
+    error: null,
+    fileCount: 4,
+    producer: "run-analysis@0.3.0",
+    model: null,
+    author: "Ada",
+    createdAt: "2026-10-10T20:00:00Z",
+    ...overrides,
+  };
+}
+
+/** Render *ui* in a fresh query client, with the plugin runnable on Claude Code. */
+function renderWith(ui: ReactNode) {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    agents: ["claude-code"],
+    pluginVersion: "0.3.0",
+    runnable: true,
+    blockedReason: null,
+  });
+  vi.spyOn(client, "fetchCredentials").mockResolvedValue([]);
+  return render(<QueryClientProvider client={queries}>{ui}</QueryClientProvider>);
+}
+
+it("shows a running analysis and holds the button until it ends", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    analysis({ status: "queued", agent: "claude-code" }),
+  ]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  expect(await screen.findByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8",
+  );
+  expect(screen.getByRole("button", { name: "Analyze" })).toBeDisabled();
+});
+
+it("launches with the chosen model and links the queued analysis", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  const launch = vi
+    .spyOn(analysesApi, "launchAnalysis")
+    .mockResolvedValue(analysis({ status: "queued", agent: "claude-code" }));
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const model = await screen.findByLabelText("model");
+  expect(model).toHaveValue("claude-sonnet-5-5");
+  await user.clear(model);
+  await user.type(model, "claude-opus-5-5");
+  await user.click(screen.getByRole("button", { name: "Launch analysis" }));
+
+  expect(launch).toHaveBeenCalledWith(
+    { kind: "run_group", groupId: GROUP_ID },
+    { agent: "claude-code", model: "claude-opus-5-5", credentialId: undefined },
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent("Queued on claude-code");
+  expect(screen.getByRole("link", { name: "Analyzing…" })).toBeInTheDocument();
+});
+
+it("says what to do about a refused launch", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  vi.spyOn(analysesApi, "launchAnalysis").mockRejectedValue(
+    new analysesApi.AnalysisLaunchError("No usable credential.", "no_credential"),
+  );
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("No usable credential.");
+  expect(alert).toHaveTextContent("Register a credential for this harness in Settings");
+});
+
+it("says why nothing can run when the plugin is not set up", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+  vi.mocked(analysesApi.fetchAnalysisLaunchOptions).mockResolvedValue({
+    agents: [],
+    pluginVersion: null,
+    runnable: false,
+    blockedReason: "No analysis plugin is registered.",
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("No analysis plugin is registered.");
+  expect(screen.queryByRole("button", { name: "Launch analysis" })).toBeNull();
+});
+
+it("analyzes each selected task's newest finished run and names the ones left out", async () => {
+  const user = userEvent.setup();
+  const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
+    items:
+      query?.taskId === "task-a"
+        ? ([
+            { jobId: "job-running", status: "running" },
+            { jobId: "job-finished", status: "failed" },
+          ] as unknown as runsApi.Run[])
+        : [],
+    total: 0,
+    limit: 20,
+    offset: 0,
+  }));
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeTasks taskIds={["task-a", "task-b"]} />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze 2 selected" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 2 have no finished run");
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  expect(runs).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-a", limit: 20 }));
+  expect(launch.mock.calls[0][0]).toEqual({ kind: "jobs", jobIds: ["job-finished"] });
+});
+
+it("analyzes a benchmark's newest run group whose runs have all ended", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue({
+    items: [
+      { groupId: "group-running", children: [{ status: "running" }] },
+      { groupId: GROUP_ID, children: [{ status: "succeeded" }, { status: "failed" }] },
+    ] as unknown as runGroupsApi.RunGroup[],
+    total: 2,
+    limit: 20,
+    offset: 0,
+  });
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeBenchmark benchmarkId="bench-1" />);
+
+  await user.click(screen.getByRole("button", { name: "Analyze latest run" }));
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  expect(launch.mock.calls[0][0]).toEqual({ kind: "run_group", groupId: GROUP_ID });
+});

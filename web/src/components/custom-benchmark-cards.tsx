@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { AnalyzeBenchmark } from "@/components/analyze-control";
 import { Chip } from "@/components/ui/chip";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
@@ -15,7 +16,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to the caller's custom benchmarks, each with its task count and primary taxonomy. */
+/** Links to the caller's custom benchmarks, each with its task count, primary taxonomy
+ *  and an Analyze button for its newest finished run. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
@@ -25,7 +27,7 @@ export function CustomBenchmarkCards({
   return (
     <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
       {benchmarks.map((benchmark) => (
-        <li key={benchmark.benchmarkId}>
+        <li key={benchmark.benchmarkId} className="flex flex-col gap-1">
           <Link
             href={`/benchmarks/custom/${benchmark.benchmarkId}`}
             className="flex flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
@@ -43,6 +45,8 @@ export function CustomBenchmarkCards({
               <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
             ) : null}
           </Link>
+          {/* Outside the link: a button may not sit inside an anchor. */}
+          <AnalyzeBenchmark benchmarkId={benchmark.benchmarkId} />
         </li>
       ))}
     </ul>

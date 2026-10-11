@@ -14,6 +14,8 @@ import {
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { fetchCredentials } from "@/data/client";
+import { fetchRunGroups } from "@/data/run-groups-client";
+import { fetchRuns, isActiveRunStatus, type Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
 /** The model a harness opens on; the reader may type any other the harness takes. */
@@ -33,13 +35,45 @@ export function analysesKey(userId: string | undefined, target: AnalysisTarget) 
   return ["analyses", userId, "target", target] as const;
 }
 
-/** An Analyze button for one target: it launches the analysis plugin in the app and
- *  links the newest analysis, polling while one is running. */
+/** An Analyze button and its launch dialog, fetching nothing until opened; tables use
+ *  it per row, and *onLaunched* hears of the queued analysis. */
+export function AnalyzeButton({
+  target,
+  label = "Analyze",
+  disabled = false,
+  onLaunched,
+}: {
+  target: AnalysisTarget;
+  label?: string;
+  disabled?: boolean;
+  onLaunched?: (analysis: Analysis) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <Button ref={triggerRef} variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+      {open ? (
+        <AnalyzeDialog
+          target={target}
+          onClose={() => {
+            setOpen(false);
+            triggerRef.current?.focus();
+          }}
+          onLaunched={(launched) => onLaunched?.(launched)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** An Analyze button for one target that also links its newest analysis, polling
+ *  while that one is running. */
 export function AnalyzeControl({ target, label = "Analyze" }: { target: AnalysisTarget; label?: string }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const key = analysesKey(identity.userId, target);
   const analyses = useQuery({
     queryKey: key,
@@ -59,30 +93,104 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
           {newest.status === "queued" ? "Analyzing…" : newest.status === "failed" ? "Analysis failed" : "View analysis"}
         </Link>
       ) : null}
-      <Button
-        ref={triggerRef}
-        variant="ghost"
+      <AnalyzeButton
+        target={target}
+        label={label}
         disabled={newest?.status === "queued"}
-        onClick={() => setOpen(true)}
-      >
-        {label}
-      </Button>
-      {open ? (
-        <AnalyzeDialog
-          target={target}
-          onClose={() => {
-            setOpen(false);
-            triggerRef.current?.focus();
-          }}
-          onLaunched={(launched) => {
-            queryClient.setQueryData(key, (previous: Analysis[] | undefined) => [
-              launched,
-              ...(previous ?? []).filter((entry) => entry.analysisId !== launched.analysisId),
-            ]);
-          }}
-        />
-      ) : null}
+        onLaunched={(launched) => {
+          queryClient.setQueryData(key, (previous: Analysis[] | undefined) => [
+            launched,
+            ...(previous ?? []).filter((entry) => entry.analysisId !== launched.analysisId),
+          ]);
+        }}
+      />
     </span>
+  );
+}
+
+/** Runs read per task to find its newest finished one; older runs are not analyzed. */
+const RECENT_RUNS = 20;
+const FINISHED: ReadonlySet<Run["status"]> = new Set(["succeeded", "failed", "cancelled"]);
+
+/** Each task's newest finished run of the caller's, and the tasks that have none. */
+export async function latestFinishedJobs(
+  taskIds: readonly string[],
+  userId: string,
+): Promise<{ jobIds: string[]; missing: string[] }> {
+  const pages = await Promise.all(
+    taskIds.map((taskId) => fetchRuns({ taskId, submittedBy: userId, limit: RECENT_RUNS })),
+  );
+  const jobIds: string[] = [];
+  const missing: string[] = [];
+  pages.forEach((page, index) => {
+    const run = page?.items.find((item) => FINISHED.has(item.status));
+    if (run) jobIds.push(run.jobId);
+    else missing.push(taskIds[index]);
+  });
+  return { jobIds, missing };
+}
+
+/** What a click resolves to: the target to analyze, or none, and a note on what was left out. */
+interface Resolved {
+  readonly target: AnalysisTarget | null;
+  readonly note: string | null;
+}
+
+/** An Analyze button whose target is looked up on click, then the launch dialog for it. */
+function ResolvingAnalyze({ label, resolve }: { label: string; resolve: () => Promise<Resolved> }) {
+  const [open, setOpen] = useState(false);
+  const lookup = useMutation({
+    mutationFn: resolve,
+    onSuccess: (resolved) => setOpen(resolved.target !== null),
+  });
+  const target = lookup.data?.target ?? null;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button variant="ghost" disabled={lookup.isPending} onClick={() => lookup.mutate()}>
+        {lookup.isPending ? "Finding runs…" : label}
+      </Button>
+      {lookup.error ? <span role="alert" className="font-mono text-[11px] text-err">Could not read your runs.</span> : null}
+      {lookup.data?.note ? (
+        <span role="status" className="font-mono text-[11px] text-faint">{lookup.data.note}</span>
+      ) : null}
+      {open && target ? <AnalyzeDialog target={target} onClose={() => setOpen(false)} onLaunched={() => {}} /> : null}
+    </span>
+  );
+}
+
+/** Analyze chosen tasks as one report over each one's latest finished run. */
+export function AnalyzeTasks({ taskIds }: { taskIds: readonly string[] }) {
+  const { identity } = useIdentity();
+  return (
+    <ResolvingAnalyze
+      label={`Analyze ${taskIds.length} selected`}
+      resolve={async () => {
+        const { jobIds, missing } = await latestFinishedJobs(taskIds, identity.userId);
+        const note =
+          missing.length === 0
+            ? null
+            : missing.length === taskIds.length
+              ? "None of these tasks has a finished run of yours."
+              : `${missing.length} of ${taskIds.length} have no finished run and are left out.`;
+        return { target: jobIds.length > 0 ? { kind: "jobs", jobIds } : null, note };
+      }}
+    />
+  );
+}
+
+/** Analyze a custom benchmark's newest run group whose runs have all ended. */
+export function AnalyzeBenchmark({ benchmarkId }: { benchmarkId: string }) {
+  return (
+    <ResolvingAnalyze
+      label="Analyze latest run"
+      resolve={async () => {
+        const page = await fetchRunGroups({ kind: "custom", id: benchmarkId }, { limit: RECENT_RUNS });
+        const group = page.items.find((item) => !item.children.some((child) => isActiveRunStatus(child.status)));
+        return group
+          ? { target: { kind: "run_group", groupId: group.groupId }, note: null }
+          : { target: null, note: "No finished run of this benchmark yet." };
+      }}
+    />
   );
 }
 

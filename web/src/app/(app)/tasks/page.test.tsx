@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
+import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
+import * as runsApi from "@/data/runs-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -130,6 +132,35 @@ describe("TasksPage", () => {
       "href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     );
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
+  });
+
+  it("analyzes the selected tasks' latest finished runs as one report", async () => {
+    mockTaskLists(() => taskPage(0, "Page zero"));
+    const runs = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [{ jobId: "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", status: "succeeded" }] as unknown as runsApi.Run[],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    });
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      agents: ["claude-code"],
+      pluginVersion: "0.3.0",
+      runnable: true,
+      blockedReason: null,
+    });
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const user = userEvent.setup();
+
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /Analyze .* selected/ })).toBeNull();
+    await user.click(await screen.findByRole("checkbox", { name: "Select acme/page-zero" }));
+    await user.click(screen.getByRole("button", { name: "Analyze 1 selected" }));
+
+    expect(await screen.findByRole("dialog", { name: "Analyze runs" })).toBeInTheDocument();
+    expect(runs).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+    );
   });
 
   it("keeps only the current bounded visible page", async () => {

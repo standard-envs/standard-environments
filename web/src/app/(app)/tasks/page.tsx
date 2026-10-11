@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { AnalyzeTasks } from "@/components/analyze-control";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import {
   CustomBenchmarkForm,
@@ -56,6 +57,7 @@ function IdentityTasksPage({
   const router = useRouter();
   const [offset, setOffset] = useState(0);
   const [forkOffset, setForkOffset] = useState(0);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
   const { data, error, isPending } = useTaskList(identity.userId, offset, 50, {
@@ -485,9 +487,21 @@ function IdentityTasksPage({
         </p>
       ) : (
         <div className="surface-card overflow-hidden">
+          {selected.size > 0 ? (
+            <div className="flex items-center gap-3 border-b border-border-soft bg-elev/65 px-3.5 py-2">
+              <span className="font-mono text-[11px] text-muted">{selected.size} selected</span>
+              <AnalyzeTasks taskIds={[...selected]} />
+              <button type="button" className="font-mono text-[11px] text-faint underline" onClick={() => setSelected(new Set())}>
+                Clear
+              </button>
+            </div>
+          ) : null}
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-border-soft text-left">
+                <th className="w-8 px-3.5 py-2">
+                  <span className="sr-only">Select</span>
+                </th>
                 {[
                   "Task",
                   "Domain",
@@ -513,6 +527,19 @@ function IdentityTasksPage({
                   key={task.id}
                   className="border-b border-border-soft hover:bg-elev"
                 >
+                  <td className="px-3.5 py-2.5 align-top">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${task.org}/${task.name}`}
+                      checked={selected.has(task.id)}
+                      onChange={(event) => {
+                        const next = new Set(selected);
+                        if (event.target.checked) next.add(task.id);
+                        else next.delete(task.id);
+                        setSelected(next);
+                      }}
+                    />
+                  </td>
                   <td className="px-3.5 py-2.5">
                     <Link href={`/tasks/${task.id}`} className="block">
                       <span className="font-mono text-[12px] text-faint">

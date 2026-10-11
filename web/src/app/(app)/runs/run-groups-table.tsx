@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
@@ -527,6 +528,10 @@ function GroupRow({
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}
               </button>
             ) : null}
+            {/* A finished group can be analyzed; mounted only while open, so rows fetch nothing. */}
+            {!expanded || hasNonterminalChild ? null : (
+              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} label="Analyze runs" />
+            )}
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
