@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  appendOwnedTasks,
   CustomBenchmarkRequestError,
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchTaxonomyRegistry,
+  findExactBenchmark,
   forkInChunks,
   prefillTaxonomy,
   setCustomBenchmarkOrder,
@@ -352,3 +354,48 @@ it("reads every page of my benchmarks", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(String(fetchMock.mock.calls[1]?.[0])).toContain("offset=1");
 });
+
+it("asks the server for the live benchmark holding exactly the selection", async () => {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+    json(200, { benchmark: benchmarkWire(2) }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const selection = [1, 2].map((index) => ({ taskId: taskId(index), digest: DIGEST }));
+
+  const found = await findExactBenchmark(selection);
+
+  expect(found?.taskCount).toBe(2);
+  const [url, init] = fetchMock.mock.calls[0]!;
+  expect(new URL(url, "http://x").pathname).toBe("/api/ge/custom-benchmarks/match");
+  expect(init.method).toBe("POST");
+  expect(JSON.parse(String(init.body))).toEqual({
+    tasks: selection.map((task) => ({ task_id: task.taskId, digest: task.digest })),
+  });
+  fetchMock.mockResolvedValueOnce(json(200, { benchmark: null }));
+  expect(await findExactBenchmark(selection)).toBeNull();
+});
+
+it("appends exact owned versions in order", async () => {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () => json(200, benchmarkWire(2)),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await appendOwnedTasks(BENCHMARK_ID, [
+    { taskId: taskId(2), digest: DIGEST },
+    { taskId: taskId(1), digest: DIGEST },
+  ]);
+
+  expect(fetchMock.mock.calls[0]![0]).toBe(
+    apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks/append`),
+  );
+  expect(sentBodies(fetchMock)).toEqual([
+    {
+      tasks: [
+        { task_id: taskId(2), digest: DIGEST },
+        { task_id: taskId(1), digest: DIGEST },
+      ],
+    },
+  ]);
+});
+

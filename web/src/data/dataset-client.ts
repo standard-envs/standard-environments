@@ -1030,6 +1030,39 @@ export async function fetchCorpusTaskPage(
   };
 }
 
+/** One page of the caller's own task versions, filtered as `GET /tasks` filters them,
+ * as corpus rows so they carry each version's digest and run readiness. */
+export async function fetchOwnTaskPage(
+  query: {
+    readonly contributorId: string;
+    readonly provenance: TaskProvenance;
+    readonly forked?: boolean;
+    readonly limit: number;
+    readonly offset: number;
+  },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const params = new URLSearchParams({
+    contributor_id: query.contributorId,
+    provenance: query.provenance,
+    limit: String(query.limit),
+    offset: String(query.offset),
+  });
+  if (query.forked !== undefined) params.set("forked", String(query.forked));
+  const wire = taskPageWireSchema.parse(
+    await datasetJson(`/tasks?${params.toString()}`, signal),
+  );
+  if (wire.offset !== query.offset || wire.limit !== query.limit) {
+    throw new Error("Task page does not match the requested window");
+  }
+  return {
+    items: wire.items.map(corpusTaskFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
 const publicationTaskPageWireSchema = z.object({
   items: z.array(z.object({ ordinal: z.number().int(), task: taskReadWireSchema })),
   total: z.number().int(),

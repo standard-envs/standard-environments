@@ -1,23 +1,19 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
-import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
+import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
-import * as skill2envApi from "@/data/skill2env-client";
-import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
-import * as identityStore from "@/lib/identity-store";
+import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 
-import TasksPage from "./page";
+import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 
 const routerPush = vi.hoisted(() => vi.fn());
-
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
 /** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
 const REPO_SOURCE: repoSourcesApi.RepoSource = {
@@ -36,38 +32,17 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
 }));
 
-function renderPage() {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: 0 },
-      mutations: { retry: false },
-    },
-  });
-  const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return { client, ...render(<TasksPage />, { wrapper: Wrapper }) };
-}
-
-function taskPage(offset: number, title: string): Page<TaskSummary> {
+function taskPage(offset: number, title: string): CorpusTaskPage {
   return {
     items: [
-      {
+      ownTask({
         id:
           offset === 0
             ? "138920ac-ccea-4887-b7f7-d8e53cd0d2f3"
             : "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-        org: "acme",
         name: offset === 0 ? "page-zero" : "page-one",
         title,
-        domain: "finance",
-        state: "accepted",
-        version: "1",
-        updatedAt: "2026-08-21T12:00:00Z",
-        criteriaCount: null,
-        lastScore: null,
-        provenance: "contributed",
-      },
+      }),
     ],
     total: 2,
     limit: 1,
@@ -75,37 +50,7 @@ function taskPage(offset: number, title: string): Page<TaskSummary> {
   };
 }
 
-const EMPTY_PAGE: Page<TaskSummary> = { items: [], total: 0, limit: 50, offset: 0 };
-
-/** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
-function mockTaskLists(
-  mine: (offset: number) => Page<TaskSummary>,
-  forks: Page<TaskSummary> | (() => Promise<Page<TaskSummary>>) = EMPTY_PAGE,
-) {
-  return vi
-    .spyOn(api, "fetchTaskList")
-    .mockImplementation(async (offset = 0, _limit, _signal, filters) => {
-      if (!filters?.forked) return mine(offset);
-      return typeof forks === "function" ? forks() : forks;
-    });
-}
-
-beforeEach(() => {
-  identityStore.setIdentity(identityStore.PRESETS.contributor);
-  vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
-    enabled: false,
-    default_model: "gpt-5.6-sol",
-    default_effort: "xhigh",
-    max_upload_bytes: 32 * 1024 * 1024,
-    reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
-  });
-  // Every render mounts the drafts strip's query; default it to empty so
-  // task-list tests stay about the task list.
-  vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
-  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
-  vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
-});
+beforeEach(mockPageDefaults);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -126,7 +71,7 @@ describe("TasksPage", () => {
 
     const row = (await screen.findByText("Skill2Env python-dotenv review")).closest("tr")!;
     expect(within(row).getByText("draft")).toBeInTheDocument();
-    expect(within(row).getByRole("link")).toHaveAttribute(
+    expect(within(row).getByRole("link", { name: /page-zero/ })).toHaveAttribute(
       "href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     );
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
@@ -600,35 +545,39 @@ describe("TasksPage", () => {
     await screen.findByText("Mine");
 
     expect(load).toHaveBeenCalledWith(
-      0,
-      50,
+      {
+        contributorId: "dev-contributor",
+        provenance: "contributed",
+        forked: undefined,
+        limit: 50,
+        offset: 0,
+      },
       expect.anything(),
-      { contributorId: "dev-contributor", provenance: "contributed" },
     );
     // Forks keep benchmark provenance, so they are asked for separately.
-    expect(load).toHaveBeenCalledWith(0, 50, expect.anything(), {
-      contributorId: "dev-contributor",
-      provenance: "benchmark_reference",
-      forked: true,
-    });
+    expect(load).toHaveBeenCalledWith(
+      {
+        contributorId: "dev-contributor",
+        provenance: "benchmark_reference",
+        forked: true,
+        limit: 50,
+        offset: 0,
+      },
+      expect.anything(),
+    );
   });
 
   it("shows the org as author and offers no Fork on any row", async () => {
     mockTaskLists(() => ({
       items: [
-        {
-          id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        ownTask({
+          id: "5d0c1e2f-0000-4000-8000-00000000a9e1",
           org: "apex-agents",
           name: "research-scenario1",
           title: "Research scenario 1",
-          domain: "finance",
           state: "draft",
-          version: "1",
-          updatedAt: "2026-08-21T12:00:00Z",
-          criteriaCount: null,
-          lastScore: null,
           provenance: "benchmark_reference",
-        },
+        }),
         taskPage(0, "Page zero").items[0]!,
       ],
       total: 2,
@@ -708,7 +657,7 @@ describe("TasksPage", () => {
   });
 
   it("renders empty and failed source pages without fixture fallback", async () => {
-    const load = vi.spyOn(api, "fetchTaskList").mockResolvedValue(EMPTY_PAGE);
+    const load = vi.spyOn(datasetApi, "fetchOwnTaskPage").mockResolvedValue(EMPTY_PAGE);
 
     const empty = renderPage();
     expect(
