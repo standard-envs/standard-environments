@@ -285,7 +285,7 @@ function BenchmarkDetailForDataset({
   const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
   const pageFullySelected =
     pageTaskIds.length > 0 && pageUnselectedIds.length === 0;
-  const remainingCapacity = MAX_SUBSET_TASKS - selectedTaskIds.size;
+  const remainingCapacity = MAX_SUBSET_TASKS - launchTaskIds.length;
   /* Only an empty page blocks the header outright — removing an already
      partially selected page never exceeds the cap (PR 232 review). */
   const pageCannotFitSelection =
@@ -620,7 +620,7 @@ function BenchmarkDetailForDataset({
                 isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
                 isDisabled: (id) =>
                   wholeBenchmarkSelected ||
-                  (!selectedTaskIds.has(id) && selectedTaskIds.size >= MAX_SUBSET_TASKS),
+                  (!selectedTaskIds.has(id) && launchTaskIds.length >= MAX_SUBSET_TASKS),
                 onToggle: toggleTaskSelection,
                 header: {
                   label: "Select all tasks on this page",

@@ -300,6 +300,27 @@ it("drops a picked member from the launch once a refetch reports it unrunnable",
   });
 });
 
+it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {
+  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
+  serve(members);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  serve([
+    members[0],
+    members[1],
+    { ...members[2], task: { ...members[2].task, runReadiness: blockedReadiness } },
+    ...members.slice(3),
+  ]);
+  await act(() => client.invalidateQueries());
+
+  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+}, 60000);
+
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
   const user = userEvent.setup();

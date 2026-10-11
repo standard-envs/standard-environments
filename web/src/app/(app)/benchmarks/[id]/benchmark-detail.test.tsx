@@ -1054,6 +1054,32 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
   }, 60000);
 
+  it("frees a subset slot when a picked task at the 500-task cap turns unrunnable", async () => {
+    const blockedNow = {
+      ...task(1),
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+    };
+    let first = manyTasksPage(0, 500, 600, 500);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [], total: 600, derived: false, truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
+      (query?.offset ?? 0) === 0 ? first : manyTasksPage(500, 100, 600, 500),
+    );
+    const user = userEvent.setup();
+    const { client } = renderDetail(APEX_AGENTS_ID);
+    await user.selectOptions(await screen.findByLabelText("per page"), "500");
+    await user.click(await screen.findByRole("checkbox", { name: "Select all tasks on this page" }));
+    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
+    first = { ...first, items: [blockedNow, ...first.items.slice(1)] };
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
+    await user.click(corpusPageButton("Next page"));
+
+    expect(await screen.findByRole("checkbox", { name: "Select Task 501" })).toBeEnabled();
+  }, 60000);
+
   it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({

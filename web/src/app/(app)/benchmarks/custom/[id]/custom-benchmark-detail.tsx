@@ -584,8 +584,8 @@ function MemberTable({
                   isSelected: (id) => selected.has(id),
                   isDisabled: (id) =>
                     !selected.has(id) &&
-                    selected.size >= MAX_SUBSET_TASKS &&
-                    selected.size + 1 < order.length,
+                    launchIds.length >= MAX_SUBSET_TASKS &&
+                    launchIds.length + 1 < order.length,
                   onToggle: toggle,
                   header: {
                     label: "Select every task",
