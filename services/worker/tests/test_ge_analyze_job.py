@@ -30,9 +30,8 @@ ORIGIN = "https://ge.test"
 async def test_the_job_runs_with_its_own_key_and_loses_it_when_it_ends(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """The spec's agent secrets hold the key, URL and analysis id, the stored job
-    config holds none of them, and a job that ends without publishing fails its
-    analysis and leaves its key revoked."""
+    """The spec's agent secrets hold the key, URL and analysis id and the stored config
+    holds none; a job ending unpublished fails its analysis and revokes its key."""
     folder = tmp_path / "overlay" / "analyze-runs"
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text("---\nname: analyze-runs\n---\n# Analyze runs\n")

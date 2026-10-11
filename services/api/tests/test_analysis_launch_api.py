@@ -210,9 +210,8 @@ async def test_the_jobs_report_fills_its_launch_and_the_next_launch_reads_it(
 async def test_the_job_gets_its_own_key_and_loses_it_when_it_ends(
     client, api_app, session, users
 ) -> None:
-    """Each launch attempt mints a fresh key (revoking the last), the agent gets the
-    URL and the analysis id beside it, and the job's end revokes it and fails an
-    analysis that was never filled."""
+    """Each attempt mints a fresh key and revokes the last; the job's end revokes it
+    and fails an analysis never filled. The agent also gets the URL and analysis id."""
     _with_web_origin(api_app, ORIGIN)
     await _plugin(session)
     group_id = (await _custom_run_group(session, OWNER)).group_id
@@ -307,3 +306,60 @@ async def test_an_analysis_whose_job_ended_elsewhere_reads_failed(
         "cancelled by its owner",
     )
     assert read.json()["files"] == []
+
+
+async def test_a_second_click_returns_the_running_launch(
+    client, api_app, session, users
+) -> None:
+    """Review (ge-analyze launch): while one launch of a target is queued, another
+    click returns it instead of queueing a second job, machine and key."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    credential_id = await _credential(client)
+
+    first = (await _launch(client, group_id, credential_id)).json()
+    second = await _launch(client, group_id, credential_id)
+
+    assert second.status_code == 202, second.text
+    assert second.json()["analysis_id"] == first["analysis_id"]
+    jobs = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.kind == GE_ANALYZE_KIND)
+    )
+    assert jobs == 1
+
+
+async def test_a_job_that_published_ends_ready_with_its_key_revoked(
+    client, api_app, session, users, tmp_path: Path
+) -> None:
+    """Review (ge-analyze launch): the end of a job whose report landed revokes its
+    key and leaves the analysis ready, with no error."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
+    job = await session.get(JobSubmission, UUID(launched["job_id"]))
+    assert job is not None
+    await launch_secrets(session, job, api_app.state.services.settings)
+    await session.commit()
+    filled = await client.post(
+        f"/analyses?group_id={group_id}&producer=p&launch={launched['analysis_id']}",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert filled.status_code == 201, filled.text
+
+    await record_launch_end(session, UUID(launched["job_id"]), run_error=None)
+    await session.commit()
+
+    row = await session.get(
+        Analysis, UUID(launched["analysis_id"]), populate_existing=True
+    )
+    assert row is not None
+    assert (row.status, row.error, row.key_prefix) == ("ready", None, None)
+    key = await session.scalar(
+        sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
+    )
+    assert key is not None and key.revoked_at is not None

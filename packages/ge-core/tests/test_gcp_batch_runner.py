@@ -8273,3 +8273,25 @@ async def test_unknown_contract_cannot_authorize_a_mutable_runner_tag(
     reason = await h.runner.contract_reason()
     assert reason is not None and reason.startswith("runner_image_unverified:")
     h.runner.publication_verifier.assert_not_awaited()
+
+
+async def test_a_jobs_own_agent_secrets_travel_only_in_its_secret_payload(
+    tmp_path: Path,
+) -> None:
+    """Review (ge-analyze launch): the adapter writes `agent_secret_env` into the
+    job's Secret Manager payload, never into the Batch request or a manifest."""
+    h = Harness(tmp_path)
+    key = "ge-sk-0123456789ab.analysis-job-secret-value"
+    spec = h.spec().model_copy(
+        update={"agent_secret_env": {"RUN_ANALYSIS_API_KEY": key}}
+    )
+    await h.launch(spec)
+
+    payload = SecretPayload.model_validate_json(
+        h.secrets.payloads[f"ge-job-{spec.job_id}"]
+    )
+    assert payload.agent_secret_env == {"RUN_ANALYSIS_API_KEY": key}
+    [request] = h.batch.requests
+    assert key not in json.dumps([request.plain_env, request.secret_env, request.args])
+    manifest = await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+    assert key.encode() not in manifest

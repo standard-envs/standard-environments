@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -723,7 +724,11 @@ async def dataset_leaderboard(
     # on each leaderboard read.
     latest_analysis = (
         sa.select(Analysis.analysis_id)
-        .where(Analysis.round_id == CompletedRound.round_id)
+        .where(
+            Analysis.round_id == CompletedRound.round_id,
+            # A launch still running has no report to open.
+            Analysis.status == AnalysisStatus.READY,
+        )
         .order_by(
             Analysis.round_revision.desc(),
             Analysis.created_at.desc(),

@@ -22,6 +22,7 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     add_analysis,
     list_analyses,
+    named_jobs,
     resolve_target,
     target_row,
 )
@@ -129,6 +130,9 @@ async def launch_analysis(
         )
     except TrialAnalysisRefused as exc:
         raise AnalysisLaunchRefused(str(exc), code=exc.code or "no_credential") from exc
+    active = await _active_launch(session, spec, principal)
+    if active is not None:
+        return active
     plugin = await session.get(AnalysisPlugin, PLUGIN_NAME)
     assert plugin is not None
     overlay = await session.get(SkillOverlay, plugin.skill_overlay_id)
@@ -171,6 +175,36 @@ async def launch_analysis(
     row.agent = agent
     await add_analysis(session, row, spec)
     return row
+
+
+async def _active_launch(
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+) -> Analysis | None:
+    """The caller's launch of exactly *spec* whose job has not ended, locked so two
+    clicks cannot both start one; a second click returns it."""
+    named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
+    key = f"{spec.kind}:{named}"
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge-analyze:{principal.user_id}:{key}"},
+    )
+    candidates = await session.scalars(
+        sa.select(Analysis)
+        .join(JobSubmission, JobSubmission.job_id == Analysis.job_id)
+        .where(
+            Analysis.submitted_by == principal.user_id,
+            Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.target_kind == spec.kind,
+            Analysis.round_id.is_not_distinct_from(spec.round_id),
+            Analysis.group_id.is_not_distinct_from(spec.group_id),
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .order_by(Analysis.created_at.desc())
+    )
+    for row in candidates:
+        if set(await named_jobs(session, row.analysis_id)) == set(spec.job_ids):
+            return row
+    return None
 
 
 def instruction(spec: AnalysisTargetSpec, *, previous: Analysis | None) -> str:

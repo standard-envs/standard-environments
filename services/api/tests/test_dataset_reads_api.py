@@ -4697,3 +4697,34 @@ async def test_the_generic_analyses_route_takes_a_round_target(
     )
     ids = [[row["analysis_id"] for row in page.json()] for page in (generic, own)]
     assert ids == [[body["analysis_id"]], [body["analysis_id"]]]
+
+
+async def test_the_leaderboard_links_a_ready_analysis_not_a_newer_queued_launch(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (ge-analyze launch): an in-app launch is queued with no report, so the
+    round's row keeps linking the newest analysis that has one."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "report"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    session.add(
+        Analysis(
+            target_kind="round",
+            round_id=stored.round_id,
+            round_revision=1,
+            producer="run-analysis@0.3.0",
+            status="queued",
+            submitted_by="dev-contributor",
+        )
+    )
+    await session.commit()
+
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+
+    latest = board.json()["items"][0]["latest_analysis_id"]
+    assert latest == published.json()["analysis_id"]

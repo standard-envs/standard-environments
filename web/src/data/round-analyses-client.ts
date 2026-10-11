@@ -18,7 +18,8 @@ export interface RoundAnalysis {
   readonly currentRevision: number;
   /** True once the round's members changed after the revision this read. */
   readonly stale: boolean;
-  readonly fileCount: number;
+  /** Null while an in-app launch runs; it has no report yet. */
+  readonly fileCount: number | null;
   readonly producer: string;
   readonly model: string | null;
   readonly author: string;
@@ -40,7 +41,7 @@ const roundAnalysisWireSchema = z.object({
   round_revision: z.number().int().positive(),
   current_revision: z.number().int().positive(),
   stale: z.boolean(),
-  file_count: z.number().int().positive(),
+  file_count: z.number().int().positive().nullable(),
   producer: z.string().min(1),
   model: z.string().nullable(),
   author: z.string(),

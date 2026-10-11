@@ -56,6 +56,7 @@ __all__ = [
     "add_analysis",
     "analysis_facts",
     "list_analyses",
+    "named_jobs",
     "read_analysis_file",
     "read_analysis_tree",
     "resolve_target",
@@ -261,7 +262,7 @@ async def _queued_launch(
     """The caller's queued analysis *launch* of exactly *spec*, locked; refused when
     it is another user's, already filled, or of a different target."""
     row = await session.get(Analysis, launch, with_for_update=True)
-    named = set(await _named_jobs(session, launch)) if row is not None else set()
+    named = set(await named_jobs(session, launch)) if row is not None else set()
     if (
         row is None
         or row.submitted_by != principal.user_id
@@ -275,7 +276,7 @@ async def _queued_launch(
     return row
 
 
-async def _named_jobs(session: AsyncSession, analysis_id: UUID) -> list[UUID]:
+async def named_jobs(session: AsyncSession, analysis_id: UUID) -> list[UUID]:
     """The jobs a jobs analysis names."""
     found = await session.scalars(
         sa.select(AnalysisJob.job_id).where(AnalysisJob.analysis_id == analysis_id)

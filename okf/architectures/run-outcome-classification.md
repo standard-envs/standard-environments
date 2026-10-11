@@ -36,6 +36,11 @@ verified:
     method: "Timeout scores zero (2026-10-10): read the new row and paragraph against ungraded_agent_timeout and timeout_zero_view in attempt_outcome.py, ingest_trial_result in results.py, _promote_graded_timeouts in ge_worker/service.py and _backfill_graded_timeouts, and their tests."
     status: pass
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T05:00:00Z"
+    details: "ge-analyze launch review (2026-10-10): the leaderboard links only a ready analysis, and a second launch of a queued target returns the first."
+    method: "ge-analyze launch review (2026-10-10): read both sentences against dataset_leaderboard's latest_analysis subquery, _active_launch and their two tests; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T04:00:00Z"
     details: "ge-analyze launch (2026-10-10): a new paragraph says how POST /analyses/launch runs the plugin in the app: its refusals, the generated CAS task with the plugin's cas: skill, the queued row, the launch= upload that fills it, and failed on a job that ended unfilled."
     method: "ge-analyze launch (2026-10-10): read the paragraph against services/analysis_launch.py, routers/analyses.py and tests/test_analysis_launch_api.py; the rest of the note was not re-read."
@@ -882,8 +887,8 @@ Publishing needs the contributor role (or admin), as `POST /bundles` does, so a 
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists a page of them (50 by default, at most 200) newest first with `stale`
 once the round's revision has moved on, `GET /analyses/{id}` adds the file tree, and
 `GET /analyses/{id}/files/content` returns one bounded UTF-8 file through the task
-tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
-the newest upload, and the table's
+tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the `ready` analysis of the highest revision and
+then the newest upload (a launch still running has no report to link), and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,
@@ -924,7 +929,8 @@ skill (the row's skill overlay folder, given to the agent as a `cas:` skill), na
 target's newest `ready` analysis so the agent grades its suggestions, and writes a `queued`
 analysis beside a `ge_analyze` job on the default lane. The agent's upload names
 `launch=<analysis id>` and fills that row (`ready`), only for its launcher and only once; an
-analysis whose job ended without filling it reads `failed` with the job's error. Operators
+analysis whose job ended without filling it reads `failed` with the job's error. A second
+launch of the same target by the same user while the first is queued returns the first. Operators
 point the row at a pushed overlay with `ge_api.cli analysis-plugin set`.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
