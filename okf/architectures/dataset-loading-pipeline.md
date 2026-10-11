@@ -882,7 +882,8 @@ Outside `local`, only the owner starts a dataset pipeline: classification spends
 
 ## Runner preparation (2026-10-01)
 
-API `get_services` binds the trusted Temporal runner-publication verifier to capable adapters, including injected services.
+API startup binds the trusted Temporal runner-publication verifier before capability probes.
+`get_services` retains the same binding for injected services.
 Readiness can then adopt a verified runner publication before admitting the separate toolchain hold.
 
 Evaluation jobs complete dataset-image publication and frozen sandbox-image preflight before their separate `runner_image` hold. The new `RunnerImageWorkflow` serves a dedicated runner queue and builds the provider toolchain, not the task images or taxonomy artifacts described here.

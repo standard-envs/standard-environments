@@ -8273,3 +8273,59 @@ async def test_unknown_contract_cannot_authorize_a_mutable_runner_tag(
     reason = await h.runner.contract_reason()
     assert reason is not None and reason.startswith("runner_image_unverified:")
     h.runner.publication_verifier.assert_not_awaited()
+
+
+async def test_attaching_publication_verifier_expires_stale_readiness(
+    tmp_path, monkeypatch
+) -> None:
+    """Late trust configuration adopts a signed replacement without waiting for TTL."""
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    statuses[new] = 200
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            IMAGE_PIN if digest == repository + "@" + old else SAME_PIN
+        )
+    )
+    reason = await h.runner.contract_reason()
+    assert reason is not None and "runner_image_behind_contract" in reason
+    verifier = AsyncMock(return_value=True)
+    h.runner.publication_verifier = verifier
+    assert await h.runner.contract_reason() is None
+    assert h.runner.runner_image_info["digest"] == repository + "@" + new
+    verifier.assert_awaited_once_with(
+        "gcpbatch", repository, contract, repository + "@" + new
+    )
+    # Adoption clears readiness; warm the verdict for the newly selected digest.
+    assert await h.runner.contract_reason() is None
+    assert verifier.await_count == 2
+    h.runner.publication_verifier = verifier
+    assert await h.runner.contract_reason() is None
+    assert verifier.await_count == 2
+    assert h.batch.requests == []
+
+
+async def test_verifier_change_fences_inflight_readiness(tmp_path, monkeypatch) -> None:
+    """A probe begun without trust cannot restore its refusal after trust attaches."""
+    h = Harness(tmp_path)
+    arrived, release = asyncio.Event(), asyncio.Event()
+
+    async def old_probe(*, refresh=False):
+        """Hold an untrusted result across verifier configuration."""
+        arrived.set()
+        await release.wait()
+        raise GcpBatchRefused("runner_image_behind_contract: old")
+
+    monkeypatch.setattr(h.runner, "_runner_image", old_probe)
+    task = asyncio.create_task(h.runner.contract_reason())
+    await arrived.wait()
+    h.runner.publication_verifier = AsyncMock(return_value=True)
+    release.set()
+    assert await task == "runner_image_behind_contract: old"
+    probe = AsyncMock(return_value="registry.test/ge/runner@sha256:" + "f" * 64)
+    monkeypatch.setattr(h.runner, "_runner_image", probe)
+    assert await h.runner.contract_reason() is None
+    probe.assert_awaited_once()
