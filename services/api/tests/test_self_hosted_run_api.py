@@ -1770,7 +1770,7 @@ async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
         .where(EndpointModel.gateway_alias == agent_alias)
         .values(disappeared_at=datetime.now(UTC))
     )
-    # Review: a judge with a Studio load setting read as drift from a frozen None.
+    # A judge with a Studio load setting must not read as drift from a frozen None.
     await session.execute(
         sa.update(EndpointModel)
         .where(EndpointModel.gateway_alias == judge_alias)
@@ -1801,7 +1801,7 @@ async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
 async def test_a_regrade_keeping_its_judge_rebuilds_on_the_current_gateway(
     client: httpx.AsyncClient, session, task, api_app, tmp_path
 ) -> None:
-    """PR 813 review: the judge-only key is fresh, so a source on an older gateway
+    """The judge-only key is fresh, so a source on an older gateway
     rebuilds on the current one, as a switched judge (445) does."""
     trial, judge_alias, _ = await _self_hosted_grading_source(
         client, session, task, api_app, tmp_path

@@ -7579,7 +7579,7 @@ async def test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model
 async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """PR 813 review: a judge credential replaces the verifier's gateway env, so a
+    """A judge credential replaces the verifier's gateway env, so a
     kept codex judge needs no clone of the hosted agent route, nor a gateway."""
     from ge_api.db.tables import JobEnv
 
@@ -8426,7 +8426,7 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
 async def test_a_non_owner_cannot_regrade_keeping_a_platform_billed_judge(
     client, api_app, session, users, task, tmp_path, local_oidc
 ) -> None:
-    """PR 813 review: a kept billed judge takes `_regrade_source_judge_route`, which
+    """A kept billed judge takes `_regrade_source_judge_route`, which
     needs the same owner check as a switch to one."""
     from ge_api.db.tables import JobEnv
 

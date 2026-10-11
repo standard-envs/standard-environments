@@ -1283,7 +1283,7 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
 async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_rerun(
     client, session, users, fake_catalogs
 ) -> None:
-    """PR 813 review: `retry-grading` hands back an active replacement, so planning
+    """`retry-grading` hands back an active replacement, so planning
     that task again made the panel count a regrade it never launched."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
