@@ -123,7 +123,7 @@ async def launch_analysis(
         raise AnalysisLaunchRefused(
             "analyzing a round requires the contributor role", code="forbidden"
         )
-    target = await resolve_target(session, spec, principal)
+    target = await resolve_target(session, spec, principal, finished_only=True)
     try:
         resolved = await resolve_agent_credential(
             session, agent=agent, credential_id=credential_id, user_id=principal.user_id

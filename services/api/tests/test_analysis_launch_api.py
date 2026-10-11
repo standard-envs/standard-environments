@@ -363,3 +363,23 @@ async def test_a_job_that_published_ends_ready_with_its_key_revoked(
         sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
     )
     assert key is not None and key.revoked_at is not None
+
+
+async def test_a_launch_names_finished_runs_only(
+    client, api_app, session, users
+) -> None:
+    """A run still queued has nothing to analyze: launching on it is the target's 404,
+    as an upload naming it is."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    queued = JobSubmission(harbor_job_config={}, submitted_by=OWNER)
+    session.add(queued)
+    await session.commit()
+
+    refused = await client.post(
+        "/analyses/launch",
+        json={"job_ids": [str(queued.job_id)], "agent": "claude-code", "model": "m"},
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 404, refused.text
