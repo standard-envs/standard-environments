@@ -214,6 +214,35 @@ it("blocks selecting a member the API reports as unrunnable, with its reason", a
   expect(box).not.toBeChecked();
 });
 
+it("clears the header selection on a second click when a member is not runnable", async () => {
+  const blocked = member(1);
+  serve([
+    {
+      ...blocked,
+      task: {
+        ...blocked.task,
+        runReadiness: {
+          runnable: false,
+          admission: "needs_review",
+          reason: "Not accepted yet.",
+          canTrust: false,
+        },
+      },
+    },
+    member(2),
+  ]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  const header = await screen.findByRole("checkbox", { name: "Select every task" });
+  await user.click(header);
+  expect(header).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+  await user.click(header);
+  expect(header).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+});
+
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
   const user = userEvent.setup();

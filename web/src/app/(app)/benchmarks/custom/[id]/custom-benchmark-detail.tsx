@@ -481,6 +481,13 @@ function MemberTable({
     return member ? [{ task: member.task, runCount: member.runCount, index: pageStart + offset }] : [];
   });
   const allSelected = selected.size === order.length;
+  // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
+  const runnableIds = order.filter((id) => {
+    const row = byId.get(id);
+    return !row || isSelectable(row.task);
+  });
+  const allRunnableSelected = runnableIds.length > 0 && runnableIds.every((id) => selected.has(id));
+  const someRunnableSelected = runnableIds.some((id) => selected.has(id));
   const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
   const launchable = selected.size > 0 && !dirty && !overLimit;
   // Mounted on first use and hidden after, so run settings survive order edits.
@@ -563,16 +570,9 @@ function MemberTable({
                   onToggle: toggle,
                   header: {
                     label: "Select every task",
-                    checked: allSelected,
-                    onToggle: () =>
-                      setSelected(
-                        allSelected
-                          ? new Set()
-                          : new Set(order.filter((id) => {
-                            const row = byId.get(id);
-                            return !row || isSelectable(row.task);
-                          })),
-                      ),
+                    checked: allRunnableSelected,
+                    indeterminate: someRunnableSelected && !allRunnableSelected,
+                    onToggle: () => setSelected(allRunnableSelected ? new Set() : new Set(runnableIds)),
                   },
                 }
               : undefined
