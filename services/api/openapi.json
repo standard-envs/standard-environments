@@ -19626,6 +19626,181 @@
         "title": "TrustRead",
         "type": "object"
       },
+      "UploadFileRef": {
+        "additionalProperties": false,
+        "description": "One file of a task to upload: its path in the task, sha256, size and mode.",
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "executable": {
+            "default": false,
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size"
+        ],
+        "title": "UploadFileRef",
+        "type": "object"
+      },
+      "UploadSessionCreate": {
+        "additionalProperties": false,
+        "description": "A task's file list, sent ahead of its bytes.",
+        "properties": {
+          "allow": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allow",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/UploadFileRef"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "UploadSessionCreate",
+        "type": "object"
+      },
+      "UploadSessionRead": {
+        "description": "An open upload: what the client still has to send, and until when.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "needed_bytes": {
+            "title": "Needed Bytes",
+            "type": "integer"
+          },
+          "needed_count": {
+            "title": "Needed Count",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "expires_at",
+          "file_count",
+          "needed_count",
+          "needed_bytes"
+        ],
+        "title": "UploadSessionRead",
+        "type": "object"
+      },
+      "UploadTargetPage": {
+        "description": "A page of upload targets; `next_start` asks for the next one.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UploadTargetRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Start"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "UploadTargetPage",
+        "type": "object"
+      },
+      "UploadTargetRead": {
+        "description": "Where one needed file goes: a signed resumable start, or an API PUT.",
+        "properties": {
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "gcs-resumable",
+              "put"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "path",
+          "size",
+          "protocol",
+          "url"
+        ],
+        "title": "UploadTargetRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -32275,6 +32450,193 @@
         "summary": "Live ATIF trajectory preview",
         "tags": [
           "trials"
+        ]
+      }
+    },
+    "/uploads": {
+      "post": {
+        "description": "Check the list against the bundle caps and record which files must be sent:\nevery one the caller's own versions of the task do not already hold.",
+        "operationId": "createUpload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadSessionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open a task upload from its file list",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/files/{ordinal}": {
+      "put": {
+        "description": "Stream the body to the file's staging object; a store that signs uploads\nrefuses this, so on GCS no file's bytes reach the API.",
+        "operationId": "putFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ordinal",
+            "required": true,
+            "schema": {
+              "title": "Ordinal",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send one file through the API, where the store signs no upload URL",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/finalize": {
+      "post": {
+        "description": "Read each file back against its listed sha256 and size, run the credential\ncheck, publish and index; a repeat answers with the same task (200).",
+        "operationId": "finalizeUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify the upload's files and index the task",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/targets": {
+      "get": {
+        "description": "Signed resumable-start URLs, or API PUT paths on a store that signs nothing.",
+        "operationId": "listTargets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Start",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTargetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where to send the upload's missing files",
+        "tags": [
+          "bundles"
         ]
       }
     }

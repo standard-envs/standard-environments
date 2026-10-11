@@ -154,6 +154,28 @@ class ObjectStorage(Protocol):
         a local file; the reader is consumed exactly once."""
         ...
 
+    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
+        """A signed URL starting a resumable upload of staging object *name*, or
+        None when the store signs nothing and the API takes the bytes (`put_staged`)."""
+        ...
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Write exactly *size* bytes of *reader* as staging object *name*, replacing
+        any earlier copy; a longer or shorter stream raises `CorruptObject`."""
+        ...
+
+    def open_staged(self, name: str) -> BinaryIO:
+        """A blocking, unverified stream of staging object *name*; `FileNotFoundError`
+        when nothing is staged under it."""
+        ...
+
+    async def publish_staged(
+        self, name: str, *, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Move staging object *name*, which the caller read back as *digest*, to its
+        content address and drop the staged copy."""
+        ...
+
     async def extract_dir(self, digest: str, target: Path) -> None:
         """Unpack a stored archive into `target`."""
         ...

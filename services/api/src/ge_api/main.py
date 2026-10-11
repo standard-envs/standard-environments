@@ -65,6 +65,7 @@ from ge_api.routers import (
     skill_overlays,
     tasks,
     trials,
+    uploads,
 )
 from ge_api.routers import (
     endpoints as endpoints_router,
@@ -542,6 +543,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(identity.router)
     app.include_router(agents.router)
     app.include_router(bundles.router)
+    app.include_router(uploads.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)

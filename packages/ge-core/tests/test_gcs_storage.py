@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
+import hashlib
+import io
 import math
 import sys
 import tarfile
@@ -28,6 +31,7 @@ from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend
 from ge_core.layer_manifest import LayerEntry
+from ge_core.storage_stream import CorruptObject
 
 BUCKET = "ticket-119-cas"
 PROJECT = "ticket-119-project"
@@ -1482,3 +1486,53 @@ def test_fake_blob_delete_takes_the_real_parameters() -> None:
 
     real = list(inspect.signature(Blob.delete).parameters)
     assert list(inspect.signature(FakeBlob.delete).parameters) == real
+
+
+async def test_an_upload_url_signs_a_resumable_start_on_the_staging_object() -> None:
+    """The client starts a resumable upload of `staging/uploads/<name>`, never of a
+    content address it could poison."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=AdcLikeCredentials(valid=True),
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+
+    url = await storage.upload_url("abc-3", expires_seconds=5000)
+
+    call = bucket.signed_calls[-1]
+    assert call["key"] == "staging/uploads/abc-3"
+    assert call["method"] == "POST"
+    assert call["headers"] == {"x-goog-resumable": "start"}
+    assert _ttl_seconds(call["expiration"]) == 900
+    assert "staging/uploads/abc-3" in url
+    with pytest.raises(ValueError, match="letters, digits and dashes"):
+        await storage.upload_url("../sha256/x")
+
+
+async def test_a_staged_upload_publishes_to_its_digest_and_leaves_no_copy() -> None:
+    """Bytes put in staging read back as written, then move to their content address."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    data = b"staged bytes\n"
+    digest = digest_of(data)
+
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+    with storage.open_staged("s1-0") as staged:
+        assert staged.read() == data
+    md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+    stored = await storage.publish_staged(
+        "s1-0", digest=digest, size=len(data), md5=md5
+    )
+
+    assert stored.digest == digest
+    assert bucket.objects[key_for(digest)].data == data
+    assert "staging/uploads/s1-0" not in bucket.objects
+    with pytest.raises(FileNotFoundError):
+        storage.open_staged("s1-0")
+    with pytest.raises(CorruptObject):
+        await storage.put_staged("s1-1", io.BytesIO(data), size=len(data) + 1)

@@ -661,6 +661,63 @@ class LocalFileStorage:
         del expires_seconds
         return self._path_for(digest).as_uri()
 
+    def _staged_path(self, name: str) -> Path:
+        """Staging object *name*'s file, in the store's own swept `tmp`."""
+        if not name or not name.replace("-", "").isalnum():
+            raise ValueError(f"staging name must be letters, digits and dashes: {name}")
+        return self._root / "tmp" / f"upload-{name}"
+
+    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
+        """None: a local store signs nothing, so the API takes the bytes itself."""
+        del name, expires_seconds
+        return None
+
+    def _put_staged_sync(self, name: str, reader: IO[bytes], size: int) -> None:
+        """Copy exactly *size* bytes to a temp file, then move it to *name*."""
+        target = self._staged_path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as stage:
+                copied = 0
+                while chunk := reader.read(STREAM_CHUNK_BYTES):
+                    copied += len(chunk)
+                    if copied > size:
+                        break
+                    stage.write(chunk)
+            if copied != size:
+                raise CorruptObject("stream length does not match its declared size")
+            os.replace(tmp_name, target)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Write *size* bytes of *reader* as staging object *name*."""
+        await asyncio.to_thread(self._put_staged_sync, name, reader, size)
+
+    def open_staged(self, name: str) -> BinaryIO:
+        """The staged file, read as it is."""
+        return self._staged_path(name).open("rb")
+
+    async def publish_staged(
+        self, name: str, *, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Move the staged file to *digest*'s path, or drop it when one is there."""
+        del md5
+        staged, target = self._staged_path(name), self._path_for(digest)
+
+        def publish() -> None:
+            """Rename into place; content addressing makes an existing copy equal."""
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                staged.unlink()
+            else:
+                os.replace(staged, target)
+
+        await asyncio.to_thread(publish)
+        return StoredObject(digest=digest, size_bytes=size)
+
 
 # --- layers: per-file content addressing (SPEC 12, D23, ticket 005) --------
 #

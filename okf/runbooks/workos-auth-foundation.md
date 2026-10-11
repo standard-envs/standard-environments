@@ -3,9 +3,14 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-10T23:30:41.947197+00:00"
+timestamp: "2026-10-11T12:25:09.524232+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T12:25:09Z"
+    details: "Upload sessions (2026-10-11): the bridge paragraph says ge push now sends only its file list and finalize through the bridge."
+    method: "Read the sentence against cli/_push.upload and routers/uploads.py. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
@@ -202,7 +207,9 @@ without the Origin check, for FastAPI to verify; a session still wins over a key
 (session, key or dev user) may have two uploads in flight through the bridge
 (`POST /bundles`, `/skill-overlays`, `/rounds/{id}/analyses` and `/analyses`, every
 `store_streamed_bundle` route, and `POST /skill2env/sources/upload`), and six in all, so two of the
-API's eight readers stay free (429 past either). The proxy skips exactly those five paths: Next buffers the body of a
+API's eight readers stay free (429 past either). `ge push` no longer sends task bytes through
+the bridge: only its upload session's file list, target pages and finalize pass here, and its
+files go to signed storage URLs (on a local store, to `PUT /uploads/{id}/files/{n}`). The proxy skips exactly those five paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the

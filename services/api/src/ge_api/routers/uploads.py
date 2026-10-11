@@ -1,0 +1,136 @@
+"""Task uploads straight to object storage: list the files, send the missing ones to
+their signed targets, finalize. No file's bytes pass through the web tier."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+
+from ge_api.deps import Contributor, CoreServices, DbSession, Storage, UploadSlot
+from ge_api.routers.bundles import ingest_refusals, ingest_response
+from ge_api.schemas import (
+    BundleIngestResponse,
+    UploadSessionCreate,
+    UploadSessionRead,
+    UploadTargetPage,
+)
+from ge_api.services.bundle_stream import staged_upload
+from ge_api.services.upload_sessions import (
+    UploadSessionLimit,
+    UploadSessionNotFound,
+    finalize,
+    needed_file,
+    open_session,
+    upload_targets,
+)
+
+router = APIRouter(prefix="/uploads", tags=["bundles"])
+
+
+@contextmanager
+def _session_errors() -> Iterator[None]:
+    """A missing session as 404 and the open-session cap as 429."""
+    try:
+        yield
+    except UploadSessionNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except UploadSessionLimit as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            str(exc),
+            headers={"Retry-After": "60"},
+        ) from exc
+
+
+@router.post(
+    "",
+    response_model=UploadSessionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Open a task upload from its file list",
+)
+async def create_upload(
+    body: UploadSessionCreate,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+) -> UploadSessionRead:
+    """Check the list against the bundle caps and record which files must be sent:
+    every one the caller's own versions of the task do not already hold."""
+    with _session_errors(), ingest_refusals():
+        return await open_session(session, storage, principal, body)
+
+
+@router.get(
+    "/{session_id}/targets",
+    response_model=UploadTargetPage,
+    summary="Where to send the upload's missing files",
+)
+async def list_targets(
+    session_id: UUID,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    start: Annotated[int, Query(ge=0)] = 0,
+) -> UploadTargetPage:
+    """Signed resumable-start URLs, or API PUT paths on a store that signs nothing."""
+    with _session_errors():
+        return await upload_targets(
+            session, storage, principal, session_id, start=start
+        )
+
+
+@router.put(
+    "/{session_id}/files/{ordinal}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Send one file through the API, where the store signs no upload URL",
+)
+async def put_file(
+    session_id: UUID,
+    ordinal: int,
+    request: Request,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    _slot: UploadSlot,
+) -> Response:
+    """Stream the body to the file's staging object; a store that signs uploads
+    refuses this, so on GCS no file's bytes reach the API."""
+    with _session_errors(), ingest_refusals():
+        name, size = await needed_file(session, storage, principal, session_id, ordinal)
+        await session.commit()
+        await staged_upload(storage, name, request.stream(), size=size)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{session_id}/finalize",
+    response_model=BundleIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Verify the upload's files and index the task",
+)
+async def finalize_upload(
+    session_id: UUID,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
+    response: Response,
+    _slot: UploadSlot,
+) -> BundleIngestResponse:
+    """Read each file back against its listed sha256 and size, run the credential
+    check, publish and index; a repeat answers with the same task (200)."""
+    with _session_errors(), ingest_refusals():
+        result = await finalize(
+            session,
+            storage,
+            principal,
+            session_id,
+            key_prefix=services.settings.identity.api_key_prefix,
+        )
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return await ingest_response(session, result)

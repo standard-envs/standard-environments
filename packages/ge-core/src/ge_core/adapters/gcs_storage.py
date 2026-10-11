@@ -1074,6 +1074,8 @@ class GcsStorage:
         refresh_lock: Any,
         signing_service_account: str,
         expires_seconds: int,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
     ) -> str:
         with refresh_lock:
             if not credentials.valid:
@@ -1085,14 +1087,26 @@ class GcsStorage:
             blob.generate_signed_url(
                 version="v4",
                 expiration=timedelta(seconds=expires_seconds),
-                method="GET",
+                method=method,
+                headers=headers,
                 service_account_email=signing_service_account,
                 access_token=access_token,
             )
         )
 
     async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
-        blob = self._bucket.blob(_key_for(digest))
+        return await self._signed_url(
+            self._bucket.blob(_key_for(digest)), expires_seconds
+        )
+
+    async def _signed_url(
+        self,
+        blob: Any,
+        expires_seconds: int,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """A V4 URL for *method* on *blob*, signed through IAM, at most 15 minutes."""
         signing_service_account = self._signing_service_account
         if not (signing_service_account or "").strip():
             raise ValueError("GCS signed URLs require signing_service_account")
@@ -1107,4 +1121,63 @@ class GcsStorage:
             self._credential_refresh,
             signing_service_account,
             ttl,
+            method,
+            headers,
         )
+
+    def _staged_blob(self, name: str) -> Any:
+        """Staging object *name*, under the swept `staging/` prefix."""
+        if not name or not name.replace("-", "").isalnum():
+            raise ValueError(f"staging name must be letters, digits and dashes: {name}")
+        return self._bucket.blob(f"staging/uploads/{name}")
+
+    async def upload_url(self, name: str, *, expires_seconds: int = 900) -> str | None:
+        """A signed POST that starts a resumable upload; the client sends
+        `x-goog-resumable: start` and PUTs to the session URL it gets back."""
+        return await self._signed_url(
+            self._staged_blob(name),
+            expires_seconds,
+            "POST",
+            {"x-goog-resumable": "start"},
+        )
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Upload *size* bytes of *reader* to the staging object, any earlier copy
+        deleted first so the write keeps the bucket's create-only rule."""
+        blob = self._staged_blob(name)
+        await self._delete_staging(blob)
+        hashing = HashingReader(reader)
+        async with self._operations:
+            await asyncio.to_thread(
+                blob.upload_from_file,
+                hashing,
+                size=size,
+                if_generation_match=0,
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+        trailing: bytes = await asyncio.to_thread(reader.read, 1)
+        if hashing.size != size or trailing:
+            raise CorruptObject("stream length does not match its declared size")
+
+    def open_staged(self, name: str) -> BinaryIO:
+        """The staging object as a blocking stream, a chunk per request."""
+        blob = self._staged_blob(name)
+        try:
+            blob.reload(timeout=_TIMEOUT)
+        except (NotFound, FileNotFoundError) as exc:
+            raise FileNotFoundError(f"nothing staged as {name}") from exc
+        return cast(
+            "BinaryIO", blob.open("rb", chunk_size=STREAM_CHUNK_BYTES, retry=None)
+        )
+
+    async def publish_staged(
+        self, name: str, *, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Rewrite the verified staging object to its content address, then drop it."""
+        staging = self._staged_blob(name)
+        try:
+            await self._publish_staged(staging, digest, size, md5)
+        finally:
+            await self._delete_staging(staging)
+        return StoredObject(digest=digest, size_bytes=size)

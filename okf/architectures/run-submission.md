@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T17:19:03.027962+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T12:25:09Z"
+    details: "Upload sessions (2026-10-11): a section says how ge push uploads through POST /uploads, signed staging targets and finalize; schema head 9b4d2f6a8c15."
+    method: "Read the new section against routers/uploads.py, services/upload_sessions.py, bundle_stream.staged_upload, the migration and cli/_push.upload/_send/_resumable; test_upload_sessions.py and the new cli push tests pass. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
     details: "Round 22: dotenv templates read as python-dotenv reads them, npm inline comments, a root task.toml its size refuses streams unscanned, allow limits refused before the body, the 8-header chain, and the private save scanning before its locks."
@@ -946,6 +951,24 @@ most 8, a regular file at the archive root, a member name that is not UTF-8, a m
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
+`ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
+crosses the web tier. `POST /uploads` takes the task's file list (path, sha256, size,
+executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
+path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
+open per user, 429 past that; the caller's expired sessions are deleted on their next open).
+A file is skipped only when it is in one of the caller's own five newest versions of that
+`org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
+pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`); a
+store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
+body to staging and is refused where the store signs. The CLI sends 8 MiB chunks and, after
+a dropped request, asks the session its offset and carries on; the platform key never goes
+to storage. `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
+staged ones from staging and skipped ones from their content address, refusing any whose
+sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
+same pass, publishes the staged files, writes the layer manifest and then runs the same
+credential check, parse and index as `POST /bundles` (201, or 200 when already indexed; a
+repeated finalize answers with the same task).
+
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take

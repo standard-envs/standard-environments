@@ -29,7 +29,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, read_exactly
 
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
 MAX_MEMBER_PATH_BYTES = 4096
@@ -379,3 +379,48 @@ async def store_streamed_bundle(
         if path.startswith(prefix)
     )
     return StreamedBundle(manifest, entries, collected.unpacked, flagged)
+
+
+async def staged_upload(
+    storage: ObjectStorage, name: str, body: AsyncIterator[bytes], *, size: int
+) -> None:
+    """Write the *size* bytes arriving as *body* chunks to staging object *name*,
+    with no spool; a body longer or shorter than *size* is refused."""
+    chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
+    reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
+    consumer = asyncio.ensure_future(storage.put_staged(name, reader, size=size))
+
+    async def put(item: object) -> None:
+        """Queue *item* for the store, waiting while the queue is full."""
+        while True:
+            try:
+                chunks.put_nowait(item)
+                return
+            except queue.Full:
+                if consumer.done():
+                    return
+                await asyncio.sleep(0.005)
+
+    received = 0
+    try:
+        async for chunk in body:
+            received += len(chunk)
+            if received > size:
+                raise UploadRefused(f"upload is longer than its declared {size} bytes")
+            if consumer.done():
+                break
+            if chunk:
+                await put(chunk)
+    except BaseException:
+        # The store's reader must end before the refusal leaves this call.
+        await put(_END)
+        with suppress(BaseException):
+            await consumer
+        raise
+    await put(_END)
+    try:
+        await consumer
+    except CorruptObject as exc:
+        raise UploadRefused(
+            f"upload is {received} bytes, not its declared {size}"
+        ) from exc

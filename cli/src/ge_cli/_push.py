@@ -7,10 +7,12 @@ token; it is stored once, mode 0600, and never printed back.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
 import tarfile
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +50,10 @@ CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
+#: A resumable upload's chunk; GCS takes multiples of 256 KiB.
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+#: Failed requests in a row one file's upload survives before the push gives up.
+_UPLOAD_ATTEMPTS = 4
 
 
 class PushRefused(ValueError):
@@ -210,17 +216,23 @@ class _CappedSink(io.BytesIO):
         return super().write(data)
 
 
-def pack(task_dir: Path) -> bytes:
-    """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+def publishable_files(root: Path) -> list[Path]:
+    """Harbor's publishable files under *root*, plus its `.gitignore`, in path order."""
     # harbor is a pinned dependency of ge-core, which the CLI depends on, so it is
     # always importable here (review note).
     from harbor.publisher.packager import Packager
 
-    root = task_dir.resolve()
     files = Packager.collect_files(root)
     if (root / ".gitignore").is_file():
         # The server selects files by this policy too, so it travels with them.
         files = sorted([*files, root / ".gitignore"], key=lambda f: f.relative_to(root))
+    return files
+
+
+def pack(task_dir: Path) -> bytes:
+    """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+    root = task_dir.resolve()
+    files = publishable_files(root)
     sink = _CappedSink()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (
@@ -324,24 +336,142 @@ def upload_skills(
     return response.json()
 
 
+def file_list(task_dir: Path) -> list[dict[str, Any]]:
+    """Each file `pack` ships, as the upload session lists it: path, sha256, size and
+    whether it is executable; refused past the server's caps before hashing."""
+    root = task_dir.resolve()
+    files = publishable_files(root)
+    if len(files) > MAX_BUNDLE_ENTRIES:
+        raise PushRefused(f"{len(files)} files: more files than the server accepts")
+    if sum(path.stat().st_size for path in files) > MAX_BUNDLE_DECOMPRESSED_BYTES:
+        raise PushRefused("the task unpacks past what the server accepts")
+    listed = []
+    for path in files:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while chunk := handle.read(UPLOAD_CHUNK_BYTES):
+                digest.update(chunk)
+        listed.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "digest": f"sha256:{digest.hexdigest()}",
+                "size": path.stat().st_size,
+                "executable": bool(path.stat().st_mode & 0o111),
+            }
+        )
+    return listed
+
+
+def _task_name(task_dir: Path) -> str | None:
+    """task.toml's `[task] name`, which lets the server skip files you already sent."""
+    try:
+        name = tomllib.loads((task_dir / "task.toml").read_text())["task"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return name if isinstance(name, str) else None
+
+
 def upload(
     login: Login,
     client: httpx.Client,
     task_dir: Path,
-    bundle: bytes,
     allow: list[str] | None = None,
 ) -> dict[str, Any]:
-    """POST the packed *bundle* of *task_dir* to `/bundles`, with the `--allow` globs
-    the server's own credential check applies; returns the response."""
-    response = client.post(
-        f"{login.url}/bundles",
+    """Upload *task_dir* through an upload session: list its files, send the ones the
+    server lacks straight to storage, then finalize; returns the finalize response."""
+    opened = client.post(
+        f"{login.url}/uploads",
         headers=login.headers,
-        params={"allow": allow or []},
-        files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
+        json={
+            "task": _task_name(task_dir),
+            "files": file_list(task_dir),
+            "allow": allow or [],
+        },
     )
-    if response.status_code not in (200, 201):
-        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")
-    return response.json()
+    if opened.status_code != 201:
+        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(opened)}")
+    session = f"{login.url}/uploads/{opened.json()['session_id']}"
+    start: int | None = 0
+    while start is not None:
+        page = client.get(
+            f"{session}/targets", params={"start": start}, headers=login.headers
+        )
+        if page.status_code != 200:
+            raise PushRefused(f"{task_dir.name}: upload refused: {_detail(page)}")
+        for target in page.json()["items"]:
+            _send(login, client, task_dir / target["path"], target)
+        start = page.json().get("next_start")
+    done = client.post(f"{session}/finalize", headers=login.headers)
+    if done.status_code not in (200, 201):
+        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
+    return done.json()
+
+
+def _send(
+    login: Login, client: httpx.Client, path: Path, target: dict[str, Any]
+) -> None:
+    """Send one file to its target: an API PUT carrying the key, or a signed
+    resumable upload that never sees it."""
+    url = str(target["url"])
+    if target["protocol"] == "put":
+        if not url.startswith("/uploads/"):
+            raise PushRefused(f"the platform named an odd upload path: {url}")
+        with path.open("rb") as handle:
+            response = client.put(
+                f"{login.url}{url}", headers=login.headers, content=handle
+            )
+        if response.status_code != 204:
+            raise PushRefused(f"{path.name}: upload refused: {_detail(response)}")
+        return
+    if urlparse(url).scheme != "https":
+        raise PushRefused("the platform named a non-HTTPS upload URL")
+    started = client.post(url, headers={"x-goog-resumable": "start"})
+    location = started.headers.get("location")
+    if started.status_code not in (200, 201) or not location:
+        raise PushRefused(
+            f"{path.name}: storage refused the upload: {_detail(started)}"
+        )
+    _resumable(client, location, path, int(target["size"]))
+
+
+def _resumable(client: httpx.Client, location: str, path: Path, size: int) -> None:
+    """PUT *path* to a resumable session a chunk at a time; after a dropped request
+    ask the session how much it holds and carry on from there."""
+    offset, failures = 0, 0
+    with path.open("rb") as handle:
+        while True:
+            handle.seek(offset)
+            chunk = handle.read(UPLOAD_CHUNK_BYTES)
+            span = (
+                f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
+                if chunk
+                else f"bytes */{size}"
+            )
+            try:
+                response = client.put(
+                    location, content=chunk, headers={"Content-Range": span}
+                )
+            except httpx.TransportError:
+                response = None
+            if response is not None and response.status_code in (200, 201):
+                return
+            if response is None or response.status_code >= 500:
+                failures += 1
+                if failures >= _UPLOAD_ATTEMPTS:
+                    raise PushRefused(f"{path.name}: storage kept failing; push again")
+                response = client.put(
+                    location, content=b"", headers={"Content-Range": f"bytes */{size}"}
+                )
+                if response.status_code in (200, 201):
+                    return
+            if response.status_code != 308:
+                raise PushRefused(f"{path.name}: storage refused: {_detail(response)}")
+            # A 308 names what the session holds, "bytes=0-N"; none means nothing yet.
+            held = response.headers.get("range", "")
+            persisted = int(held.rpartition("-")[2]) + 1 if held else 0
+            if persisted > offset:
+                failures = 0
+            offset = persisted
 
 
 def trust(

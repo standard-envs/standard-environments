@@ -1,0 +1,266 @@
+"""Task uploads straight to storage: a file list, the missing files, a finalize that
+verifies, checks for credentials and indexes exactly as `POST /bundles` does."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import Task, UploadSession
+from ge_api.services.bundles import archive_dir
+from ge_api.testing import as_user, write_bundle
+
+OWNER = "dev-contributor"
+OTHER = "dev-reviewer"
+#: A GitHub token shape from the platform's sensitive-shape registry.
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
+
+
+def _files(root: Path) -> list[dict]:
+    """The task's files as `ge push` lists them: path, sha256, size and mode."""
+    listed = []
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        data = path.read_bytes()
+        listed.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "executable": bool(os.stat(path).st_mode & 0o111),
+            }
+        )
+    return listed
+
+
+async def _open(client, root: Path, *, user: str = OWNER, **extra):
+    """POST the task's file list."""
+    return await client.post(
+        "/uploads",
+        json={"task": "acme/widget", "files": _files(root), **extra},
+        headers=as_user(user),
+    )
+
+
+async def _send(client, root: Path, session_id: str, *, user: str = OWNER) -> list:
+    """PUT every needed file to its target, as the CLI does on a local store."""
+    targets, start = [], 0
+    while start is not None:
+        page = await client.get(
+            f"/uploads/{session_id}/targets",
+            params={"start": start},
+            headers=as_user(user),
+        )
+        assert page.status_code == 200, page.text
+        targets += page.json()["items"]
+        start = page.json()["next_start"]
+    for target in targets:
+        assert target["protocol"] == "put"
+        sent = await client.put(
+            target["url"],
+            content=(root / target["path"]).read_bytes(),
+            headers=as_user(user),
+        )
+        assert sent.status_code == 204, sent.text
+    return targets
+
+
+async def _push(client, root: Path, *, user: str = OWNER, **extra):
+    """Open, send and finalize; returns the finalize response."""
+    opened = await _open(client, root, user=user, **extra)
+    assert opened.status_code == 201, opened.text
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id, user=user)
+    return await client.post(f"/uploads/{session_id}/finalize", headers=as_user(user))
+
+
+async def test_a_session_upload_indexes_the_task_post_bundles_would(
+    client, session, users, tmp_path: Path
+) -> None:
+    """The same files give the same task either way: the bundle route first creates
+    it, and the session route then finds it (200, created false)."""
+    root = write_bundle(tmp_path / "bundle")
+    other = write_bundle(tmp_path / "fresh", name="acme/fresh")
+
+    fresh = await _push(client, other)
+    bundled = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+    again = await _push(client, root)
+
+    assert fresh.status_code == 201, fresh.text
+    assert fresh.json()["task"]["visibility"] == bundled.json()["task"]["visibility"]
+    assert bundled.status_code == 201, bundled.text
+    assert again.status_code == 200, again.text
+    assert again.json()["task"]["task_id"] == bundled.json()["task"]["task_id"]
+    assert again.json()["archive_digest"] == bundled.json()["archive_digest"]
+
+
+async def test_a_repush_sends_only_the_changed_file(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Files the caller's own last version holds are skipped; a changed one is sent."""
+    root = write_bundle(tmp_path / "bundle")
+    first = await _push(client, root)
+    assert first.status_code == 201, first.text
+    (root / "instruction.md").write_text("A new instruction.\n")
+
+    opened = await _open(client, root)
+    targets = await _send(client, root, opened.json()["session_id"])
+    done = await client.post(
+        f"/uploads/{opened.json()['session_id']}/finalize", headers=as_user(OWNER)
+    )
+
+    assert opened.json()["needed_count"] == 1
+    assert [target["path"] for target in targets] == ["instruction.md"]
+    assert done.status_code == 201, done.text
+    assert done.json()["task"]["version"] == first.json()["task"]["version"] + 1
+
+
+async def test_another_users_files_are_never_skipped(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Skips come only from the caller's own versions, so a session never says
+    whether a file exists in someone else's task."""
+    root = write_bundle(tmp_path / "bundle")
+    assert (await _push(client, root, user=OTHER)).status_code == 201
+
+    opened = await _open(client, root)
+
+    assert opened.json()["needed_count"] == opened.json()["file_count"]
+
+
+async def test_bytes_that_differ_from_the_list_are_refused_and_nothing_indexed(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A listed digest the uploaded bytes do not hash to is refused at finalize."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    page = await client.get(f"/uploads/{session_id}/targets", headers=as_user(OWNER))
+    for target in page.json()["items"]:
+        data = (root / target["path"]).read_bytes()
+        if target["path"] == "instruction.md":
+            data = b"x" * target["size"]
+        await client.put(target["url"], content=data, headers=as_user(OWNER))
+
+    done = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+
+    assert done.status_code == 422, done.text
+    assert (
+        "instruction.md: the uploaded bytes are not the listed"
+        in (done.json()["detail"])
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+
+
+async def test_a_file_never_sent_is_refused(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Finalize before every needed file arrived names the missing one."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+
+    done = await client.post(
+        f"/uploads/{opened.json()['session_id']}/finalize", headers=as_user(OWNER)
+    )
+
+    assert done.status_code == 422, done.text
+    assert "was not uploaded" in done.json()["detail"]
+
+
+async def test_a_credential_refuses_finalize_unless_allowed(
+    client, session, users, tmp_path: Path
+) -> None:
+    """The server's credential check runs on the uploaded bytes, `allow` included."""
+    root = write_bundle(tmp_path / "bundle")
+    (root / "environment" / "fixture.py").write_text(f'KEY = "{TOKEN}"\n')
+
+    refused = await _push(client, root)
+    allowed = await _push(client, root, allow=["environment/fixture.py"])
+
+    assert refused.status_code == 422, refused.text
+    assert (
+        "environment/fixture.py: looks like a credential" in (refused.json()["detail"])
+    )
+    assert allowed.status_code == 201, allowed.text
+
+
+async def test_a_wrong_sized_put_is_refused(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A PUT body longer or shorter than the listed size stages nothing."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    page = await client.get(
+        f"/uploads/{opened.json()['session_id']}/targets", headers=as_user(OWNER)
+    )
+    target = page.json()["items"][0]
+    data = (root / target["path"]).read_bytes()
+
+    long = await client.put(target["url"], content=data + b"!", headers=as_user(OWNER))
+    short = await client.put(target["url"], content=data[:-1], headers=as_user(OWNER))
+
+    assert long.status_code == 422 and "declared" in long.json()["detail"]
+    assert short.status_code == 422 and "declared" in short.json()["detail"]
+
+
+async def test_a_second_finalize_answers_with_the_same_task(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A client retrying a finalize whose answer it lost gets the task again (200)."""
+    root = write_bundle(tmp_path / "bundle")
+    opened = await _open(client, root)
+    session_id = opened.json()["session_id"]
+    await _send(client, root, session_id)
+
+    first = await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+    second = await client.post(
+        f"/uploads/{session_id}/finalize", headers=as_user(OWNER)
+    )
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 200, second.text
+    assert second.json()["task"]["task_id"] == first.json()["task"]["task_id"]
+
+
+async def test_sessions_are_capped_owned_and_listed_files_checked(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Two open sessions per user; another user's session reads as not found; an
+    unsafe path or a list without task.toml is refused before anything is sent."""
+    root = write_bundle(tmp_path / "bundle")
+    first, second = await _open(client, root), await _open(client, root)
+    third = await _open(client, root)
+    stranger = await client.get(
+        f"/uploads/{first.json()['session_id']}/targets", headers=as_user(OTHER)
+    )
+    files = _files(root)
+    unsafe = await client.post(
+        "/uploads",
+        json={"files": [*files, {**files[0], "path": "../escape"}]},
+        headers=as_user(OTHER),
+    )
+    rootless = await client.post(
+        "/uploads",
+        json={"files": [f for f in files if f["path"] != "task.toml"]},
+        headers=as_user(OTHER),
+    )
+
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert third.status_code == 429, third.text
+    assert stranger.status_code == 404
+    assert unsafe.status_code == 422 and "unsafe path" in unsafe.json()["detail"]
+    assert rootless.status_code == 422 and "no task.toml" in rootless.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(UploadSession)
+            .where(UploadSession.owner_id == OTHER)
+        )
+        == 0
+    )

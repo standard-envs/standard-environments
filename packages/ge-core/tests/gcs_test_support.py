@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib
+import io
 import math
 import threading
 import time
@@ -251,6 +252,11 @@ class FakeBlob:
                 raise FileNotFoundError(self.name) from exc
         finally:
             bucket._leave_remote()
+
+    def open(self, mode: str, **kwargs: Any) -> io.BytesIO:
+        """`Blob.open("rb")`: the object's bytes as a stream."""
+        assert mode == "rb"
+        return io.BytesIO(self._download("open", kwargs))
 
     def download_as_bytes(self, **kwargs: Any) -> bytes:
         self._bucket.download_as_bytes_calls += 1

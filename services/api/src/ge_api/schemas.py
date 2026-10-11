@@ -1650,6 +1650,58 @@ class BundleIngestResponse(BaseModel):
     validity_gate: ValidityGateRead
 
 
+class UploadFileRef(BaseModel):
+    """One file of a task to upload: its path in the task, sha256, size and mode."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=4096)
+    digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    size: int = Field(ge=0)
+    executable: bool = False
+
+
+class UploadSessionCreate(BaseModel):
+    """A task's file list, sent ahead of its bytes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The `org/name` being pushed; only the caller's versions of it skip files.
+    task: str | None = Field(default=None, max_length=512)
+    files: list[UploadFileRef] = Field(min_length=1, max_length=100_000)
+    #: `ge push --allow` globs, applied by the credential check at finalize.
+    allow: list[str] = Field(default_factory=list)
+
+
+class UploadSessionRead(BaseModel):
+    """An open upload: what the client still has to send, and until when."""
+
+    session_id: UUID
+    expires_at: datetime
+    file_count: int
+    #: Files whose bytes the caller's own versions do not already hold.
+    needed_count: int
+    needed_bytes: int
+
+
+class UploadTargetRead(BaseModel):
+    """Where one needed file goes: a signed resumable start, or an API PUT."""
+
+    ordinal: int
+    path: str
+    size: int
+    protocol: Literal["gcs-resumable", "put"]
+    #: Absolute for `gcs-resumable`; relative to the API for `put`.
+    url: str
+
+
+class UploadTargetPage(BaseModel):
+    """A page of upload targets; `next_start` asks for the next one."""
+
+    items: list[UploadTargetRead]
+    next_start: int | None = None
+
+
 class TaskFacetField(StrEnum):
     """Which task columns may be tallied by `GET /tasks/facets`.
 

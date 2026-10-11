@@ -45,15 +45,63 @@ def login(tmp_path, monkeypatch) -> _push.Login:
     return login
 
 
-def mock_platform(monkeypatch, handler, user="dev-contributor") -> list[httpx.Request]:
-    """Route `_push.client()` to *handler*, answering whoami as *user* unless None;
-    returns the requests *handler* saw."""
-    seen: list[httpx.Request] = []
+class Seen(list):
+    """The requests a test's handler saw, plus each upload session's file list and
+    the file PUTs the fake platform took itself."""
+
+    def __init__(self) -> None:
+        """Start with nothing seen."""
+        super().__init__()
+        self.opens: list[dict] = []
+        self.sent: list[httpx.Request] = []
+
+
+def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None:
+    """The platform's side of an upload session, or None for any other request;
+    finalize is left to the test's handler, as `/bundles` was."""
+    path = request.url.path
+    if request.method == "POST" and path.endswith("/uploads"):
+        seen.opens.append(json.loads(request.read()))
+        files = seen.opens[-1]["files"]
+        return httpx.Response(
+            201,
+            json={
+                "session_id": "s1",
+                "expires_at": "2026-10-12T00:00:00Z",
+                "file_count": len(files),
+                "needed_count": len(files),
+                "needed_bytes": sum(f["size"] for f in files),
+            },
+        )
+    if path.endswith("/uploads/s1/targets"):
+        items = [
+            {
+                "ordinal": ordinal,
+                "path": file["path"],
+                "size": file["size"],
+                "protocol": "put",
+                "url": f"/uploads/s1/files/{ordinal}",
+            }
+            for ordinal, file in enumerate(seen.opens[-1]["files"])
+        ]
+        return httpx.Response(200, json={"items": items, "next_start": None})
+    if request.method == "PUT" and "/uploads/s1/files/" in path:
+        seen.sent.append(request)
+        return httpx.Response(204)
+    return None
+
+
+def mock_platform(monkeypatch, handler, user="dev-contributor") -> Seen:
+    """Route `_push.client()` to *handler*, answering whoami as *user* unless None
+    and an upload session up to its finalize; returns the requests *handler* saw."""
+    seen = Seen()
 
     def record(request: httpx.Request) -> httpx.Response:
         """Record *request*, answering whoami itself unless told not to."""
         if user is not None and request.url.path.endswith("/identity/current"):
             return httpx.Response(200, json={"user_id": user})
+        if (answer := _upload_session(seen, request)) is not None:
+            return answer
         seen.append(request)
         return handler(request)
 
@@ -224,7 +272,16 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
     seen = mock_platform(monkeypatch, handler)
     result = runner.invoke(app, ["push", str(tmp_path / "set")])
     assert result.exit_code == 0, result.output
-    assert [r.url.path for r in seen] == ["/api/ge/bundles", "/api/ge/bundles"]
+    assert [r.url.path for r in seen] == ["/api/ge/uploads/s1/finalize"] * 2
+    assert [file["path"] for file in seen.opens[0]["files"]] == [
+        "environment/Dockerfile",
+        "instruction.md",
+        "solution/solve.sh",
+        "task.toml",
+        "tests/test.sh",
+    ]
+    assert seen.opens[0]["task"] == "acme/a"
+    assert len(seen.sent) == 10
     assert "acme/a v1: uploaded, state draft, visibility private" in result.output
     assert "https://ge.test/tasks/id-b" in result.output
 
@@ -539,10 +596,7 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
     assert "allowed: environment/fixture.py: looks like a credential" in both.output
     assert len(seen) == 1
     # The server runs the same check, so the globs travel with the upload.
-    assert seen[0].url.params.get_list("allow") == [
-        "environment/fixture.py",
-        "*/real.txt",
-    ]
+    assert seen.opens[-1]["allow"] == ["environment/fixture.py", "*/real.txt"]
 
 
 def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
@@ -1048,3 +1102,102 @@ def test_a_pypirc_password_is_found_whatever_its_case(tmp_path) -> None:
     assert _push.unsafe_reasons(task) == [
         "environment/.pypirc: looks like a credential"
     ]
+
+
+def test_push_sends_each_listed_file_as_its_own_bytes(tmp_path, monkeypatch, login):
+    """The list carries each file's sha256, size and mode, and each PUT its bytes."""
+    import hashlib
+
+    task = make_task(tmp_path / "t")
+    (task / "solution" / "solve.sh").chmod(0o755)
+    body = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    body |= {"state": "draft", "visibility": "private"}
+    body |= {"contributor_id": "dev-contributor"}
+    seen = mock_platform(
+        monkeypatch, lambda _: httpx.Response(201, json={"task": body, "created": True})
+    )
+
+    result = runner.invoke(app, ["push", str(task)])
+
+    assert result.exit_code == 0, result.output
+    listed = {file["path"]: file for file in seen.opens[0]["files"]}
+    for path, file in listed.items():
+        data = (task / path).read_bytes()
+        assert file["digest"] == "sha256:" + hashlib.sha256(data).hexdigest()
+        assert file["size"] == len(data)
+        assert file["executable"] is (path == "solution/solve.sh")
+    assert sorted(request.read() for request in seen.sent) == sorted(
+        (task / path).read_bytes() for path in listed
+    )
+    assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen.sent)
+
+
+def test_a_resumable_upload_carries_on_from_what_storage_holds(tmp_path, monkeypatch):
+    """A dropped chunk asks the session its offset and resumes there; storage never
+    sees the platform key."""
+    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abcdefghij")
+    calls: list[tuple[str, str, bytes]] = []
+    dropped = []
+
+    def storage(request: httpx.Request) -> httpx.Response:
+        """A resumable session that loses the second chunk's request once."""
+        assert "authorization" not in request.headers
+        span = request.headers.get("content-range", "")
+        calls.append((request.method, span, request.read()))
+        if request.method == "POST":
+            assert request.headers["x-goog-resumable"] == "start"
+            return httpx.Response(201, headers={"Location": "https://gcs.test/s"})
+        if span == "bytes 4-7/10" and not dropped:
+            dropped.append(span)
+            raise httpx.ReadError("connection reset")
+        if span == "bytes */10":
+            return httpx.Response(308, headers={"Range": "bytes=0-3"})
+        if span == "bytes 8-9/10":
+            return httpx.Response(200)
+        held = span.split(" ")[1].split("/")[0].split("-")[1]
+        return httpx.Response(308, headers={"Range": f"bytes=0-{held}"})
+
+    login = _push.Login(url=URL, key=KEY)
+    target = {"protocol": "gcs-resumable", "url": "https://gcs.test/start", "size": 10}
+    with httpx.Client(transport=httpx.MockTransport(storage)) as client:
+        _push._send(login, client, path, target)
+
+    assert [span for _, span, _ in calls] == [
+        "",
+        "bytes 0-3/10",
+        "bytes 4-7/10",
+        "bytes */10",
+        "bytes 4-7/10",
+        "bytes 8-9/10",
+    ]
+    sent = b"".join(body for _, span, body in calls if span and "*" not in span)
+    assert sent == b"abcd" + b"efgh" + b"efgh" + b"ij"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"protocol": "put", "url": "https://elsewhere.test/x", "size": 1},
+        {"protocol": "gcs-resumable", "url": "http://gcs.test/start", "size": 1},
+    ],
+)
+def test_an_odd_upload_target_is_refused_before_anything_is_sent(tmp_path, target):
+    """The key goes only to the platform's own paths, and bytes only over HTTPS."""
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    sent = []
+
+    def anything(request: httpx.Request) -> httpx.Response:
+        """Record a request that should never be made."""
+        sent.append(request)
+        return httpx.Response(204)
+
+    login = _push.Login(url=URL, key=KEY)
+    with (
+        httpx.Client(transport=httpx.MockTransport(anything)) as client,
+        pytest.raises(_push.PushRefused),
+    ):
+        _push._send(login, client, path, target)
+    assert sent == []
