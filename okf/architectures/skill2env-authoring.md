@@ -30,6 +30,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: claude/run-readiness
+    at: '2026-10-11T00:43:49Z'
+    method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'
+    status: pass
   - by: claude/security-gaps
     at: '2026-10-10T23:33:14Z'
     method: 'Attestation only, for threat-model rows TM-28 and TM-29. Skill2Env generation (skill2env.py:547) calls mint_task_from_revision with base_task=None and no draft base, so it takes the new-task branch (review.py:483-490), which refuses any org/name already in use; TM-28 cannot supersede through it. Skill2Env generation does reach TM-29: _enqueue_generation writes a pending JobSubmission, and the dispatch_start_workflows activity on the control queue starts its JobWorkflow, so saturated control slots leave conversions pending. No sentence in this note changes.'
