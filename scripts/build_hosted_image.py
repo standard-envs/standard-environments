@@ -117,7 +117,8 @@ def _stage_clis(context: Path) -> None:
 
 
 def _stage_app(context: Path) -> None:
-    """The image's WORKDIR; the committed smoke ledger proves gateway harnesses."""
+    """The image's WORKDIR: the committed smoke ledger proves gateway harnesses, and
+    `packages/plugins` holds the in-app plugins the worker publishes and runs."""
     app = context / "app"
     app.mkdir()
     _archive(
@@ -125,6 +126,7 @@ def _stage_app(context: Path) -> None:
         "scripts/temporal-dev.sh",
         "services/api/scripts",
         "okf/research/gateway-smokes.json",
+        "packages/plugins",
     )
 
 

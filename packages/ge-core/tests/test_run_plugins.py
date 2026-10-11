@@ -85,3 +85,50 @@ def test_an_unknown_plugin_name_is_refused(tmp_path: Path) -> None:
 def test_settings_find_the_checkout_plugins_folder() -> None:
     """The default root is the checkout's (or image's) `packages/plugins`."""
     assert Settings().plugins_root == REPO_PLUGINS
+
+
+async def test_publishing_a_skill_twice_gives_one_digest_and_stores_nothing_new(
+    tmp_path: Path,
+) -> None:
+    """KTD2: the folder is content-addressed, so a repeat launch uploads nothing."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    first = await publish_skill(found, store)
+    objects = sorted(path.name for path in (tmp_path / "cas").rglob("*"))
+    second = await publish_skill(found, store)
+
+    assert first == second
+    assert first.startswith("cas:sha256:") and first.endswith("/analyze-runs")
+    assert sorted(path.name for path in (tmp_path / "cas").rglob("*")) == objects
+
+
+async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> None:
+    """The reference resolves through the runner's materialiser to SKILL.md beside
+    scripts/ and config/ and a VERSION, with no compiled files."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    found = plugin("run-analysis", REPO_PLUGINS)
+    (found.folder / "src" / "scripts" / "__pycache__").mkdir(exist_ok=True)
+    reference = await publish_skill(found, store)
+
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    root = await materialise_bundle(store, parts[0], tmp_path / "bundles")
+    folder = root / parts[1]
+    files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+    assert {
+        "SKILL.md",
+        "VERSION",
+        "scripts/ra_plan.py",
+        "config/fetch-rules.toml",
+    } <= files
+    assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
+    assert (folder / "VERSION").read_text() == f"{found.version}\n"

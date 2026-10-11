@@ -7,12 +7,23 @@ plugin is a new folder; nothing here names one.
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from ge_core.bundle import skill_reference
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+)
+from ge_core.ports.storage import ObjectStorage
 
 MANIFEST_NAME = "plugin.toml"
 
@@ -162,3 +173,58 @@ def plugin(name: str, root: Path) -> Plugin:
     if found is None:
         raise PluginManifestError(f"no plugin named {name!r} in {root}")
     return found
+
+
+def _shipped(path: str) -> bool:
+    """Whether a file under a skill folder ships: compiled and hidden files do not."""
+    parts = path.split("/")
+    return not (
+        "__pycache__" in parts
+        or path.endswith(".pyc")
+        or any(part.startswith(".") for part in parts)
+    )
+
+
+def _file_entry(path: str, source: Path) -> LayerEntry:
+    """A file's layer entry, its digest streamed rather than read whole."""
+    hasher = hashlib.sha256()
+    size = 0
+    with source.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            hasher.update(chunk)
+            size += len(chunk)
+    return LayerEntry(path, f"sha256:{hasher.hexdigest()}", size, mode=REGULAR_MODE)
+
+
+async def publish_skill(found: Plugin, storage: ObjectStorage) -> str:
+    """Store the plugin's skill folder in *storage* as an overlay and return its
+    `cas:<digest>/<name>` reference; the same files give the same digest."""
+    name = found.skill.name
+    entries = [LayerEntry(name, directory=True)]
+    files = [(_file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
+    for folder in found.skill_folders:
+        prefix = f"{name}/{folder.name}"
+        entries.append(LayerEntry(prefix, directory=True))
+        for entry in tree_entries(folder):
+            if not _shipped(entry.path):
+                continue
+            path = f"{prefix}/{entry.path}"
+            if entry.directory:
+                entries.append(LayerEntry(path, directory=True))
+            else:
+                entry = LayerEntry(path, entry.digest, entry.size, mode=entry.mode)
+                files.append((entry, folder / entry.path.removeprefix(f"{prefix}/")))
+    for entry, source in files:
+        assert entry.digest is not None
+        await storage.put_file(source, expected_digest=entry.digest)
+        entries.append(entry)
+    version = f"{found.version}\n".encode()
+    stored = await storage.put_bytes(version)
+    entries.append(
+        LayerEntry(f"{name}/VERSION", stored.digest, len(version), mode=REGULAR_MODE)
+    )
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
+        content_type=CONTENT_TYPE,
+    )
+    return skill_reference(manifest.digest, name)
