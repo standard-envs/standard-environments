@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T12:00:00Z"
+timestamp: "2026-10-11T20:02:20.886647+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): attestation only. Searched this note for rerun, launch and run group submission; it describes the workflows, which a rerun starts through the same submit path as a launch, so no claim here moves."
+    method: "Searched the note; not otherwise re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."

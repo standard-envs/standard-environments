@@ -75,11 +75,13 @@ from ge_api.services.run_group_retries import (
 from ge_api.services.run_groups import (
     PreparedRunGroup,
     RunGroupCohortIneligible,
+    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     cancel_run_group,
     comparison_group_count,
     finalize_run_group,
+    launch_record,
     list_run_groups,
     prepare_run_group,
     read_run_group,
@@ -186,7 +188,7 @@ async def read_run_group_lane_readiness(
 
 
 @contextmanager
-def _http_refusals(prefix: str = "") -> Iterator[None]:
+def http_refusals(prefix: str = "") -> Iterator[None]:
     """Map a launch refusal to the status the single-group route has always sent;
     `prefix` names the compared version a comparison refusal came from."""
     try:
@@ -207,6 +209,10 @@ def _http_refusals(prefix: str = "") -> Iterator[None]:
     ) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=f"{prefix}{exc}"
+        ) from exc
+    except RunGroupForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=f"{prefix}{exc}"
         ) from exc
     except CredentialForbidden as exc:
         raise HTTPException(
@@ -425,62 +431,89 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    with _http_refusals():
-        prepared = await prepare_run_group(session, principal, body)
-        if prepared.replayed:
-            return await read_run_group(session, prepared.group_id, principal)
-        # One launch freezes one release per harness, so every child runs the same.
-        frozen_versions = await freeze_launch_versions(
+    with http_refusals():
+        return await submit_group(
+            principal,
             session,
-            targets=[target.harness for target in body.run.targets or ()],
-            agents=body.run.agents,
-            requested=body.run.harness_versions,
-            enabled=services.settings.harness_versions_enabled,
-            refusal=RunGroupRefused,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            body,
+            image_publisher,
+            image_liveness,
         )
-        await _check_launch(session, principal, services, body.run)
-        prepared = await with_task_drafts(
-            session, services.storage, principal, body.run, prepared
-        )
-        await _preflight_lane(session, services, body.run)
-        credential_preflight = CredentialPreflight(
-            session,
-            services.secrets,
-            user_id=principal.user_id,
-            enabled=services.settings.secrets.live_probe,
-        )
-        await credential_preflight(
-            [body.run.credential_id, body.run.judge_credential_id]
-        )
-        resolved = await _resolve_sandboxes(
-            session=session,
-            principal=principal,
-            services=services,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
-            run=body.run,
-            prepared=prepared,
-        )
-        group, jobs = await _fan_out_group(
-            session=session,
-            principal=principal,
-            services=services,
-            settings=settings,
-            catalogs=catalogs,
-            harness_registry=harness_registry,
-            body=body,
-            prepared=prepared,
-            frozen_versions=frozen_versions,
-            comparison_id=None,
-            resolved_sandboxes=resolved,
-            credential_preflight=credential_preflight,
-        )
-        await enforce_ceiling(
-            services.meter,
-            user_id=principal.user_id,
-            estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
-        )
-        return await read_run_group(session, group.group_id, principal)
+
+
+async def submit_group(
+    principal: Principal,
+    session: AsyncSession,
+    services: Services,
+    settings: ApiSettings,
+    catalogs: ModelCatalogService,
+    harness_registry: HarnessRegistryView,
+    body: RunGroupSubmitRequest,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+    rerun_of: UUID | None = None,
+) -> RunGroupRead:
+    """Prepare, check and fan out one group, or replay the one its key already made;
+    *rerun_of* marks it as Run again's rerun of that group."""
+    prepared = await prepare_run_group(session, principal, body)
+    if prepared.replayed:
+        return await read_run_group(session, prepared.group_id, principal)
+    # One launch freezes one release per harness, so every child runs the same.
+    frozen_versions = await freeze_launch_versions(
+        session,
+        targets=[target.harness for target in body.run.targets or ()],
+        agents=body.run.agents,
+        requested=body.run.harness_versions,
+        enabled=services.settings.harness_versions_enabled,
+        refusal=RunGroupRefused,
+    )
+    await _check_launch(session, principal, services, body.run)
+    prepared = await with_task_drafts(
+        session, services.storage, principal, body.run, prepared
+    )
+    await _preflight_lane(session, services, body.run)
+    credential_preflight = CredentialPreflight(
+        session,
+        services.secrets,
+        user_id=principal.user_id,
+        enabled=services.settings.secrets.live_probe,
+    )
+    await credential_preflight([body.run.credential_id, body.run.judge_credential_id])
+    resolved = await _resolve_sandboxes(
+        session=session,
+        principal=principal,
+        services=services,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
+        run=body.run,
+        prepared=prepared,
+    )
+    group, jobs = await _fan_out_group(
+        session=session,
+        principal=principal,
+        services=services,
+        settings=settings,
+        catalogs=catalogs,
+        harness_registry=harness_registry,
+        body=body,
+        prepared=prepared,
+        frozen_versions=frozen_versions,
+        comparison_id=None,
+        resolved_sandboxes=resolved,
+        credential_preflight=credential_preflight,
+    )
+    if rerun_of is not None:
+        group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)
+    await enforce_ceiling(
+        services.meter,
+        user_id=principal.user_id,
+        estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
+    )
+    return await read_run_group(session, group.group_id, principal)
 
 
 def _comparison_siblings(
@@ -536,189 +569,218 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
-    with _http_refusals():
-        siblings = _comparison_siblings(body)
-        prepared = [
-            await prepare_run_group(session, principal, sibling) for sibling in siblings
-        ]
-        if all(entry.replayed for entry in prepared):
-            replayed = await read_run_groups(
-                session, [entry.group_id for entry in prepared], principal
-            )
-            linked = {group.comparison_id for group in replayed}
-            replayed_id = linked.pop() if len(linked) == 1 else None
-            # A replay naming fewer versions than were created is a different intent.
-            if replayed_id is None or await comparison_group_count(
-                session, replayed_id
-            ) != len(prepared):
-                raise RunGroupRefused("idempotency key belongs to another run intent")
-            return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
-        if any(entry.replayed for entry in prepared):
+    with http_refusals():
+        return await submit_comparison(
+            principal,
+            session,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            body,
+            image_publisher,
+            image_liveness,
+        )
+
+
+async def submit_comparison(
+    principal: Principal,
+    session: AsyncSession,
+    services: Services,
+    settings: ApiSettings,
+    catalogs: ModelCatalogService,
+    harness_registry: HarnessRegistryView,
+    body: RunGroupComparisonSubmitRequest,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+    rerun_of: UUID | None = None,
+) -> RunGroupComparisonRead:
+    """Prepare, check and fan out every sibling of one comparison, or replay them;
+    *rerun_of* marks them as Run again's rerun of that comparison."""
+    siblings = _comparison_siblings(body)
+    prepared = [
+        await prepare_run_group(session, principal, sibling) for sibling in siblings
+    ]
+    if all(entry.replayed for entry in prepared):
+        replayed = await read_run_groups(
+            session, [entry.group_id for entry in prepared], principal
+        )
+        linked = {group.comparison_id for group in replayed}
+        replayed_id = linked.pop() if len(linked) == 1 else None
+        # A replay naming fewer versions than were created is a different intent.
+        if replayed_id is None or await comparison_group_count(
+            session, replayed_id
+        ) != len(prepared):
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        # One sandbox for all, so it is resolved once and a publish starts at most once.
-        if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
-            raise RunGroupRefused("compared versions must run on one lane and sandbox")
-        enabled = services.settings.harness_versions_enabled
-        # "Newest" resolves once, so a sync mid-request cannot split the siblings.
-        # Both launch forms, since a version may name targets and another agents.
-        every_harness = [
-            harness
-            for sibling in siblings
-            for harness in (
-                [target.harness for target in sibling.run.targets or ()]
-                + list(sibling.run.agents)
-            )
-        ]
-        newest = await freeze_launch_versions(
-            session,
-            targets=list(dict.fromkeys(every_harness)),
-            agents=[],
-            requested={},
-            enabled=enabled,
-            refusal=RunGroupRefused,
+        return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
+    if any(entry.replayed for entry in prepared):
+        raise RunGroupRefused("idempotency key belongs to another run intent")
+    # One sandbox for all, so it is resolved once and a publish starts at most once.
+    if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
+        raise RunGroupRefused("compared versions must run on one lane and sandbox")
+    enabled = services.settings.harness_versions_enabled
+    # "Newest" resolves once, so a sync mid-request cannot split the siblings.
+    # Both launch forms, since a version may name targets and another agents.
+    every_harness = [
+        harness
+        for sibling in siblings
+        for harness in (
+            [target.harness for target in sibling.run.targets or ()]
+            + list(sibling.run.agents)
         )
-        frozen: list[dict[str, str]] = []
-        tested: list[tuple[dict[str, str], str | None, list[tuple[str, str]]]] = []
-        identities: set[str] = set()
-        for index, sibling in enumerate(siblings, start=1):
-            harnesses = [target.harness for target in sibling.run.targets or ()]
-            harnesses = harnesses or sibling.run.agents
-            requested = {
-                harness: newest[harness] for harness in harnesses if harness in newest
-            } | dict(sibling.run.harness_versions)
-            with _http_refusals(f"compared version {index}: "):
-                versions = await freeze_launch_versions(
-                    session,
-                    targets=harnesses,
-                    agents=[],
-                    requested=requested if enabled else sibling.run.harness_versions,
-                    enabled=enabled,
-                    refusal=RunGroupRefused,
-                )
-                overlay = await _check_launch(session, principal, services, sibling.run)
-                prepared[index - 1] = await with_task_drafts(
-                    session,
-                    services.storage,
-                    principal,
-                    sibling.run,
-                    prepared[index - 1],
-                )
-            identity = json.dumps(
-                [
-                    sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
-                    versions,
-                ],
-                sort_keys=True,
+    ]
+    newest = await freeze_launch_versions(
+        session,
+        targets=list(dict.fromkeys(every_harness)),
+        agents=[],
+        requested={},
+        enabled=enabled,
+        refusal=RunGroupRefused,
+    )
+    frozen: list[dict[str, str]] = []
+    tested: list[tuple[dict[str, str], str | None, list[tuple[str, str]]]] = []
+    identities: set[str] = set()
+    for index, sibling in enumerate(siblings, start=1):
+        harnesses = [target.harness for target in sibling.run.targets or ()]
+        harnesses = harnesses or sibling.run.agents
+        requested = {
+            harness: newest[harness] for harness in harnesses if harness in newest
+        } | dict(sibling.run.harness_versions)
+        with http_refusals(f"compared version {index}: "):
+            versions = await freeze_launch_versions(
+                session,
+                targets=harnesses,
+                agents=[],
+                requested=requested if enabled else sibling.run.harness_versions,
+                enabled=enabled,
+                refusal=RunGroupRefused,
             )
-            if identity in identities:
-                raise RunGroupRefused(
-                    f"compared version {index} is identical to an earlier one"
-                )
-            identities.add(identity)
-            # A prompt A/B keeps the releases and changes the skills it injects, which a
-            # launch names by digest, or the task revisions it runs.
-            under_test = (
-                versions,
-                overlay["manifest_digest"] if overlay else None,
-                sorted(
-                    (str(row.task.task_id), row.draft.digest)
-                    for row in prepared[index - 1].tasks
-                    if row.draft is not None
-                ),
+            overlay = await _check_launch(session, principal, services, sibling.run)
+            prepared[index - 1] = await with_task_drafts(
+                session,
+                services.storage,
+                principal,
+                sibling.run,
+                prepared[index - 1],
             )
-            if under_test in tested:
-                raise RunGroupRefused(
-                    f"compared version {index} runs the same harness releases "
-                    "and skills as an earlier one"
-                )
-            tested.append(under_test)
-            frozen.append(versions)
-        await _preflight_lane(session, services, siblings[0].run)
-        # One preflight for the request: a credential shared by versions is probed once.
-        credential_preflight = CredentialPreflight(
-            session,
-            services.secrets,
-            user_id=principal.user_id,
-            enabled=services.settings.secrets.live_probe,
-        )
-        await credential_preflight(
+        identity = json.dumps(
             [
-                credential_id
-                for sibling in siblings
-                for credential_id in (
-                    sibling.run.credential_id,
-                    sibling.run.judge_credential_id,
-                )
-            ]
+                sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
+                versions,
+            ],
+            sort_keys=True,
         )
-        # A later refusal can leave a publish this starts running: it is the dataset's
-        # own image workflow (admins, GCP Batch only), joined by any retry and at most
-        # one per request, exactly as on the single-group route, so it is not cancelled.
-        # The gateway only adds reach refusals, so any version's route must count.
-        resolve_run = siblings[0].run.model_copy(
-            update={
-                "gateway": next(
-                    (s.run.gateway for s in siblings if s.run.gateway), None
-                )
-            }
-        )
-        # Arms differing in drafts run different subjects, so each set is admitted on
-        # its own; arms with the same subjects share one resolution.
-        by_subjects: dict[tuple[tuple[str, str], ...], list[ResolvedSandbox]] = {}
-        resolved_arms: list[list[ResolvedSandbox]] = []
-        for entry in prepared:
-            subjects = tuple(
-                sorted(
-                    (str(row.task.task_id), str(row.draft.draft_revision_id))
-                    for row in entry.tasks
-                    if row.draft is not None
-                )
+        if identity in identities:
+            raise RunGroupRefused(
+                f"compared version {index} is identical to an earlier one"
             )
-            if subjects not in by_subjects:
-                by_subjects[subjects] = await _resolve_sandboxes(
-                    session=session,
-                    principal=principal,
-                    services=services,
-                    image_publisher=image_publisher,
-                    image_liveness=image_liveness,
-                    run=resolve_run,
-                    prepared=entry,
-                )
-            resolved_arms.append(by_subjects[subjects])
-        comparison_id = uuid4()
-        created: list[RunGroup] = []
-        jobs: list[JobSubmission] = []
-        for index, (sibling, entry, versions, resolved) in enumerate(
-            zip(siblings, prepared, frozen, resolved_arms, strict=True), start=1
-        ):
-            with _http_refusals(f"compared version {index}: "):
-                group, children = await _fan_out_group(
-                    session=session,
-                    principal=principal,
-                    services=services,
-                    settings=settings,
-                    catalogs=catalogs,
-                    harness_registry=harness_registry,
-                    body=sibling,
-                    prepared=entry,
-                    frozen_versions=versions,
-                    comparison_id=comparison_id,
-                    resolved_sandboxes=resolved,
-                    credential_preflight=credential_preflight,
-                )
-            created.append(group)
-            jobs.extend(children)
-        await enforce_ceiling(
-            services.meter,
-            user_id=principal.user_id,
-            estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
-        )
-        return RunGroupComparisonRead(
-            comparison_id=comparison_id,
-            groups=await read_run_groups(
-                session, [group.group_id for group in created], principal
+        identities.add(identity)
+        # A prompt A/B keeps the releases and changes the skills it injects, which a
+        # launch names by digest, or the task revisions it runs.
+        under_test = (
+            versions,
+            overlay["manifest_digest"] if overlay else None,
+            sorted(
+                (str(row.task.task_id), row.draft.digest)
+                for row in prepared[index - 1].tasks
+                if row.draft is not None
             ),
         )
+        if under_test in tested:
+            raise RunGroupRefused(
+                f"compared version {index} runs the same harness releases "
+                "and skills as an earlier one"
+            )
+        tested.append(under_test)
+        frozen.append(versions)
+    await _preflight_lane(session, services, siblings[0].run)
+    # One preflight for the request: a credential shared by versions is probed once.
+    credential_preflight = CredentialPreflight(
+        session,
+        services.secrets,
+        user_id=principal.user_id,
+        enabled=services.settings.secrets.live_probe,
+    )
+    await credential_preflight(
+        [
+            credential_id
+            for sibling in siblings
+            for credential_id in (
+                sibling.run.credential_id,
+                sibling.run.judge_credential_id,
+            )
+        ]
+    )
+    # A later refusal can leave a publish this starts running: it is the dataset's
+    # own image workflow (admins, GCP Batch only), joined by any retry and at most
+    # one per request, exactly as on the single-group route, so it is not cancelled.
+    # The gateway only adds reach refusals, so any version's route must count.
+    resolve_run = siblings[0].run.model_copy(
+        update={
+            "gateway": next((s.run.gateway for s in siblings if s.run.gateway), None)
+        }
+    )
+    # Arms differing in drafts run different subjects, so each set is admitted on
+    # its own; arms with the same subjects share one resolution.
+    by_subjects: dict[tuple[tuple[str, str], ...], list[ResolvedSandbox]] = {}
+    resolved_arms: list[list[ResolvedSandbox]] = []
+    for entry in prepared:
+        subjects = tuple(
+            sorted(
+                (str(row.task.task_id), str(row.draft.draft_revision_id))
+                for row in entry.tasks
+                if row.draft is not None
+            )
+        )
+        if subjects not in by_subjects:
+            by_subjects[subjects] = await _resolve_sandboxes(
+                session=session,
+                principal=principal,
+                services=services,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+                run=resolve_run,
+                prepared=entry,
+            )
+        resolved_arms.append(by_subjects[subjects])
+    comparison_id = uuid4()
+    created: list[RunGroup] = []
+    jobs: list[JobSubmission] = []
+    for index, (sibling, entry, versions, resolved) in enumerate(
+        zip(siblings, prepared, frozen, resolved_arms, strict=True), start=1
+    ):
+        with http_refusals(f"compared version {index}: "):
+            group, children = await _fan_out_group(
+                session=session,
+                principal=principal,
+                services=services,
+                settings=settings,
+                catalogs=catalogs,
+                harness_registry=harness_registry,
+                body=sibling,
+                prepared=entry,
+                frozen_versions=versions,
+                comparison_id=comparison_id,
+                resolved_sandboxes=resolved,
+                credential_preflight=credential_preflight,
+            )
+        # Run again replays the comparison from its totals, not each sibling's share.
+        group.launch_request = launch_record(
+            body.selection.mode, body.runs[index - 1], rerun_of
+        )
+        created.append(group)
+        jobs.extend(children)
+    await enforce_ceiling(
+        services.meter,
+        user_id=principal.user_id,
+        estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
+    )
+    return RunGroupComparisonRead(
+        comparison_id=comparison_id,
+        groups=await read_run_groups(
+            session, [group.group_id for group in created], principal
+        ),
+    )
 
 
 @router.get(

@@ -1130,6 +1130,23 @@ def require_one_task_source(
         raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
 
 
+class RunGroupRerunRequest(BaseModel):
+    """Run a finished group's launch again; the same key replays the same rerun."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Bound to the run it reruns before it is stored, so one key names one rerun.
+    idempotency_key: str = Field(min_length=1, max_length=190)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace, as every launch form does."""
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+
 class RunGroupSubmitRequest(BaseModel):
     """Create one immutable benchmark selection and its child jobs."""
 

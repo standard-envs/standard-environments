@@ -7,8 +7,10 @@ import { useRef, useState } from "react";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { STAGE_TONE, stageTone } from "./stage-tone";
+import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { formatViewerTime } from "@/lib/utils";
 import {
@@ -242,6 +244,19 @@ function GroupRow({
       ]);
     },
   });
+  // A custom benchmark's Run scores lists the new run too, so its read goes stale with it.
+  const rerun = useRunAgain(() =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["run-groups", devUserId, sourceKey(source)] }),
+      ...(source.kind === "custom"
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: customBenchmarkKeys.rounds(devUserId, source.id),
+            }),
+          ]
+        : []),
+    ]),
+  );
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
   // A rerun and a regrade both replace slots, so both refresh the same reads.
@@ -530,6 +545,36 @@ function GroupRow({
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
+              </span>
+            ) : null}
+            {hasNonterminalChild ? null : (
+              <button
+                type="button"
+                disabled={rerun.isPending}
+                onClick={() => rerun.mutate(group)}
+                title={
+                  group.comparisonId
+                    ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
+                    : "Runs this launch again, every target, on the source's current tasks."
+                }
+                className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+              >
+                {rerun.isPending
+                  ? "Starting…"
+                  : group.comparisonId
+                    ? "Run comparison again"
+                    : "Run again"}
+              </button>
+            )}
+            {rerun.error ? (
+              <span role="alert" className="text-err">
+                {rerun.error.message}
+              </span>
+            ) : rerun.isSuccess ? (
+              <span role="status" className="text-ok">
+                {group.comparisonId
+                  ? "Started the whole comparison again; its runs are listed above."
+                  : "Started a new run; it is listed above."}
               </span>
             ) : null}
             {retryState.data && retryState.data.pendingCount > 0 ? (

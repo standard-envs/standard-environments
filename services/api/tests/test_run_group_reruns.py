@@ -1,0 +1,579 @@
+"""Run again: a finished run group's stored launch over its source's tasks now."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from test_run_groups_custom_source import OWNER, STRANGER, _custom_benchmark, _request
+
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    Task,
+)
+from ge_api.testing import as_user
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.runner import RunStatus
+
+ADMIN = "dev-admin"
+
+
+def _digest(seed: str) -> str:
+    """A well-formed sha256 digest derived from `seed`."""
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _launch(client, benchmark_id: UUID, selection: dict, key: str) -> dict:
+    """POST a nop run group over the benchmark as its owner."""
+    response = await client.post(
+        "/run-groups",
+        json=_request(benchmark_id, selection, key),
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+async def _member(session, benchmark_id: UUID, like: Task, version: int = 1) -> Task:
+    """A version of *like*'s lineage added to the benchmark's end, as an owner adds one;
+    version 1 is a new task, a higher one the next version of *like* itself."""
+    task = Task(
+        org=like.org,
+        name=like.name if version > 1 else f"{like.name}-added-{uuid4().hex[:6]}",
+        version=version,
+        digest=_digest(f"member-{uuid4()}"),
+        archive_digest=_digest("member-archive"),
+        contributor_id=OWNER,
+        title="Member",
+        state=ReviewState.ACCEPTED,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        forked_from_digest=like.forked_from_digest,
+    )
+    session.add(task)
+    await session.flush()
+    last = await session.scalar(
+        sa.select(sa.func.max(CustomBenchmarkTask.ordinal)).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark_id,
+            ordinal=(last or 0) + 1,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    return task
+
+
+async def _finish(session, group: dict) -> None:
+    """Every child job of *group* finished, so Run again may start."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [UUID(child["job_id"]) for child in group["children"]]
+            )
+        )
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.commit()
+
+
+async def _rerun(client, group: dict, key: str, user: str = OWNER):
+    """POST Run again for *group* under *key* as *user*."""
+    return await client.post(
+        f"/run-groups/{group['group_id']}/rerun",
+        json={"idempotency_key": key},
+        headers=as_user(user),
+    )
+
+
+async def _jobs(group: dict) -> dict[UUID, UUID]:
+    """Each task's child job in a launched group."""
+    return {
+        UUID(child["task_id"]): UUID(child["job_id"]) for child in group["children"]
+    }
+
+
+async def test_run_again_replays_the_launch_over_the_benchmark_now(
+    client, session, users
+) -> None:
+    """Run again submits the stored launch as a new group; a subset runs each task's
+    current version, so the new round lines up with the old one by `org/name`."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-first",
+    )
+    # A private save mints the next version and repoints the benchmark to it.
+    edited = Task(
+        org=forks[0].org,
+        name=forks[0].name,
+        version=2,
+        digest=_digest(f"edited-{uuid4()}"),
+        archive_digest=_digest("edited-archive"),
+        contributor_id=OWNER,
+        title="Edited",
+        state=ReviewState.ACCEPTED,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        forked_from_digest=forks[0].forked_from_digest,
+    )
+    session.add(edited)
+    await session.flush()
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == forks[0].task_id)
+        .values(task_id=edited.task_id, task_digest=edited.digest)
+    )
+    await session.commit()
+    await _finish(session, first)
+
+    again = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-again"},
+        headers=as_user(OWNER),
+    )
+    replayed = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-again"},
+        headers=as_user(OWNER),
+    )
+
+    assert again.status_code == 202, again.text
+    second = again.json()
+    assert second["group_id"] != first["group_id"]
+    assert [child["task_id"] for child in second["children"]] == [str(edited.task_id)]
+    assert second["targets"] == first["targets"]
+    assert second["n_attempts"] == first["n_attempts"]
+    assert replayed.json()["group_id"] == second["group_id"]
+
+
+async def test_run_again_of_a_whole_benchmark_runs_all_of_it(
+    client, session, users
+) -> None:
+    """A group that ran every member runs every member again, added ones included."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-all")
+    added = await _member(session, benchmark_id, forks[0])
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-all-again")
+
+    assert again.status_code == 202, again.text
+    assert {child["task_id"] for child in again.json()["children"]} == {
+        str(forks[0].task_id),
+        str(added.task_id),
+    }
+
+
+async def test_run_again_refuses_a_run_from_before_launches_were_kept(
+    client, session, users
+) -> None:
+    """A group with no stored launch cannot be replayed exactly, so it is refused."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-legacy")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    stored.launch_request = None
+    await session.commit()
+
+    refused = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-legacy-again"},
+        headers=as_user(OWNER),
+    )
+    hidden = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-stranger"},
+        headers=as_user(STRANGER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "before runs kept their launch" in refused.json()["detail"]
+    assert hidden.status_code == 404
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    ) == 1
+
+
+async def test_run_again_refuses_when_none_of_its_tasks_is_left(
+    client, session, users
+) -> None:
+    """A subset whose every task left the benchmark has nothing to run again."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-gone",
+    )
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == forks[0].task_id
+        )
+    )
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-gone-again"},
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "none of the tasks this run ran" in refused.json()["detail"]
+
+
+async def test_run_again_refuses_a_stored_launch_the_form_no_longer_takes(
+    client, session, users
+) -> None:
+    """A launch stored under an older form is refused, never a server error."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-stale")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {**stored.launch_request["run"], "retired_field": True},
+    }
+    await session.commit()
+
+    refused = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "rerun-stale-again"},
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "no longer fits the launch form" in refused.json()["detail"]
+
+
+async def test_a_subset_that_held_every_member_stays_a_subset(
+    client, session, users
+) -> None:
+    """The launch's own selection mode decides: a subset naming every member then
+    reruns those tasks only, not a member added since."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(fork.task_id) for fork in forks]},
+        "rerun-every-subset",
+    )
+    await _member(session, benchmark_id, forks[0])
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-every-subset-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(fork.task_id) for fork in forks
+    ]
+
+
+async def test_a_retried_rerun_replays_before_members_are_read(
+    client, session, users
+) -> None:
+    """A retry under the same key returns the group the first request made, even
+    once the tasks it ran have left the benchmark."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-replay",
+    )
+    await _finish(session, first)
+    again = await _rerun(client, first, "rerun-replay-again")
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == forks[0].task_id
+        )
+    )
+    await session.commit()
+
+    retried = await _rerun(client, first, "rerun-replay-again")
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["group_id"] == again.json()["group_id"]
+
+
+async def test_run_again_waits_for_every_task_to_finish(client, session, users) -> None:
+    """A run with a task still going is refused, so no paid work starts twice."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-running")
+
+    refused = await _rerun(client, first, "rerun-running-again")
+
+    assert refused.status_code == 409, refused.text
+    assert "still going" in refused.json()["detail"]
+
+
+async def test_only_the_submitter_reruns_a_run_with_stored_credentials(
+    client, session, users
+) -> None:
+    """An admin may read another user's run, but its stored credentials are the
+    submitter's, so the admin's Run again is refused with the reason."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-credentialed")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {**stored.launch_request["run"], "credential_id": str(uuid4())},
+    }
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-admin", user=ADMIN)
+
+    assert refused.status_code == 403, refused.text
+    assert "only they can run it again" in refused.json()["detail"]
+
+
+async def test_only_the_submitter_reruns_a_run_given_a_credential_it_did_not_name(
+    client, session, users
+) -> None:
+    """A launch that names no credential may still be given one, recorded on the
+    group; that is the submitter's too, so an admin's Run again is refused."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-implicit")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None
+    stored.judge_credential_id = uuid4()
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-implicit-admin", user=ADMIN)
+    own = await _rerun(client, first, "rerun-implicit-own")
+
+    assert refused.status_code == 403, refused.text
+    assert "only they can run it again" in refused.json()["detail"]
+    assert own.status_code == 202, own.text
+
+
+async def test_a_rerun_key_names_one_rerun_of_one_run(client, session, users) -> None:
+    """A key replays only the rerun of the run it was sent for: on another run it
+    reruns that run, and it never answers with a first launch that used the key."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "shared-key",
+    )
+    second = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[1].task_id)]},
+        "rerun-key-second",
+    )
+    await _finish(session, first)
+    await _finish(session, second)
+
+    of_first = await _rerun(client, first, "shared-key")
+    of_second = await _rerun(client, second, "shared-key")
+    replayed = await _rerun(client, second, "shared-key")
+
+    assert of_first.status_code == 202 and of_second.status_code == 202
+    ids = {first["group_id"], of_first.json()["group_id"], of_second.json()["group_id"]}
+    assert len(ids) == 3
+    assert [child["task_id"] for child in of_second.json()["children"]] == [
+        str(forks[1].task_id)
+    ]
+    assert replayed.json()["group_id"] == of_second.json()["group_id"]
+
+
+async def test_a_blank_rerun_key_is_refused(client, session, users) -> None:
+    """A key of only whitespace is a validation error, as on every launch form."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-blank")
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, " ")
+
+    assert refused.status_code == 422, refused.text
+    assert "must not be blank" in refused.text
+
+
+async def test_run_again_waits_for_the_automatic_retry_decision(
+    client, session, users
+) -> None:
+    """A failed task the scheduler may still replace is not finished: Run again waits
+    for its decision, so the replacement and a rerun never both run."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-undecided")
+    [job_id] = (await _jobs(first)).values()
+    source = await session.get(JobSubmission, job_id)
+    assert source is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.failure_stage, source.failure_reason = "agent", "runner_transport"
+    source.failure_retryable = True
+    await session.commit()
+
+    undecided = await _rerun(client, first, "rerun-undecided-1")
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == UUID(first["group_id"]))
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    decided = await _rerun(client, first, "rerun-undecided-2")
+
+    assert undecided.status_code == 409, undecided.text
+    assert "may yet retry a failed task" in undecided.json()["detail"]
+    assert decided.status_code == 202, decided.text
+
+
+async def test_a_subset_rerun_keeps_one_member_per_task_it_ran(
+    client, session, users
+) -> None:
+    """A benchmark may hold two versions of one name: a subset that ran one of them
+    reruns that one, and never widens to the other."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    await _member(session, benchmark_id, forks[0], version=2)
+    await session.commit()
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "rerun-one-version",
+    )
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-one-version-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(forks[0].task_id)
+    ]
+
+
+async def test_run_again_waits_for_results_to_be_ingested(
+    client, session, users
+) -> None:
+    """The runner's terminal status lands before the results are read in: until the
+    job's own status is final the run is still going and is not rerun."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-ingesting")
+    [job_id] = (await _jobs(group)).values()
+    source = await session.get(JobSubmission, job_id)
+    assert source is not None
+    source.status, source.terminal_status = RunStatus.RUNNING, RunStatus.SUCCEEDED
+    await session.commit()
+
+    early = await _rerun(client, group, "rerun-ingesting-again")
+
+    assert early.status_code == 409, early.text
+    assert "still going" in early.json()["detail"]
+
+
+async def test_only_the_submitter_reruns_a_run_of_their_task_drafts(
+    client, session, users
+) -> None:
+    """A launch that ran task drafts ran its submitter's own: an admin's Run again is
+    refused with the reason, not by the launch failing later."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-drafts")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    draft = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {
+            **stored.launch_request["run"],
+            "task_drafts": {str(forks[0].task_id): draft},
+        },
+    }
+    await session.commit()
+    await _finish(session, first)
+
+    refused = await _rerun(client, first, "rerun-drafts-admin", user=ADMIN)
+
+    assert refused.status_code == 403, refused.text
+    assert "task drafts, so only they can run it again" in refused.json()["detail"]
+
+
+async def test_a_subset_rerun_leaves_out_a_version_that_left_beside_one_it_also_ran(
+    client, session, users
+) -> None:
+    """A subset that ran two versions of one name, one of which has since left, runs
+    the one still there once: the version that left has no member to stand for it."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    second = await _member(session, benchmark_id, forks[0], version=2)
+    await session.commit()
+    first = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id), str(second.task_id)]},
+        "rerun-two-versions",
+    )
+    await _finish(session, first)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == forks[0].task_id
+        )
+    )
+    await session.commit()
+
+    again = await _rerun(client, first, "rerun-two-versions-again")
+
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(second.task_id)
+    ]
+
+
+async def test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun(
+    client, session, users
+) -> None:
+    """A first launch may sit under the key a rerun is stored under: Run again replays
+    only a group marked as that source's rerun, and no caller can write the mark."""
+    from ge_api.services.run_group_reruns import _rerun_key
+
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    source = await _launch(
+        client,
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[0].task_id)]},
+        "source",
+    )
+    crafted = _request(
+        benchmark_id,
+        {"mode": "subset", "task_ids": [str(forks[1].task_id)]},
+        _rerun_key(UUID(source["group_id"]), "again"),
+    )
+    unrelated = await client.post("/run-groups", json=crafted, headers=as_user(OWNER))
+    marked = await client.post(
+        "/run-groups",
+        json={**crafted, "idempotency_key": "marked", "rerun_of": source["group_id"]},
+        headers=as_user(OWNER),
+    )
+    await _finish(session, source)
+
+    again = await _rerun(client, source, "again")
+    genuine = await _rerun(client, source, "another")
+    replayed = await _rerun(client, source, "another")
+
+    assert unrelated.status_code == 202, unrelated.text
+    assert marked.status_code == 422
+    # The key is taken by a different launch, which is said, never passed off as done.
+    assert again.status_code == 409, again.text
+    assert genuine.status_code == 202, genuine.text
+    assert replayed.json()["group_id"] == genuine.json()["group_id"]
+    assert replayed.json()["group_id"] != unrelated.json()["group_id"]

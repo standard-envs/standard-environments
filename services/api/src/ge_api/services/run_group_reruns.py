@@ -1,0 +1,243 @@
+"""Run again: a finished run group's stored launch over its source's tasks now."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupTask,
+    Task,
+)
+from ge_api.schemas import (
+    RunGroupAllSelection,
+    RunGroupComparisonSubmitRequest,
+    RunGroupLaunchRequest,
+    RunGroupSubmitRequest,
+    RunGroupSubsetSelection,
+)
+from ge_api.services.custom_benchmarks import member_rows_query
+from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_api.services.run_groups import (
+    RunGroupForbidden,
+    RunGroupNotFound,
+    RunGroupRefused,
+    can_read_run_group,
+)
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+_FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+
+
+@dataclass(frozen=True)
+class ComparisonRerun:
+    """A rerun of a comparison sibling: every sibling again, which one was asked, and
+    the comparison it reruns."""
+
+    request: RunGroupComparisonSubmitRequest
+    position: int
+    rerun_of: UUID
+
+
+@dataclass(frozen=True)
+class RerunReplay:
+    """The group an earlier request under the same key already started."""
+
+    group_id: UUID
+
+
+async def rerun_request(
+    session: AsyncSession, group_id: UUID, principal: Principal, idempotency_key: str
+) -> RunGroupSubmitRequest | ComparisonRerun | RerunReplay:
+    """*group_id*'s launch again over its source's tasks now (a custom benchmark's
+    current version of each); a comparison sibling brings every sibling along."""
+    group = await session.get(RunGroup, group_id)
+    if not can_read_run_group(group, principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    siblings = [group]
+    if group.comparison_id is not None:
+        siblings = list(
+            await session.scalars(
+                sa.select(RunGroup)
+                .where(RunGroup.comparison_id == group.comparison_id)
+                # Sibling i was stored under `<key>:<i>`, so this is launch order.
+                .order_by(RunGroup.idempotency_key)
+            )
+        )
+    position = siblings.index(group)
+    scope = group.comparison_id or group.group_id
+    key = _rerun_key(scope, idempotency_key)
+    # A retried request replays before anything mutable, such as members, is read. Only
+    # this source's own rerun replays: a first launch may sit under any key it chose.
+    keyed = key if group.comparison_id is None else f"{key}:{position}"
+    replayed = await session.scalar(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.submitted_by == principal.user_id,
+            RunGroup.idempotency_key == keyed,
+            RunGroup.launch_request["rerun_of"].astext == str(scope),
+        )
+    )
+    if replayed is not None:
+        return RerunReplay(replayed)
+    stored = [sibling.launch_request for sibling in siblings]
+    if any(launch is None for launch in stored):
+        raise RunGroupRefused(
+            "this run was launched before runs kept their launch; launch it from its "
+            "benchmark instead"
+        )
+    try:
+        runs = [
+            RunGroupLaunchRequest.model_validate(launch["run"])  # type: ignore[index]
+            for launch in stored
+        ]
+    except (ValidationError, KeyError, TypeError) as exc:
+        raise RunGroupRefused(
+            "this run's stored launch no longer fits the launch form; launch it from "
+            "its benchmark instead"
+        ) from exc
+    if group.submitted_by != principal.user_id:
+        # A launch that named no credential still binds the ones it was given.
+        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
+            sibling.agent_credential_id or sibling.judge_credential_id
+            for sibling in siblings
+        ):
+            raise RunGroupForbidden(
+                "this run used its submitter's stored credentials, so only they can "
+                "run it again"
+            )
+        # A draft runs for its owner alone, so the launch would only be refused later.
+        if any(run.task_drafts for run in runs):
+            raise RunGroupForbidden(
+                "this run ran its submitter's task drafts, so only they can run it "
+                "again"
+            )
+    if await _unsettled(session, [sibling.group_id for sibling in siblings]):
+        raise RunGroupRefused(
+            "this run is still going, or may yet retry a failed task; run it again "
+            "once every task has finished"
+        )
+    selection = await _rerun_selection(session, group, principal)
+    if group.comparison_id is None:
+        return RunGroupSubmitRequest(
+            dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=selection,
+            idempotency_key=key,
+            run=runs[0],
+        )
+    return ComparisonRerun(
+        RunGroupComparisonSubmitRequest(
+            dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=selection,
+            idempotency_key=key,
+            runs=runs,
+        ),
+        position=position,
+        rerun_of=scope,
+    )
+
+
+def _rerun_key(scope: UUID, idempotency_key: str) -> str:
+    """The key a rerun is stored under: the caller's key bound to the run or comparison
+    it reruns, so one key reruns two sources as two launches."""
+    bound = hashlib.sha256(f"{scope}:{idempotency_key}".encode()).hexdigest()
+    return f"rerun-{bound}"
+
+
+async def _unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
+    """Whether any current execution of *group_ids* is still going, or failed with a
+    reason the automatic scheduler has yet to decide whether to retry."""
+    current = RunGroupAttemptCurrentExecution
+    # The status alone: the runner's terminal status lands before results are ingested.
+    going = JobSubmission.status.not_in(_FINAL)
+    # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
+    # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
+    return bool(
+        await session.scalar(
+            sa.select(sa.literal(True))
+            .select_from(RunGroupAttemptSlot)
+            .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
+            .join(
+                RunGroupAttemptExecution,
+                sa.and_(
+                    RunGroupAttemptExecution.slot_id == current.slot_id,
+                    RunGroupAttemptExecution.attempt_number == current.attempt_number,
+                    RunGroupAttemptExecution.job_id == current.job_id,
+                ),
+            )
+            .join(JobSubmission, JobSubmission.job_id == current.job_id)
+            .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+            .where(
+                RunGroupAttemptSlot.group_id.in_(group_ids),
+                sa.or_(
+                    going,
+                    # A cancelled group retries nothing, so nothing of it is awaited.
+                    sa.and_(
+                        RunGroup.cancel_requested_at.is_(None),
+                        awaiting_automatic_retry(),
+                    ),
+                ),
+            )
+            # One row answers it, so a wide group is never read whole.
+            .limit(1)
+        )
+    )
+
+
+async def _rerun_selection(
+    session: AsyncSession, group: RunGroup, principal: Principal
+) -> RunGroupAllSelection | RunGroupSubsetSelection:
+    """All of the source when the launch selected all; otherwise the same tasks, each
+    a custom benchmark's member it ran or, once that left, the name's newest member."""
+    assert group.launch_request is not None
+    if group.launch_request.get("selection_mode") == "all":
+        return RunGroupAllSelection(mode="all")
+    ran = list(
+        await session.execute(
+            sa.select(Task.task_id, Task.org, Task.name)
+            .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
+            .where(RunGroupTask.group_id == group.group_id)
+            .order_by(RunGroupTask.ordinal)
+        )
+    )
+    if group.custom_benchmark_id is None:
+        return RunGroupSubsetSelection(
+            mode="subset", task_ids=[task_id for task_id, _, _ in ran]
+        )
+    members = [
+        task
+        for _, task in await session.execute(
+            member_rows_query(group.custom_benchmark_id, principal)
+        )
+    ]
+    held = {task.task_id for task in members}
+    newest: dict[tuple[str, str], Task] = {}
+    for task in members:
+        name = (task.org, task.name)
+        if name not in newest or task.version > newest[name].version:
+            newest[name] = task
+    # One member per task it ran, so a name with several versions never widens the run.
+    # Reviewed: a task that left, whose name's newest member the run also ran, has no
+    # member of its own to stand for it and is left out like any task that left; the
+    # run goes on over the members still there, as a benchmark runs what it holds now.
+    current: dict[UUID, None] = {}
+    for task_id, org, name in ran:
+        if task_id in held:
+            current[task_id] = None
+        elif (org, name) in newest:
+            current[newest[org, name].task_id] = None
+    if not current:
+        raise RunGroupRefused("none of the tasks this run ran is in its benchmark now")
+    return RunGroupSubsetSelection(mode="subset", task_ids=list(current))
