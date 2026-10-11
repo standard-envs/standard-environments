@@ -30,6 +30,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T23:30:41Z"
+    details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
+    method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."

@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-10-07T22:02:34Z"
+timestamp: "2026-10-10T21:49:51.291255+00:00"
 status: stable
 sources:
   - "services/api/openapi.json"
@@ -19,6 +19,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T21:49:51Z"
+    details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
+    method: "Server credential check (2026-10-10): searched the body for /bundles, skill-overlays, skill overlay, --allow, credential and ge push, and read each hit: none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-10T23:44:58Z"
     method: "Attestation only: openapi.json gained the /orgs routes; agent roster schemas and routes are unchanged."
