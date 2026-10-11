@@ -435,3 +435,20 @@ def test_imports_get_their_own_capped_worker(monkeypatch) -> None:
     assert built["i"]["max_concurrent_activities"] == 7
     assert RepoImportWorkflow in built["c"]["workflows"]
     assert read_folder in built["c"]["activities"]
+
+
+@pytest.mark.parametrize(
+    "queue",
+    ["run_task_queue", "control_task_queue", "local_task_queue", "dataset_task_queue"],
+)
+def test_the_import_queue_never_shares_another_queue(queue) -> None:
+    """Imports sharing a queue would take that worker's slots again (TM-29)."""
+    with pytest.raises(ValueError, match="import_task_queue"):
+        TemporalSettings(**{queue: "same", "import_task_queue": "same"})
+
+
+def test_a_deployment_suffix_cannot_merge_the_import_queue() -> None:
+    """The suffixed names are checked too: the dataset queue takes no suffix."""
+    settings = TemporalSettings(dataset_task_queue="ge-repo-imports.prod")
+    with pytest.raises(ValueError, match="import_task_queue"):
+        settings.for_deployment("prod")
