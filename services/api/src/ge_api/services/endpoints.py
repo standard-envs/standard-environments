@@ -1766,6 +1766,14 @@ def frozen_differences(
     return found
 
 
+def _unchecked_endpoint_refusal(endpoint_label: str) -> str:
+    """Refusal for a listed alias whose endpoint is disconnected or unchecked."""
+    return (
+        f"{endpoint_label} has not been checked recently or is disconnected; "
+        "refresh the endpoint and try again"
+    )
+
+
 async def self_hosted_route_refusal(
     session: AsyncSession,
     *,
@@ -1798,7 +1806,17 @@ async def self_hosted_route_refusal(
         require_live=require_live,
         hold_sampling=hold_sampling,
     )
+    missing = {alias for alias in aliases if alias not in facts}
+    unchecked = (
+        await owned_alias_facts(
+            session, user_id=user_id, aliases=missing, require_live=False
+        )
+        if require_live and missing
+        else {}
+    )
     if is_self_hosted_alias(model) and model not in facts:
+        if model in unchecked:
+            return _unchecked_endpoint_refusal(unchecked[model].endpoint_label)
         return (
             "self-hosted model is no longer served by one of your connected endpoints"
         )
@@ -1811,6 +1829,8 @@ async def self_hosted_route_refusal(
     ):
         return f"load the model on {facts[model].endpoint_label} before launching"
     if judge_model and is_self_hosted_alias(judge_model):
+        if judge_model in unchecked:
+            return _unchecked_endpoint_refusal(unchecked[judge_model].endpoint_label)
         if judge_model not in facts:
             return (
                 "self-hosted judge is no longer served by one of your connected "

@@ -127,6 +127,44 @@ async def test_firewall_precedes_network_and_builder_options(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
+    """The daemon's registry hosts stay on its port; RUN workers reach only theirs."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork(
+        "fixture",
+        tmp_path,
+        BuildNetworkPolicy("allowlist", ("registry-1.docker.io", "example.com")),
+        BuildNetworkPolicy("allowlist", ("example.com",)),
+    )
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {s["addr"]: s["bypass"] for s in proxy["services"]} == {
+        ":3128": "build-approved",
+        ":3129": "run-approved",
+    }
+    assert {b["name"]: b["matchers"] for b in proxy["bypasses"]} == {
+        "build-approved": ["registry-1.docker.io", "example.com"],
+        "run-approved": ["example.com"],
+    }
+    rules = (network.policy_root / "build-client.nft").read_text()
+    output, forward = rules.split("chain forward")
+    assert "dport 3128 accept" in output and "3129" not in output
+    assert "dport 3129 accept" in forward and "3128" not in forward
+    options = network.driver_options()
+    assert "env.HTTPS_PROXY=http://172.18.0.2:3128" in options
+    assert options[options.index("--buildkitd-flags") + 1] == "--oci-worker-net=bridge"
+    assert "HTTPS_PROXY=http://172.18.0.2:3129" in network.build_args()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("existing_policy_root", [False, True])
 async def test_public_policy_is_readable_under_restrictive_umask(
     tmp_path, existing_policy_root
@@ -345,6 +383,73 @@ async def test_real_daemon_and_run_egress_boundary(tmp_path, monkeypatch):
             "ps", "--all", "--quiet", "--filter", f"name={builder.name}"
         )
     ).strip()
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared_port", [False, True])
+async def test_real_run_steps_cannot_reach_the_daemons_registry_hosts(
+    tmp_path, monkeypatch, shared_port
+):
+    """The daemon pulls the base from Docker Hub; a bridged RUN step reaches Hub
+    through neither port. One shared port, the negative control, lets it through."""
+    hub = (
+        "registry-1.docker.io",
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+    )
+    task = BuildNetworkPolicy("allowlist", ("dl-cdn.alpinelinux.org",))
+    daemon = BuildNetworkPolicy("allowlist", (*hub, "dl-cdn.alpinelinux.org"))
+    builder = DockerFixture(tmp_path)
+    network = BuildNetwork(
+        builder.name, builder.root, daemon, None if shared_port else task
+    )
+    await _local_sidecar(builder, monkeypatch)
+    try:
+        await network.start(builder.command)
+        builder.created = True
+        await builder.command(
+            "buildx",
+            "create",
+            "--name",
+            builder.name,
+            "--driver",
+            "docker-container",
+            "--driver-opt",
+            f"image={BUILDKIT_IMAGE}",
+            *network.driver_options(),
+        )
+        context = tmp_path / "context"
+        context.mkdir()
+        digest = json.loads(
+            await builder.command(
+                "image", "inspect", "--format", "{{json .RepoDigests}}", "alpine:3"
+            )
+        )[0]
+        probe = " && ".join(
+            f'! curl -sS --max-time 5 -o /dev/null -x "${{HTTPS_PROXY%:*}}:{port}" '
+            "https://registry-1.docker.io/v2/"
+            for port in (3128, 3129)
+        )
+        (context / "Dockerfile").write_text(
+            f"FROM {digest}\nRUN apk add --no-cache curl\nRUN {probe}\n"
+        )
+        args = ("buildx", "build", "--builder", builder.name, *network.build_args())
+        if shared_port:
+            with pytest.raises(TaskImageBuildError) as failure:
+                await builder.command(*args, str(context), timeout=180)
+            # The probe step fails, after the base pull and the curl install passed.
+            assert 'failed to solve: process "/bin/sh -c ! curl' in str(failure.value)
+        else:
+            await builder.command(*args, str(context), timeout=180)
+    finally:
+        if builder.created:
+            await builder.command("buildx", "rm", "--force", builder.name)
+            builder.created = False
+        await network.close(builder.command)
+        await builder.close()
 
 
 @pytest.mark.docker

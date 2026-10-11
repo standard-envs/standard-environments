@@ -1374,7 +1374,9 @@ async def test_agent_retry_readmits_the_frozen_self_hosted_alias(
     await session.commit()
     refused = await client.post(f"/jobs/{silent.job_id}/retry-agent", headers=headers)
     assert refused.status_code == 409, refused.text
-    assert "no longer served" in refused.text
+    # Still listed, only unchecked: the refusal names the endpoint to refresh.
+    assert "has not been checked recently or is disconnected" in refused.text
+    assert endpoint["label"] in refused.text
 
     # Revoked outright: the deleted deployment is never copied into a retry.
     await session.execute(
@@ -1744,6 +1746,116 @@ async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
     )
 
 
+async def test_a_regrade_keeping_its_judge_carries_no_agent_model(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """An unchanged judge cloned the agent's whole route, so a regrade was refused
+    (and the worker loaded the model) when only the agent's alias was gone."""
+    from ge_api.db.tables import EndpointModel
+
+    trial, judge_alias, _ = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    source = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .options(selectinload(JobSubmission.gateway_route))
+    )
+    assert source is not None and source.gateway_route is not None
+    agent_alias = source.gateway_route.entry_model
+    assert agent_alias != judge_alias
+    # The agent's model left the endpoint's listing; the judge is still served.
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == agent_alias)
+        .values(disappeared_at=datetime.now(UTC))
+    )
+    # A judge with a Studio load setting must not read as drift from a frozen None.
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(load_cache_type_kv="q8_0")
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == UUID(response.json()["job_id"]))
+        .options(selectinload(JobSubmission.gateway_route))
+    )
+    assert replacement is not None and replacement.gateway_route is not None
+    route = replacement.gateway_route
+    assert (route.model, route.judge_model, route.entry_model) == (
+        judge_alias,
+        judge_alias,
+        judge_alias,
+    )
+    assert route.model_load_settings == {"cache_type_kv": "q8_0"}
+
+
+async def test_a_regrade_keeping_its_judge_rebuilds_on_the_current_gateway(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """The judge-only key is fresh, so a source on an older gateway
+    rebuilds on the current one, as a switched judge (445) does."""
+    trial, judge_alias, _ = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    source = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .options(selectinload(JobSubmission.gateway_route))
+    )
+    assert source is not None and source.gateway_route is not None
+    source.gateway_route.gateway_id = "https://retired-gateway.example"
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.judge_model == judge_alias
+    lifecycle = api_app.state.services.gateway_route_lifecycle
+    assert route.gateway_id == lifecycle.gateway_id
+
+
+async def test_a_regrade_keeping_its_judge_refuses_what_cannot_serve_that_judge(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """The judge-only route keeps the clone's guards: a silent judge endpoint and a
+    missing gateway each refuse with their own reason."""
+    from ge_api.db.tables import ModelEndpoint
+
+    trial, _, _ = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    headers = as_user("dev-contributor")
+    url = f"/trials/{trial.trial_id}/retry-grading"
+    await session.execute(
+        sa.update(ModelEndpoint).values(
+            last_seen_at=datetime.now(UTC) - timedelta(minutes=10)
+        )
+    )
+    await session.commit()
+    silent = await client.post(url, headers=headers)
+    assert silent.status_code == 409, silent.text
+    assert "has not been checked recently or is disconnected" in silent.text
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    gone = await client.post(url, headers=headers)
+    assert gone.status_code == 409, gone.text
+    assert "platform gateway route is unavailable" in gone.text
+
+
 async def test_the_roster_drops_self_hosted_models_without_the_platform_gateway(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
@@ -1955,7 +2067,7 @@ async def test_a_route_admitted_under_its_alias_still_retries(
         f"/jobs/{silent.job_id}/retry-agent", headers=as_user("dev-contributor")
     )
     assert refused.status_code == 409, refused.text
-    assert "no longer served" in refused.text
+    assert "has not been checked recently or is disconnected" in refused.text
 
 
 async def test_submission_freezes_the_models_reasoning_facts_on_the_route(

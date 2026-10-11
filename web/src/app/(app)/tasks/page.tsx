@@ -22,6 +22,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
+import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -74,6 +75,7 @@ function IdentityTasksPage({
   const [createOpen, setCreateOpen] = useState(false);
   const [createOrg, setCreateOrg] = useState(identity.userId);
   const [createName, setCreateName] = useState("");
+  const orgs = useOrgs(identity.userId);
   const [createError, setCreateError] = useState<string>();
   const createController = useRef<AbortController | undefined>(undefined);
   const benchmarkController = useRef<AbortController | undefined>(undefined);
@@ -164,6 +166,8 @@ function IdentityTasksPage({
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      // A draft under an unused org claims it, so the org list is stale now.
+      void queryClient.invalidateQueries({ queryKey: orgKeys.own(identity.userId) });
       router.push(`/tasks/drafts/${result.draftId}`);
     } catch (createRequestError) {
       setCreateError(
@@ -240,8 +244,15 @@ function IdentityTasksPage({
               className="input"
               value={createOrg}
               onChange={(event) => setCreateOrg(event.target.value)}
+              list="your-orgs"
               required
             />
+            {/* Your orgs; an unused name becomes yours when the draft is created. */}
+            <datalist id="your-orgs">
+              {(orgs.data?.orgs ?? []).map((org) => (
+                <option key={org.name} value={org.name}>{org.displayName ?? org.name}</option>
+              ))}
+            </datalist>
           </label>
           <label className="grid gap-1 text-[11.5px]">
             <span className="section-label">name</span>

@@ -33,6 +33,16 @@ verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"
     method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Task orgs: the generated-task paragraph now says the first mint claims the per-owner org, read against mint_task_from_revision calling org_refusal on its new-task branch; no other passage changes."
+    status: pass
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): jobs.py's regrade route and bounded_tree_digest changed; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route, no longer served and CATALOG_FRESH; no claim rests on the changed code. Not re-read otherwise."
+    status: pass
   - by: claude/security-gaps
     at: '2026-10-10T23:33:14Z'
     method: 'Attestation only, for threat-model rows TM-28 and TM-29. Skill2Env generation (skill2env.py:547) calls mint_task_from_revision with base_task=None and no draft base, so it takes the new-task branch (review.py:483-490), which refuses any org/name already in use; TM-28 cannot supersede through it. Skill2Env generation does reach TM-29: _enqueue_generation writes a pending JobSubmission, and the dispatch_start_workflows activity on the control queue starts its JobWorkflow, so saturated control slots leave conversions pending. No sentence in this note changes.'
@@ -306,7 +316,9 @@ records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. The task remains private and draft; execution does not approve
-sharing. Edited versions require revalidation.
+sharing. Edited versions require revalidation. A generated task's org is
+`skill2env-` plus a hash of its owner, and its first mint claims that org for the
+owner (`task-orgs.md`).
 
 ## Inputs and pinned projects
 

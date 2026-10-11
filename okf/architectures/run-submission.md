@@ -4,13 +4,23 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T00:10:55.873693+00:00"
+timestamp: "2026-10-11T01:30:00Z"
 status: stable
 verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-11T00:10:55Z"
     details: "Linear upload shapes (2026-10-10): the upload paragraph says the byte check replaces the scrubber's PEM and JWT shapes with linear forms (the BEGIN line alone; a JWT starting a token run). Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check; review fixes add that an upload's archives share one inspection budget and a zip's entry count is read from its end record first. openapi.json adds the allow query parameter to both routes."
     method: "Linear upload shapes (2026-10-10): read the new sentence against secret_scan._UPLOAD_SHAPES, _QUADRATIC_SHAPES and _leaks, and the shapes in sensitive-key-policy.json. Not re-read otherwise. Earlier: Server credential check (2026-10-10): read the changed passages against upload_secrets.check_upload_secrets and _reasons (one InspectionBudget), bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), secret_scan._scan_archive (_EndRecData before ZipFile), routers/bundles.ingest and skill_overlays.store_skill_overlay; test_upload_secrets.py and test_secret_scan.py fail on main and pass here. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
+    status: pass
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Regrade route, symlinks, messages (2026-10-10): an unchanged judge keeps only its own route (_regrade_source_judge_route; no route for a self-hosted agent with a non-gateway judge, a hosted route still cloned), and bounded_tree_digest admits in-tree symlinks by link text while a link leaving the trial refuses."
+    method: "Regrade route, symlinks, messages (2026-10-10): read the retry-grading and evidence-digest paragraphs against _regrade_source_judge_route and bounded_tree_digest in services/api/src/ge_api/services/jobs.py and tree_entries in packages/ge-core/src/ge_core/layer_manifest.py; test_a_regrade_keeping_its_judge_carries_no_agent_model, test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model and test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks fail before and pass after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
     details: "Attestation only (repo imports, 2026-10-10): services/api/openapi.json adds the repository import and benchmark routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to 6a36865f45b6 for repo_imports, repo_import_tasks and repo_benchmarks; db/tables/__init__.py exports RepoImport, RepoImportTask and RepoBenchmark; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
@@ -452,8 +462,14 @@ do not become retryable. This adds no credential substitution or budget authorit
   source's judge rows (so a picked default model clears a refused pinned one),
   a CLI judge is refused a credential from another provider by its registry
   row, a credential-required judge with no credential is refused before
-  enqueue. A judge the request leaves unchanged keeps the source's cloned gateway
-  route; a switched judge gets a route rebuilt for it (ticket 445, below). Lane
+  enqueue. A judge the request leaves unchanged keeps only what it grades with
+  (`_regrade_source_judge_route`, 2026-10-10): a source judge on the gateway
+  (`judge_model` set) gets a judge-only copy of its frozen judge fields, and only
+  that alias is re-admitted, on the gateway the deployment runs now; a judge
+  credential, or a self-hosted agent graded by any other judge, gets no route, so a
+  stale or unloaded agent model never refuses or loads for a regrade; a hosted
+  platform route with no judge credential is still cloned whole, since its env
+  then reaches the verifier. A switched judge gets a route rebuilt for it (ticket 445, below). Lane
   follows the source: a worker-local
   source (docker or gke) symlinks the retained trial tree
   (`prepare_grading_retry`); when that folder is gone but the source shipped it
@@ -470,6 +486,13 @@ do not become retryable. This adds no credential substitution or budget authorit
   `retry_of_trial_id` and only the newest successful one is authoritative. A
   worker-local tree is digested with a stat-first byte bound
   (`REGRADE_EVIDENCE_MAX_BYTES`) and a streamed hash, never a whole-file read.
+  `bounded_tree_digest` (API admission, worker retention and its pre-launch rehash)
+  passes `internal_symlinks`, so a link to a file inside the trial, such as npm's
+  `node_modules/.bin`, is fingerprinted by its link text and charged its target's
+  bytes. Links are walked inside the trial, never by the host path, so an absolute
+  link, one climbing above the trial, a loop or a link to a directory still refuses
+  as invalid outputs; a link-free tree keeps its digest
+  (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
   Harbor's cas regrade reprocesses every trial in the retained tree, so a
   remote source is accepted only when it is single-slot (one agent, one
   attempt); a multi-trial remote source is refused with that reason.
@@ -602,7 +625,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the
-  source's, `_regrade_judge_route` replaces the clone. A gateway-routed judge
+  source's, `_regrade_judge_route` builds the route. A gateway-routed judge
   (self-hosted, CheaperInference) gets a judge-only `job_gateway_routes` row: `model`
   and `judge_model` both the judge alias, its own key, validated by
   `_gateway_judge_intent` exactly as a fresh submit validates it, funded `platform`,

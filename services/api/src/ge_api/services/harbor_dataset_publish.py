@@ -1147,6 +1147,9 @@ class PostgresDatasetPublisher:
                     )
                 )
             except TaskIdentityInAuthoring as exc:
+                # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
+                # admin publishes (the CLI and the dataset worker check first), and
+                # `org_refusal` refuses no admin, so this stays the open-draft case.
                 # Another writer holds an open new-task draft on this Harbor
                 # identity. Only reachable here -- the preflight cannot see a
                 # reservation the ingest path owns -- so it is a terminal

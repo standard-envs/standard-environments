@@ -18,11 +18,15 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/repo-evals-import"
-  at: "2026-10-10T17:40:00Z"
-  details: "Repo imports (2026-10-10): custom_benchmarks.py adds replace_owned_tasks, which repository imports use; schemas.py adds the import and repository-benchmark models; the detail page gains the repository panel and My tasks' create form a Repository choice. The Membership and Where it shows sections now say so. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Repo imports (2026-10-10): read Membership and Where it shows against the diff and added the repository benchmark lines; the rest of the body was not re-read. Earlier: searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists."
-  status: pass
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Task orgs: the fork paragraph now says a fork into the caller's own org claims it, read against fork_for_user passing org=user_id and index_prepared_bundle exempting only forks kept in their parent's org; no other passage changes."
+    status: pass
+  - by: "claude/repo-evals-import"
+    at: "2026-10-10T17:40:00Z"
+    details: "Repo imports (2026-10-10): custom_benchmarks.py adds replace_owned_tasks, which repository imports use; schemas.py adds the import and repository-benchmark models; the detail page gains the repository panel and My tasks' create form a Repository choice. The Membership and Where it shows sections now say so. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
+    method: "Repo imports (2026-10-10): read Membership and Where it shows against the diff and added the repository benchmark lines; the rest of the body was not re-read. Earlier: searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists."
+    status: pass
 stale_after: "2027-09-30"
 related:
   - "okf/architectures/run-submission.md"
@@ -63,7 +67,8 @@ tasks retain their own provenance and licensing.
 existing live benchmark the caller owns (`benchmark_id`) or the fields to create
 one (`new_benchmark`). One request is one transaction. For each parent,
 `fork_for_user` runs the one-step `fork_task` under the caller's own org
-(`org = user_id`), naming it `<parent>-fork`, then `-fork-2` and so on while a
+(`org = user_id`), which its first fork claims for the caller, since a fork outside
+its parent's org follows the org rules (`task-orgs.md`), naming it `<parent>-fork`, then `-fork-2` and so on while a
 task or an open new-task draft holds the name, with no ceiling; one query reads
 every name under the stem. The stem is the parent's name with each run of characters outside
 `[A-Za-z0-9._-]` turned into one dash, since ingest accepts any name after the

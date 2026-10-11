@@ -10,6 +10,7 @@ from ge_core.harbor.image_build import (
     TaskImageBuildSetupError,
 )
 from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.source_network import BuildNetworkPolicy
 
 
 def network_command_result(args):
@@ -920,5 +921,39 @@ async def test_declared_allowlist_keeps_existing_run_proxy(tmp_path, monkeypatch
         assert "--network" not in build
         assert any(value.startswith("HTTP_PROXY=http://") for value in build)
         assert "dl-cdn.alpinelinux.org" in builder.network.policy.allowed_hosts
+    finally:
+        await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_an_allowlist_without_registry_hosts_still_fetches_approved_bases(
+    tmp_path,
+):
+    """Approved bases need no listing, and their hosts stay off the RUN steps' port."""
+    root = source_task(tmp_path / "task")
+    toml = (root / "task.toml").read_text()
+    start = toml.index("allowed_hosts=[")
+    end = toml.index("]\n", start) + 2
+    (root / "task.toml").write_text(
+        toml[:start] + 'allowed_hosts=["dl-cdn.alpinelinux.org"]\n' + toml[end:]
+    )
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "environment", tmp_path / "events"
+    )
+    try:
+        assert builder.network.policy == BuildNetworkPolicy(
+            "allowlist",
+            (
+                "auth.docker.io",
+                "dl-cdn.alpinelinux.org",
+                "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+                "production.cloudflare.docker.com",
+                "production.cloudfront.docker.com",
+                "registry-1.docker.io",
+            ),
+        )
+        assert builder.network.run_policy == BuildNetworkPolicy(
+            "allowlist", ("dl-cdn.alpinelinux.org",)
+        )
     finally:
         await builder.close()

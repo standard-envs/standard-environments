@@ -1,0 +1,457 @@
+"""Organizations: who may add a task under an `org`, and who manages its members.
+A leaf module: callers raise their own identity error from `org_refusal`'s reason."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from datetime import timedelta
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    GithubInstallationGrant,
+    Org,
+    OrgMember,
+    Task,
+    TaskDraft,
+    User,
+)
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import ADMIN_ROLES
+
+__all__ = [
+    "OrgMemberView",
+    "OrgNotFound",
+    "OrgRefused",
+    "OrgView",
+    "add_member",
+    "create_org",
+    "fork_org",
+    "org_name_problem",
+    "github_organizations",
+    "is_member",
+    "link_github",
+    "list_orgs",
+    "org_refusal",
+    "remove_member",
+]
+
+
+#: How long a GitHub grant proves org membership; reconnecting GitHub refreshes it.
+GITHUB_MEMBERSHIP_LIFETIME = timedelta(days=30)
+
+
+class OrgNotFound(LookupError):
+    """No org by that name that the caller belongs to."""
+
+
+class OrgRefused(ValueError):
+    """The caller may not make that change to the org; the message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class OrgMemberView:
+    """One member as the Settings page lists them."""
+
+    user_id: str
+    display_name: str | None
+    email: str | None
+    role: str
+    via_github: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OrgView:
+    """An org the caller belongs to, with the caller's role and every member."""
+
+    name: str
+    display_name: str | None
+    github_login: str | None
+    role: str
+    members: list[OrgMemberView]
+
+
+async def _lock_org(session: AsyncSession, org: str) -> None:
+    """Serialize claims and membership decisions about one org until commit."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:org, 0))"),
+        {"org": f"ge:org:{org}"},
+    )
+
+
+async def _is_admin(session: AsyncSession, user_id: str) -> bool:
+    """Whether the user's role is one `Principal.is_admin` accepts."""
+    role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
+    return role in ADMIN_ROLES
+
+
+def _fresh_github_grant() -> sa.ColumnElement[bool]:
+    """A recent grant on the org's linked installation, which is on an Organization."""
+    # GitHub lists the installation for outside collaborators too, so they count as
+    # members; the principal accepted that (task-orgs.md), and an owner can unlink.
+    return sa.and_(
+        GithubInstallationGrant.installation_id == Org.github_installation_id,
+        GithubInstallationGrant.account_type == "Organization",
+        GithubInstallationGrant.verified_at
+        > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
+    )
+
+
+def _github_member_clause(user_id: str) -> sa.ColumnElement[bool]:
+    """True for an org whose linked installation the user holds a recent grant on."""
+    return sa.exists().where(
+        GithubInstallationGrant.user_id == user_id, _fresh_github_grant()
+    )
+
+
+async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
+    """Whether the user has a membership row or a recent grant on its GitHub install."""
+    named = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(OrgMember.org == org, OrgMember.user_id == user_id)
+        )
+    )
+    if named:
+        return True
+    linked = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(Org.name == org, _github_member_clause(user_id))
+        )
+    )
+    return bool(linked)
+
+
+_ORG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def org_name_problem(org: str) -> str | None:
+    """Why *org* cannot be claimed, or None: it must be a task identifier without `..`,
+    so every claimed org can hold new-task and fork drafts."""
+    if _ORG_NAME.fullmatch(org) and ".." not in org:
+        return None
+    return (
+        f"org name {org!r} must be letters, digits, dot, dash and underscore, "
+        "starting with a letter or digit, without '..'"
+    )
+
+
+async def _claim(
+    session: AsyncSession, user_id: str, org: str, admin: bool
+) -> str | None:
+    """Create *org* owned by the user unless another author's non-fork task uses it,
+    since an owner may version every task in the org and forks never supersede."""
+    if (problem := org_name_problem(org)) is not None:
+        return problem
+    if org != user_id and await session.get(User, org) is not None:
+        # Drafts and forks default to `org = user_id`, so a user's id is theirs alone.
+        return f"org {org!r} is another user's id: publish under an org of yours"
+    if not admin:
+        forks = aliased(Task)
+        others = await session.scalar(
+            sa.select(sa.literal(True)).where(
+                sa.or_(
+                    sa.exists().where(
+                        Task.org == org,
+                        Task.contributor_id != user_id,
+                        # Only a fork's first version keeps lineage: ask the name.
+                        ~sa.exists().where(
+                            forks.org == Task.org,
+                            forks.name == Task.name,
+                            forks.forked_from_digest.is_not(None),
+                        ),
+                    ),
+                    # Review note (PR 811): runs only on the first claim of an unused
+                    # org, so no org-led draft index is kept for it.
+                    sa.exists().where(
+                        TaskDraft.org == org,
+                        TaskDraft.contributor_id != user_id,
+                        TaskDraft.base_task_id.is_(None),
+                        TaskDraft.forked_from_digest.is_(None),
+                    ),
+                )
+            )
+        )
+        if others:
+            return (
+                f"org {org!r} already holds other authors' tasks: "
+                "publish under an org of yours"
+            )
+    session.add(Org(name=org, created_by=user_id))
+    await session.flush()
+    session.add(OrgMember(org=org, user_id=user_id, role="owner", added_by=user_id))
+    await session.flush()
+    return None
+
+
+async def org_refusal(
+    session: AsyncSession, user_id: str, org: str, name: str, *, fork: bool = False
+) -> str | None:
+    """Why the user may not add a version of `org/name`, or None; a new name in an
+    unclaimed org claims it, and a fork kept in its parent's org is never refused."""
+    admin = await _is_admin(session, user_id)
+    await _lock_org(session, org)
+    newest = (
+        await session.execute(
+            sa.select(Task.provenance, Task.forked_from_digest)
+            .where(Task.org == org, Task.name == name)
+            .order_by(Task.version.desc())
+            .limit(1)
+        )
+    ).first()
+    if newest is not None:
+        if admin:
+            return None
+        # Provenance is fixed at publication, unlike the publisher's role; forks copy
+        # their parent's provenance, so a fork is never canonical.
+        if (
+            newest.provenance is TaskProvenance.BENCHMARK_REFERENCE
+            and newest.forked_from_digest is None
+        ):
+            return (
+                f"{org}/{name}'s current version is canonical; "
+                "only an admin publishes its next version"
+            )
+        first = (
+            await session.execute(
+                sa.select(Task.contributor_id, Task.forked_from_digest)
+                .where(Task.org == org, Task.name == name)
+                .order_by(Task.version)
+                .limit(1)
+            )
+        ).one()
+        if first.contributor_id == user_id:
+            return None
+        # A fork skipped membership to land here, so membership does not reach it.
+        if first.forked_from_digest is None and await is_member(session, user_id, org):
+            return None
+        return (
+            f"{org}/{name} belongs to another author: publish under an org of "
+            f"yours, or ask an owner of {org!r} to add you"
+        )
+    claimed = await session.get(Org, org) is not None
+    if not claimed:
+        # A fork kept in its parent's org lands without claiming it.
+        return None if fork else await _claim(session, user_id, org, admin)
+    if admin or await is_member(session, user_id, org):
+        return None
+    return (
+        f"{org!r} is an organization you are not a member of: publish under one "
+        "of yours, or ask an owner to add you"
+    )
+
+
+async def fork_org(session: AsyncSession, user_id: str, parent_org: str) -> str:
+    """The org a fork lands in when none is chosen: its parent's when the user may
+    publish there (unclaimed, member or admin), else the user's own id."""
+    if (
+        await session.get(Org, parent_org) is None
+        or await _is_admin(session, user_id)
+        or await is_member(session, user_id, parent_org)
+    ):
+        return parent_org
+    return user_id
+
+
+async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
+    """Named members first, then users who belong through the linked GitHub org."""
+    named = (
+        await session.execute(
+            sa.select(OrgMember.role, User.user_id, User.display_name, User.email)
+            .join(User, User.user_id == OrgMember.user_id)
+            .where(OrgMember.org == org.name)
+            .order_by(OrgMember.role.desc(), User.user_id)
+        )
+    ).all()
+    members = [
+        OrgMemberView(row.user_id, row.display_name, row.email, row.role, False)
+        for row in named
+    ]
+    if org.github_installation_id is not None:
+        seen = {member.user_id for member in members}
+        linked = (
+            await session.execute(
+                sa.select(User.user_id, User.display_name, User.email)
+                .join(
+                    GithubInstallationGrant,
+                    GithubInstallationGrant.user_id == User.user_id,
+                )
+                .join(Org, Org.name == org.name)
+                .where(_fresh_github_grant())
+                .distinct()
+                .order_by(User.user_id)
+            )
+        ).all()
+        members += [
+            OrgMemberView(row.user_id, row.display_name, row.email, "member", True)
+            for row in linked
+            if row.user_id not in seen
+        ]
+    return members
+
+
+async def _view(session: AsyncSession, org: Org, user_id: str) -> OrgView:
+    """The org as its member *user_id* sees it; each email reaches only its account."""
+    members = [
+        member if member.user_id == user_id else replace(member, email=None)
+        for member in await _members(session, org)
+    ]
+    role = next((m.role for m in members if m.user_id == user_id), "member")
+    return OrgView(org.name, org.display_name, org.github_login, role, members)
+
+
+async def list_orgs(session: AsyncSession, user_id: str) -> list[OrgView]:
+    """Every org the user belongs to, by name."""
+    rows = (
+        await session.scalars(
+            sa.select(Org)
+            .where(
+                sa.or_(
+                    sa.exists().where(
+                        OrgMember.org == Org.name, OrgMember.user_id == user_id
+                    ),
+                    _github_member_clause(user_id),
+                )
+            )
+            .order_by(Org.name)
+        )
+    ).all()
+    return [await _view(session, org, user_id) for org in rows]
+
+
+async def github_organizations(session: AsyncSession, user_id: str) -> list[str]:
+    """The GitHub Organization logins the user's recent installation grants name."""
+    return list(
+        (
+            await session.scalars(
+                sa.select(GithubInstallationGrant.account_login)
+                .where(
+                    GithubInstallationGrant.user_id == user_id,
+                    GithubInstallationGrant.account_type == "Organization",
+                    GithubInstallationGrant.verified_at
+                    > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
+                )
+                .distinct()
+                .order_by(GithubInstallationGrant.account_login)
+            )
+        ).all()
+    )
+
+
+async def _owned(session: AsyncSession, user_id: str, org: str) -> Org:
+    """The org, locked for a change, when the user is one of its owners."""
+    await _lock_org(session, org)
+    row = await session.get(Org, org)
+    if row is None or not await is_member(session, user_id, org):
+        raise OrgNotFound(f"no org {org!r}")
+    role = await session.scalar(
+        sa.select(OrgMember.role).where(
+            OrgMember.org == org, OrgMember.user_id == user_id
+        )
+    )
+    if role != "owner":
+        raise OrgRefused(f"only an owner of {org!r} may change it")
+    return row
+
+
+async def create_org(
+    session: AsyncSession, user_id: str, name: str, display_name: str | None
+) -> OrgView:
+    """Claim an unused org name for the user, as a first push would."""
+    await _lock_org(session, name)
+    if await session.get(Org, name) is not None:
+        raise OrgRefused(f"org {name!r} is already taken")
+    reason = await _claim(session, user_id, name, await _is_admin(session, user_id))
+    if reason is not None:
+        raise OrgRefused(reason)
+    org = await session.get(Org, name)
+    assert org is not None
+    org.display_name = display_name
+    await session.flush()
+    return await _view(session, org, user_id)
+
+
+async def add_member(
+    session: AsyncSession, user_id: str, org: str, email: str
+) -> OrgView:
+    """Add the user registered with *email* as a member; an owner's act."""
+    row = await _owned(session, user_id, org)
+    matches = (
+        await session.scalars(
+            sa.select(User.user_id).where(sa.func.lower(User.email) == email.lower())
+        )
+    ).all()
+    if not matches:
+        raise OrgRefused(f"nobody has signed in with {email}")
+    if len(matches) > 1:
+        raise OrgRefused(f"more than one account uses {email}; ask them for another")
+    added = matches[0]
+    await session.execute(
+        pg_insert(OrgMember)
+        .values(org=org, user_id=added, role="member", added_by=user_id)
+        .on_conflict_do_nothing()
+    )
+    await session.flush()
+    return await _view(session, row, user_id)
+
+
+async def remove_member(
+    session: AsyncSession, user_id: str, org: str, member_id: str
+) -> OrgView:
+    """Remove a named member; an owner's act, which never leaves the org ownerless."""
+    # Review note (PR 811): there is no owner promotion or admin override yet; the
+    # principal chose to leave that out. A removed member's open draft still reserves
+    # its name, as any abandoned draft always has.
+    row = await _owned(session, user_id, org)
+    owners = set(
+        (
+            await session.scalars(
+                sa.select(OrgMember.user_id).where(
+                    OrgMember.org == org, OrgMember.role == "owner"
+                )
+            )
+        ).all()
+    )
+    if owners == {member_id}:
+        raise OrgRefused(f"{org!r} needs another owner before its last one leaves")
+    await session.execute(
+        sa.delete(OrgMember).where(OrgMember.org == org, OrgMember.user_id == member_id)
+    )
+    await session.flush()
+    return await _view(session, row, user_id)
+
+
+async def link_github(
+    session: AsyncSession, user_id: str, org: str, github_login: str | None
+) -> OrgView:
+    """Link the org to a GitHub Organization in the owner's own grants, or unlink it."""
+    row = await _owned(session, user_id, org)
+    installation_id = None
+    if github_login is not None:
+        found = (
+            await session.execute(
+                sa.select(
+                    GithubInstallationGrant.account_login,
+                    GithubInstallationGrant.installation_id,
+                ).where(
+                    GithubInstallationGrant.user_id == user_id,
+                    GithubInstallationGrant.account_type == "Organization",
+                    sa.func.lower(GithubInstallationGrant.account_login)
+                    == github_login.lower(),
+                    GithubInstallationGrant.verified_at
+                    > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
+                )
+            )
+        ).first()
+        if found is None:
+            raise OrgRefused(
+                f"connect GitHub first: none of your installations is on {github_login}"
+            )
+        github_login, installation_id = found
+    row.github_login = github_login
+    row.github_installation_id = installation_id
+    await session.flush()
+    return await _view(session, row, user_id)

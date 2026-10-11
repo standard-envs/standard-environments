@@ -176,6 +176,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import (
     BundleError,
     TaskIdentityInAuthoring,
+    TaskOrgRefused,
     harbor_content_digest,
     ingest_bundle,
     parse_bundle,
@@ -768,6 +769,10 @@ async def _ingest_one_task(
         result = await ingest_bundle(
             session, storage, principal, task_dir, layered=layered
         )
+    except TaskOrgRefused as exc:
+        outcome.status = "identity_conflict"
+        outcome.detail = str(exc)
+        return outcome
     except TaskIdentityInAuthoring:
         outcome.status = "identity_conflict"
         outcome.detail = "task identity is unavailable for immutable ingest"
