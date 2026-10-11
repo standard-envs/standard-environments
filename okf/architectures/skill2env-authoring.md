@@ -35,6 +35,10 @@ verified:
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
     method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
     status: pass
+  - by: "claude/server-secret-scan"
+    at: "2026-10-10T21:50:07Z"
+    method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+    status: pass
   - by: claude/run-readiness
     at: '2026-10-11T00:43:49Z'
     method: 'Attestation only: the threat model''s TM-28 row changes only its bundles.py line citation and gains a stamp on the push repoint. Searched this note for bundles, repoint and TM-28; none describes them. Not re-read otherwise.'
