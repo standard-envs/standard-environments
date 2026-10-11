@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T12:28:17.024139+00:00"
+timestamp: "2026-10-11T15:13:45.518183+00:00"
 status: stable
 verified:
+  - by: "claude/server-secret-scan"
+    at: "2026-10-11T15:13:45Z"
+    details: "Round 20: quoted npm placeholders, dotenv template values, and every tomllib error refused as unreadable TOML."
+    method: "Read the sentences against secret_scan._unquoted, _config_auth, _template_secret, _DUMMY_VALUE and toml_secrets; the quoted-npm, dotenv-template and tomllib-ValueError tests fail on 67b633084 and pass."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T12:28:17Z"
     details: "Round 19: package-config auth keys match in any case; ge push refuses a task.toml it cannot parse, with the API's words."
@@ -908,15 +913,18 @@ as it streams in, every file of one upload sharing 120 seconds of scanning, char
 window so time waiting on the network or storage never counts, past which the upload is
 refused; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
-`${NAME}` (its key matched in any case, as Twine reads `.pypirc`), and a literal string, or any list, table or other non-string value, under a
+`${NAME}` (its key matched in any case, as Twine reads `.pypirc`, and one pair of outer
+quotes dropped, as npm reads it), a sensitive name in a dotenv template (`.env.example`,
+`.sample`, `.template`, `.dist`) set to anything but empty, `${NAME}` or an obvious dummy
+(`changeme`, `xxx`, `<...>`, `your-...`), and a literal string, or any list, table or other non-string value, under a
 sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
 secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse, and `ge push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
 (strings, comments and values are skipped). A `task.toml` that is not UTF-8 or not valid
-TOML is refused too, since a round analysis or skill overlay never parses it again and its
-keys would otherwise go unchecked. Every key is checked for a credential name, its
+TOML is refused too (any error tomllib raises, its integer-digit limit included), since a
+round analysis or skill overlay never parses it again and its keys would otherwise go unchecked. Every key is checked for a credential name, its
 escapes decoded in one linear pass. The upload's own tar reader refuses extended headers past
 1 MiB, any link, and any sparse member (old GNU, or a PAX record with a `GNU.sparse.*` key),
 and counts every extended header against the unpacked-byte limit, never in the reported size.

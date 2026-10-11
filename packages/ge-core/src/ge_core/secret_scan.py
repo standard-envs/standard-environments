@@ -62,6 +62,17 @@ _UPLOAD_SHAPES = (
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
+#: One `NAME=value` line of a dotenv file, `export` allowed, `#` comments skipped.
+_DOTENV_LINE = re.compile(
+    rb"^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.]*)[ \t]*=[ \t]*([^\r\n]*)$",
+    re.MULTILINE,
+)
+#: Values a template uses to say "put yours here"; anything else is a credential.
+_DUMMY_VALUE = re.compile(
+    r"(?:x+|\*+|\.{3}|changeme|change[-_]me|placeholder|dummy|example|todo|"
+    r"your[-_][a-z0-9_-]*|<[^<>]*>)",
+    re.IGNORECASE,
+)
 _CONFIG_AUTH = re.compile(
     rb"^[ \t]*(?:(?:\S*:)?_(?:authToken|auth|password)[ \t]*=|password[ \t]*[=:])(.*)$",
     # .pypirc option names are case-insensitive (RawConfigParser lowercases them).
@@ -154,16 +165,40 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
         or _has_jwt(text)
         or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _config_auth(data))
+        or (_template_name(name) and _template_secret(data))
     )
+
+
+def _unquoted(value: str) -> str:
+    """*value* less one pair of matching outer quotes, as npm and dotenv read it."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
 
 
 def _config_auth(data: bytes) -> bool:
     """Whether a package config sets auth to anything but nothing or an environment
     placeholder, the form npm documents for a committed `.npmrc`."""
     values = (
-        match[1].strip().decode("latin-1") for match in _CONFIG_AUTH.finditer(data)
+        _unquoted(match[1].strip().decode("latin-1"))
+        for match in _CONFIG_AUTH.finditer(data)
     )
     return any(value and not _PLACEHOLDER.fullmatch(value) for value in values)
+
+
+def _template_secret(data: bytes) -> bool:
+    """Whether a dotenv template sets a sensitive name to a value that is not a
+    placeholder: empty, `${NAME}`, or an obvious dummy such as `changeme` or `xxx`."""
+    for match in _DOTENV_LINE.finditer(data):
+        value = _unquoted(match[2].strip().decode("latin-1"))
+        if (
+            is_sensitive_key(match[1].decode("latin-1"))
+            and value
+            and not _PLACEHOLDER.fullmatch(value)
+            and not _DUMMY_VALUE.fullmatch(value)
+        ):
+            return True
+    return False
 
 
 _SCAN_BYTES = 4 * 1024 * 1024
@@ -741,7 +776,8 @@ def toml_secrets(data: bytes, out: list[str]) -> str | None:
         document = tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError:
         return "task.toml is not UTF-8, so its keys cannot be checked for credentials"
-    except tomllib.TOMLDecodeError as exc:
+    # TOMLDecodeError is a ValueError, as is the integer-digits limit tomllib can hit.
+    except ValueError as exc:
         return f"task.toml is not valid TOML ({exc}), so its keys cannot be checked"
 
     def walk(node: Any, path: str) -> None:

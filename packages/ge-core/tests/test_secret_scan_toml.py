@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import random
 import re
-import time
 import tomllib
 
 import pytest
+from secret_scan_support import grows_linearly
 
 from ge_core import secret_scan
 
@@ -52,16 +52,13 @@ def test_a_long_uppercase_key_is_checked_in_linear_time() -> None:
     from ge_core import scrubber
 
     key = "A" * 32 * 1024
-    started = time.monotonic()
 
     out = secret_scan.Findings()
     secret_scan.toml_secrets(f'{key} = "x"\n'.encode(), out)
     normalized = scrubber._normalized_key(key + "b")
 
     assert out == [] and normalized == "a" * (len(key) - 1) + "_ab"
-    # A real clock, 10x past the quadratic form's old cost on a fast host, so a slow
-    # CI host cannot flake it while a quadratic regression still fails.
-    assert time.monotonic() - started < 10
+    assert grows_linearly(lambda n: scrubber._normalized_key("A" * n + "b"), 32 * 1024)
     assert scrubber._normalized_key("HTTPServerAPIKey") == "http_server_api_key"
 
 
@@ -81,13 +78,13 @@ def test_a_key_nested_in_escapes_is_unescaped_in_linear_time() -> None:
     from ge_core import scrubber
 
     layers = secret_scan.MAX_TASK_TOML_BYTES // 5
-    key = "\\u005c" + "u005c" * layers + "u0041"
-    started = time.monotonic()
 
-    assert scrubber._normalized_key(key) == "a"
-    # A real clock, 10x past the quadratic form's old cost on a fast host, so a slow
-    # CI host cannot flake it while a quadratic regression still fails.
-    assert time.monotonic() - started < 10
+    def key(n: int) -> str:
+        """A key of *n* `\\u005c` layers around an `A`."""
+        return "\\u005c" + "u005c" * n + "u0041"
+
+    assert scrubber._normalized_key(key(layers)) == "a"
+    assert grows_linearly(lambda n: scrubber._normalized_key(key(n)), layers // 4)
 
 
 def test_unescaping_in_one_pass_matches_repeated_passes() -> None:
@@ -224,3 +221,13 @@ def test_a_task_toml_that_cannot_be_parsed_is_refused_not_passed() -> None:
         "task.toml is not UTF-8, so its keys cannot be checked for credentials"
     )
     assert secret_scan.toml_secrets(b'name = "x"\n', out) is None
+
+
+def test_a_task_toml_tomllib_refuses_with_another_error_is_refused_too() -> None:
+    """tomllib reports an integer past Python's digit limit as a ValueError, not a
+    TOMLDecodeError; it is refused like any unreadable task.toml, never a 500."""
+    data = b'[task]\nname = "acme/widget"\ncount = ' + b"9" * 5000 + b"\n"
+
+    refusal = secret_scan.toml_secrets(data, secret_scan.Findings())
+
+    assert refusal is not None and refusal.startswith("task.toml is not valid TOML")

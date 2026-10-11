@@ -4,10 +4,9 @@ whole-file scan, in linear time, and package configs are read for auth."""
 from __future__ import annotations
 
 import io
-import time
 
 import pytest
-from secret_scan_support import PLATFORM, TOKEN
+from secret_scan_support import PLATFORM, TOKEN, grows_linearly
 
 from ge_core import secret_scan
 from ge_core.secret_scan import (
@@ -36,15 +35,16 @@ def test_clean_bytes_are_not_a_finding() -> None:
     "unit", [b"-----BEGIN PRIVATE KEY-----\n", b"eyJ-"], ids=["pem", "jwt"]
 )
 def test_repeated_shape_openings_scan_in_linear_time(unit: bytes) -> None:
-    """A tiny upload of repeated openings cannot hold the scanner for seconds."""
-    data = unit * (512 * 1024 // len(unit))
-    started = time.monotonic()
-    scan = LeakScan("notes.txt", PLATFORM)
-    scan.feed(data)
-    scan.close()
-    # A real clock, 10x past the quadratic form's old cost on a fast host, so a slow
-    # CI host cannot flake it while a quadratic regression still fails.
-    assert time.monotonic() - started < 20
+    """A tiny upload of repeated openings cannot hold the scanner for seconds: four
+    times the openings take about four times as long, not sixteen."""
+
+    def scan(size: int) -> None:
+        """Scan *size* bytes of repeated openings."""
+        leak = LeakScan("notes.txt", PLATFORM)
+        leak.feed(unit * (size // len(unit)))
+        leak.close()
+
+    assert grows_linearly(scan, 512 * 1024)
 
 
 @pytest.mark.parametrize(
@@ -79,13 +79,16 @@ def test_linear_shapes_still_find_keys_and_jwts(secret: bytes) -> None:
 def test_dotenv_templates_ship_and_other_dotenv_files_do_not(
     path: str, secret: bool
 ) -> None:
-    """Templates carry placeholders; every other dotenv name is a credential file,
-    and a long dotted name is answered at once."""
-    started = time.monotonic()
+    """Templates carry placeholders; every other dotenv name is a credential file."""
     assert secret_scan.secret_name(path) is secret
-    # A real clock, 10x past the quadratic form's old cost on a fast host, so a slow
-    # CI host cannot flake it while a quadratic regression still fails.
-    assert time.monotonic() - started < 5
+
+
+def test_a_long_dotted_dotenv_name_is_answered_in_linear_time() -> None:
+    """A name of repeated dots once backtracked exponentially; four times the dots
+    now take about four times as long."""
+    assert grows_linearly(
+        lambda dots: secret_scan.secret_name(".env." + "a." * dots + "nope"), 50_000
+    )
 
 
 @pytest.mark.parametrize(
@@ -166,3 +169,44 @@ def test_an_empty_package_auth_value_is_not_a_finding(name: str, line: str) -> N
     )
 
     assert out == []
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b'//registry.npmjs.org/:_authToken="${NPM_TOKEN}"\n', False),
+        (b"//registry.npmjs.org/:_authToken='${NPM_TOKEN}'\n", False),
+        (b'//registry.npmjs.org/:_authToken="npm-literal-value"\n', True),
+        (b'//registry.npmjs.org/:_authToken="${NPM_TOKEN}\n', True),
+    ],
+)
+def test_a_quoted_npm_placeholder_is_read_as_npm_reads_it(
+    line: bytes, found: bool
+) -> None:
+    """npm drops one pair of matching quotes, so a quoted placeholder names a secret
+    and a quoted literal still holds one."""
+    scan = LeakScan("environment/.npmrc", PLATFORM)
+    scan.feed(line)
+    assert scan.close() is found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (b"OPENAI_API_KEY=\n", False),
+        (b"OPENAI_API_KEY=${OPENAI_API_KEY}\n", False),
+        (b'export DB_PASSWORD="changeme"\n', False),
+        (b"API_TOKEN=xxxxxxxx\n", False),
+        (b"API_TOKEN=<your token>\n", False),
+        (b"API_TOKEN=your-api-token\n", False),
+        (b"PORT=8080\n", False),
+        (b"OPENAI_API_KEY=vendor-secret-with-no-known-prefix\n", True),
+        (b"export DB_PASSWORD='hunter2-prod'\n", True),
+    ],
+)
+def test_a_dotenv_template_ships_only_placeholders(line: bytes, found: bool) -> None:
+    """A template's name exempts the file, not its values: a sensitive name set to
+    anything but empty, `${NAME}` or an obvious dummy is a credential."""
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(b"# Copy to .env\n" + line)
+    assert scan.close() is found
