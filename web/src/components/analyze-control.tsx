@@ -141,7 +141,7 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
   return (
     <span className="inline-flex items-center gap-2">
       {newest && newest.status !== "ready" ? (
-        <AnalysisState newest={newest} onCancelled={() => void queryClient.invalidateQueries({ queryKey: key })} />
+        <AnalysisState key={newest.analysisId} newest={newest} onCancelled={() => void queryClient.invalidateQueries({ queryKey: key })} />
       ) : null}
       {report ? (
         <Link href={`/benchmarks/analyses/${report.analysisId}`} className="font-mono text-[11px] text-accent underline">

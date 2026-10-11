@@ -186,3 +186,24 @@ it("analyzes a benchmark's newest run group even while some of its runs still go
 
   await vi.waitFor(() => expect(launch).toHaveBeenCalledWith({ kind: "run_group", groupId: GROUP_ID }));
 });
+
+it("gives the next analysis its own Cancel after an earlier one was cancelled", async () => {
+  const user = userEvent.setup();
+  const first = analysis({ analysisId: "a54bc2f5-1ef9-40e1-a624-c28103fb2c87", status: "queued" });
+  const second = analysis({ analysisId: "179903d5-2ce0-48b3-a5c6-ba039bd1941c", status: "queued" });
+  const list = vi
+    .spyOn(analysesApi, "fetchAnalyses")
+    .mockResolvedValueOnce([first])
+    .mockResolvedValue([second, { ...first, status: "cancelled" }]);
+  vi.spyOn(analysesApi, "cancelAnalysis").mockResolvedValue(first);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
+
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+  expect(await screen.findByRole("link", { name: "Analyzing…" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
+  );
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+});
