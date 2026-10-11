@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T11:56:22.941301+00:00"
+timestamp: "2026-10-11T17:32:51.349792+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/selection-runs"
+    at: "2026-10-11T17:32:51Z"
+    details: "Exact match on the server (2026-10-11): POST /custom-benchmarks/match and the three-way create lock."
+    method: "Read the paragraph against services/custom_benchmarks.find_exact (_live_owned, grouped count) and routers/custom_benchmarks.match_benchmark; test_match_names_only_a_live_benchmark_of_exactly_those_versions covers exact, subset, superset, archived and another owner."
+    status: pass
   - by: "claude/selection-runs"
     at: "2026-10-11T11:23:39Z"
     details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
@@ -266,11 +271,11 @@ group's own 404, so a private benchmark's reports stay private.
   so a fork its author shared stays listed. The header's count is the caller's own
   tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
   forks. Selected versions from My tasks and Forks run as a custom benchmark: one
-  holding exactly them is reused (only live benchmarks of the same size have their
-  members read), or a new one, "Selection <date> (n tasks)", is created and filled
+  holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created and filled
   through `POST /custom-benchmarks/{id}/tasks/append` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
-  the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
+  the page aborts a pending create, so it never navigates. All three create flows (New task,
+  the benchmark, and a selection's benchmark) are held while any runs.
   The create form's Repository choice lists the caller's connected repositories with
   no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
   and starts its first import. A link or start that fails keeps the form, says which
@@ -343,5 +348,13 @@ group's own 404, so a private benchmark's reports stay private.
   the page mid-save drops the redirect; the saved version still lands in My tasks.
 
 ## Owned generated tasks
+
+`POST /custom-benchmarks/match` takes exact task versions (`task_id` and `digest`, each
+once) and names the caller's most recently changed live benchmark whose members are exactly
+those versions, in any order, or null. It is one grouped query over the caller's own
+unarchived benchmarks (`find_exact`, sharing `list_owned`'s filter): a benchmark matches when
+its member count and its count of asked versions both equal the ask, so a superset, a subset,
+an archived benchmark or another owner's never does. The CLI has no selection run, so it
+has no caller.
 
 `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).

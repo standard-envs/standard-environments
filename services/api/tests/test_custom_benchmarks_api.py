@@ -418,3 +418,62 @@ async def test_taxonomy_keys_are_bounded_before_the_registry_reads_them(
     )
     assert many.status_code == 422, many.text
     assert "at most 32 items" in many.text
+
+
+async def _match(client, tasks: list[Task], user: str = OWNER):
+    """POST the exact versions of *tasks* to the match route as *user*."""
+    response = await client.post(
+        "/custom-benchmarks/match",
+        json={
+            "tasks": [
+                {"task_id": str(task.task_id), "digest": task.digest} for task in tasks
+            ]
+        },
+        headers=as_user(user),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["benchmark"]
+
+
+async def test_match_names_only_a_live_benchmark_of_exactly_those_versions(
+    client, session, users
+) -> None:
+    """Every member and no other, in any order: a superset, a subset, an archived
+    benchmark or another owner's never matches."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
+    archived_id = (await _create(client, {**BODY, "name": "Retired"}))["benchmark_id"]
+    archived_forks = await _forks(session, OWNER, 2)
+    await append_forks(
+        session, await session.get(CustomBenchmark, archived_id), archived_forks
+    )
+    await session.commit()
+    await client.post(
+        f"/custom-benchmarks/{archived_id}/archive", headers=as_user(OWNER)
+    )
+
+    exact = await _match(client, list(reversed(forks)))
+    subset = await _match(client, forks[:1])
+    superset = await _match(client, [*forks, archived_forks[0]])
+    archived = await _match(client, archived_forks)
+    stranger = await _match(client, forks, user=STRANGER)
+
+    assert exact is not None and exact["benchmark_id"] == benchmark_id
+    assert exact["task_count"] == 2
+    assert subset is None and superset is None
+    assert archived is None and stranger is None
+
+
+async def test_match_refuses_a_version_named_twice(client, session, users) -> None:
+    """A repeated version is no selection, so it is refused like an append."""
+    _, forks = await _benchmark_with_forks(session, client, 1)
+    await session.commit()
+
+    response = await client.post(
+        "/custom-benchmarks/match",
+        json={
+            "tasks": [{"task_id": str(forks[0].task_id), "digest": forks[0].digest}] * 2
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 422, response.text

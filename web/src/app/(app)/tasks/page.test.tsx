@@ -800,6 +800,10 @@ describe("TasksPage", () => {
       offset: 0,
     });
 
+    beforeEach(() => {
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(null);
+    });
+
     /** Renders the page and ticks My tasks' and Forks' runnable rows. */
     async function selectBoth() {
       mockTaskLists(() => page([MINE, BLOCKED]), page([FORK]));
@@ -833,7 +837,6 @@ describe("TasksPage", () => {
 
     it("runs the benchmark that holds exactly the selection, creating none", async () => {
       const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
-      vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([held]);
       const find = vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
       const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
       const user = await selectBoth();
@@ -846,7 +849,6 @@ describe("TasksPage", () => {
         "/benchmarks/custom/held-benchmark",
       );
       expect(find).toHaveBeenCalledWith(
-        [held],
         [
           { taskId: MINE.id, digest: MINE.digest },
           { taskId: FORK.id, digest: FORK.digest },
@@ -1016,6 +1018,18 @@ describe("TasksPage", () => {
       expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
       expect(create).toHaveBeenCalledTimes(1);
       expect(append).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops with the error when the match fails, offering no create", async () => {
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockRejectedValue(new Error("offline"));
+      const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+      expect(screen.queryByRole("button", { name: "Create and configure run" })).toBeNull();
+      expect(create).not.toHaveBeenCalled();
     });
 
     it("shows a create refusal under the form and adds nothing", async () => {

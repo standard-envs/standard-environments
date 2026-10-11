@@ -326,39 +326,22 @@ export async function appendOwnedTasks(
   );
 }
 
-/** Every member's exact version, read page by page. */
-async function memberVersions(
-  benchmarkId: string,
-  signal?: AbortSignal,
-): Promise<readonly TaskVersionRef[]> {
-  const versions: TaskVersionRef[] = [];
-  for (;;) {
-    const page = await fetchCustomBenchmarkMembers(
-      benchmarkId,
-      { limit: 500, offset: versions.length },
-      signal,
-    );
-    versions.push(...page.items.map((item) => ({ taskId: item.task.id, digest: item.task.digest })));
-    if (page.items.length === 0 || versions.length >= page.total) return versions;
-  }
-}
-
-/** The first live benchmark holding exactly *selection*, in any order, or null; only
- * benchmarks of the same size have their members read. */
+/** The caller's live benchmark holding exactly *selection*, in any order, or null; the
+ * server matches the whole member set in one query. */
 export async function findExactBenchmark(
-  benchmarks: readonly CustomBenchmark[],
   selection: readonly TaskVersionRef[],
   signal?: AbortSignal,
 ): Promise<CustomBenchmark | null> {
-  const wanted = new Set(selection.map((task) => `${task.taskId}@${task.digest}`));
-  for (const benchmark of benchmarks) {
-    if (benchmark.archivedAt !== null || benchmark.taskCount !== wanted.size) continue;
-    // A failed read ends the search with an error, never a create: creating anyway could
-    // duplicate a benchmark that holds the selection, and Configure run reads again.
-    const held = await memberVersions(benchmark.benchmarkId, signal);
-    if (held.every((task) => wanted.has(`${task.taskId}@${task.digest}`))) return benchmark;
-  }
-  return null;
+  const { benchmark } = z.object({ benchmark: benchmarkWireSchema.nullable() }).parse(
+    await benchmarkJson("/custom-benchmarks/match", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        tasks: selection.map((task) => ({ task_id: task.taskId, digest: task.digest })),
+      }),
+    }),
+  );
+  return benchmark === null ? null : benchmarkFromWire(benchmark);
 }
 
 /* ── forks ─────────────────────────────────────────────────────────────── */

@@ -4,12 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { CustomBenchmarkForm, EMPTY_BENCHMARK_FIELDS } from "@/components/custom-benchmark-form";
+import {
+  CustomBenchmarkForm,
+  EMPTY_BENCHMARK_FIELDS,
+} from "@/components/custom-benchmark-form";
 import { Button } from "@/components/ui/button";
 import {
   appendOwnedTasks,
   createCustomBenchmark,
-  fetchCustomBenchmarks,
   findExactBenchmark,
   prefillTaxonomy,
   type CustomBenchmark,
@@ -89,11 +91,8 @@ export function SelectionRun({
     setError(undefined);
     setStep({ kind: "finding" });
     try {
-      const benchmarks = await queryClient.fetchQuery({
-        queryKey: customBenchmarkKeys.list(devUserId),
-        queryFn: ({ signal: querySignal }) => fetchCustomBenchmarks(querySignal),
-      });
-      const found = await findExactBenchmark(benchmarks, versions, signal);
+      // A failed match ends with an error, never a create that could duplicate one.
+      const found = await findExactBenchmark(versions, signal);
       if (signal.aborted) return;
       if (found) {
         setStep({ kind: "ready", benchmark: found, reused: true });

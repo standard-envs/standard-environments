@@ -173,15 +173,20 @@ def _task_count() -> sa.ScalarSelect[int]:
     )
 
 
+def _live_owned(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
+    """The caller's own unarchived benchmarks: what a list or a match may name."""
+    return (
+        CustomBenchmark.owner_id == principal.user_id,
+        CustomBenchmark.archived_at.is_(None),
+    )
+
+
 async def list_owned(
     session: AsyncSession, principal: Principal, *, limit: int, offset: int
 ) -> tuple[list[OwnedBenchmark], int]:
     """One page of the caller's live benchmarks, most recently changed first,
     and how many there are."""
-    live = (
-        CustomBenchmark.owner_id == principal.user_id,
-        CustomBenchmark.archived_at.is_(None),
-    )
+    live = _live_owned(principal)
     rows = await session.execute(
         sa.select(CustomBenchmark, _task_count())
         .where(*live)
@@ -196,6 +201,39 @@ async def list_owned(
         [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()],
         total or 0,
     )
+
+
+async def find_exact(
+    session: AsyncSession,
+    principal: Principal,
+    references: Sequence[tuple[UUID, str]],
+) -> OwnedBenchmark | None:
+    """The caller's most recently changed live benchmark whose members are exactly
+    *references*, in any order, from one grouped query; None when none is."""
+    wanted = set(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    held = sa.tuple_(CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest).in_(
+        list(wanted)
+    )
+    row = (
+        await session.execute(
+            sa.select(CustomBenchmark, sa.func.count())
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            )
+            .where(*_live_owned(principal))
+            .group_by(CustomBenchmark.benchmark_id)
+            .having(
+                sa.func.count() == len(wanted),
+                sa.func.count().filter(held) == len(wanted),
+            )
+            .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.benchmark_id)
+            .limit(1)
+        )
+    ).first()
+    return None if row is None else OwnedBenchmark(row[0], row[1])
 
 
 async def owned_detail(
