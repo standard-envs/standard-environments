@@ -1893,7 +1893,7 @@ it.each([
   ["a finished group", ["succeeded", "failed", "succeeded"], 0, true],
   ["a group with a run still going", ["succeeded", "running", "succeeded"], 0, false],
   ["a group whose failures await automatic retries (Codex, PR 819)", ["succeeded", "failed", "succeeded"], 1, false],
-])("offers Analyze on an opened row only for %s", async (_name, statuses, pending, offered) => {
+])("enables Analyze on an opened row only for %s", async (_name, statuses, pending, offered) => {
   namesAre({});
   analyzableGroup(statuses, pending);
   renderTable();
@@ -1902,6 +1902,8 @@ it.each([
   await screen.findByText("execution lineage");
   if (pending > 0) await screen.findByText(/await automatic retry exhaustion/);
 
-  if (offered) expect(await screen.findByRole("button", { name: "Analyze runs" })).toBeVisible();
-  else expect(screen.queryByRole("button", { name: "Analyze runs" })).toBeNull();
+  // The control stays mounted so the group's reports stay linked; only a launch waits.
+  const analyze = await screen.findByRole("button", { name: "Analyze runs" });
+  if (offered) expect(analyze).toBeEnabled();
+  else expect(analyze).toBeDisabled();
 });

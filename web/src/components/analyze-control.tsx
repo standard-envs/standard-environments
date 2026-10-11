@@ -79,7 +79,16 @@ function ownTarget(entry: Analysis, target: AnalysisTarget): boolean {
 
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running. */
-export function AnalyzeControl({ target, label = "Analyze" }: { target: AnalysisTarget; label?: string }) {
+export function AnalyzeControl({
+  target,
+  label = "Analyze",
+  blocked = false,
+}: {
+  target: AnalysisTarget;
+  label?: string;
+  /** The target cannot be analyzed yet; its existing analyses stay linked. */
+  blocked?: boolean;
+}) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const key = analysesKey(identity.userId, target);
@@ -118,7 +127,7 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
       <AnalyzeButton
         target={target}
         label={label}
-        disabled={newest?.status === "queued"}
+        disabled={blocked || newest?.status === "queued"}
         onLaunched={(launched) => {
           queryClient.setQueryData(key, (previous: Analysis[] | undefined) => [
             launched,
