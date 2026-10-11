@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { githubCallbackQuery } from "@/lib/github-callback";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail } from "./client";
@@ -343,7 +344,7 @@ export async function startPullRequest(benchmarkId: string): Promise<string> {
   const wire = z
     .object({ authorize_url: z.string() })
     .parse(
-      await fetchCustomBenchmarkJson(`${prompts(benchmarkId)}/pull-request/start`, {
+      await fetchCustomBenchmarkJson(`${prompts(benchmarkId)}/pull-request/start?${githubCallbackQuery()}`, {
         method: "POST",
       }),
     );

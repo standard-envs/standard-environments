@@ -196,6 +196,11 @@ def test_an_install_state_holds_for_its_user_until_it_expires() -> None:
     state = install_state(CONFIG, "dev-a", now=1_000_000)
 
     assert authorize_url(CONFIG, state).endswith(f"client_id=Iv23liTEST&state={state}")
+    # A deployment names its own callback; GitHub accepts only a registered one.
+    back = "http://localhost:3011/github/callback"
+    assert authorize_url(CONFIG, state, back).endswith(
+        f"state={state}&redirect_uri=http%3A%2F%2Flocalhost%3A3011%2Fgithub%2Fcallback"
+    )
     assert install_url(CONFIG, state).endswith(
         f"/ge-dev-test/installations/new?state={state}"
     )

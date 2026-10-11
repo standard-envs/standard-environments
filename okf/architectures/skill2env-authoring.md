@@ -34,6 +34,9 @@ verified:
     at: "2026-10-11T17:37:40Z"
     details: "Attestation only (in-app plugins, 2026-10-11): no text changes; _store_scaffold is now store_task_scaffold and plugin runs are a separate kind from creation kinds."
     method: "Searched for analysis, overlay, scaffold and creation kinds; the creation-plugin dispatch and upload-slot passages are unchanged, and plugin runs use no TaskCreationPlugin. Not re-read otherwise."
+  - by: "claude/github-callback-origin"
+    at: "2026-10-11T23:30:00Z"
+    method: "Attestation only (GitHub callback per origin, 2026-10-11): services/api/openapi.json adds an optional callback query parameter to GET /repo-sources/github/start and POST /custom-benchmarks/{benchmark_id}/prompts/pull-request/start. Searched the body for callback, github/start, pull-request/start, redirect_uri and authorize; the one match is lock callbacks, and no passage describes those routes. Not re-read otherwise."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"

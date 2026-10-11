@@ -147,6 +147,9 @@ re-mints every client.
   tokens as the runtime account. `infra/litellm/gcp/poc.auto.tfvars` already lists it in
   `management_invoker_members`, but on 2026-09-29 that stack's live invokers lacked it, so apply
   that stack before turning `legacy_public_management_enabled` off.
+  The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin
+  whose callback it registers (`okf/architectures/repo-sources.md`). They first reached
+  production as version 13 on 2026-10-11; before that, prod's GitHub routes answered 503.
 - Deployment switches: the control-plane env carries every row of
   `packages/ge-core/src/ge_core/deployment_switches.py` that is `required` or `prod-only`,
   at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. The
