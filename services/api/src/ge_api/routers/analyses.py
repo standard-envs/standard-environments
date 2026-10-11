@@ -362,7 +362,10 @@ async def launch_analysis(
 ) -> AnalysisRead:
     """Queue the analysis and its run on the admin's agent, model and credential;
     the same target still running returns that launch."""
-    # A launch reads every job it names: selecting a whole run analyzes all of it.
+    # Review (Codex, PR 827), by design: no job, file or byte cap on a launch. The
+    # principal asked that selecting a whole run analyze all of it; the admin who pays
+    # limits use with the launch switch and their ceiling, and the walk is bounded per
+    # trial by its stored manifest.
     spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
     try:
         row = await launch_plugin_run(

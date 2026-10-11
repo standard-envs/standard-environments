@@ -1,6 +1,5 @@
-# The fixed list of failure causes. An analysis may only use a key from this file, and
-# adding a cause is one table here. `signals` are platform values that often go with a
-# cause: they are shown to the analyst as hints and are never applied by a script.
+# The fixed failure causes: an analysis uses only these keys, and a new cause is one table.
+# `signals` are platform values often seen with a cause, shown as hints, never applied.
 
 [infra_error]
 label = "Infrastructure error"

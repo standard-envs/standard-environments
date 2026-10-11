@@ -124,10 +124,9 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
   const analyses = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyses(target, signal),
-    // A jobs list holds every analysis naming any of these jobs; this target's are the same set.
-    // Review (PR 817/819, raised five times), shown edge-case: only fifty newer analyses of
-    // larger sets can push this one past the list's 50 rows, and a duplicate launch is still
-    // returned server-side as the running one.
+    // Review (PR 817/819, raised five times), shown edge-case: a jobs list holds every analysis
+    // naming these jobs, so only fifty newer ones of larger sets can push this target's past its
+    // 50 rows, and a duplicate launch is still returned server-side as the running one.
     select: (entries: Analysis[]) => entries.filter((entry) => analyzedTarget(entry, target)),
     refetchInterval: (query) =>
       (query.state.data as Analysis[] | undefined)?.find((entry) => analyzedTarget(entry, target))?.status === "queued"

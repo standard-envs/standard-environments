@@ -19,6 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
+
+# Review (PR 827), by design: the recorder calls the read routes themselves, so the
+# recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
+# a service copy would be a second owner of that schema to keep in step.
 from ge_api.routers.jobs import get_job
 from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
@@ -244,6 +248,9 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
 
 def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
     """Whether the plugin leaves *path* on the platform (`ra_fetch.omit_reason`)."""
+    # Review (PR 827), shown edge-case: the suffixes are the manifest's one data file,
+    # and on replay `ra_fetch.omit_reason` re-applies its own rule to every recorded
+    # row, so this only decides what is staged, never what the plugin reads.
     parts = PurePosixPath(path).parts
     unsafe = not parts or path.startswith("/") or ".." in parts
     return unsafe or parts[-1].lower().endswith(omit_suffixes)
