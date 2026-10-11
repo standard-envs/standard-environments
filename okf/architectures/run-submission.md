@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T17:19:03.027962+00:00"
+timestamp: "2026-10-11T20:02:20.472786+00:00"
 status: stable
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
+    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
     details: "Round 22: dotenv templates read as python-dotenv reads them, npm inline comments, a root task.toml its size refuses streams unscanned, allow limits refused before the body, the 8-header chain, and the private save scanning before its locks."

@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T16:00:00Z"
+timestamp: "2026-10-11T20:02:20.681482+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph before Run scores says how a rerun replays a group over the benchmark's members now: one member per task it ran, the bound key, who may rerun, when it is refused, and that a stored launch names its task drafts again."
+    method: "Read the paragraph against services/run_group_reruns.py and services/run_groups.launch_record; test_run_group_reruns covers each rule. The Run scores section and the rest of the note were not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
     details: "Round 16: the private save's assurance for unchanged inherited files is qualified. The rest of the note was not re-read."
