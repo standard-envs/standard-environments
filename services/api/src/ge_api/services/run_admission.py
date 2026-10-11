@@ -97,10 +97,10 @@ async def run_readiness(
             read = RunReadinessRead(runnable=True, admission=RunAdmission.TRUSTED)
         elif task.runtime_image_policy != ON_DEMAND:
             read = RunReadinessRead(
-                runnable=True,
+                runnable=False,
                 admission=RunAdmission.UNINDEXED,
-                reason="its runtime is not indexed: the launch reads its bundle and "
-                "refuses an on-demand build that is not accepted or trusted",
+                reason="its runtime is not indexed, so whether it builds images on "
+                "demand is unknown; re-push it, or have it accepted or trusted",
             )
         elif task.visibility in TRUSTABLE_VISIBILITY and task.task_id in schema_valid:
             # Trust's bundle check is left to the call: it reads the bundle against

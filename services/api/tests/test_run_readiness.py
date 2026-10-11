@@ -238,7 +238,7 @@ async def test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image(
     session,
 ) -> None:
     """A missing image policy proves an image run only once the runtime was indexed;
-    otherwise the launch reads the bundle, so the row says so."""
+    otherwise only a launch can tell, so the row is blocked and says why."""
     task = Task(
         task_id=uuid4(),
         digest="sha256:" + "c" * 64,
@@ -248,6 +248,7 @@ async def test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image(
     )
     (readiness,) = (await run_readiness(session, [task])).values()
     assert readiness.admission is RunAdmission.UNINDEXED
+    assert readiness.runnable is False
     assert readiness.reason is not None
 
     task.runtime_verifier_environment_mode = "separate"
@@ -325,6 +326,19 @@ async def test_a_push_carries_the_images_its_new_version_still_names(
     session.add(image)
     await session.flush()
     session.add(TaskEnvironmentImage(task_id=row.task_id, image_id=image.image_id))
+    # A newer digest of the same reference, bound to nothing: an unbound version would
+    # fall back to it, so only the inherited binding names the original one.
+    session.add(
+        EnvironmentImage(
+            reference=kept,
+            repository=image.repository,
+            registry_host="us-docker.pkg.dev",
+            tag="2",
+            resolved_digest="sha256:" + "f" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.IMPORTED,
+        )
+    )
     await session.flush()
 
     (root / "instruction.md").write_text("Do the thing, carefully.\n")
@@ -333,7 +347,8 @@ async def test_a_push_carries_the_images_its_new_version_still_names(
     mapping, missing, _ = await registry_image_bindings(
         session, [kept], task_id=second["task_id"]
     )
-    assert kept in mapping and missing == []
+    assert mapping == {kept: f"{image.repository}@sha256:{'e' * 64}"}
+    assert missing == []
 
 
 def test_the_published_schema_requires_readiness_on_every_task_read() -> None:

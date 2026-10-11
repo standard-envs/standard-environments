@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T03:09:17.157401+00:00"
+timestamp: "2026-10-11T03:45:33.205602+00:00"
 status: stable
 verified:
+  - by: "claude/run-readiness"
+    at: "2026-10-11T03:45:33Z"
+    details: "Unindexed blocked (2026-10-11): the run_readiness paragraph says an unindexed version is not runnable, with its reason."
+    method: "Read the sentence against run_admission's UNINDEXED branch and test_a_version_whose_runtime_is_not_indexed_is_not_read_as_an_image."
+    status: pass
   - by: "claude/run-readiness"
     at: "2026-10-11T03:09:17Z"
     details: "Readiness contract (2026-10-11): the paragraph says trust checks image sources in the call and the published schema requires run_readiness."
@@ -1125,9 +1130,10 @@ evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, els
 `needs_trust` (`can_trust`: its author may trust it, false when the version failed the
 schema check that trust requires; trust's own check of the bundle's image sources against
 the approved bases happens in the call), `needs_review`, `needs_revalidation` or `no_bundle` with a
-reason. A version whose runtime was never indexed reads `unindexed`, runnable with a reason,
-since the launch then reads its bundle and decides there; a missing image policy means a
-published image only once the runtime is indexed. The published schema requires the field on `TaskRead` and `TaskDetail`. Lane readiness stays
+reason. A version whose runtime was never indexed reads `unindexed`, not runnable, with a
+reason (re-push it, or have it accepted or trusted): only a launch, reading its bundle, could
+tell whether it builds its images on demand. A missing image policy means a published image
+only once the runtime is indexed. The published schema requires the field on `TaskRead` and `TaskDetail`. Lane readiness stays
 with the launch.
 An admin benchmark import counts as that acceptance. `benchmark_reference`
 imports land `accepted` (`TaskProvenance.imported_state`), and migration
