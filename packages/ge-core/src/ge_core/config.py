@@ -997,7 +997,7 @@ class Settings(BaseSettings):
     @field_validator("web_origin")
     @classmethod
     def validate_web_origin(cls, value: str | None) -> str | None:
-        """An http(s) origin with no path, query or credentials; trailing slash dropped."""
+        """An http(s) origin with no path, query or credentials, without its slash."""
         if value is None or not value.strip():
             return None
         parsed = urlsplit(value.strip())
