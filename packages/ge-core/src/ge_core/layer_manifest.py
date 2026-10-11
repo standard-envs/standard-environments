@@ -76,16 +76,24 @@ _SYMLINK_DIGEST_PREFIX = b"ge-symlink\0"
 _MAX_LINK_HOPS = 40
 
 
+def _link_parts(link: Path, relative: str) -> list[str]:
+    """A link's text as parts; any anchored text (`/`, POSIX `//`) leaves the tree."""
+    text = PurePosixPath(os.readlink(link))
+    if text.anchor:
+        raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
+    return list(text.parts)
+
+
 def _link_target(root: Path, path: Path) -> Path:
     """Where link *path* lands, walked inside *root* only (never by the host's path to
     it); an absolute, climbing, looping or directory-naming link raises."""
     relative = path.relative_to(root).as_posix()
     parts = list(path.parent.relative_to(root).parts)
-    pending = list(PurePosixPath(os.readlink(path)).parts)
+    pending = _link_parts(path, relative)
     hops = 0
     while pending:
         part = pending.pop(0)
-        if part == "/" or (part == ".." and not parts):
+        if part == ".." and not parts:
             raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
         if part == "..":
             parts.pop()
@@ -97,7 +105,7 @@ def _link_target(root: Path, path: Path) -> Path:
             if hops > _MAX_LINK_HOPS:
                 raise LayerManifestError(f"tree symlink loops: {relative!r}")
             parts.pop()
-            pending[:0] = PurePosixPath(os.readlink(current)).parts
+            pending[:0] = _link_parts(current, relative)
     target = root.joinpath(*parts)
     if target.is_dir():
         raise LayerManifestError(f"tree symlink names a directory: {relative!r}")

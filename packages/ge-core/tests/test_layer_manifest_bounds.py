@@ -115,7 +115,7 @@ def test_internal_symlinks_fingerprint_a_link_inside_the_tree(tmp_path: Path) ->
     assert strict_tree_digest(tmp_path, internal_symlinks=True) != before
 
 
-@pytest.mark.parametrize("target", ["/etc", "../.."])
+@pytest.mark.parametrize("target", ["/etc", "//etc", "../.."])
 def test_internal_symlinks_still_refuse_a_link_leaving_the_tree(
     tmp_path: Path, target: str
 ) -> None:
