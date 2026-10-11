@@ -278,3 +278,14 @@ async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
     assert stranger.status_code == 404
     assert cancelled.status_code == 202, cancelled.text
     assert job is not None and job.cancel_requested_at is not None
+
+
+async def test_a_launch_reads_every_job_it_names(client, session, users) -> None:
+    """No job cap on a launch: past the upload's 200, every chosen run is read."""
+    await _set_up(client)
+    jobs = [await _job(session, OWNER) for _ in range(201)]
+
+    launched = await _launch(client, job_ids=[job.job_id for job in jobs])
+
+    assert launched.status_code == 201, launched.text
+    assert len(launched.json()["job_ids"]) == 201

@@ -86,9 +86,14 @@ class AnalysisTargetSpec:
 
 
 def target_spec(
-    *, round_id: UUID | None, group_id: UUID | None, job_ids: Sequence[UUID]
+    *,
+    round_id: UUID | None,
+    group_id: UUID | None,
+    job_ids: Sequence[UUID],
+    max_jobs: int | None = MAX_ANALYSIS_JOBS,
 ) -> AnalysisTargetSpec:
-    """The one target the arguments name; refused when they name none or several."""
+    """The one target the arguments name; refused when they name none or several, or
+    more than *max_jobs* jobs (None for a launch, which reads every job it is given)."""
     named = [
         kind
         for kind, given in (
@@ -101,8 +106,8 @@ def target_spec(
     if len(named) != 1:
         raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
     unique = tuple(dict.fromkeys(job_ids))
-    if len(unique) > MAX_ANALYSIS_JOBS:
-        raise AnalysisRefused(f"an analysis names at most {MAX_ANALYSIS_JOBS} jobs")
+    if max_jobs is not None and len(unique) > max_jobs:
+        raise AnalysisRefused(f"an analysis names at most {max_jobs} jobs")
     return AnalysisTargetSpec(
         kind=named[0], round_id=round_id, group_id=group_id, job_ids=unique
     )

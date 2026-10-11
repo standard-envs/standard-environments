@@ -29,6 +29,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.analyses import (
     ENTRY_FILE,
+    MAX_ANALYSIS_JOBS,
     MAX_ANALYSIS_UNPACKED_BYTES,
     AnalysisFacts,
     AnalysisRefused,
@@ -85,11 +86,19 @@ class _UploadTooLarge(ValueError):
 
 
 def _spec(
-    round_id: UUID | None, group_id: UUID | None, job_ids: list[UUID] | None
+    round_id: UUID | None,
+    group_id: UUID | None,
+    job_ids: list[UUID] | None,
+    max_jobs: int | None = MAX_ANALYSIS_JOBS,
 ) -> AnalysisTargetSpec:
     """The one target the query names, or 422."""
     try:
-        return target_spec(round_id=round_id, group_id=group_id, job_ids=job_ids or [])
+        return target_spec(
+            round_id=round_id,
+            group_id=group_id,
+            job_ids=job_ids or [],
+            max_jobs=max_jobs,
+        )
     except AnalysisRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
@@ -348,7 +357,8 @@ async def launch_analysis(
 ) -> AnalysisRead:
     """Queue the analysis and its run on the admin's agent, model and credential;
     the same target still running returns that launch."""
-    spec = _spec(body.round_id, body.group_id, body.job_ids)
+    # A launch reads every job it names: selecting a whole run analyzes all of it.
+    spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
     try:
         row = await launch_plugin_run(
             session,

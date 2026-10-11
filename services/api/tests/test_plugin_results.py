@@ -91,6 +91,8 @@ async def _file(session, api_app, job, lane_outputs):
         session,
         api_app.state.services.storage,
         job,
+        run_status=RunStatus(job.status),
+        run_error=job.last_error,
         plugins_root=PLUGINS,
         lane_output_storage=lane_outputs,
     )

@@ -39,6 +39,8 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.job_env import build_job_env
+from ge_api.services.plugin_results import end_unfiled
+from ge_api.services.plugin_runs import PLUGIN_RUN_KIND
 from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
@@ -335,6 +337,7 @@ async def ack(
     """Mark work complete."""
     job.status = status
     job.finished_at = datetime.now(UTC)
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -405,6 +408,7 @@ async def fail_pending(
         retryable=failure_retryable,
     )
     job.finished_at = datetime.now(UTC)
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -433,6 +437,7 @@ async def fail_unstarted_launch(
     job.finished_at = datetime.now(UTC)
     if job.attempts == 0:
         job.started_at = None
+    await _job_ended(session, job)
     await session.flush()
 
 
@@ -460,11 +465,19 @@ async def nack(
             )
         )
         job.finished_at = now
+        await _job_ended(session, job)
     else:
         job.status = RunStatus.PENDING
         job.available_at = now + timedelta(seconds=retry_in_seconds)
         _drop_lane_reservation(job)
     await session.flush()
+
+
+async def _job_ended(session: AsyncSession, job: JobSubmission) -> None:
+    """Every way the worker ends a job: a plugin run's analysis it never filed ends
+    with the job (`plugin_results.end_unfiled`)."""
+    if job.kind == PLUGIN_RUN_KIND:
+        await end_unfiled(session, job)
 
 
 async def running_count(

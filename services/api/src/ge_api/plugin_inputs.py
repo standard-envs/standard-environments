@@ -16,11 +16,13 @@ from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
+from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
 from ge_api.routers.jobs import get_job
 from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
@@ -39,9 +41,9 @@ from ge_api.services.trial_artifacts import (
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin
+from ge_core.run_plugins import PLUGIN_RUN_CONFIG_KEY, Plugin, plugin, publish_skill
 
 #: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
 RESPONSES_FILE = "responses.json"
@@ -296,3 +298,48 @@ class _ChunkReader(io.RawIOBase):
         buffer[:count] = self._pending[:count]
         self._pending = self._pending[count:]
         return count
+
+
+async def prepare_plugin_run(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    reads: RunReads,
+) -> None:
+    """At launch, record *job*'s analysis target as its launcher and publish the
+    plugin's skill with those inputs inside; the job's agent then names that skill."""
+    analysis = await session.scalar(
+        sa.select(Analysis).where(Analysis.job_id == job.job_id)
+    )
+    named = (job.harbor_job_config or {}).get(PLUGIN_RUN_CONFIG_KEY) or {}
+    root = reads.services.settings.plugins_root
+    if analysis is None or root is None:
+        raise ValueError(f"plugin run {job.job_id} writes no analysis here")
+    found = plugin(str(named.get("plugin")), root)
+    job_ids = await session.scalars(
+        sa.select(AnalysisJob.job_id)
+        .where(AnalysisJob.analysis_id == analysis.analysis_id)
+        .order_by(AnalysisJob.job_id)
+    )
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget(analysis.target_kind),
+        round_id=analysis.round_id,
+        group_id=analysis.group_id,
+        job_ids=tuple(job_ids),
+    )
+    launcher = analysis.submitted_by
+    if launcher is None:
+        raise ValueError(f"analysis {analysis.analysis_id} has no launcher")
+    role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
+    principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
+    # The routes close their session before storage reads; this one is the recorder's.
+    async with sessionmaker() as reading:
+        entries = await record_inputs(reading, reads, principal, spec, found)
+    reference = await publish_skill(found, reads.services.storage, entries)
+    config = dict(job.harbor_job_config)
+    config["agents"] = [
+        {**agent, "skills": [reference]} for agent in config.get("agents") or []
+    ]
+    job.harbor_job_config = config
+    await session.flush()

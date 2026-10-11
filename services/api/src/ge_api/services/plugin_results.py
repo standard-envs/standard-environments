@@ -39,21 +39,20 @@ async def file_plugin_run(
     storage: ObjectStorage,
     job: JobSubmission,
     *,
+    run_status: RunStatus,
+    run_error: str | None,
     plugins_root: Path | None,
     lane_output_storage: LaneOutputStorage | None,
 ) -> Analysis | None:
-    """Record the ended *job*'s outcome on its analysis once: ready with the report,
+    """Record how *job*'s run ended on its analysis, once: ready with the report,
     failed with the reason, or cancelled; None when it writes no analysis."""
     analysis = await session.scalar(
         sa.select(Analysis).where(Analysis.job_id == job.job_id).with_for_update()
     )
     if analysis is None or analysis.status != AnalysisStatus.QUEUED:
         return analysis
-    if job.status is RunStatus.CANCELLED:
-        analysis.status = AnalysisStatus.CANCELLED
-    elif job.status is not RunStatus.SUCCEEDED:
-        analysis.status = AnalysisStatus.FAILED
-        analysis.error = job.last_error or "the plugin run failed"
+    if run_status is not RunStatus.SUCCEEDED:
+        _end(analysis, run_status, run_error)
     else:
         try:
             entries = await _report_entries(
@@ -181,3 +180,22 @@ async def _record(
     analysis.file_count = len(files)
     analysis.unpacked_bytes = unpacked
     analysis.status = AnalysisStatus.READY
+
+
+def _end(analysis: Analysis, status: RunStatus, error: str | None) -> None:
+    """Mark *analysis* cancelled, or failed with the run's error."""
+    if status is RunStatus.CANCELLED:
+        analysis.status = AnalysisStatus.CANCELLED
+    else:
+        analysis.status = AnalysisStatus.FAILED
+        analysis.error = error or "the plugin run failed"
+
+
+async def end_unfiled(session: AsyncSession, job: JobSubmission) -> None:
+    """Every other way the worker ends *job* (refused launch, retries spent): an
+    analysis it never filed ends cancelled or failed with the job's error."""
+    analysis = await session.scalar(
+        sa.select(Analysis).where(Analysis.job_id == job.job_id).with_for_update()
+    )
+    if analysis is not None and analysis.status == AnalysisStatus.QUEUED:
+        _end(analysis, RunStatus(job.status), job.last_error)
