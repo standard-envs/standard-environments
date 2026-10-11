@@ -230,13 +230,16 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
     if not whole.truncated:
         return {"files": whole.files, "truncated": False, "directories": []}
     files: list[Any] = []
+    cut = False
     queue = [""]
     while queue:
         # "" is the root directory, as the route reads `directory=`; None, the cut list.
         page = list_run_files(resolved, queue.pop())
         files += page.files
         queue += page.directories
-    return {"files": files, "truncated": False, "directories": []}
+        cut = cut or page.truncated
+    # A directory past the cap stays cut; replay then names it a `listing_cut`.
+    return {"files": files, "truncated": cut, "directories": []}
 
 
 def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
@@ -256,9 +259,8 @@ async def _stage_file(
     download = await asyncio.to_thread(open_run_file_download, resolved, path)
     if download is None:
         return None
-    stored = await storage.put_stream(
-        io.BufferedReader(_ChunkReader(download.chunks)), size=size
-    )
+    with io.BufferedReader(_ChunkReader(download.chunks)) as reader:
+        stored = await storage.put_stream(reader, size=size)
     return LayerEntry(path, stored.digest, size)
 
 
@@ -281,8 +283,16 @@ class _ChunkReader(io.RawIOBase):
 
     def __init__(self, chunks: Iterator[str | bytes]) -> None:
         """A reader that pulls from *chunks* as it is read."""
+        self._source = chunks
         self._chunks = _bytes(chunks)
         self._pending = b""
+
+    def close(self) -> None:
+        """Close the download's stream too, whether or not it was read to the end."""
+        close = getattr(self._source, "close", None)
+        if close is not None:
+            close()
+        super().close()
 
     def readable(self) -> bool:
         """It is read, never written."""

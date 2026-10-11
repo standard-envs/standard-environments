@@ -302,3 +302,64 @@ def test_a_round_analysis_takes_the_revision_its_inputs_recorded() -> None:
         2,
         "sha256:" + "b" * 64,
     )
+
+
+def test_a_directory_page_still_cut_leaves_the_listing_marked_cut(monkeypatch) -> None:
+    """A directory page the stored manifest cut below stays cut after the walk, so the
+    recorded listing says so and the plugin's replay names a `listing_cut`."""
+    from types import SimpleNamespace
+
+    from ge_api import plugin_inputs
+
+    pages = {
+        None: SimpleNamespace(files=[], truncated=True, directories=[]),
+        "": SimpleNamespace(files=["a.txt"], truncated=False, directories=["deep"]),
+        "deep": SimpleNamespace(files=["deep/b.txt"], truncated=True, directories=[]),
+    }
+    monkeypatch.setattr(
+        plugin_inputs,
+        "list_run_files",
+        lambda resolved, directory=None: pages[directory],
+    )
+
+    listing = plugin_inputs._whole_listing(None)  # type: ignore[arg-type]
+
+    assert listing["files"] == ["a.txt", "deep/b.txt"]
+    assert listing["truncated"] is True
+
+
+async def test_a_failed_store_closes_the_run_file_stream(monkeypatch) -> None:
+    """When the CAS write fails partway, the download's stream is closed at once rather
+    than left open while staging unwinds."""
+    from types import SimpleNamespace
+
+    from ge_api import plugin_inputs
+
+    closed: list[bool] = []
+
+    def chunks():  # noqa: ANN202
+        """A served file's chunks, noting when the stream is closed."""
+        try:
+            yield b"first"
+            yield b"second"
+        finally:
+            closed.append(True)
+
+    class _FailingStorage:
+        """A store that fails after reading the first chunk."""
+
+        async def put_stream(self, reader, *, size):  # noqa: ANN001, ANN202
+            """Read a little, then fail as an upload would."""
+            reader.read(5)
+            raise OSError("upload failed")
+
+    monkeypatch.setattr(plugin_inputs, "_served_size", lambda resolved, path: 11)
+    monkeypatch.setattr(
+        plugin_inputs,
+        "open_run_file_download",
+        lambda resolved, path: SimpleNamespace(chunks=chunks()),
+    )
+
+    with pytest.raises(OSError, match="upload failed"):
+        await plugin_inputs._stage_file(_FailingStorage(), None, "agent/log.txt")  # type: ignore[arg-type]
+    assert closed == [True]
