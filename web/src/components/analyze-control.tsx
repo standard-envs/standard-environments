@@ -82,15 +82,25 @@ export function AnalyzeControl({ target, label = "Analyze" }: { target: Analysis
       (query.state.data as Analysis[] | undefined)?.[0]?.status === "queued" ? 5000 : false,
   });
   const newest = analyses.data?.[0];
+  // A newer launch that failed or still runs does not hide the last report.
+  const report = analyses.data?.find((entry) => entry.status === "ready");
 
   return (
     <span className="inline-flex items-center gap-2">
-      {newest ? (
+      {newest && newest.status !== "ready" ? (
         <Link
           href={`/benchmarks/analyses/${newest.analysisId}`}
           className="font-mono text-[11px] text-accent underline"
         >
-          {newest.status === "queued" ? "Analyzing…" : newest.status === "failed" ? "Analysis failed" : "View analysis"}
+          {newest.status === "queued" ? "Analyzing…" : "Analysis failed"}
+        </Link>
+      ) : null}
+      {report ? (
+        <Link
+          href={`/benchmarks/analyses/${report.analysisId}`}
+          className="font-mono text-[11px] text-accent underline"
+        >
+          View analysis
         </Link>
       ) : null}
       <AnalyzeButton
