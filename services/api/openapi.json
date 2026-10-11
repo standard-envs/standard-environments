@@ -26421,7 +26421,7 @@
     "/rounds/{round_id}/analyses": {
       "get": {
         "description": "Every signed-in member reads every round analysis, as the leaderboard.",
-        "operationId": "listRoundAnalyses",
+        "operationId": "listAnalyses",
         "parameters": [
           {
             "in": "path",
@@ -26454,7 +26454,7 @@
                   "items": {
                     "$ref": "#/components/schemas/AnalysisRead"
                   },
-                  "title": "Response Listroundanalyses",
+                  "title": "Response Listanalyses",
                   "type": "array"
                 }
               }

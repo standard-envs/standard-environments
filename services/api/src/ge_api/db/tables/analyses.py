@@ -21,10 +21,8 @@ class AnalysisTarget(StrEnum):
 
 
 class Analysis(Base):
-    """One report a plugin wrote about a target, stored as a layer manifest in CAS.
-
-    A target keeps every analysis; a round analysis records the revision it read.
-    """
+    """One report a plugin wrote about a target, stored as a layer manifest in CAS;
+    a target keeps every analysis, and a round analysis records the revision it read."""
 
     __tablename__ = "analyses"
     __table_args__ = (

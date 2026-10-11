@@ -1,5 +1,5 @@
 """Analyses of a run group or chosen jobs: published, listed and read only by whoever
-may read the runs they name (ge-analyze plan, 2026-10-10)."""
+may read the runs they name."""
 
 from __future__ import annotations
 
@@ -321,3 +321,23 @@ async def test_a_page_of_job_analyses_skips_unreadable_rows_before_its_limit(
 
     assert page.status_code == 200
     assert [row["job_ids"] for row in page.json()] == [[str(mine)]]
+
+
+def test_the_round_routes_keep_their_operation_ids(api_app) -> None:
+    """Codex (PR 814): clients generated from main call these methods by name."""
+    operations = {
+        (method.upper(), path): operation["operationId"]
+        for path, item in api_app.openapi()["paths"].items()
+        for method, operation in item.items()
+    }
+
+    assert {key: operations[key] for key in ROUND_OPERATIONS} == ROUND_OPERATIONS
+
+
+#: The round routes' operation ids as main published them before /analyses.
+ROUND_OPERATIONS = {
+    ("GET", "/rounds/{round_id}/analyses"): "listAnalyses",
+    ("POST", "/rounds/{round_id}/analyses"): "publishRoundAnalysis",
+    ("GET", "/round-analyses/{analysis_id}"): "readRoundAnalysis",
+    ("GET", "/round-analyses/{analysis_id}/files/content"): "readRoundAnalysisFile",
+}

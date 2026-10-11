@@ -87,6 +87,7 @@ async def publish_round_analysis(
 @router.get(
     "/{round_id}/analyses",
     response_model=list[AnalysisRead],
+    name="list_analyses",
     summary="A completed round's published analyses, newest first",
 )
 async def list_round_analyses(
