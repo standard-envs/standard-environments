@@ -325,7 +325,7 @@ async def upload_targets(
                 ordinal=file.ordinal,
                 path=file.path,
                 size=file.size,
-                protocol="put" if url is None else "gcs-resumable",
+                protocol="put" if url is None else "signed-put",
                 url=(
                     f"/uploads/{row.session_id}/files/{file.ordinal}"
                     if url is None

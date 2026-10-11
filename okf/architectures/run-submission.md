@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T23:19:05.035840+00:00"
+timestamp: "2026-10-11T23:23:13.294244+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:23:13Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a target is a signed storage PUT of the exact size, why no resumable session is signed, and that the CLI re-sends a dropped file whole."
+    method: "Read against gcs_storage.upload_url, services/upload_sessions.upload_targets and cli _push (_send_file, _send); test_gcs_storage and cli test_push cover each. That storage honours the size header on a PUT only is Google's XML API header reference, not something run here. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:19:05Z"
     details: "Upload sessions PR round 1 (2026-10-11): the session passage says a file arriving through the API refreshes its session's activity, the bridge allows it 2 GiB, and a finalized session signs no targets."
@@ -994,7 +999,7 @@ path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours,
 open per user. At the cap a further open replaces a session with no activity for ten
 minutes, longest idle first, so an interrupted push never locks its owner out; activity is
 the client reading targets or sending a file through the API (`last_active_at`). Bytes
-sent to a signed URL never reach the API, so between chunks `ge push` reads one target
+sent to a signed URL never reach the API, so between the chunks it reads `ge push` reads one target
 (`limit=1`) once four minutes have passed without a request; a client that does not would
 count as idle after ten minutes on one file.
 A session whose row a request holds locked, as a finalize does while it reads files back,
@@ -1007,23 +1012,24 @@ fails or is interrupted, and a finalize the platform refuses for its bytes (422)
 session with the refusal; staged files of an ended session are left to the staging sweep.
 A file is skipped only when it is in one of the caller's own five newest versions of that
 `org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
-pages up to 100 needed files with a signed resumable-start URL each (`gcs-resumable`,
-bound to the file's exact size by `x-goog-content-length-range`); a
+pages up to 100 needed files with a signed storage PUT URL each (`signed-put`), bound to
+the file's exact size by `x-goog-content-length-range`. Storage honours that header on a
+PUT and ignores it on the POST that starts a resumable session, whose URL would also be a
+week-long bearer for the object, so no resumable session is signed; a
 store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
 body to staging and is refused where the store signs (the bridge streams that PUT as an
 upload route, under the same slots, up to the 2 GiB a task may unpack to). While such a
 file arrives its session's activity is refreshed every two minutes, so a long one is never
-taken for an idle upload. A finalized session signs no more targets (404). The CLI sends 8 MiB chunks and, after
-a dropped request, asks the session its offset and carries on; the platform key never goes
-to storage. A signed start URL lasts 15 minutes, so a file reached more than ten minutes
+taken for an idle upload. A finalized session signs no more targets (404). The CLI sends
+each file in one PUT, read 8 MiB at a time, and sends a file again whole after a dropped
+upload, four times at most; the platform key never goes
+to storage. A signed URL lasts 15 minutes, so a file reached more than ten minutes
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
 sends the file its own list holds at the target's ordinal and refuses a target naming
 another path or size, so the platform never chooses which local file is sent. That list is
 read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
 so a file edited since fails finalize's digest check, and the packed route sends that same
-bundle. After a failed
-request it asks the session what it holds before sending again, and four failed requests in
-a row, chunks or questions, end the push.
+bundle.
 `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
 staged ones from staging and skipped ones from their content address, refusing any whose
 sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the

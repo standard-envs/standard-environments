@@ -1696,13 +1696,13 @@ class UploadSessionRead(BaseModel):
 
 
 class UploadTargetRead(BaseModel):
-    """Where one needed file goes: a signed resumable start, or an API PUT."""
+    """Where one needed file goes: a signed storage PUT, or an API PUT."""
 
     ordinal: int
     path: str
     size: int
-    protocol: Literal["gcs-resumable", "put"]
-    #: Absolute for `gcs-resumable`; relative to the API for `put`.
+    protocol: Literal["signed-put", "put"]
+    #: Absolute for `signed-put`; relative to the API for `put`.
     url: str
 
 

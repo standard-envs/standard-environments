@@ -167,8 +167,8 @@ class ObjectStorage(Protocol):
     async def upload_url(
         self, name: str, *, size: int, expires_seconds: int = 900
     ) -> str | None:
-        """A signed URL starting a resumable upload of exactly *size* bytes to staging
-        object *name*; None when the store signs nothing and the API takes the bytes."""
+        """A signed URL for one PUT of exactly *size* bytes to staging object *name*;
+        None when the store signs nothing and the API takes the bytes."""
         ...
 
     async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:

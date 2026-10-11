@@ -20698,7 +20698,7 @@
         "type": "object"
       },
       "UploadTargetRead": {
-        "description": "Where one needed file goes: a signed resumable start, or an API PUT.",
+        "description": "Where one needed file goes: a signed storage PUT, or an API PUT.",
         "properties": {
           "ordinal": {
             "title": "Ordinal",
@@ -20710,7 +20710,7 @@
           },
           "protocol": {
             "enum": [
-              "gcs-resumable",
+              "signed-put",
               "put"
             ],
             "title": "Protocol",
@@ -34465,7 +34465,7 @@
     },
     "/uploads/{session_id}/targets": {
       "get": {
-        "description": "Signed resumable-start URLs, or API PUT paths on a store that signs nothing.",
+        "description": "Signed storage PUT URLs, or API PUT paths on a store that signs nothing.",
         "operationId": "listTargets",
         "parameters": [
           {

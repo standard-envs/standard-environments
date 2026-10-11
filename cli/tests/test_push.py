@@ -1165,56 +1165,41 @@ def test_push_sends_each_listed_file_as_its_own_bytes(tmp_path, monkeypatch, log
     assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen.sent)
 
 
-def test_a_resumable_upload_carries_on_from_what_storage_holds(tmp_path, monkeypatch):
-    """A dropped chunk asks the session its offset and resumes there; storage never
-    sees the platform key."""
+def test_a_signed_upload_is_one_put_of_exactly_the_listed_size(tmp_path, monkeypatch):
+    """Storage gets the file in one PUT that names its exact size, as the signature
+    requires, and never the platform key; a file of another size now is not sent."""
     monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
     path = tmp_path / "data.bin"
     path.write_bytes(b"abcdefghij")
-    calls: list[tuple[str, str, bytes]] = []
-    dropped = []
+    calls: list[httpx.Request] = []
 
     def storage(request: httpx.Request) -> httpx.Response:
-        """A resumable session that loses the second chunk's request once."""
-        assert "authorization" not in request.headers
-        span = request.headers.get("content-range", "")
-        calls.append((request.method, span, request.read()))
-        if request.method == "POST":
-            assert request.headers["x-goog-resumable"] == "start"
-            assert request.headers["x-goog-content-length-range"] == "10,10"
-            return httpx.Response(201, headers={"Location": "https://gcs.test/s"})
-        if span == "bytes 4-7/10" and not dropped:
-            dropped.append(span)
-            raise httpx.ReadError("connection reset")
-        if span == "bytes */10":
-            return httpx.Response(308, headers={"Range": "bytes=0-3"})
-        if span == "bytes 8-9/10":
-            return httpx.Response(200)
-        held = span.split(" ")[1].split("/")[0].split("-")[1]
-        return httpx.Response(308, headers={"Range": f"bytes=0-{held}"})
+        """Take one PUT."""
+        request.read()
+        calls.append(request)
+        return httpx.Response(200)
 
     login = _push.Login(url=URL, key=KEY)
-    target = {"protocol": "gcs-resumable", "url": "https://gcs.test/start", "size": 10}
+    target = {"protocol": "signed-put", "url": "https://gcs.test/signed", "size": 10}
     with httpx.Client(transport=httpx.MockTransport(storage)) as client:
         _push._send(login, client, path, target)
+        with pytest.raises(_push.PushRefused, match="changed after it was checked"):
+            _push._send(login, client, path, {**target, "size": 11})
 
-    assert [span for _, span, _ in calls] == [
-        "",
-        "bytes 0-3/10",
-        "bytes 4-7/10",
-        "bytes */10",
-        "bytes 4-7/10",
-        "bytes 8-9/10",
-    ]
-    sent = b"".join(body for _, span, body in calls if span and "*" not in span)
-    assert sent == b"abcd" + b"efgh" + b"efgh" + b"ij"
+    (sent,) = calls
+    assert (sent.method, sent.content) == ("PUT", b"abcdefghij")
+    assert sent.headers["x-goog-content-length-range"] == "10,10"
+    assert sent.headers["content-length"] == "10"
+    assert (
+        "authorization" not in sent.headers and "transfer-encoding" not in sent.headers
+    )
 
 
 @pytest.mark.parametrize(
     "target",
     [
         {"protocol": "put", "url": "https://elsewhere.test/x", "size": 1},
-        {"protocol": "gcs-resumable", "url": "http://gcs.test/start", "size": 1},
+        {"protocol": "signed-put", "url": "http://gcs.test/start", "size": 1},
     ],
 )
 def test_an_odd_upload_target_is_refused_before_anything_is_sent(tmp_path, target):
@@ -1240,29 +1225,35 @@ def test_an_odd_upload_target_is_refused_before_anything_is_sent(tmp_path, targe
 class _Platform:
     """A fake platform and signed store for `_push.upload`, with a clock tests move."""
 
-    def __init__(self, monkeypatch, *, tamper=None, seconds_per_chunk: float = 0.0):
-        """Answer one upload session; *tamper* edits a target before it is served."""
+    def __init__(self, monkeypatch, *, tamper=None, tick: float = 0.0, drops: int = 0):
+        """Answer one upload session: *tamper* edits each target served, a look at
+        the clock moves it *tick* seconds, and storage drops its first *drops* PUTs."""
         self.now = 0.0
         self.calls: list[tuple[str, str, dict]] = []
         self.files: list[dict] = []
+        self.stored: list[bytes] = []
         self._tamper = tamper or (lambda target: target)
-        self._chunk_seconds = seconds_per_chunk
-        monkeypatch.setattr(_push.time, "monotonic", lambda: self.now)
+        self._tick = tick
+        self._drops = drops
+        monkeypatch.setattr(_push.time, "monotonic", self._clock)
+
+    def _clock(self) -> float:
+        """The time, moved on by one tick."""
+        self.now += self._tick
+        return self.now
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """One request to the platform or to the signed store."""
         path, params = request.url.path, dict(request.url.params)
-        self.calls.append((request.method, path, params))
         if request.url.host == "gcs.test":
-            if request.method == "POST":
-                location = f"https://gcs.test/session{path}"
-                return httpx.Response(201, headers={"Location": location})
-            self.now += self._chunk_seconds
-            span = request.headers["content-range"]
-            done = span.split(" ")[1].split("/")[0].split("-")[1]
-            if int(done) + 1 == int(span.rpartition("/")[2]):
-                return httpx.Response(200)
-            return httpx.Response(308, headers={"Range": f"bytes=0-{done}"})
+            body = request.read()
+            self.calls.append((request.method, path, params))
+            if self._drops:
+                self._drops -= 1
+                raise httpx.ReadError("connection reset")
+            self.stored.append(body)
+            return httpx.Response(200)
+        self.calls.append((request.method, path, params))
         if path.endswith("/uploads"):
             self.files = json.loads(request.read())["files"]
             return httpx.Response(201, json={"session_id": "s1"})
@@ -1275,7 +1266,7 @@ class _Platform:
                         "ordinal": ordinal,
                         "path": file["path"],
                         "size": file["size"],
-                        "protocol": "gcs-resumable",
+                        "protocol": "signed-put",
                         "url": f"https://gcs.test/signed-{signed}/{ordinal}",
                     }
                 )
@@ -1294,6 +1285,10 @@ class _Platform:
     def seen(self, method: str, ending: str) -> list[dict]:
         """The query of each *method* call whose path ends in *ending*, in order."""
         return [q for m, path, q in self.calls if m == method and path.endswith(ending)]
+
+    def puts(self) -> list[str]:
+        """The signed paths storage was sent a PUT for, in order."""
+        return [path for method, path, _ in self.calls if path.startswith("/signed-")]
 
 
 @pytest.mark.parametrize(
@@ -1314,30 +1309,31 @@ def test_a_target_this_push_did_not_list_is_refused_and_nothing_is_sent(
     with pytest.raises(_push.PushRefused, match="did not list"):
         platform.upload(make_task(tmp_path / "t"))
 
-    assert [c for c in platform.calls if "gcs.test" in c[1] or "signed" in c[1]] == []
+    assert platform.puts() == []
     assert len(platform.seen("DELETE", "/uploads/s1")) == 1
 
 
 def test_a_target_signed_long_ago_is_asked_for_again_before_its_file_is_sent(
     tmp_path, monkeypatch
 ):
-    """A signed start URL lasts 15 minutes and a page holds a hundred of them, so a
-    file reached after ten goes to a target read then, never to the page's old one."""
-    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 1024 * 1024)
-    # Each file takes eleven minutes to send, so every later target is stale.
-    platform = _Platform(monkeypatch, seconds_per_chunk=660.0)
+    """A signed URL lasts 15 minutes and a page holds a hundred of them, so a file
+    reached after ten goes to a target read then, never to the page's old one."""
+    monkeypatch.setattr(_push, "_QUIET_SECONDS", 10**9)
+    # Every look at the clock is six minutes on, so each later file's target is stale.
+    platform = _Platform(monkeypatch, tick=360.0)
 
     platform.upload(make_task(tmp_path / "t"))
 
-    starts = [path for method, path, _ in platform.calls if method == "POST"]
-    signed = [path for path in starts if path.startswith("/signed-")]
     count = len(platform.files)
     assert count > 1
     # The first file uses the page (the first targets read); each later one its own.
-    assert signed == [f"/signed-{n + 1}/{n}" for n in range(count)]
+    assert platform.puts() == [f"/signed-{n + 1}/{n}" for n in range(count)]
     assert platform.seen("GET", "/targets")[1:] == [
         {"start": str(n), "limit": "1"} for n in range(1, count)
     ]
+    assert sorted(platform.stored) == sorted(
+        (tmp_path / "t" / file["path"]).read_bytes() for file in platform.files
+    )
 
 
 def test_a_long_file_keeps_its_session_active_while_it_goes_to_storage(
@@ -1346,19 +1342,35 @@ def test_a_long_file_keeps_its_session_active_while_it_goes_to_storage(
     """Bytes sent to a signed URL never reach the platform, which takes ten quiet
     minutes as an abandoned push: between chunks the push reads one target."""
     monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
+    monkeypatch.setattr(_push, "_TARGET_FRESH_SECONDS", 10**9)
+    # Five minutes a look at the clock: every chunk follows a quiet spell.
+    platform = _Platform(monkeypatch, tick=300.0)
+
+    platform.upload(make_task(tmp_path / "t"))
+
+    alive = [q for q in platform.seen("GET", "/targets") if q.get("limit") == "1"]
+    chunks = sum(-(-file["size"] // 4) for file in platform.files)
+    assert alive and all(q["start"] == "0" for q in alive)
+    assert len(alive) == chunks
+
+
+def test_a_dropped_upload_is_sent_again_and_four_in_a_row_end_the_push(
+    tmp_path, monkeypatch
+):
+    """A PUT that storage drops is sent again whole, to the same target while it is
+    fresh; the fourth failure in a row for one file ends the push, which cancels."""
     task = make_task(tmp_path / "t")
-    # Five minutes a chunk: every chunk after the first follows a quiet spell.
-    platform = _Platform(monkeypatch, seconds_per_chunk=300.0)
+    flaky = _Platform(monkeypatch, drops=2)
 
-    platform.upload(task)
+    flaky.upload(task)
 
-    order = [
-        "alive" if query.get("limit") == "1" and query["start"] == "0" else method
-        for method, path, query in platform.calls
-        if path.endswith("/targets") or path.startswith("/session")
-    ]
-    first_file = order[1 : order.index("GET", 1) if "GET" in order[1:] else None]
-    assert first_file[:4] == ["PUT", "alive", "PUT", "alive"]
+    assert flaky.puts()[:3] == ["/signed-1/0"] * 3
+    assert len(flaky.stored) == len(flaky.files)
+    down = _Platform(monkeypatch, drops=_push._UPLOAD_ATTEMPTS)
+    with pytest.raises(_push.PushRefused, match="storage kept failing"):
+        down.upload(task)
+    assert down.puts() == ["/signed-1/0"] * _push._UPLOAD_ATTEMPTS
+    assert len(down.seen("DELETE", "/uploads/s1")) == 1
 
 
 def test_a_file_list_too_long_for_the_bridge_goes_as_one_packed_upload(
@@ -1381,47 +1393,6 @@ def test_a_file_list_too_long_for_the_bridge_goes_as_one_packed_upload(
     assert seen.opens == []
     (packed,) = [r for r in seen if r.url.path.endswith("/bundles")]
     assert b"application/gzip" in packed.read()
-
-
-def test_a_dropped_offset_query_is_asked_again_within_the_same_budget(
-    tmp_path, monkeypatch
-):
-    """After a dropped chunk the push asks the session what it holds; when that
-    request drops too it is asked again, and four failures in a row end the push."""
-    monkeypatch.setattr(_push, "UPLOAD_CHUNK_BYTES", 4)
-    path = tmp_path / "data.bin"
-    path.write_bytes(b"abcdefgh")
-    spans: list[str] = []
-    drops = {"bytes 4-7/8": 1, "bytes */8": 1}
-
-    def storage(request: httpx.Request) -> httpx.Response:
-        """A session that drops the second chunk once, then the offset query once."""
-        span = request.headers["content-range"]
-        spans.append(span)
-        if drops.get(span):
-            drops[span] -= 1
-            raise httpx.ReadError("connection reset")
-        if span == "bytes */8":
-            return httpx.Response(308, headers={"Range": "bytes=0-3"})
-        if span == "bytes 4-7/8":
-            return httpx.Response(200)
-        return httpx.Response(308, headers={"Range": "bytes=0-3"})
-
-    with httpx.Client(transport=httpx.MockTransport(storage)) as client:
-        _push._resumable(client, "https://gcs.test/s", path, 8)
-        drops.update({"bytes 0-3/8": 9, "bytes */8": 9})
-        with pytest.raises(_push.PushRefused, match="kept failing"):
-            _push._resumable(client, "https://gcs.test/s", path, 8)
-
-    assert spans[:6] == [
-        "bytes 0-3/8",
-        "bytes 4-7/8",
-        "bytes */8",
-        "bytes */8",
-        "bytes 4-7/8",
-        "bytes 0-3/8",
-    ]
-    assert len(spans) == 5 + _push._UPLOAD_ATTEMPTS
 
 
 @pytest.mark.parametrize("packed_route", [False, True])

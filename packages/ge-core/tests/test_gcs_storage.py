@@ -1488,9 +1488,9 @@ def test_fake_blob_delete_takes_the_real_parameters() -> None:
     assert list(inspect.signature(FakeBlob.delete).parameters) == real
 
 
-async def test_an_upload_url_signs_a_resumable_start_on_the_staging_object() -> None:
-    """The client starts a resumable upload of `staging/uploads/<name>`, never of a
-    content address it could poison."""
+async def test_an_upload_url_signs_one_put_of_the_exact_size_to_staging() -> None:
+    """The client PUTs `staging/uploads/<name>`, never a content address it could
+    poison, and the signed size header, which a PUT alone honours, fixes its length."""
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
     storage = native_gcs_module().GcsStorage(
@@ -1505,11 +1505,8 @@ async def test_an_upload_url_signs_a_resumable_start_on_the_staging_object() -> 
 
     call = bucket.signed_calls[-1]
     assert call["key"] == "staging/uploads/abc-3"
-    assert call["method"] == "POST"
-    assert call["headers"] == {
-        "x-goog-resumable": "start",
-        "x-goog-content-length-range": "12,12",
-    }
+    assert call["method"] == "PUT"
+    assert call["headers"] == {"x-goog-content-length-range": "12,12"}
     assert _ttl_seconds(call["expiration"]) == 900
     assert "staging/uploads/abc-3" in url
     with pytest.raises(ValueError, match="letters, digits and dashes"):

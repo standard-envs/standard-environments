@@ -106,7 +106,7 @@ async def list_targets(
     start: Annotated[int, Query(ge=0, le=MAX_BUNDLE_ENTRIES)] = 0,
     limit: Annotated[int, Query(ge=1, le=TARGET_PAGE)] = TARGET_PAGE,
 ) -> UploadTargetPage:
-    """Signed resumable-start URLs, or API PUT paths on a store that signs nothing."""
+    """Signed storage PUT URLs, or API PUT paths on a store that signs nothing."""
     with _session_errors():
         return await upload_targets(
             session, storage, principal, session_id, start=start, limit=limit

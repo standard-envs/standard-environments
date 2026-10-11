@@ -14,7 +14,7 @@ import os
 import tarfile
 import time
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,9 +52,9 @@ CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
-#: A resumable upload's chunk; GCS takes multiples of 256 KiB.
+#: Bytes of a file read, hashed or sent at a time.
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
-#: Failed requests in a row one file's upload survives before the push gives up.
+#: Times one file is sent to storage before the push gives up on it.
 _UPLOAD_ATTEMPTS = 4
 #: A signed upload target lasts 15 minutes; one older than this is asked for again.
 _TARGET_FRESH_SECONDS = 600.0
@@ -62,6 +62,10 @@ _TARGET_FRESH_SECONDS = 600.0
 _QUIET_SECONDS = 240.0
 #: The web bridge takes no larger request from an API key, bar a packed upload.
 _LIST_BYTES = 1024 * 1024
+
+
+class _Dropped(Exception):
+    """One file's upload to storage failed in a way worth trying again."""
 
 
 class PushRefused(ValueError):
@@ -433,14 +437,9 @@ def upload(
         start: int | None = 0
         while start is not None:
             page = session.targets(start)
-            read = time.monotonic()
+            signed = time.monotonic()
             for target in page["items"]:
-                if time.monotonic() - read > _TARGET_FRESH_SECONDS:
-                    target = session.targets(int(target["ordinal"]), limit=1)["items"][
-                        0
-                    ]
-                path = task_dir / _own_file(files, target)
-                _send(login, client, path, target, session.alive)
+                _send_file(session, login, client, task_dir, files, target, signed)
             start = page.get("next_start")
         done = client.post(f"{url}/finalize", headers=login.headers)
         if done.status_code not in (200, 201):
@@ -492,6 +491,31 @@ def _own_file(files: list[dict[str, Any]], target: dict[str, Any]) -> str:
     return str(listed["path"])
 
 
+def _send_file(
+    session: _Session,
+    login: Login,
+    client: httpx.Client,
+    task_dir: Path,
+    files: list[dict[str, Any]],
+    target: dict[str, Any],
+    signed: float,
+) -> None:
+    """Send the file *target* names, signed at *signed*: again after a dropped upload,
+    and to a target read afresh once the one in hand is older than a URL stays good."""
+    for attempt in range(_UPLOAD_ATTEMPTS):
+        if time.monotonic() - signed > _TARGET_FRESH_SECONDS:
+            target = session.targets(int(target["ordinal"]), limit=1)["items"][0]
+            signed = time.monotonic()
+        path = task_dir / _own_file(files, target)
+        try:
+            return _send(login, client, path, target, session.alive)
+        except _Dropped:
+            if attempt + 1 == _UPLOAD_ATTEMPTS:
+                raise PushRefused(
+                    f"{path.name}: storage kept failing; push again"
+                ) from None
+
+
 def _send(
     login: Login,
     client: httpx.Client,
@@ -499,8 +523,8 @@ def _send(
     target: dict[str, Any],
     alive: Callable[[], None] = lambda: None,
 ) -> None:
-    """Send one file to its target: an API PUT carrying the key, or a signed
-    resumable upload that never sees it and calls *alive* between chunks."""
+    """Send one file to its target: an API PUT carrying the key, or a signed storage
+    PUT that never sees it and calls *alive* between chunks."""
     url = str(target["url"])
     if target["protocol"] == "put":
         if not url.startswith("/uploads/"):
@@ -515,66 +539,31 @@ def _send(
     if urlparse(url).scheme != "https":
         raise PushRefused("the platform named a non-HTTPS upload URL")
     size = int(target["size"])
-    # Both headers are in the signature: GCS refuses a start without them, and any
-    # body other than exactly *size* bytes.
-    started = client.post(
-        url,
-        headers={
-            "x-goog-resumable": "start",
-            "x-goog-content-length-range": f"{size},{size}",
-        },
-    )
-    location = started.headers.get("location")
-    if started.status_code not in (200, 201) or not location:
+    if path.stat().st_size != size:
+        raise PushRefused(f"{path.name} changed after it was checked; nothing uploaded")
+
+    def chunks() -> Iterator[bytes]:
+        """The file a chunk at a time, keeping the session active in between."""
+        with path.open("rb") as handle:
+            while chunk := handle.read(UPLOAD_CHUNK_BYTES):
+                alive()
+                yield chunk
+
+    # The size header is in the signature: storage takes exactly *size* bytes or none.
+    headers = {
+        "x-goog-content-length-range": f"{size},{size}",
+        "Content-Length": str(size),
+    }
+    try:
+        response = client.put(url, content=chunks(), headers=headers)
+    except httpx.TransportError as exc:
+        raise _Dropped from exc
+    if response.status_code >= 500:
+        raise _Dropped
+    if response.status_code not in (200, 201):
         raise PushRefused(
-            f"{path.name}: storage refused the upload: {_detail(started)}"
+            f"{path.name}: storage refused the upload: {_detail(response)}"
         )
-    _resumable(client, location, path, size, alive)
-
-
-def _resumable(
-    client: httpx.Client,
-    location: str,
-    path: Path,
-    size: int,
-    alive: Callable[[], None] = lambda: None,
-) -> None:
-    """PUT *path* to a resumable session a chunk at a time; after a dropped request
-    ask the session how much it holds and carry on from there."""
-    offset, failures, ask = 0, 0, False
-    with path.open("rb") as handle:
-        while True:
-            alive()
-            handle.seek(offset)
-            # After a failed request the next one only asks what the session holds.
-            chunk = b"" if ask else handle.read(UPLOAD_CHUNK_BYTES)
-            span = (
-                f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
-                if chunk
-                else f"bytes */{size}"
-            )
-            try:
-                response = client.put(
-                    location, content=chunk, headers={"Content-Range": span}
-                )
-            except httpx.TransportError:
-                response = None
-            if response is not None and response.status_code in (200, 201):
-                return
-            if response is None or response.status_code >= 500:
-                failures += 1
-                if failures >= _UPLOAD_ATTEMPTS:
-                    raise PushRefused(f"{path.name}: storage kept failing; push again")
-                ask = True
-                continue
-            if response.status_code != 308:
-                raise PushRefused(f"{path.name}: storage refused: {_detail(response)}")
-            # A 308 names what the session holds, "bytes=0-N"; none means nothing yet.
-            held = response.headers.get("range", "")
-            persisted = int(held.rpartition("-")[2]) + 1 if held else 0
-            if persisted > offset:
-                failures = 0
-            offset, ask = persisted, False
 
 
 def trust(

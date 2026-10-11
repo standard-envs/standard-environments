@@ -1176,16 +1176,13 @@ class GcsStorage:
     async def upload_url(
         self, name: str, *, size: int, expires_seconds: int = 900
     ) -> str | None:
-        """A signed POST that starts a resumable upload of exactly *size* bytes; the
-        client sends both signed headers and PUTs to the session URL it gets back."""
+        """A signed PUT of exactly *size* bytes. The size header is honoured on a PUT
+        alone, so no resumable session, whose start ignores it, is signed."""
         return await self._signed_url(
             self._staged_blob(name),
             expires_seconds,
-            "POST",
-            {
-                "x-goog-resumable": "start",
-                "x-goog-content-length-range": f"{size},{size}",
-            },
+            "PUT",
+            {"x-goog-content-length-range": f"{size},{size}"},
         )
 
     async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
