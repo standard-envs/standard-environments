@@ -120,3 +120,24 @@ async def test_cancel_of_a_running_execution_posts_cancel() -> None:
 async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
     """The API refuses to cancel what is no longer running; that is the goal reached."""
     await _jobs(_Session("cancel-finished")).cancel(EXECUTION)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"{EXECUTION}/../../../../secrets/x",
+        "projects/other/locations/us-east1/jobs/ge-probe-plugin-run/executions/e",
+        "projects/general-envs-poc-20260824/locations/us-east1/jobs/other/executions/e",
+    ],
+)
+async def test_an_execution_outside_this_job_is_refused_before_any_call(
+    name: str,
+) -> None:
+    """Only this job's own executions are read or cancelled; nothing else is sent."""
+    session = _Session()
+
+    with pytest.raises(ValueError, match="not an execution of"):
+        await _jobs(session).get(name)
+    with pytest.raises(ValueError, match="not an execution of"):
+        await _jobs(session).cancel(name)
+    assert session.calls == []

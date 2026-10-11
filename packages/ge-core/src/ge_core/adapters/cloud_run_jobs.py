@@ -87,9 +87,17 @@ class CloudRunJobs:
             raise _error(status, body)
         return str(body["metadata"]["name"])
 
+    def _execution(self, name: str) -> str:
+        """*name* when it is one of this job's executions; anything else is refused."""
+        prefix = f"{self._job}/executions/"
+        tail = name.removeprefix(prefix)
+        if tail == name or not tail or "/" in tail or tail in (".", ".."):
+            raise ValueError(f"{name!r} is not an execution of {self._job}")
+        return name
+
     async def get(self, name: str) -> ExecutionView | None:
         """Execution *name* as it stands; None when the API no longer has it."""
-        status, body = await self._call("GET", f"{API}/{name}")
+        status, body = await self._call("GET", f"{API}/{self._execution(name)}")
         if status == 404:
             return None
         if status != 200:
@@ -108,7 +116,8 @@ class CloudRunJobs:
 
     async def cancel(self, name: str) -> None:
         """Stop execution *name*; one that already ended counts as stopped."""
-        status, body = await self._call("POST", f"{API}/{name}:cancel", {})
+        execution = self._execution(name)
+        status, body = await self._call("POST", f"{API}/{execution}:cancel", {})
         error = body.get("error") or {}
         if status == 200 or error.get("status") in ("FAILED_PRECONDITION", "NOT_FOUND"):
             return
