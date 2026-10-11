@@ -214,7 +214,8 @@ work, while the completion log includes it. Failed driver executions count too.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for
-My Tasks. Both exclude superseded versions. Builds and drops use PostgreSQL's
-concurrent index operations; rerunning an interrupted build replaces an invalid
-index and retains a completed one. Application pool sizes and process counts
-are unchanged. No shared response cache is introduced.
+My Tasks. Both exclude superseded versions. Builds use PostgreSQL's concurrent
+index operations; rerunning an interrupted build replaces an invalid index and
+retains a completed one. Downgrades drop the indexes within the migration
+transaction so a later refusal rolls back the entire downgrade. Application pool
+sizes and process counts are unchanged. No shared response cache is introduced.

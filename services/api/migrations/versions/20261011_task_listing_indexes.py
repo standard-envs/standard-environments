@@ -47,7 +47,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Remove only the two task-page indexes."""
-    with op.get_context().autocommit_block():
-        for name, _columns in reversed(INDEXES):
-            op.drop_index(name, postgresql_concurrently=True, if_exists=True)
+    """Remove the indexes transactionally so a later downgrade refusal rolls back."""
+    for name, _columns in reversed(INDEXES):
+        op.drop_index(name, if_exists=True)
