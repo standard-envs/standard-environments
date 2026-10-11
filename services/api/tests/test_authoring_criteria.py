@@ -1013,3 +1013,52 @@ def test_a_toml_of_blank_lines_is_classified_in_linear_time() -> None:
     assert projection.criteria == ()
     assert time.perf_counter() - started < 0.5
 
+
+async def test_removing_a_criterion_beside_a_commented_header_keeps_the_neighbour(
+    session, users, bundle_storage
+) -> None:
+    """The editor splits criteria with the header the panel reads, so removing one never
+    swallows a neighbour whose header carries a comment."""
+    from ge_api.services.authoring_criteria import (
+        read_draft_criteria,
+        remove_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="commented-headers"
+    )
+    written = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/rubric/recall/judge.toml",
+        """[judge]
+timeout = 600
+
+[[criterion]]
+name = "g01"
+description = "First issue"
+type = "binary"
+
+[[criterion]]  # the second golden issue
+name = "g02"
+description = "Second issue"
+type = "binary"
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "g01",
+        expected_revision=written.current_revision_id,
+    )
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+
+    assert [c.id for c in projection.criteria] == ["g02"]

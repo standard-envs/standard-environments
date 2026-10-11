@@ -519,12 +519,13 @@ async def read_draft_criteria(
     )
 
 
-_CRITERION_HEADER = re.compile(r"(?m)^\[\[criterion\]\]\s*$")
-#: Any spelling of a criterion table TOML accepts: spaced, commented, or inline. Only
-#: spaces and tabs, never newlines, so a file of blank lines is scanned in linear time.
-_RUBRIC_MARKER = re.compile(
-    r"(?m)^[ \t]*(\[\[[ \t]*criterion[ \t]*\]\]|criterion[ \t]*=)"
-)
+#: One `[[criterion]]` header as TOML accepts it (spaced or with a trailing comment);
+#: the panel and the editor both split on it; spaces and tabs only, so it is linear.
+_HEADER = r"^[ \t]*\[\[[ \t]*criterion[ \t]*\]\][ \t]*(?:#[^\n]*)?$"
+_CRITERION_HEADER = re.compile(_HEADER, re.MULTILINE)
+#: A rubric: a criterion header, or the inline `criterion = [...]` array, which the
+#: panel lists and the editor refuses to change (it has no header to split on).
+_RUBRIC_MARKER = re.compile(rf"{_HEADER}|^[ \t]*criterion[ \t]*=", re.MULTILINE)
 _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
 
 
