@@ -120,7 +120,6 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
   };
 }
 
-/** The query naming *target* on the `/analyses` routes. */
 /** The key a target's analyses are cached under, shared by every view of it. */
 export function analysesKey(userId: string | undefined, target: AnalysisTarget) {
   return ["analyses", userId, "target", target] as const;
@@ -134,6 +133,7 @@ export function readsSameJobs(entry: Analysis, jobIds: readonly string[]): boole
   return entry.jobIds.length === jobIds.length && jobIds.every((jobId) => entry.jobIds.includes(jobId));
 }
 
+/** The query naming *target* on the `/analyses` routes. */
 export function targetQuery(target: AnalysisTarget): URLSearchParams {
   const query = new URLSearchParams();
   if (target.kind === "round") query.set("round_id", target.roundId);
