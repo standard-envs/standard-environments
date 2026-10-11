@@ -226,3 +226,46 @@ async def test_the_plugin_replays_the_recording_into_its_run_index(
     folder = out / execution["files"]["dir"]
     assert (folder / trial.trial_name / "agent" / "trajectory.json").is_file()
     assert [o["reason"] for o in execution["files"]["omitted"]] == ["archive"]
+
+
+async def test_a_cut_listing_is_walked_by_directory_into_every_file(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run folder past the one-call listing cap is recorded whole, walked one
+    directory at a time from the root, as `ra_fetch.list_files` walks it."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.services import trial_artifacts
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    whole = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+
+    walked = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    storage = api_app.state.services.storage
+    route = f"/trials/{trial.trial_id}/files"
+    listed = {
+        row["path"] for row in (await _responses(storage, walked))[route]["files"]
+    }
+    expected = {
+        row["path"] for row in (await _responses(storage, whole))[route]["files"]
+    }
+    assert len(expected) > 2
+    assert listed == expected
+    assert {e.path for e in walked} == {e.path for e in whole}

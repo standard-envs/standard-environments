@@ -232,7 +232,8 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
     files: list[Any] = []
     queue = [""]
     while queue:
-        page = list_run_files(resolved, queue.pop() or None)
+        # "" is the root directory, as the route reads `directory=`; None, the cut list.
+        page = list_run_files(resolved, queue.pop())
         files += page.files
         queue += page.directories
     return {"files": files, "truncated": False, "directories": []}
