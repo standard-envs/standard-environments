@@ -749,3 +749,42 @@ async def test_a_round_launch_needs_the_contributor_role_and_creates_nothing(
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["code"] == "forbidden"
     assert await session.scalar(sa.select(sa.func.count()).select_from(Analysis)) == 0
+
+
+@pytest.mark.parametrize("path", ["fail_pending", "exhausted_nack"])
+async def test_a_terminal_failure_before_publishing_revokes_the_key_and_fails_the_row(
+    client, api_app, session, users, path: str
+) -> None:
+    """CI review (PR 817): the admission failure and the last retry are terminal paths
+    too; each revokes the job's key and fails the analysis it never filled."""
+    from ge_worker import store
+
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    launched = (await _launch(client, group_id, await _credential(client))).json()
+    job = await session.get(JobSubmission, UUID(launched["job_id"]))
+    assert job is not None
+    await launch_secrets(session, job, api_app.state.services.settings)
+
+    if path == "fail_pending":
+        await store.fail_pending(
+            session,
+            job,
+            error="lane refused",
+            failure_reason="lane_refused",
+            failure_retryable=False,
+        )
+    else:
+        job.attempts = job.max_attempts
+        await store.nack(session, job, error="runner lost")
+    await session.commit()
+
+    key = await session.scalar(
+        sa.select(ApiKey).where(ApiKey.label == f"ge-analyze {launched['analysis_id']}")
+    )
+    assert key is not None and key.revoked_at is not None
+    row = await session.get(
+        Analysis, UUID(launched["analysis_id"]), populate_existing=True
+    )
+    assert row is not None and row.status == "failed"
