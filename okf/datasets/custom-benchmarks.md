@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T18:54:02.930811+00:00"
+timestamp: "2026-10-11T19:17:03.386139+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,6 +18,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T19:17:03Z"
+    details: "Benchmark rounds review round 4 (2026-10-11): the rounds paragraph says trials join each group's current jobs once each."
+    method: "Read the sentence against benchmark_rounds.current_jobs, _trials and _configs; test_a_job_that_runs_several_slots_is_joined_to_its_trials_once covers it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T18:54:02Z"
     details: "Benchmark rounds review round 3 (2026-10-11): the rounds paragraph says a column lists every judge of its trials, the read follows a trial to its standalone regrade, and running lasts until the job's own status is final."
@@ -296,7 +301,8 @@ shown and never part of the key. A trial regraded on its own
 current execution's trials to their successful regrades, and the cell shows the
 regraded score. Each task version is a row, keyed by its task
 id, so two versions of one task keep their own cells; its `org/name` lines rounds up
-across versions. A cell is aggregated in SQL per group, task version and config: the
+across versions. Trials are joined to each group's current jobs taken once each
+(`current_jobs`), since one job runs every attempt slot of its task. A cell is aggregated in SQL per group, task version and config: the
 mean reward over its authoritative scored trials (the `pick_reward` rule), the scored
 trial count, and the count that scored nothing. A round returns its first 200 task
 rows in run order (`MAX_ROUND_TASKS`) with their cells, and `task_count` says how

@@ -951,3 +951,27 @@ async def test_a_column_names_every_judge_its_tasks_ran_under(
         "codex",
     ]
     assert column["task_default_judge"] is True
+
+
+async def test_a_job_that_runs_several_slots_is_joined_to_its_trials_once(
+    client, session, users
+) -> None:
+    """One job runs every attempt slot of its task: the rounds read lists it once, so
+    its trials are not multiplied by its slots before they are aggregated."""
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.services.benchmark_rounds import current_jobs
+
+    benchmark_id, _ = await _custom_benchmark(session, count=2)
+    group = await _launch(client, benchmark_id, {"mode": "all"}, "rounds-slots")
+    group_id = UUID(group["group_id"])
+
+    slots = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+    )
+    listed = await session.scalar(
+        sa.select(sa.func.count()).select_from(current_jobs([group_id]))
+    )
+
+    assert slots == 4 and listed == 2

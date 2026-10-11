@@ -149,6 +149,19 @@ def _ranked(group_ids: list[UUID]) -> sa.Subquery:
     )
 
 
+def current_jobs(group_ids: list[UUID]) -> sa.Subquery:
+    """Each group's current jobs, once each: one job runs every slot of its task, so
+    trials joined to slots would multiply by the slots before any dedupe."""
+    current = RunGroupAttemptCurrentExecution
+    return (
+        sa.select(RunGroupAttemptSlot.group_id, current.job_id)
+        .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .distinct()
+        .subquery("current_jobs")
+    )
+
+
 def _trials(group_ids: list[UUID]) -> sa.Subquery:
     """Each authoritative trial of a group's current executions, a regrade of one
     included, with its reward as `pick_reward` reads it: primary, else highest."""
@@ -165,7 +178,7 @@ def _trials(group_ids: list[UUID]) -> sa.Subquery:
         .group_by(TrialReward.trial_id)
         .subquery()
     )
-    current = RunGroupAttemptCurrentExecution
+    jobs = current_jobs(group_ids)
     regrade, origin = sa.orm.aliased(JobSubmission), sa.orm.aliased(Trial)
 
     def ran(joined: sa.Select[Any]) -> sa.Select[Any]:
@@ -175,39 +188,34 @@ def _trials(group_ids: list[UUID]) -> sa.Subquery:
             joined.join(
                 RunGroupTask,
                 sa.and_(
-                    RunGroupTask.group_id == RunGroupAttemptSlot.group_id,
+                    RunGroupTask.group_id == jobs.c.group_id,
                     RunGroupTask.task_id == Trial.task_id,
                 ),
             )
             .outerjoin(reward, reward.c.trial_id == Trial.trial_id)
             .where(
-                RunGroupAttemptSlot.group_id.in_(group_ids),
                 Trial.evaluation_config_digest.is_not(None),
                 authoritative_trial(Trial),
             )
         )
 
     columns = (
-        RunGroupAttemptSlot.group_id,
+        jobs.c.group_id,
         Trial.trial_id,
         Trial.task_id,
         Trial.evaluation_config_digest.label("config_digest"),
         reward.c.reward,
     )
-    executed = (
-        sa.select(*columns)
-        .select_from(RunGroupAttemptSlot)
-        .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
-    )
+    executed = sa.select(*columns).select_from(jobs)
     # A trial regraded on its own keeps its slot's job; its replacement's job is
     # reached through the trial it regrades, or the cell would lose its score.
     regraded = (
-        executed.join(origin, origin.job_id == current.job_id)
+        executed.join(origin, origin.job_id == jobs.c.job_id)
         .join(regrade, regrade.retry_of_trial_id == origin.trial_id)
         .join(Trial, Trial.job_id == regrade.job_id)
     )
     return sa.union(
-        ran(executed.join(Trial, Trial.job_id == current.job_id)), ran(regraded)
+        ran(executed.join(Trial, Trial.job_id == jobs.c.job_id)), ran(regraded)
     ).subquery()
 
 
@@ -233,23 +241,15 @@ def _configs(group_ids: list[UUID]) -> sa.Select[Any]:
     """Per group and config digest, one recorded evaluation config for each judge its
     trials ran under: the digest leaves the judge out, so tasks may differ on it."""
     judge = Trial.evaluation_config["judge"]
+    jobs = current_jobs(group_ids)
     return (
         sa.select(
-            RunGroupAttemptSlot.group_id,
-            Trial.evaluation_config_digest,
-            Trial.evaluation_config,
+            jobs.c.group_id, Trial.evaluation_config_digest, Trial.evaluation_config
         )
-        .join(
-            RunGroupAttemptCurrentExecution,
-            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
-        )
-        .join(Trial, Trial.job_id == RunGroupAttemptCurrentExecution.job_id)
-        .where(
-            RunGroupAttemptSlot.group_id.in_(group_ids),
-            Trial.evaluation_config_digest.is_not(None),
-        )
-        .distinct(RunGroupAttemptSlot.group_id, Trial.evaluation_config_digest, judge)
-        .order_by(RunGroupAttemptSlot.group_id, Trial.evaluation_config_digest, judge)
+        .join(Trial, Trial.job_id == jobs.c.job_id)
+        .where(Trial.evaluation_config_digest.is_not(None))
+        .distinct(jobs.c.group_id, Trial.evaluation_config_digest, judge)
+        .order_by(jobs.c.group_id, Trial.evaluation_config_digest, judge)
     )
 
 
