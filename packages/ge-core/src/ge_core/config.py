@@ -1006,6 +1006,10 @@ class Settings(BaseSettings):
         if value is None or not value.strip():
             return None
         parsed = urlsplit(value.strip())
+        try:
+            parsed.port  # noqa: B018 (raises on a port that is not a number in range)
+        except ValueError as exc:
+            raise ValueError("GE_WEB_ORIGIN must have a numeric port") from exc
         if (
             parsed.scheme not in {"http", "https"}
             or not parsed.hostname

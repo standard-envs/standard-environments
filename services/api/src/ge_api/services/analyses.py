@@ -23,7 +23,11 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
-from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.bundle_stream import (
+    StreamedBundle,
+    UploadRefused,
+    store_streamed_bundle,
+)
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -167,6 +171,14 @@ async def _group_in_flight(session: AsyncSession, group_id: UUID | None) -> bool
     return bool(found)
 
 
+def _fill(row: Analysis, streamed: StreamedBundle) -> None:
+    """Point *row* at its stored report tree and mark it `ready`."""
+    row.manifest_digest = streamed.manifest.digest
+    row.file_count = sum(not entry.directory for entry in streamed.entries)
+    row.unpacked_bytes = streamed.unpacked_bytes
+    row.status = AnalysisStatus.READY
+
+
 async def store_analysis(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -208,12 +220,6 @@ async def store_analysis(
         )
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
-    tree = {
-        "manifest_digest": streamed.manifest.digest,
-        "file_count": sum(not entry.directory for entry in streamed.entries),
-        "unpacked_bytes": streamed.unpacked_bytes,
-        "status": AnalysisStatus.READY,
-    }
     if launch is not None:
         row = await _queued_launch(session, launch, spec, principal)
         # The job fetched after queueing; the revision it names is the one it read.
@@ -222,8 +228,7 @@ async def store_analysis(
         )
         if found is not None and revision is not None:
             _read_revision(row, found, revision)
-        for name, value in tree.items():
-            setattr(row, name, value)
+        _fill(row, streamed)
         await session.flush()
         return row
     try:
@@ -233,8 +238,7 @@ async def store_analysis(
     row = target_row(spec, target, principal, producer=producer, model=model)
     if isinstance(target, CompletedRound) and revision is not None:
         _read_revision(row, target, revision)
-    for name, value in tree.items():
-        setattr(row, name, value)
+    _fill(row, streamed)
     await add_analysis(session, row, spec)
     return row
 

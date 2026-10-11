@@ -424,3 +424,12 @@ def test_the_web_origin_is_https_off_loopback(
     else:
         with pytest.raises(ValueError, match="https"):
             Settings(data_dir=tmp_path, web_origin=origin)
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://api.example:abc", "https://api.example:99999"]
+)
+def test_the_web_origin_needs_a_numeric_port(tmp_path: Path, origin: str) -> None:
+    """CI review (PR 817): an unusable port is refused at startup, not by the job."""
+    with pytest.raises(ValueError, match="GE_WEB_ORIGIN"):
+        Settings(data_dir=tmp_path, web_origin=origin)
