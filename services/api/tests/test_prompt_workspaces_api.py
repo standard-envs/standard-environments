@@ -30,7 +30,13 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import DraftRevision, SkillOverlay, Task, TaskDraft
+from ge_api.db.tables import (
+    DraftRevision,
+    PromptWorkspace,
+    SkillOverlay,
+    Task,
+    TaskDraft,
+)
 from ge_api.services.prompt_workspaces import (
     ArchiveMember,
     WorkspaceRefused,
@@ -1023,6 +1029,94 @@ async def test_a_picked_skill_file_picks_its_skill_folder(
     assert body["files"] == []
 
 
+async def test_changing_the_picks_rebuilds_the_committed_overlay(
+    client, session, users, repo
+) -> None:
+    """The committed overlay is cached per commit; new picks on the same commit build
+    it again from the newly picked skills."""
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    built = []
+    for skills in ([f"{SKILLS}/review-orchestrator"], [f"{SKILLS}/review-security"]):
+        picked = await _picks(client, benchmark_id, {"skills": skills, "files": []})
+        assert picked.status_code == 200, picked.text
+        overlays = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/prompts/overlays",
+            headers=as_user(OWNER),
+        )
+        assert overlays.status_code == 200, overlays.text
+        built.append(overlays.json()["committed_overlay_id"])
+    assert (await _picks(client, benchmark_id, None)).status_code == 204
+    overlays = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/prompts/overlays", headers=as_user(OWNER)
+    )
+    assert overlays.status_code == 200, overlays.text
+    built.append(overlays.json()["committed_overlay_id"])
+
+    assert built[0] and built[1] and built[0] != built[1]
+    assert built[2] is None
+
+
+async def test_disconnecting_the_repository_keeps_the_benchmark_workspace(
+    client, session, users, repo
+) -> None:
+    """Deleting a source with a prompt workspace succeeds; the workspace outlives the
+    import it was synced to."""
+    benchmark_id, source_id = await _linked(client, repo)
+    saved = await _put(client, benchmark_id, ORCHESTRATOR, b"# Tighter\n")
+    assert saved.status_code == 200, saved.text
+
+    deleted = await client.delete(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+
+    assert deleted.status_code == 204, deleted.text
+    workspace = await session.scalar(
+        sa.select(PromptWorkspace).where(
+            PromptWorkspace.benchmark_id == UUID(benchmark_id)
+        )
+    )
+    assert workspace is not None and workspace.import_id is None
+
+
+async def test_an_edit_the_listing_no_longer_shows_is_listed_for_discarding(
+    client, session, users, repo
+) -> None:
+    """An edited file gone from the tree, or no longer picked, is listed as unlisted
+    (gone files as changed upstream) so the owner can discard it."""
+    benchmark_id, _ = await _linked(client, repo)
+    for path in (ORCHESTRATOR, REFERENCE):
+        saved = await _put(client, benchmark_id, path, b"# Tighter\n")
+        assert saved.status_code == 200, saved.text
+    remaining = {k: v for k, v in PLUGIN_FILES.items() if k != REFERENCE}
+    repo.install(committed(repo, remaining, PROMPTS_MANIFEST))
+    picked = await _picks(
+        client, benchmark_id, {"skills": [f"{SKILLS}/review-security"], "files": []}
+    )
+    assert picked.status_code == 200, picked.text
+
+    body = (await _listing(client, benchmark_id)).json()
+    assert [(f["path"], f["changed_upstream"]) for f in body["unlisted"]] == [
+        (ORCHESTRATOR, False),
+        (REFERENCE, True),
+    ]
+    discarded = await _discard(client, benchmark_id, REFERENCE)
+    assert discarded.status_code == 204, discarded.text
+    body = (await _listing(client, benchmark_id)).json()
+    assert [f["path"] for f in body["unlisted"]] == [ORCHESTRATOR]
+
+
+async def test_the_listing_carries_the_configured_roots_not_their_expansion(
+    client, session, users, repo
+) -> None:
+    """A picked folder of skills is listed as its skills but returned as the one root,
+    so a client re-saving the picks keeps skills a later import adds under it."""
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    picks = {"skills": [SKILLS], "files": ["scripts/**/*.tmpl"]}
+    assert (await _picks(client, benchmark_id, picks)).status_code == 200
+
+    body = (await _listing(client, benchmark_id)).json()
+    assert len(body["skills"]) > 1
+    assert body["roots"] == picks
+
+
 def test_a_repeated_append_leaves_an_instruction_that_already_ends_with_it() -> None:
     """A retried append (its first answer lost) adds nothing the second time."""
     from uuid import uuid4
@@ -1048,3 +1142,18 @@ def test_a_replacement_with_the_same_text_is_reported_unchanged() -> None:
     text, reason = _edited_text(edit, "Review the diff.\n")
     assert text == "Review the diff.\n"
     assert reason == "the replacement is the same as the text it replaces"
+
+
+def test_a_replacement_is_sized_in_encoded_bytes() -> None:
+    """Multibyte replacement text that fits in characters but not in UTF-8 bytes is
+    listed unchanged, rather than failing the whole bulk edit at the write."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import ReplaceInstructions
+    from ge_api.services.prompt_workspaces import MAX_FILE_BYTES, _edited_text
+
+    current = "a" * (MAX_FILE_BYTES - 10) + "x"
+    edit = ReplaceInstructions(op="replace", task_ids=[uuid4()], old="x", new="é" * 10)
+    text, reason = _edited_text(edit, current)
+    assert text == current
+    assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"

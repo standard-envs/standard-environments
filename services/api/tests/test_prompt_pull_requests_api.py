@@ -456,6 +456,36 @@ async def test_an_executable_file_keeps_its_mode(
     assert modes == {ORCHESTRATOR: "100755", ALPHA: "100644"}
 
 
+async def test_a_mode_changed_on_main_is_kept_not_reverted(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """A file made executable on main since the import keeps that mode in the pull,
+    since the blob is unchanged and only the edit's content is ours."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    head = "e" * 40
+    writes.refs["main"] = head
+    handler = api_app.state.github_app._client._transport.handler
+
+    def chmodded(request):
+        """Main's tree is the imported one with SKILL.md now executable."""
+        if request.url.path != f"{GIT}/trees/{head}":
+            return handler(request)
+        imported = httpx.Request("GET", str(request.url).replace(head, COMMIT))
+        body = json.loads(handler(imported).content)
+        body["sha"] = head
+        for entry in body["tree"]:
+            if entry["path"] == ORCHESTRATOR:
+                entry["mode"] = "100755"
+        return httpx.Response(200, json=body)
+
+    api_app.state.github_app._client._transport.handler = chmodded
+    pushed = await _push(client, benchmark_id)
+    assert pushed.status_code == 200, pushed.text
+    [tree] = writes.sent("POST", "/git/trees")
+    modes = {e["path"]: e["mode"] for e in json.loads(tree.content)["tree"]}
+    assert modes[ORCHESTRATOR] == "100755"
+
+
 async def test_a_re_push_keeps_others_commits_and_reverts_a_discarded_edit(
     client, session, users, api_app, repo, writes
 ) -> None:

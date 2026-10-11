@@ -22,6 +22,8 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
+  rounds: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
   taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
 };
 
@@ -80,8 +82,9 @@ function groupActive(group: { readonly progress: { readonly queuedCount: number;
   return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
 }
 
-/** Rereads a benchmark's members once a run group over it settles: seen going inactive, first
- * seen already inactive, or settling after newer groups pushed it off the watched page. */
+/** Rereads a benchmark's members and run scores once a run group over it settles: seen going
+ * inactive, first seen already inactive, or settling after newer groups pushed it off the watched
+ * page. Returns whether any watched group is still working. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
@@ -97,10 +100,12 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     })),
   });
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({
-      queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
-      exact: true,
-    });
+    for (const queryKey of [
+      customBenchmarkKeys.members(devUserId, benchmarkId),
+      customBenchmarkKeys.rounds(devUserId, benchmarkId),
+    ]) {
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    }
   }, [benchmarkId, devUserId, queryClient]);
 
   useEffect(() => {
@@ -129,17 +134,22 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     for (const id of fresh) handled.current.add(id);
     refresh();
   }, [settledKey, refresh]);
+  return (
+    (groups.data?.items.some(groupActive) ?? false) ||
+    followed.some((query) => query.data === undefined || groupActive(query.data))
+  );
 }
 
 /** How often rounds are reread while one is still in progress. */
 const ROUNDS_POLL_MS = 10_000;
 
-/** The benchmark's rounds; rereads every few seconds while any round is in progress. */
-export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
+/** The benchmark's rounds; rereads every few seconds while a run group works or any
+ * round is in progress, so the first score shows without a reload. */
+export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string, working = false) {
   return useQuery({
-    queryKey: [...customBenchmarkKeys.detail(devUserId, benchmarkId), "rounds"] as const,
+    queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
     refetchInterval: (query) =>
-      query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
+      working || query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
   });
 }

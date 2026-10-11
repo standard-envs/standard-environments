@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import JobSubmission, Task
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.trial_policy import completed_graded_run
+from ge_api.services.visibility import ran_a_draft
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -30,6 +31,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
+    draft = ran_a_draft(JobSubmission.job_id).correlate(JobSubmission)
     if principal is None:
         return sa.and_(
             sa.exists()
@@ -41,6 +43,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
             ~generated,
+            ~draft,
         )
     if principal.is_admin:
         return sa.true()
@@ -63,7 +66,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
-    return sa.or_(own, sa.and_(public_task, ~generated))
+    return sa.or_(own, sa.and_(public_task, ~generated, ~draft))
 
 
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:

@@ -66,6 +66,12 @@ class PromptListingRead(BaseModel):
     skills: list[PromptSkillRead]
     files: list[PromptFileRead]
     tasks: list[PromptTaskRead]
+    #: The skills roots and file paths or globs this listing applied (picks or
+    #: `ge.toml`), unexpanded, so the picker re-saves what was configured.
+    roots: PromptPicks = Field(default_factory=lambda: PromptPicks())
+    #: Edits of files the listing no longer shows (gone from the commit or no longer
+    #: picked); they still reach a pull request until discarded.
+    unlisted: list[PromptFileRead] = []
 
 
 class PromptEditRead(BaseModel):

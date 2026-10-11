@@ -26,6 +26,8 @@ const listingWireSchema = z.object({
     z.object({ folder: z.string(), path: z.string(), files: z.array(fileWireSchema) }),
   ),
   files: z.array(fileWireSchema),
+  roots: z.object({ skills: z.array(z.string()), files: z.array(z.string()) }),
+  unlisted: z.array(fileWireSchema),
   tasks: z.array(
     z.object({
       task_id: z.string().uuid(),
@@ -92,6 +94,10 @@ export interface PromptListing {
     readonly files: readonly PromptFile[];
   }[];
   readonly files: readonly PromptFile[];
+  /** The skills roots and file paths or globs applied, unexpanded, for the picker to re-save. */
+  readonly roots: { readonly skills: readonly string[]; readonly files: readonly string[] };
+  /** Edits of files the listing no longer shows (gone upstream or unpicked); they still reach a pull. */
+  readonly unlisted: readonly PromptFile[];
   readonly tasks: readonly PromptTask[];
 }
 
@@ -171,6 +177,8 @@ export async function fetchPromptListing(
       files: skill.files.map(fileFromWire),
     })),
     files: wire.files.map(fileFromWire),
+    roots: wire.roots,
+    unlisted: wire.unlisted.map(fileFromWire),
     tasks: wire.tasks.map((task) => ({
       taskId: task.task_id,
       name: task.name,

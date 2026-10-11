@@ -124,6 +124,14 @@ export function PromptsWorkspace({
           )}
         </div>
       </div>
+      {data.unlisted.length > 0 ? (
+        <UnlistedEdits
+          benchmarkId={benchmarkId}
+          devUserId={devUserId}
+          files={data.unlisted}
+          readOnly={readOnly}
+        />
+      ) : null}
       {readOnly ? null : (
         <>
           <BulkInstructionBar
@@ -572,6 +580,65 @@ function ancestorsOf(path: string): string[] {
 }
 
 /** The repository tree, to pick the skill folders and files this benchmark edits. */
+/** Edits whose file the listing no longer shows; each still reaches a pull until discarded. */
+function UnlistedEdits({
+  benchmarkId,
+  devUserId,
+  files,
+  readOnly,
+}: {
+  readonly benchmarkId: string;
+  readonly devUserId: string;
+  readonly files: readonly PromptFile[];
+  readonly readOnly: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const discard = useMutation({
+    mutationFn: (path: string) => discardPromptFile(benchmarkId, path),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
+  });
+  return (
+    <section
+      aria-label="Edits not in this listing"
+      className="border-t border-border-soft px-4 py-3 font-mono text-[11.5px]"
+    >
+      <p className="text-faint">
+        These edits are for files this listing no longer shows. They still go into a pull
+        request until you discard them.
+      </p>
+      <ul className="mt-2 grid gap-1">
+        {files.map((file) => (
+          <li key={file.path} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate" title={file.path}>
+              {file.path}
+            </span>
+            <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
+              {file.changedUpstream ? "no longer in the repository" : "not picked"}
+            </span>
+            {readOnly ? null : (
+              <button
+                type="button"
+                className={BUTTON}
+                aria-label={`Discard ${file.path}`}
+                disabled={discard.isPending}
+                onClick={() => discard.mutate(file.path)}
+              >
+                Discard
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {discard.error ? (
+        <p role="alert" className="mt-2 text-err">
+          {discard.error.message}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function PromptPicker({
   benchmarkId,
   devUserId,
@@ -585,7 +652,8 @@ function PromptPicker({
 }) {
   const queryClient = useQueryClient();
   const tree = usePromptTree(devUserId, benchmarkId);
-  const current = [...listing.skills.map((skill) => skill.path), ...listing.files.map((f) => f.path)];
+  // The configured roots, not their expansion, so a parent folder or glob stays one pick.
+  const current = [...listing.roots.skills, ...listing.roots.files];
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(current));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(current.flatMap(ancestorsOf)));
   const [filter, setFilter] = useState("");

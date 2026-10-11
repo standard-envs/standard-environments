@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column(
             "import_id",
             sa.Uuid(),
-            sa.ForeignKey("repo_imports.import_id"),
+            sa.ForeignKey("repo_imports.import_id", ondelete="SET NULL"),
             nullable=True,
         ),
         sa.Column(

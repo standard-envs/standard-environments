@@ -69,6 +69,7 @@ beforeEach(() => {
       calls.push({ method, url, body: init?.body });
       if (url.endsWith("/prompts") && method === "GET") return Response.json(listing);
       if (url.includes("/prompts/files/") && method === "GET") return new Response(fileText);
+      if (url.includes("/prompts/files/") && method === "DELETE") return new Response(null, { status: 204 });
       if (url.includes("/prompts/files/") && method === "PUT") {
         return Response.json({ path: SKILL, edited: true, size: 4, draft_id: null });
       }
@@ -227,6 +228,46 @@ it("picks prompts from the repository tree, starting from the current ones", asy
     skills: ["src/plugin/skills/review-orchestrator", "src/plugin/skills/review-security"],
     files: ["src/review_core/launcher/prompt.md"],
   });
+});
+
+it("re-saves the configured roots, not the skills a parent folder expanded to", async () => {
+  listing = { ...(listing as Record<string, unknown>), roots: { skills: ["src/plugin/skills"], files: ["src/**/*.tmpl"] } };
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  await user.click(await screen.findByRole("button", { name: "Pick prompts" }));
+  const picker = await screen.findByRole("region", { name: "Pick prompts" });
+  await user.click(within(picker).getByRole("button", { name: "Save picks" }));
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.url.endsWith("/prompts/picks"))).toBeDefined(),
+  );
+  const saved = calls.find((call) => call.url.endsWith("/prompts/picks"));
+  expect(JSON.parse(String(saved?.body))).toEqual({
+    skills: ["src/plugin/skills"],
+    files: ["src/**/*.tmpl"],
+  });
+});
+
+it("lists an edit the listing no longer shows, so it can be discarded", async () => {
+  const gone = "src/plugin/skills/review-old/SKILL.md";
+  listing = {
+    ...(listing as Record<string, unknown>),
+    unlisted: [{ path: gone, size: 12, edited: true, changed_upstream: true, digest: `sha256:${"d".repeat(64)}` }],
+  };
+  const user = userEvent.setup();
+  renderWorkspace();
+
+  const stray = await screen.findByRole("region", { name: "Edits not in this listing" });
+  expect(within(stray).getByText(gone)).toBeInTheDocument();
+  expect(within(stray).getByText(/no longer in the repository/)).toBeInTheDocument();
+  await user.click(within(stray).getByRole("button", { name: `Discard ${gone}` }));
+
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.method === "DELETE" && call.url.endsWith(`/prompts/files/${gone}`)),
+    ).toBeDefined(),
+  );
 });
 
 it("leaves an excluded task out of both arms", async () => {

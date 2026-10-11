@@ -32,7 +32,7 @@ class PromptWorkspace(Base):
         unique=True,
     )
     import_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("repo_imports.import_id")
+        sa.Uuid, sa.ForeignKey("repo_imports.import_id", ondelete="SET NULL")
     )
     #: The overlay of the committed skills built at `committed_commit`, reused until
     #: the benchmark's import moves to another commit.

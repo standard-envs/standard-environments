@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
+    Job,
     JobSubmission,
     RunGroup,
     RunGroupAttemptSlot,
@@ -26,14 +27,19 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     Task,
     TaskDraft,
+    Trial,
 )
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
     create_run_group_attempt_replacement,
 )
+from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.visibility import trial_readable_to
 from ge_api.testing import as_user
 from ge_core.bundle import bundle_entries, derive_bundle
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -513,3 +519,71 @@ async def test_a_reused_key_replays_only_the_same_draft_mapping(
         assert refused.status_code == 409, (changed, refused.text)
         assert "idempotency key" in refused.text
     assert await session.scalar(sa.select(sa.func.count()).select_from(RunGroup)) == 1
+
+
+async def test_a_draft_run_in_a_public_members_slot_stays_private(
+    client, session, users, bundle_storage
+) -> None:
+    """A draft run carries its public member's task id, yet only the owner sees the
+    job and trial; the committed sibling stays public."""
+    benchmark_id, tasks = await _benchmark(session, bundle_storage)
+    revision = await _draft(
+        session, bundle_storage, tasks[0], {"instruction.md": b"Secret prompt.\n"}
+    )
+    for task in tasks:
+        task.visibility = TaskVisibility.BENCHMARK
+    await session.commit()
+    response = await client.post(
+        "/run-groups",
+        json=_request(
+            benchmark_id, "draft-public", {str(tasks[0].task_id): _pick(revision)}
+        ),
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 202, response.text
+    jobs = {
+        job.task_id: job
+        for job in await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+            .where(RunGroupJob.group_id == UUID(response.json()["group_id"]))
+        )
+    }
+    for task in tasks:
+        session.add(Job(job_id=jobs[task.task_id].job_id, n_total_trials=1))
+        await session.flush()
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=jobs[task.task_id].job_id,
+                trial_name=f"trial-{task.task_id}",
+                task_id=task.task_id,
+                task_name=f"{task.org}/{task.name}",
+                task_digest=task.digest,
+                agent_name="nop",
+                submitted_by=OWNER,
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload={},
+            )
+        )
+    await session.flush()
+    stranger = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+
+    visible_jobs = set(
+        await session.scalars(
+            sa.select(JobSubmission.task_id).where(
+                JobSubmission.job_id.in_([job.job_id for job in jobs.values()]),
+                job_visible_to(stranger),
+            )
+        )
+    )
+    readable_trials = set(
+        await session.scalars(
+            sa.select(Trial.task_id).where(
+                Trial.task_id.in_(list(jobs)), trial_readable_to(stranger)
+            )
+        )
+    )
+
+    assert visible_jobs == {tasks[1].task_id}
+    assert readable_trials == {tasks[1].task_id}

@@ -95,7 +95,7 @@ function CustomBenchmarkDetailView({
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
-  useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
+  const working = useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -327,7 +327,7 @@ function CustomBenchmarkDetailView({
             />
           ) : null}
           {view === "scores" ? (
-            <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
+            <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}
           {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />

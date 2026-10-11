@@ -61,7 +61,10 @@ The owner may pick the prompts instead (Pick prompts on the tab). `GET
 for every read, save and overlay build, and the listing says which applies (`picked`). A
 skills entry holding `SKILL.md` is one skill; any other is a folder of skills. A
 picked `SKILL.md` file stands for its skill folder, so its edits run instead of only
-reaching the pull request; picks stored before this read the same way. A skill edit
+reaching the pull request; picks stored before this read the same way. Changing or
+clearing the picks drops the cached committed overlay, so the next run builds it from
+the new picks. The listing returns the applied roots unexpanded (`roots`), and the
+picker starts from them, so a picked folder of skills or a glob stays one pick. A skill edit
 reaches every task in the run through its overlay; a picked file outside a skill folder is
 not run, since no generator runs here, and only goes into the pull request.
 `files` globs match folder by folder: `**` spans any number of folders, and other
@@ -69,7 +72,10 @@ parts go through `fnmatchcase`, so a repository's pattern cannot make the match
 backtrack without bound. Each file is marked when the workspace holds an edit, and
 "changed upstream" when the edit was made from content the imported commit no longer
 has. Each task carries its draft, the draft's current revision, and the paths besides
-the instruction where the draft differs from the task (`other_changes`).
+the instruction where the draft differs from the task (`other_changes`). An edit whose
+file the listing no longer shows (a later import removed it, or it is no longer picked)
+is listed under `unlisted`, marked changed upstream when its file is gone, and the tab
+shows it with Discard, since it would otherwise still reach a pull request.
 
 ## Where edits live
 
@@ -82,12 +88,13 @@ discards it. An instruction has one store: the task's draft, recorded in
 and reset a draft revision. When a new import moves the benchmark's members, skill and
 template edits stay, and each drafted task's draft is remade on its new version with
 the same instruction text. Only the owner or an admin reaches a workspace; anyone else
-gets 404, and a lost GitHub grant answers 409 with the reason.
+gets 404, and a lost GitHub grant answers 409 with the reason. Disconnecting the
+repository keeps the workspace; its `import_id` is set null with the source's imports.
 
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. A task the edit leaves alone (no match,
 already ending with the text, a replace whose new text equals the old, or a replace
-that would grow it past the file cap,
+that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
 bundle is read and rewritten.
@@ -134,7 +141,8 @@ has landed: it is neither a conflict nor pushed again, and when every edit has l
 the push answers that there is nothing left to commit. It then creates a blob per
 edited skill or template file (streamed from the CAS) and per edited instruction (at
 `<task folder>/instruction.md`), one tree on the commit the branch started from, and one
-commit; each file keeps its mode from the imported tree, so an executable stays one.
+commit; each file takes its mode from `main` (or the imported tree for a file `main`
+lacks), so an executable stays one and a chmod made on `main` is not undone.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
 pull request, deleting the branch again if GitHub refuses the pull. While that pull is
 open, a later push commits onto the branch tip, so commits others pushed there stay, and

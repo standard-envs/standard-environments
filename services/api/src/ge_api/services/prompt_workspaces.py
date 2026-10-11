@@ -403,6 +403,19 @@ def _file_read(
     )
 
 
+def _unlisted_read(
+    path: str, edit: PromptWorkspaceFile, entry: TreeEntry | None
+) -> PromptFileRead:
+    """An edit the listing no longer shows, changed upstream when its file left."""
+    return PromptFileRead(
+        path=path,
+        size=edit.size_bytes,
+        edited=True,
+        changed_upstream=entry is None or entry.sha != edit.base_blob_sha,
+        digest=edit.digest,
+    )
+
+
 async def _task_rows(session: AsyncSession, base: WorkspaceBase):
     """The benchmark's members that the imported commit's folders became, by folder."""
     return (
@@ -469,6 +482,9 @@ async def list_prompts(
         )
         for folder, files in skill_files(repo.tree, repo.prompts.skills).items()
     ]
+    templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
+    listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
+    tree = {entry.path: entry for entry in repo.tree}
     return PromptListingRead(
         picked=repo.picked,
         pull_request=_pull_link(workspace),
@@ -477,7 +493,15 @@ async def list_prompts(
         full_name=base.source.full_name,
         commit=base.imported.commit_sha,
         skills=skills,
-        files=[_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)],
+        files=templates,
+        roots=PromptPicks(
+            skills=list(repo.prompts.skills), files=list(repo.prompts.files)
+        ),
+        unlisted=[
+            _unlisted_read(path, edit, tree.get(path))
+            for path, edit in sorted(edits.items())
+            if path not in listed
+        ],
         tasks=[
             await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
             for folder, task_id, org, name in await _task_rows(session, base)
@@ -934,8 +958,9 @@ def _edited_text(edit: InstructionsEdit, current: str) -> tuple[str, str]:
         return current, "the replacement is the same as the text it replaces"
     if edit.old not in current:
         return current, "the text to replace is not in this instruction"
-    grown = len(current) + current.count(edit.old) * (len(edit.new) - len(edit.old))
-    # Sized before it is built; the bytes it would encode to are never fewer.
+    # Sized in UTF-8 bytes before it is built, as the draft write caps it.
+    step = len(edit.new.encode()) - len(edit.old.encode())
+    grown = len(current.encode()) + current.count(edit.old) * step
     if grown > MAX_FILE_BYTES:
         return current, f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
     return current.replace(edit.old, edit.new), ""
@@ -1067,6 +1092,7 @@ async def set_picks(
     assert workspace is not None
     workspace.picked_skills = list(chosen.skills)
     workspace.picked_files = list(chosen.files)
+    _forget_committed_overlay(workspace)
 
 
 async def clear_picks(
@@ -1078,6 +1104,13 @@ async def clear_picks(
     if workspace is not None:
         workspace.picked_skills = None
         workspace.picked_files = None
+        _forget_committed_overlay(workspace)
+
+
+def _forget_committed_overlay(workspace: PromptWorkspace) -> None:
+    """Drop the cached committed overlay, which was built from the previous picks."""
+    workspace.committed_overlay_id = None
+    workspace.committed_commit = None
 
 
 def _blob_id(data: bytes) -> str:
@@ -1177,7 +1210,9 @@ async def push_pull_request(
                 if pull.state == "open":
                     tip = await github.branch_head(user.token, full_name, open_branch)
                     current = (pull, tip, open_branch) if tip is not None else None
+            # Main's mode wins over the import's, so an upstream chmod is not undone.
             modes = {entry.path: entry.mode for entry in repo.tree}
+            modes |= {path: entry.mode for path, entry in at_head.items()}
             files: dict[str, tuple[str | None, str]] = {}
             for path in pending:
                 stored = edits.get(path)

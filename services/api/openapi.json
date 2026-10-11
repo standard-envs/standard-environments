@@ -12258,6 +12258,9 @@
               }
             ]
           },
+          "roots": {
+            "$ref": "#/components/schemas/PromptPicks"
+          },
           "skills": {
             "items": {
               "$ref": "#/components/schemas/PromptSkillRead"
@@ -12275,6 +12278,14 @@
               "$ref": "#/components/schemas/PromptTaskRead"
             },
             "title": "Tasks",
+            "type": "array"
+          },
+          "unlisted": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PromptFileRead"
+            },
+            "title": "Unlisted",
             "type": "array"
           }
         },

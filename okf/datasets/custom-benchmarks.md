@@ -278,7 +278,9 @@ A launch may name `task_drafts`, a map from member task id to the caller's draft
 that task and its expected current revision (`with_task_drafts` in
 `services/run_groups.py`). The child job in that slot runs the revision's bundle
 under the member's `task_id`, writes a `draft_revision_runs` row, and the group
-records the slot in `run_group_task_revisions`. A draft runs in a slot only when
+records the slot in `run_group_task_revisions`. That row keeps the job and its trials
+the submitter's even when the member is public: `ran_a_draft` in `services/visibility.py`
+takes them out of `public_task_trial_clause` and `job_visible_to`. A draft runs in a slot only when
 nothing that decides its images changed, judged by file names so no parser can read
 a build file differently from Docker (`_admission_changes`): never `task.toml`,
 `environment/`, any Dockerfile or Compose file, or a folder holding one; and when
@@ -389,7 +391,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
   that settles: one seen going inactive, one first seen already inactive, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. Never on a timer, since a reread walks every member page. While a launch is pending,
+  until it settles. A settle rereads Run scores too, and Run scores polls every 10 s
+  while any watched group is still working, so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and
   the selection survive the save. A membership change under an unsaved order

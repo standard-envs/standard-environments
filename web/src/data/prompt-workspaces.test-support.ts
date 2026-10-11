@@ -32,6 +32,11 @@ export function listingWire(overrides: Record<string, unknown> = {}) {
     files: [
       { path: "src/review_core/launcher/prompt.md", size: 80, edited: false, changed_upstream: false, digest: null },
     ],
+    roots: {
+      skills: ["src/plugin/skills/review-orchestrator"],
+      files: ["src/review_core/launcher/prompt.md"],
+    },
+    unlisted: [],
     tasks: [
       {
         task_id: TASK,

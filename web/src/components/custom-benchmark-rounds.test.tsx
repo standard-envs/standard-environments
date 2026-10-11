@@ -115,3 +115,29 @@ it("shows failures that never reached a round even when no row is scored yet", a
   expect(await screen.findByText(/3 failed trials in run group 22222222/)).toBeInTheDocument();
   expect(screen.getByText(/No scored runs yet/)).toBeInTheDocument();
 });
+
+it("keeps rereading while a run group works, so the first score appears", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const empty = roundsPageWire([]);
+    const scored = roundsPageWire([roundWire()]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(empty)))
+      .mockImplementation(async () => new Response(JSON.stringify(scored)));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CustomBenchmarkRounds benchmarkId={BENCHMARK_ID} devUserId="dev-contributor" working />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/No scored runs yet/)).toBeInTheDocument();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await screen.findByRole("table", { name: "Run scores" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
