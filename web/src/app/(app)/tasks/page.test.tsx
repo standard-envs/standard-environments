@@ -26,9 +26,16 @@ vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
   get MAX_SUBSET_TASKS() {
     return launcherCap.max;
   },
-  BenchmarkRunLauncher: (props: { source: { id: string }; selectedTaskCount?: number }) => (
+  BenchmarkRunLauncher: (props: {
+    source: { id: string };
+    selectedTaskCount?: number;
+    onLaunchingChange?: (launching: boolean) => void;
+  }) => (
     <div data-testid="run-launcher">
       {props.source.id}:{props.selectedTaskCount}
+      <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
+        Start the launch
+      </button>
     </div>
   ),
 }));
@@ -785,6 +792,7 @@ describe("TasksPage", () => {
         canTrust: false,
       },
     });
+    /** A one-page listing holding *items*. */
     const page = (items: CorpusTask[]): CorpusTaskPage => ({
       items,
       total: items.length,
@@ -903,6 +911,7 @@ describe("TasksPage", () => {
       expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeDisabled();
       expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
       await act(async () => finishCreate(created));
 
       expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
@@ -915,6 +924,98 @@ describe("TasksPage", () => {
         expect.anything(),
       );
       expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeEnabled();
+    });
+
+    it("holds the selection while the launcher submits", async () => {
+      const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Start the launch" }));
+
+      expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
+      expect(screen.getByTestId("run-launcher")).toBeInTheDocument();
+    });
+
+    it("leaves a pick that turned unrunnable out of the run, ticked to untick", async () => {
+      let mine = page([MINE, BLOCKED]);
+      mockTaskLists(() => mine, page([FORK]));
+      const user = userEvent.setup();
+      const { client } = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+
+      mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }, BLOCKED]);
+      await act(() => client.invalidateQueries());
+
+      // Both My tasks rows now say why they cannot run.
+      await waitFor(() => expect(screen.getAllByText(/not runnable/)).toHaveLength(2));
+      const bar = screen.getByRole("region", { name: "Run selection" });
+      expect(bar).toHaveTextContent("1 task version");
+      const stale = screen.getByRole("checkbox", { name: "Select Mine" });
+      expect(stale).toBeChecked();
+      expect(stale).toBeEnabled();
+    });
+
+    it("starts no selection create while another create is in flight", async () => {
+      vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+        new Promise(() => undefined),
+      );
+      const user = await selectBoth();
+      await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+      const form = screen.getByRole("region", { name: "New custom benchmark" });
+      await user.type(within(form).getByRole("textbox", { name: "name" }), "Other");
+      await user.selectOptions(
+        await within(form).findByRole("combobox", { name: "Add domain" }),
+        "software_computing",
+      );
+      await user.selectOptions(
+        within(form).getByRole("combobox", { name: "Add capability" }),
+        "coding_software_maintenance",
+      );
+      await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+      expect(screen.getByRole("button", { name: "Configure run (2)" })).toBeDisabled();
+    });
+
+    it("runs an exact match for an identity that cannot write, but creates none", async () => {
+      identityStore.setIdentity(identityStore.PRESETS.lab);
+      vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(null);
+      const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("cannot create one");
+      expect(screen.queryByRole("button", { name: "Create and configure run" })).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("keeps a created benchmark whose append failed, and adds the tasks on retry", async () => {
+      const created = customBenchmark({ benchmarkId: "new-benchmark", name: "Fresh", taskCount: 0 });
+      const create = vi
+        .spyOn(customBenchmarksApi, "createCustomBenchmark")
+        .mockResolvedValue(created);
+      const append = vi
+        .spyOn(customBenchmarksApi, "appendOwnedTasks")
+        .mockRejectedValueOnce(new Error("conflict"))
+        .mockResolvedValue({ ...created, taskCount: 2 });
+      const user = await selectBoth();
+
+      await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
+      await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Created Fresh, but its tasks were not added: conflict",
+      );
+      expect(screen.queryByTestId("run-launcher")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Add the tasks" }));
+
+      expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(append).toHaveBeenCalledTimes(2);
     });
 
     it("shows a create refusal under the form and adds nothing", async () => {

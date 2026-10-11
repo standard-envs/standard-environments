@@ -96,6 +96,15 @@ function IdentityTasksPage({
   const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
   const [selectionHeld, setSelectionHeld] = useState(false);
 
+  // A pick is read from the live rows when they hold it, so one that turned unrunnable
+  // since it was ticked stays ticked, to untick, but never reaches the run.
+  const live = new Map(
+    [...(data?.items ?? []), ...(forks.data?.items ?? [])].map((task) => [task.id, task]),
+  );
+  const runnablePicks = [...picked]
+    .map(([id, task]) => live.get(id) ?? task)
+    .filter(isSelectable);
+
   /** Checkbox state for one table's page; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
     const selectable = rows.filter(isSelectable);
@@ -154,7 +163,8 @@ function IdentityTasksPage({
   // Set when the benchmark exists but its repository link or import did not start.
   const [createdId, setCreatedId] = useState<string>();
   // One create at a time: each navigates when it lands, so two would race.
-  const creatingAny = isCreating || benchmarkBusy;
+  // A selection's benchmark create counts too, so no create navigates away mid-append.
+  const creatingAny = isCreating || benchmarkBusy || selectionHeld;
 
   /** Creates a custom benchmark and opens it; a refusal shows under the form. */
   async function submitBenchmark(fields: CustomBenchmarkFields) {
@@ -477,11 +487,13 @@ function IdentityTasksPage({
 
       {picked.size > 0 ? (
         <SelectionRun
-          key={[...picked.keys()].join()}
+          key={runnablePicks.map((task) => task.id).join()}
           devUserId={identity.userId}
-          tasks={[...picked.values()]}
+          tasks={runnablePicks}
           onClear={() => setPicked(new Map())}
           onBusyChange={setSelectionHeld}
+          canCreate={capabilities.canWrite}
+          locked={isCreating || benchmarkBusy}
         />
       ) : null}
 

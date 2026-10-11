@@ -48,17 +48,24 @@ export function SelectionRun({
   tasks,
   onClear,
   onBusyChange,
+  canCreate,
+  locked,
 }: {
   devUserId: string;
   tasks: readonly CorpusTask[];
   onClear: () => void;
-  /** Told while a create or append is in flight, so the parent holds the selection. */
+  /** Told while a create, append or launch is in flight, so the parent holds the picks. */
   onBusyChange?: (busy: boolean) => void;
+  /** False for an identity that cannot write: an exact match still runs, none is made. */
+  canCreate: boolean;
+  /** True while another create on the page is in flight; nothing starts until it ends. */
+  locked: boolean;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>({ kind: "idle" });
-  // A selection changed mid-create would unmount this and leave an empty benchmark.
-  const busy = (step.kind === "create" || step.kind === "unfilled") && step.busy;
+  const [launching, setLaunching] = useState(false);
+  // A selection changed mid-request would unmount this: an empty benchmark, a lost launch.
+  const busy = ((step.kind === "create" || step.kind === "unfilled") && step.busy) || launching;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
@@ -90,6 +97,11 @@ export function SelectionRun({
       if (signal.aborted) return;
       if (found) {
         setStep({ kind: "ready", benchmark: found, reused: true });
+        return;
+      }
+      if (!canCreate) {
+        setStep({ kind: "idle" });
+        setError("No benchmark of yours holds exactly these versions, and this identity cannot create one.");
         return;
       }
       setStep({
@@ -155,7 +167,7 @@ export function SelectionRun({
         <Button
           size="sm"
           variant="primary"
-          disabled={count === 0 || step.kind !== "idle"}
+          disabled={count === 0 || locked || step.kind !== "idle"}
           onClick={() => void configure()}
         >
           {step.kind === "finding" ? "Checking your benchmarks…" : `Configure run (${count})`}
@@ -176,7 +188,7 @@ export function SelectionRun({
             onSubmit={(fields) => void create(fields)}
             onCancel={() => setStep({ kind: "idle" })}
             submitLabel={step.busy ? "Creating…" : "Create and configure run"}
-            busy={step.busy}
+            busy={step.busy || locked}
             error={error}
           />
         </div>
@@ -225,6 +237,7 @@ export function SelectionRun({
             taskSelection={{ mode: "all" }}
             selectedTaskCount={count}
             totalTaskCount={count}
+            onLaunchingChange={setLaunching}
           />
         </div>
       ) : null}
