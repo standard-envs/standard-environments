@@ -37,6 +37,7 @@ export const CATEGORIES: TaxonomyFacets = {
   truncated: false,
 };
 
+/** Renders the detail page for a dataset, domain and view, returning its query client. */
 export function renderDetail(
   datasetId = datasetApi.DERIVED_CORPUS_ID,
   initialDomain = "",
@@ -45,6 +46,7 @@ export function renderDetail(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
+  /** Provides this render's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -61,14 +63,15 @@ export function renderDetail(
   };
 }
 
+/** The corpus pager's Next or Previous button. */
 export function corpusPageButton(name: "Next page" | "Previous page") {
   return within(
     screen.getByRole("navigation", { name: "Corpus pages" }),
   ).getByRole("button", { name });
 }
 
-// Selection controls have no named container; narrow by native button text
-// before checking semantics, avoiding accessible names for every row action.
+/** A selection control found by its button text, checked to be a visible, named button;
+ * the controls have no named container, so text narrows before semantics. */
 export function selectionButton(name: string) {
   const button = screen.getByText(name, { selector: "button" });
   expect(button).toHaveRole("button");
@@ -97,6 +100,7 @@ export function task(index: number, org = "apex-agents"): CorpusTask {
   };
 }
 
+/** A one-task corpus page at *offset* holding task *index*. */
 export function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage {
   return { items: [task(index)], total, limit: 50, offset };
 }
@@ -121,6 +125,7 @@ export const EMPTY_GROUP_PAGE: RunGroupPage = {
   offset: 0,
 };
 
+/** A graded run of apex-1 as the runs API returns it, with *overrides* applied. */
 export function run(overrides: Partial<Run> = {}): Run {
   return {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
@@ -151,6 +156,7 @@ export function run(overrides: Partial<Run> = {}): Run {
   };
 }
 
+/** A published dataset's detail row as the dataset route returns it. */
 export function datasetDetail(
   id: string,
   org: string,
