@@ -433,3 +433,21 @@ def test_the_web_origin_needs_a_numeric_port(tmp_path: Path, origin: str) -> Non
     """CI review (PR 817): an unusable port is refused at startup, not by the job."""
     with pytest.raises(ValueError, match="GE_WEB_ORIGIN"):
         Settings(data_dir=tmp_path, web_origin=origin)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://user:secret@ge.example.com",
+        "https://ge.example.com/app",
+        "https://ge.example.com?next=1",
+        "https://ge.example.com#top",
+        "ftp://ge.example.com",
+        "https://",
+    ],
+)
+def test_the_web_origin_is_an_origin_only(tmp_path: Path, origin: str) -> None:
+    """CI review (PR 817): the job's key goes to this origin, so credentials, a path,
+    a query, a fragment, another scheme or no host is refused."""
+    with pytest.raises(ValueError, match="must be an origin"):
+        Settings(data_dir=tmp_path, web_origin=origin)
