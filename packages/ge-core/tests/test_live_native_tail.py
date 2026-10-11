@@ -437,10 +437,12 @@ class _ForeignStat:
     """A stat result whose owner is another uid; every other field is the real one."""
 
     def __init__(self, real: os.stat_result) -> None:
+        """Wrap *real*, reporting the next uid up as its owner."""
         self._real = real
         self.st_uid = real.st_uid + 1
 
     def __getattr__(self, name: str) -> object:
+        """Every field but `st_uid`, from the real result."""
         return getattr(self._real, name)
 
 
@@ -449,15 +451,19 @@ class _ForeignOwnerOs:
     and directory: `fstat` reports another owner, and `fchmod` is refused."""
 
     def __init__(self, *, chmod_refused: bool = False) -> None:
+        """When *chmod_refused*, `fchmod` fails as it does on another user's file."""
         self._chmod_refused = chmod_refused
 
     def __getattr__(self, name: str) -> object:
+        """Every other `os` function, unchanged."""
         return getattr(os, name)
 
     def fstat(self, descriptor: int) -> _ForeignStat:
+        """The descriptor's stat, owned by another uid."""
         return _ForeignStat(os.fstat(descriptor))
 
     def fchmod(self, descriptor: int, mode: int) -> None:
+        """Change the mode, or refuse as the kernel does for a non-owner."""
         if self._chmod_refused:
             raise PermissionError("not the file's owner")
         os.fchmod(descriptor, mode)
