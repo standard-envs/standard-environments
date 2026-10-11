@@ -302,8 +302,12 @@ async def launch_plugin_run(
 async def _active_launch(
     session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
 ) -> Analysis | None:
-    """The caller's launch of exactly *spec* whose job has not ended, locked so two
-    clicks cannot both start one; a second click returns it."""
+    """The caller's launch of exactly *spec* whose job is running and not cancelled,
+    locked so two clicks cannot both start one; a second click returns it."""
+    # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
+    # principal chose uncapped launches (a whole run analyzes the whole run); the admin
+    # who pays limits spend with the launch switch (everyone, admins, off) and their
+    # ceiling, and each launcher's analysis is their own, so de-dup stays per launcher.
     named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -318,6 +322,7 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            JobSubmission.cancel_requested_at.is_(None),
         )
         .order_by(Analysis.created_at.desc())
     )

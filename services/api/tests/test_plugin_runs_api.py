@@ -342,3 +342,41 @@ async def test_a_revoked_credential_or_an_owner_over_their_ceiling_is_refused(
         sa.select(sa.func.count()).where(JobSubmission.kind == PLUGIN_RUN_KIND)
     )
     assert jobs == 0
+
+
+async def test_analyze_after_cancel_starts_a_new_run(client, session, users) -> None:
+    """A cancelled run is ending, so a click while its machine shuts down launches a
+    fresh analysis instead of returning the one being cancelled."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    cancelled = await client.post(f"/analyses/{first}/cancel", headers=as_user(OWNER))
+
+    again = await _launch(client, group_id=group_id)
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert again.status_code == 201, again.text
+    assert again.json()["analysis_id"] != first
+
+
+async def test_only_the_launcher_or_an_admin_cancels(client, session, users) -> None:
+    """A reader who did not launch the run is refused and nothing is cancelled; an
+    admin may stop anyone's run."""
+    from ge_core.ports.identity import Principal, Role
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None and row.job_id is not None
+
+    with pytest.raises(plugin_runs.PluginRunRefused) as refused:
+        await plugin_runs.cancel_plugin_run(
+            session, row, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+        )
+    untouched = await session.get(JobSubmission, row.job_id, populate_existing=True)
+    assert refused.value.code == "forbidden"
+    assert untouched is not None and untouched.cancel_requested_at is None
+    admin = await client.post(f"/analyses/{analysis_id}/cancel", headers=as_user(ADMIN))
+
+    assert admin.status_code == 202, admin.text
