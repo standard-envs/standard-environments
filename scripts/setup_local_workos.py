@@ -324,6 +324,8 @@ def configure(args: argparse.Namespace) -> None:
         "GE_IDENTITY__BACKEND": "oidc",
         "GE_IDENTITY__WORKOS_CLIENT_ID": args.client_id,
         "GE_IDENTITY__OIDC_ISSUER": expected_issuer,
+        # The API names this origin to an analysis job as its way back in.
+        "GE_WEB_ORIGIN": web_origin,
     }
     web_updates = {
         "GE_ENVIRONMENT_NAME": "local",

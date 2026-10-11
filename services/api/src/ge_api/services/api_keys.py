@@ -228,7 +228,15 @@ async def issue_own_key(
                     sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
                 ),
                 sa.func.count().filter(ApiKey.created_at > now - _RATE_WINDOW),
-            ).where(ApiKey.user_id == user_id)
+            ).where(
+                ApiKey.user_id == user_id,
+                # Keys the platform issued, job keys among them, are not owner creates.
+                ~sa.exists().where(
+                    ApiKeyEvent.prefix == ApiKey.prefix,
+                    ApiKeyEvent.action == "created",
+                    ApiKeyEvent.actor == "operator",
+                ),
+            )
         )
     ).one()
     if active >= MAX_ACTIVE_KEYS:

@@ -252,6 +252,8 @@ def test_custom_ports_and_dotenv_escaping(setup):
     _, web = setup.read_env(setup.REPO_ROOT / "web/.env.local")
     assert backend["OTHER"] == "owner 'quoted' value"
     assert web["GE_WEB_ORIGIN"] == "http://localhost:3117"
+    # Codex (PR 817): the API names the web origin to an analysis job, so it reads it too.
+    assert backend["GE_WEB_ORIGIN"] == "http://localhost:3117"
     assert web["GE_API_INTERNAL_URL"] == "http://127.0.0.1:8117"
 
 

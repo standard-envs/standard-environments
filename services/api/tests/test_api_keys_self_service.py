@@ -198,3 +198,24 @@ async def test_create_and_revoke_commit_before_they_answer(client, users, monkey
     )
     assert revoked.status_code == 204
     assert inside == ["create_api_key", "delete_api_key"]
+
+
+async def test_job_keys_count_against_neither_the_cap_nor_the_rate(
+    client, session, users
+) -> None:
+    """Codex (PR 817): keys the platform issues for analysis jobs are not the owner's
+    creates, so a run of launches never blocks the owner's own key."""
+    expires = datetime.now(UTC) + timedelta(days=1)
+    for index in range(api_keys_module.MAX_ACTIVE_KEYS):
+        await api_keys_module.issue_job_key(
+            session,
+            "dev-contributor",
+            key_prefix="ge_",
+            label=f"ge-analyze {index}",
+            expires_at=expires,
+        )
+    await session.commit()
+
+    response = await create(client)
+
+    assert response.status_code == 201, response.text

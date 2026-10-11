@@ -30,6 +30,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T12:03:13Z"
+    details: "ge-analyze launch (PR 817): a second launch returns the first while its job is pending or running, even after it published."
+    method: "ge-analyze launch: read the sentence against _active_launch and test_a_filled_launch_still_holds_its_target_until_its_job_ends; the rest was not re-read."
+    status: pass
   - by: "claude/timeout-scores-zero"
     at: "2026-10-11T02:30:00Z"
     details: "Timeout scores zero (2026-10-10): the outcome table adds the ungraded agent timeout row (verifier started, no root or step reward) and a paragraph says such a trial scores 0, which checks still fail it, how the worker promotes its job, and that the backfill covers older rows."
@@ -962,7 +967,8 @@ while its job is pending or running; a round fill records the revision the uploa
 one its fetch read. An analysis whose job ended without filling it reads `failed`; the job's
 error is shown to its launcher and admins, and everyone else reads "the analysis job failed".
 `GET /rounds/{id}/analyses` lists only `ready` analyses, since it feeds a report view. A second
-launch of the same target by the same user while the first is queued returns the first. Operators
+launch of the same target by the same user while the first one's job is pending or running
+returns the first, even once that job has published its report. Operators
 point the row at a pushed overlay with `ge_api.cli analysis-plugin set`.
 
 The leaderboard executes its ranked page, exact total, communal progress, and

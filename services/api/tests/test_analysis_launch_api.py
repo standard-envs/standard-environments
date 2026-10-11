@@ -217,6 +217,13 @@ async def test_the_jobs_report_fills_its_launch_and_the_next_launch_reads_it(
     again = await client.post(
         upload, content=_report(tmp_path / "b"), headers={**as_user(OWNER), **GZIP}
     )
+    # The target stays held until the first job ends.
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == UUID(first["job_id"]))
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.commit()
     second = (await _launch(client, group_id, credential_id)).json()
 
     assert stranger.status_code == 404
@@ -635,3 +642,51 @@ async def test_a_launch_carries_the_lane_sandbox_its_task_resolves_to(
     ).all()
     assert project == "ge-test"
     assert dict(images) == resolved["images"]
+
+
+async def test_a_filled_launch_still_holds_its_target_until_its_job_ends(
+    client, api_app, session, users, tmp_path: Path
+) -> None:
+    """Codex security review (PR 817): publishing early does not free the target, so a
+    fill-then-launch loop cannot queue a second machine while the first job runs."""
+    _with_web_origin(api_app, ORIGIN)
+    await _plugin(session)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    credential_id = await _credential(client)
+    launched = (await _launch(client, group_id, credential_id)).json()
+    job = await session.get(JobSubmission, UUID(launched["job_id"]))
+    assert job is not None
+    await launch_secrets(session, job, api_app.state.services.settings)
+    await session.commit()
+    filled = await client.post(
+        f"/analyses?group_id={group_id}&producer=p&launch={launched['analysis_id']}",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert filled.status_code == 201, filled.text
+
+    again = await _launch(client, group_id, credential_id)
+
+    assert again.status_code == 202, again.text
+    assert again.json()["job_id"] == launched["job_id"]
+
+
+async def test_a_launch_without_its_plugin_or_web_origin_creates_nothing(
+    client, api_app, session, users
+) -> None:
+    """CI review (PR 817): the POST refuses as launch-options does, before any row."""
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    credential_id = await _credential(client)
+    _with_web_origin(api_app, ORIGIN)
+    no_plugin = await _launch(client, group_id, credential_id)
+    await _plugin(session)
+    _with_web_origin(api_app, None)
+    no_origin = await _launch(client, group_id, credential_id)
+
+    assert (no_plugin.status_code, no_origin.status_code) == (409, 409)
+    assert no_plugin.json()["detail"]["code"] == "not_configured"
+    assert no_origin.json()["detail"]["code"] == "not_configured"
+    count = sa.select(sa.func.count()).select_from(Analysis)
+    assert await session.scalar(count) == 0
+    jobs = sa.select(sa.func.count()).select_from(JobSubmission)
+    assert await session.scalar(jobs.where(JobSubmission.kind == GE_ANALYZE_KIND)) == 0

@@ -77,6 +77,7 @@ class AnalysisLaunchRefused(RuntimeError):
     """The launch cannot run; `code` is what a launch control shows."""
 
     def __init__(self, message: str, *, code: str) -> None:
+        """A refusal saying *message*, with the *code* the control maps to a repair."""
         super().__init__(message)
         self.code = code
 
@@ -243,7 +244,7 @@ async def _active_launch(
         .join(JobSubmission, JobSubmission.job_id == Analysis.job_id)
         .where(
             Analysis.submitted_by == principal.user_id,
-            Analysis.status == AnalysisStatus.QUEUED,
+            # A report published early does not free the target while its job runs.
             Analysis.target_kind == spec.kind,
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),

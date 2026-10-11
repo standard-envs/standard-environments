@@ -22,6 +22,11 @@ sources:
   - "infra/main-vm/compose.yaml"
 verified:
   - by: "claude/ge-analyze-launch"
+    at: "2026-10-11T12:03:13Z"
+    details: "ge-analyze launch (PR 817): the live cap and hourly rate skip keys whose created event names the operator, job keys among them."
+    method: "ge-analyze launch: read rule 5 against issue_own_key's counts in services/api_keys.py and test_job_keys_count_against_neither_the_cap_nor_the_rate; the rest was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-launch"
     at: "2026-10-11T11:17:19Z"
     details: "ge-analyze launch (2026-10-10): decision 7 records the job's own key: platform-issued for the submitter outside the cap and rate, a day's expiry, revoked on every job end, operator audit rows."
     method: "ge-analyze launch (2026-10-10): read decision 7 against issue_job_key, _allocate and revoke_job_key in services/api_keys.py and test_the_job_gets_its_own_key_and_loses_it_when_it_ends."
@@ -88,7 +93,8 @@ made too freely is the easiest way into an account. Three facts bound the design
    admin); a lab account gets 403 and the page hides the create form. Listing and revoking
    stay open to every role, so anyone can revoke a key an operator issued them.
 5. **Ten live keys, five an hour.** Counted under a per-user advisory lock, so concurrent
-   creates cannot pass either limit (409 for the live cap, 429 for the rate). The list shows
+   creates cannot pass either limit (409 for the live cap, 429 for the rate). Keys whose
+   `created` event names the operator (job keys among them) count toward neither. The list shows
    live keys only, so the cap bounds it; every create and revoke stays in `api_key_events`.
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
    every streaming upload route (bundles, skill overlays, analyses, Skill2Env sources),
