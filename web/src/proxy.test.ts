@@ -43,6 +43,8 @@ describe("proxy matcher", () => {
     ["/api/ge/bundles", false],
     ["/api/ge/skill-overlays", false],
     ["/api/ge/rounds/r1/analyses", false],
+    ["/api/ge/analyses", false],
+    ["/api/ge/analyses/a1", true],
     ["/api/ge/skill2env/sources/upload", false],
     ["/api/ge/bundles/abc", true],
     ["/api/ge/rounds/r1/analyses/a1", true],

@@ -11,7 +11,9 @@ is checkable by reading the imports below rather than by argument.
     category C   tasks.py    digest + thin index row; content in object storage
 """
 
+from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
+from ge_api.db.tables.analyses import Analysis, AnalysisJob
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftQualityCheckRun,
@@ -132,7 +134,6 @@ from ge_api.db.tables.market import (
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.review import Review, ReviewComment, Submission
-from ge_api.db.tables.round_analyses import RoundAnalysis
 from ge_api.db.tables.run_groups import (
     GcpZoneStockout,
     RunGroup,
@@ -176,6 +177,9 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "Analysis",
+    "AnalysisJob",
+    "AnalysisTarget",
     "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
@@ -265,7 +269,6 @@ __all__ = [
     "RelaySlot",
     "Review",
     "ReviewComment",
-    "RoundAnalysis",
     "RunGroup",
     "RunGroupAttemptCurrentExecution",
     "RunGroupAttemptExecution",
