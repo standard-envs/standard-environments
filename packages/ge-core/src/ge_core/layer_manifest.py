@@ -138,10 +138,10 @@ def tree_entries(
     content digest, size, and a mode normalised to 0644/0755 by the execute
     bit alone.
 
-    Symlinks and other non-regular entries are refused rather than resolved.
-    The reader refuses them outright, so a writer that read through one would
-    describe a tree the reader will not accept -- and the tree that produced
-    the description would no longer be the tree anyone could reconstruct.
+    Symlinks and other non-regular entries are refused (bar the fingerprint-only
+    `internal_symlinks` opt-in); the reader refuses them, so a writer reading
+    through one would describe a tree the reader will not accept -- and the tree
+    that produced it would no longer be the tree anyone could reconstruct.
     """
     entries: list[LayerEntry] = []
     total = 0
