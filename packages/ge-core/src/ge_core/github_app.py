@@ -144,10 +144,15 @@ def install_state(
     return f"{expires}.{_state_mac(config, user_id, expires)}"
 
 
-def authorize_url(config: GithubAppConfig, state: str) -> str:
-    """GitHub's sign-in for this App; it returns to the callback installed or not."""
-    query = urlencode({"client_id": config.client_id, "state": state})
-    return f"https://github.com/login/oauth/authorize?{query}"
+def authorize_url(
+    config: GithubAppConfig, state: str, redirect_uri: str | None = None
+) -> str:
+    """GitHub's sign-in for this App, returning to *redirect_uri* (one of the App's
+    registered callbacks) or, without one, to the first callback the App lists."""
+    params = {"client_id": config.client_id, "state": state}
+    if redirect_uri is not None:
+        params["redirect_uri"] = redirect_uri
+    return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
 
 
 def install_url(config: GithubAppConfig, state: str) -> str:

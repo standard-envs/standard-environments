@@ -103,7 +103,7 @@ beforeEach(() => {
       if (url.endsWith("/prompts/picks") && method === "PUT") {
         return Response.json(JSON.parse(String(init?.body)));
       }
-      if (url.endsWith("/prompts/pull-request/start")) {
+      if (new URL(url, "http://x").pathname.endsWith("/prompts/pull-request/start")) {
         return Response.json({ authorize_url: "https://github.com/login/oauth/authorize?state=pr.x" });
       }
       if (url.endsWith("/prompts/overlays")) {

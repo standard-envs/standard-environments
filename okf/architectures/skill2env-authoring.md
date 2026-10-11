@@ -35,6 +35,10 @@ verified:
     details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router and the threat-model row names session finalize among the checked paths; nothing this note describes changed."
     method: "Read the main.py diff (one router include) and the threat-model row; Skill2Env intake and mint are unchanged."
     status: pass
+  - by: "claude/github-callback-origin"
+    at: "2026-10-11T23:30:00Z"
+    method: "Attestation only (GitHub callback per origin, 2026-10-11): services/api/openapi.json adds an optional callback query parameter to GET /repo-sources/github/start and POST /custom-benchmarks/{benchmark_id}/prompts/pull-request/start. Searched the body for callback, github/start, pull-request/start, redirect_uri and authorize; the one match is lock callbacks, and no passage describes those routes. Not re-read otherwise."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"
     method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."

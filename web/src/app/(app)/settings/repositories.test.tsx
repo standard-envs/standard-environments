@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { githubCallbackQuery } from "@/lib/github-callback";
 import { act } from "@testing-library/react";
 import * as identityStore from "@/lib/identity-store";
 import { render, screen, within } from "@testing-library/react";
@@ -280,7 +281,7 @@ describe("Repositories", () => {
     vi.stubGlobal("location", { ...window.location, assign });
     const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => {
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () => {
         order.push("start");
         return response(startWire);
       },
@@ -316,7 +317,7 @@ describe("Repositories", () => {
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response(startWire),
     });
     const user = userEvent.setup();
@@ -339,7 +340,7 @@ describe("Repositories", () => {
     );
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
         response({ detail: "GitHub App is not configured" }, 503),
     });
     const user = userEvent.setup();
