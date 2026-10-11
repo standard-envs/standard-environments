@@ -229,10 +229,6 @@ async def launch_plugin_run(
             code="credential_unusable",
         )
     try:
-        # Refresh, then probe, the credential, as an ordinary job's submit does.
-        await CredentialPreflight(
-            session, secrets, user_id=credential.user_id, enabled=live_probe
-        )([credential.credential_id])
         # The provider and kind the pinned agent needs, as an ordinary run's named key.
         await select_credentials_for_job(
             session,
@@ -289,6 +285,14 @@ async def launch_plugin_run(
         )
     except JobSubmissionRefused as exc:
         raise PluginRunRefused(str(exc), code="not_configured") from exc
+    try:
+        # Refresh, then probe, the credential, as an ordinary job's submit does; after
+        # the duplicate and spend checks, so a repeat click never touches it again.
+        await CredentialPreflight(
+            session, secrets, user_id=credential.user_id, enabled=live_probe
+        )([credential.credential_id])
+    except CredentialUnusable as exc:
+        raise PluginRunRefused(str(exc), code="credential_unusable") from exc
     # Review (Codex security, PR 827), the principal's call: the agent holds the admin's
     # credential while reading launcher-written artifacts; on this internal platform
     # that is accepted with the settings-page warning, launch open to everyone.

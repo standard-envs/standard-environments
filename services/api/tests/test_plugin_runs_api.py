@@ -565,3 +565,38 @@ async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
     assert launched.status_code == 409, launched.text
     assert launched.json()["detail"]["code"] == "credential_unusable"
     assert queued == 0
+
+
+async def test_a_repeat_launch_returns_the_running_one_without_probing_again(
+    client, session, users, monkeypatch
+) -> None:
+    """The provider probe runs after the duplicate check, so repeat clicks on a
+    running analysis never touch the admin's credential again."""
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    probed: list[str] = []
+
+    async def accept(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key works."""
+        probed.append(provider.value)
+        return ProbeResult(ProbeVerdict.ACCEPTED, "ok")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", accept)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
+    await _set_up(client)
+    job = await _job(session, OWNER)
+
+    first = await _launch(client, job_ids=[job.job_id])
+    again = await _launch(client, job_ids=[job.job_id])
+
+    assert first.status_code == 201, first.text
+    assert again.json()["analysis_id"] == first.json()["analysis_id"]
+    assert len(probed) == 1
