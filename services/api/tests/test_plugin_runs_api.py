@@ -910,3 +910,38 @@ async def test_a_launch_reads_every_queued_candidates_jobs_in_one_query(
 
     assert found is None
     assert calls == 3  # the lock, the candidates, and every candidate's jobs at once
+
+
+async def test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Principal (PR 827): a benchmark round's report is open to all; once it read a
+    private run, only admins and its launcher may read it."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    analysis_id = launched.json()["analysis_id"]
+
+    async def seen_by() -> dict[str, int]:
+        """Each reader's status reading the analysis."""
+        return {
+            user: (
+                await client.get(f"/analyses/{analysis_id}", headers=as_user(user))
+            ).status_code
+            for user in (OWNER, STRANGER, ADMIN)
+        }
+
+    public = await seen_by()
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None
+    row.public_inputs = False
+    await session.flush()
+
+    assert public == {OWNER: 200, STRANGER: 200, ADMIN: 200}
+    assert await seen_by() == {OWNER: 200, STRANGER: 404, ADMIN: 200}

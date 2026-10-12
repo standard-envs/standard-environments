@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-10-12T09:20:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T09:20:00Z"
+    details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is public (analyses.public_inputs); one that read a private run, as an admin's launch can, goes to admins and its launcher."
+    method: "Read the changed sentence against analyses.analysis_facts, plugin_inputs.public_inputs, run_visibility.job_public and ge_worker.plugin_runs.stage; test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher and test_inputs_are_public_only_when_any_member_may_see_every_run_read fail on the prior source. The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence that CorpusTask carries run_readiness as runReadiness still holds."
@@ -935,7 +940,10 @@ none or several kinds is a 422) and takes the same body and limits; `POST /round
 is that route for a round. The `analyses` table keeps the target kind, `round_id` and
 `round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
 jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the
-target: a round analysis stays open to every signed-in member, while a run-group or jobs
+target: a round analysis is open to every signed-in member while every run it read is one
+they may see (`analyses.public_inputs`, set at staging from `run_visibility.job_public`); an
+admin's launch reads every member, and once a report read a private run only admins and its
+launcher may read it (`analysis_facts`). A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET

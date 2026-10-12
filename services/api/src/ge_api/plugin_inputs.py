@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.db.tables import Analysis, AnalysisJob, User
+from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
 # recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
@@ -32,6 +32,7 @@ from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
+from ge_api.services.run_visibility import job_public
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     list_run_files,
@@ -41,7 +42,7 @@ from ge_api.services.trial_artifacts import (
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry
-from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     Plugin,
@@ -372,12 +373,22 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
         analysis.membership_digest = found["membership_digest"]
 
 
-def recording_principal(kind: AnalysisTarget, user_id: str, role: Role) -> Principal:
-    """Who reads a launch's inputs: a round's report is public, so it reads as a
-    contributor whoever launched it; any other target reads as the launcher."""
-    if kind is AnalysisTarget.ROUND and role in ADMIN_ROLES:
-        role = Role.CONTRIBUTOR
-    return Principal(user_id=user_id, role=role)
+async def public_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
+    """Whether every job *recorded* read is one any signed-in user may see; a round
+    report that read any other is shown only to admins and its launcher."""
+    read = [
+        UUID(route.removeprefix("/jobs/"))
+        for route in recorded
+        if route.startswith("/jobs/") and route.count("/") == 2
+    ]
+    if not read:
+        return True
+    private = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.job_id.in_(read), ~job_public())
+    )
+    return not private
 
 
 @dataclass(frozen=True)
@@ -405,7 +416,8 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
     if launcher is None:
         raise ValueError(f"analysis {analysis.analysis_id} has no launcher")
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
-    principal = recording_principal(spec.kind, launcher, role or Role.CONTRIBUTOR)
+    # Every target reads as its launcher: an admin may analyze any run, owned or not.
+    principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
     return StagingTarget(spec, principal)
 
 

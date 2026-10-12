@@ -395,22 +395,56 @@ async def test_a_failed_store_closes_the_run_file_stream(monkeypatch) -> None:
     assert closed == [True]
 
 
-@pytest.mark.parametrize("role", ["admin", "dev"])
-def test_a_round_is_recorded_with_a_contributors_reach_whoever_launched_it(
-    role,
+async def test_an_admins_round_is_recorded_with_the_admins_reach(
+    session, users
 ) -> None:
-    """A round's report is public, so an admin's launch stages only what a contributor
-    can read; a job selection, private to its launcher, keeps the launcher's reach."""
-    from ge_api.plugin_inputs import recording_principal
-    from ge_core.ports.identity import Role
+    """Principal (PR 827): an admin may analyze any run, owned or not, so a round they
+    launch reads every member; its report then says whether it read a private one."""
+    from uuid import uuid4
 
-    launcher = Role(role)
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import staging_target
 
-    round_reader = recording_principal(AnalysisTarget.ROUND, "u1", launcher)
-    jobs_reader = recording_principal(AnalysisTarget.JOBS, "u1", launcher)
+    analysis = Analysis(
+        analysis_id=uuid4(),
+        target_kind=AnalysisTarget.ROUND,
+        round_id=uuid4(),
+        submitted_by="dev-admin",
+        producer="run-analysis@0.3.0",
+    )
 
-    assert (round_reader.user_id, round_reader.is_admin) == ("u1", False)
-    assert jobs_reader.role is launcher
+    target = await staging_target(session, analysis)
+
+    assert (target.principal.user_id, target.principal.is_admin) == ("dev-admin", True)
+
+
+async def test_inputs_are_public_only_when_any_member_may_see_every_run_read(
+    session, users, tmp_path: Path
+) -> None:
+    """A round report that read a run of a private task is not public; one that read
+    only benchmark runs, or nothing, is."""
+    from test_trial_artifacts_api import RUNNER, _run, _task
+
+    from ge_api.plugin_inputs import public_inputs
+
+    private = await _task(session, name="secret", visibility=TaskVisibility.PRIVATE)
+    shown = await _task(session, name="shown", visibility=TaskVisibility.BENCHMARK)
+    hidden = await _run(session, tmp_path / "p", task=private, submitted_by=RUNNER)
+    public = await _run(session, tmp_path / "b", task=shown, submitted_by=RUNNER)
+
+    assert await public_inputs(session, {}) is True
+    assert await public_inputs(session, {f"/jobs/{public.job_id}": {}}) is True
+    assert (
+        await public_inputs(
+            session,
+            {
+                f"/jobs/{public.job_id}": {},
+                f"/jobs/{hidden.job_id}": {},
+                f"/trials/{hidden.trial_id}": {},
+            },
+        )
+        is False
+    )
 
 
 async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(

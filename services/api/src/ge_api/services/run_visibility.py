@@ -19,11 +19,9 @@ from ge_core.ports.identity import Principal
 HARBOR_RUN_KIND = "harbor_run"
 
 
-def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Jobs submitted by the caller, or jobs attached to a public task.
-
-    A visitor (None) sees only completed, graded runs of benchmark tasks."""
-    generated = (
+def _generated() -> sa.ColumnElement[bool]:
+    """The outer job ran a Skill2Env task not yet security-approved."""
+    return (
         sa.exists()
         .where(
             Skill2EnvTaskOrigin.task_id == JobSubmission.task_id,
@@ -31,23 +29,12 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
+
+
+def job_public() -> sa.ColumnElement[bool]:
+    """Jobs every signed-in user may see: runs of a benchmark or accepted listed task,
+    never a draft or an unapproved generated task."""
     draft = ran_a_draft(JobSubmission.job_id).correlate(JobSubmission)
-    if principal is None:
-        return sa.and_(
-            sa.exists()
-            .where(
-                Task.task_id == JobSubmission.task_id,
-                Task.visibility == TaskVisibility.BENCHMARK,
-            )
-            .correlate(JobSubmission),
-            completed_graded_run(),
-            JobSubmission.purged_at.is_(None),
-            ~generated,
-            ~draft,
-        )
-    if principal.is_admin:
-        return sa.true()
-    own = JobSubmission.submitted_by == principal.user_id
     # Load-bearing: an outer query may join Task; this correlate keeps the
     # EXISTS's Task local instead of binding it to that outer FROM.
     public_task = (
@@ -66,7 +53,30 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
-    return sa.or_(own, sa.and_(public_task, ~generated, ~draft))
+    return sa.and_(public_task, ~_generated(), ~draft)
+
+
+def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Jobs submitted by the caller, or jobs attached to a public task.
+
+    A visitor (None) sees only completed, graded runs of benchmark tasks."""
+    if principal is None:
+        return sa.and_(
+            sa.exists()
+            .where(
+                Task.task_id == JobSubmission.task_id,
+                Task.visibility == TaskVisibility.BENCHMARK,
+            )
+            .correlate(JobSubmission),
+            completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            ~_generated(),
+            ~ran_a_draft(JobSubmission.job_id).correlate(JobSubmission),
+        )
+    if principal.is_admin:
+        return sa.true()
+    own = JobSubmission.submitted_by == principal.user_id
+    return sa.or_(own, job_public())
 
 
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:

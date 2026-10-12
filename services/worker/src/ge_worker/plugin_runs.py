@@ -18,11 +18,12 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
-from ge_api.analysis_targets import AnalysisStatus
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import Analysis, UserCredential
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
+    public_inputs,
     stage_plugin_run,
     staging_target,
 )
@@ -251,6 +252,8 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return ""
             bind_recorded_round(analysis, recorded)
+            if analysis.target_kind == AnalysisTarget.ROUND:
+                analysis.public_inputs = await public_inputs(session, recorded)
             analysis.producer = f"{found.name}@{found.version}"
         return skill
 

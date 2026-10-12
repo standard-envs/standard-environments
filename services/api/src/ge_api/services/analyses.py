@@ -275,7 +275,7 @@ async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
     """Each row's jobs, its round's current revision and whether the caller may read
-    it; reads follow the target, and a round analysis is open to anyone signed in."""
+    it; reads follow the target, and a round analysis of public runs is open to all."""
     ids = [row.analysis_id for row in rows]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
@@ -319,7 +319,13 @@ async def analysis_facts(
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if row.target_kind == AnalysisTarget.ROUND:
-            return True
+            # A benchmark round's report is open to all; one that read a private run
+            # (an admin's launch reads every member) goes to admins and its launcher.
+            return (
+                row.public_inputs
+                or principal.is_admin
+                or row.submitted_by == principal.user_id
+            )
         if row.target_kind == AnalysisTarget.RUN_GROUP:
             group = groups.get(row.group_id) if row.group_id else None
             return can_read_run_group(group, principal)

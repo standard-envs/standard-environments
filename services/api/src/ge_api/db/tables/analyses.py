@@ -96,6 +96,11 @@ class Analysis(Base):
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
     )
     error: Mapped[str | None] = mapped_column(sa.Text)
+    #: False once a launch read a run no visitor may see: the report then goes only to
+    #: admins and its launcher (`analysis_facts`).
+    public_inputs: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
     #: The Cloud Run execution running this plugin run; NULL for an upload.
     execution: Mapped[str | None] = mapped_column(sa.Text)
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
