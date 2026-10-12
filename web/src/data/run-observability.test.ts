@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { configurationKey } from "./observability";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
 import { fetchRunObservability, loadRunTraces } from "./run-observability";
 
@@ -72,4 +73,27 @@ it("expands a shared job once and retains each trial's own recorded configuratio
   expect(report.executions.reduce((sum, e) => sum + e.metrics.cost_usd.value!, 0)).toBe(5);
   expect(report.executions.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0)).toBe(200);
   expect(fetcher.mock.calls.filter(([path]) => path.includes("/jobs/"))).toHaveLength(1);
+});
+
+
+it("keeps provider and resolved revisions distinct behind the same launch alias", async () => {
+  const identities = [
+    { model_provider: "openai", resolved_model_name: "model-2026-10-01" },
+    { model_provider: "openai", resolved_model_name: "model-2026-10-12" },
+    { model_provider: "other", resolved_model_name: "model-2026-10-12" },
+  ];
+  const executions = [];
+  for (const identity of identities) {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+      trial_ids: [TRIAL], status: "succeeded",
+    } : {
+      trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", ...identity,
+      exception_type: null, started_at: null, finished_at: null, cost_usd: null,
+    }), { status: 200 })));
+    const report = await fetchRunObservability("group", new AbortController().signal);
+    expect(report.executions[0].configuration).toMatchObject(identity);
+    executions.push(report.executions[0]);
+  }
+  expect(executions.map((e) => e.model)).toEqual(["model", "model", "model"]);
+  expect(new Set(executions.map(configurationKey)).size).toBe(3);
 });

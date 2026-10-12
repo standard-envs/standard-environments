@@ -238,5 +238,96 @@
       "key_precision": null,
       "key_f1": null
     }
+  },
+  {
+    "name": "rewardkit-recall-component-list",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "bug-a",
+        "name": "Bug",
+        "value": 1
+      },
+      {
+        "id": "bug-b",
+        "name": "Bug",
+        "value": 0
+      }
+    ],
+    "details": {
+      "recall": [
+        {
+          "kind": "rubric",
+          "criteria": [
+            {
+              "id": "bug-a",
+              "name": "Bug",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "kind": "rubric",
+          "criteria": [
+            {
+              "id": "bug-b",
+              "name": "Bug",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "weighted_recall": 0.5,
+      "known_bugs": 2,
+      "matched_bugs": 1,
+      "key_recall": 0.5,
+      "key_precision": 0.5,
+      "key_f1": 0.5,
+      "weighted_key_f1": 0.5
+    }
+  },
+  {
+    "name": "rewardkit-component-duplicate-id",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "bug",
+        "value": 1
+      },
+      {
+        "id": "bug",
+        "value": 0
+      }
+    ],
+    "details": {
+      "recall": [
+        {
+          "criteria": [
+            {
+              "id": "bug",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "criteria": [
+            {
+              "id": "bug",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "weighted_recall": 0.5,
+      "known_bugs": null,
+      "key_precision": null,
+      "key_f1": null
+    }
   }
 ]

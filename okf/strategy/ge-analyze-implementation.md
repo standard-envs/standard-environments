@@ -207,7 +207,9 @@ to another benchmark and is not attached to these private runs.
 
 The task brief now requests optional behavior observations with kind, finding,
 observed/inferred basis and raw/facts evidence locators. The checker validates the
-new shape while accepting older reports; results.csv and metrics.json preserve the
+new shape and requires each evidence path to resolve to a retained file inside the
+analysis output, rejecting missing files, directories and escaped symlinks. Older
+reports without observations remain valid; results.csv and metrics.json preserve the
 metadata, and the results view can display it. No historical findings are invented.
 This plugin change is local and requires the normal release before hosted analyses
 use it. The existing task/capability/master narrative structure is retained.
@@ -280,3 +282,9 @@ corrupt value cannot abort report generation. Shared judge metric fixtures asser
 12 decimal places in the browser. Previous recommendations remain untrusted input;
 the credential exposure risk is covered by the existing TM-30 acceptance, not by
 text filtering or report ownership.
+
+Indexed configurations retain provider and resolved-model identity alongside the
+requested model, matching saved reports. RewardKit recall component arrays combine
+criteria before the existing identity and binary-score checks; malformed components
+remain unavailable. Saved comparison CSVs render their source, configuration, task,
+score and delta columns with matched-pair counts.

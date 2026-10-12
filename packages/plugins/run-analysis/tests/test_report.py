@@ -414,6 +414,9 @@ def test_behavior_observations_survive_csv_and_metrics_exports(analyzed, out, ca
         "basis": "observed",
         "evidence": [{"path": "raw/trial/agent/trajectory.json", "locator": "steps 2 and 3"}],
     }
+    evidence = out / observation["evidence"][0]["path"]
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_text('{"steps": [{}, {}, {}]}')
     block["executions"][0]["observations"] = [observation]
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
     report("finish", out, capsys)

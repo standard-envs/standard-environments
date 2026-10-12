@@ -70,6 +70,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name ?? trial.resolved_model_name,
         configuration: { ...base.configuration, agent_version: target?.harnessVersion ?? trial.agent_version,
+          model_provider: trial.model_provider, resolved_model_name: trial.resolved_model_name,
           reported_agent_version: trial.reported_agent_version, judge: target?.judge ?? trial.judge },
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,

@@ -58,7 +58,7 @@ def from_artifacts(reward: Any, details: Any) -> dict[str, float | None]:
         if not isinstance(value, dict) or depth > 16:
             return
         for name, child in value.items():
-            if name == "recall" and isinstance(child, dict) and "criteria" in child:
+            if name == "recall":
                 blocks.append(child)
             elif isinstance(child, dict):
                 visit(child, depth + 1)
@@ -68,7 +68,17 @@ def from_artifacts(reward: Any, details: Any) -> dict[str, float | None]:
     recall, submitted = reward.get("recall"), reward.get("findings")
     if type(recall) not in (int, float) or type(submitted) not in (int, float):
         return calculate(None, None, [])
-    criteria = blocks[0].get("criteria", []) if len(blocks) == 1 else []
-    if not isinstance(criteria, list) or not all(isinstance(c, dict) for c in criteria):
-        criteria = []
+    components = blocks[0] if len(blocks) == 1 else []
+    if isinstance(components, dict):
+        components = [components]
+    if not isinstance(components, list):
+        return calculate(recall, submitted, [])
+    criteria = []
+    for component in components:
+        if not isinstance(component, dict):
+            return calculate(recall, submitted, [])
+        rows = component.get("criteria")
+        if not isinstance(rows, list) or not all(isinstance(c, dict) for c in rows):
+            return calculate(recall, submitted, [])
+        criteria.extend(rows)
     return calculate(recall, submitted, criteria)

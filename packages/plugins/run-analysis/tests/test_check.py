@@ -214,15 +214,50 @@ def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():
     assert any("more than once" in problem for problem in problems), problems
 
 
-def test_behavior_metadata_requires_evidence_and_distinguishes_inference():
+def test_behavior_metadata_requires_evidence_and_distinguishes_inference(tmp_path):
     """Old reports remain valid; new observations require explicit provenance."""
-    assert ra_check.check_observations({}) == []
+    evidence = tmp_path / "raw/trial/agent/trajectory.json"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text("{}")
+    assert ra_check.check_observations({}, tmp_path) == []
     observation = {
         "kind": "repeated_work",
         "finding": "The same search was repeated",
         "basis": "inferred",
         "evidence": [{"path": "raw/trial/agent/trajectory.json", "locator": "steps 2 and 4"}],
     }
-    assert ra_check.check_observations({"observations": [observation]}) == []
-    assert ra_check.check_observations({"observations": [{**observation, "evidence": []}]})
-    assert ra_check.check_observations({"observations": [{**observation, "basis": "certain"}]})
+    assert ra_check.check_observations({"observations": [observation]}, tmp_path) == []
+    assert ra_check.check_observations({"observations": [{**observation, "evidence": []}]}, tmp_path)
+    assert ra_check.check_observations({"observations": [{**observation, "basis": "certain"}]}, tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "outside_symlink", "raw_file", "facts_file"])
+def test_observation_evidence_must_identify_a_retained_file(analyzed, out, capsys, tmp_path, kind):
+    """Only files retained under the analysis output can support an observation."""
+    relative = "facts/evidence.json" if kind == "facts_file" else "raw/evidence.json"
+    target = out / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        target.mkdir()
+    elif kind == "outside_symlink":
+        external = tmp_path / "outside-evidence.json"
+        external.write_text("{}")
+        target.symlink_to(external)
+    elif kind in ("raw_file", "facts_file"):
+        target.write_text("{}")
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["observations"] = [
+        {
+            "kind": "repeated_work",
+            "finding": "Repeated the search",
+            "basis": "observed",
+            "evidence": [{"path": relative, "locator": "steps 2 and 4"}],
+        }
+    ]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    code, printed, ledger = check(out, capsys)
+    valid = kind in ("raw_file", "facts_file")
+    assert ledger[TASK_PASSED_ONCE]["state"] == ("valid" if valid else "invalid")
+    assert code == (0 if valid else 1)
+    if not valid:
+        assert any("retained file" in problem["message"] for problem in printed["problems"])
