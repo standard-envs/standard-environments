@@ -23,6 +23,7 @@ cannot leave a row behind for the next one to trip over.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import os
 import re
@@ -613,6 +614,9 @@ def recorded_disk_writes(*stores: Path) -> Iterator[list[str]]:
     """Every filesystem write made inside the block, in any thread, outside the
     test's object-store roots *stores*; bytecode caches are not the app's writes."""
     global _disk_writes, _disk_allowed, _audit_hooked
+    # Finalizers of earlier tests' throwaway stores (an rmtree each) run when they are
+    # collected: collect now so none fires inside this block and reads as an app write.
+    gc.collect()
     if not _audit_hooked:
         import sys
 
