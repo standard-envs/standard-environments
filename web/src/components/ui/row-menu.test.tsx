@@ -128,4 +128,6 @@ it("closes on a second press of its button", async () => {
   await user.click(trigger);
 
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  // Review (PR 850): the focused item went with the menu, leaving focus on the page.
+  expect(trigger).toHaveFocus();
 });

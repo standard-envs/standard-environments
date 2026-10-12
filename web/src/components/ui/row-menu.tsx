@@ -88,7 +88,11 @@ export function RowMenu({
         disabled={disabled}
         // A press keeps focus where it is, so only the click toggles the menu.
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => {
+          // Closing by the button hands focus back to it, as Escape does.
+          if (open) trigger.current?.focus();
+          setOpen(!open);
+        }}
       >
         ⋯
       </Button>
