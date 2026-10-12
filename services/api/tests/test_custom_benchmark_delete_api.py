@@ -591,3 +591,25 @@ async def test_a_benchmark_deleted_by_a_concurrent_confirm_reads_as_deleted(
     done = (await _confirm(client, benchmark, token)).json()
 
     assert done["outcome"] == "deleted"
+
+
+async def test_a_preview_alone_changes_nothing(client, session, users) -> None:
+    """Review: until the confirm, the benchmark, its group and its runs stay as is."""
+    benchmark, group, jobs = await _seeded(session, running=True)
+    benchmark_id, group_id = benchmark.benchmark_id, group.group_id
+    job_ids = [job.job_id for job in jobs]
+
+    assert (await _preview(client, benchmark)).status_code == 200
+
+    archived = CustomBenchmark.archived_at
+    where = CustomBenchmark.benchmark_id == benchmark_id
+    assert await _column(session, CustomBenchmark.benchmark_id, where) is not None
+    assert await _column(session, archived, where) is None
+    group_cancel = RunGroup.cancel_requested_at
+    assert await _column(session, group_cancel, RunGroup.group_id == group_id) is None
+    rows = await session.execute(
+        sa.select(JobSubmission.purged_at, JobSubmission.cancel_requested_at)
+        .where(JobSubmission.job_id.in_(job_ids))
+        .execution_options(populate_existing=True)
+    )
+    assert all(value is None for row in rows for value in row)
