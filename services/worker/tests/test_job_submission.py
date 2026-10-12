@@ -5818,59 +5818,73 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
     assert job.status is RunStatus.CANCELLED
 
 
-async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
-    engine, session, ingested_task, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """CodeRabbit (PR 239): a suspension committed by another session after the
-    claim-time check but before `runner.submit` refuses the launch, not spends it."""
-    import ge_worker.service as service_module
-    from ge_worker.service import _OWNER_INACTIVE_ERROR
+class TestCommittedPrelaunchSuspension:
+    """Cross-session commits stay in a disposable database."""
 
-    # The owner row is committed outside the test transaction so an "admin"
-    # session can suspend it mid-launch, the way the API would (Codex, PR 273).
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    user_id = f"suspended-prelaunch-{uuid4()}"
-    async with factory() as setup:
-        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
-        await setup.commit()
+    @pytest.fixture
+    def engine(self, isolated_engine):
+        """Keep the committed suspended account from leaking into later API tests."""
+        return isolated_engine
 
-    real_prepare_task_job = service_module.prepare_task_job
+    async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
+        self, engine, session, ingested_task, bundle_storage, tmp_path, monkeypatch
+    ) -> None:
+        """A suspension committed after claim refuses launch before spending."""
+        import ge_worker.service as service_module
+        from ge_worker.service import _OWNER_INACTIVE_ERROR
 
-    async def suspending_prepare_task_job(job, *, storage, bundle_root):
-        await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
-        async with factory() as admin:
-            await admin.execute(
-                sa.update(User).where(User.user_id == user_id).values(is_active=False)
-            )
-            await admin.commit()
+        # The owner row is committed outside the test transaction so an "admin"
+        # session can suspend it mid-launch, the way the API would (Codex, PR 273).
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        user_id = f"suspended-prelaunch-{uuid4()}"
+        async with factory() as setup:
+            setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+            await setup.commit()
 
-    monkeypatch.setattr(service_module, "prepare_task_job", suspending_prepare_task_job)
+        real_prepare_task_job = service_module.prepare_task_job
 
-    data_dir = tmp_path / "suspended-prelaunch"
-    runner = FakeRunner(
-        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
-    )
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by=user_id,
-        estimated_usd=0.0,
-    )
-    await session.commit()
+        async def suspending_prepare_task_job(job, *, storage, bundle_root):
+            """Commit the suspension after staging, before the owner is rechecked."""
+            await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
+            async with factory() as admin:
+                await admin.execute(
+                    sa.update(User)
+                    .where(User.user_id == user_id)
+                    .values(is_active=False)
+                )
+                await admin.commit()
 
-    await drive(service)
-    await session.refresh(job)
+        monkeypatch.setattr(
+            service_module, "prepare_task_job", suspending_prepare_task_job
+        )
 
-    assert job.status is RunStatus.FAILED
-    assert job.last_error == _OWNER_INACTIVE_ERROR
-    assert job.failure_reason == "owner_inactive"
-    assert job.failure_retryable is False
-    assert job.attempts == 0  # no launch attempt charged
-    assert runner.submissions == []
+        data_dir = tmp_path / "suspended-prelaunch"
+        runner = FakeRunner(
+            job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+        )
+        service = make_service(
+            session, runner, data_dir=data_dir, storage=bundle_storage
+        )
+        job = await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            model_catalogs=[],
+            agents=["nop"],
+            submitted_by=user_id,
+            estimated_usd=0.0,
+        )
+        await session.commit()
+
+        await drive(service)
+        await session.refresh(job)
+
+        assert job.status is RunStatus.FAILED
+        assert job.last_error == _OWNER_INACTIVE_ERROR
+        assert job.failure_reason == "owner_inactive"
+        assert job.failure_retryable is False
+        assert job.attempts == 0  # no launch attempt charged
+        assert runner.submissions == []
 
 
 async def test_a_regrade_whose_image_cannot_be_staged_fails_at_the_grader_stage(
