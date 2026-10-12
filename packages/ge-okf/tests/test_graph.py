@@ -663,3 +663,54 @@ def test_graph_viewer_stacks_its_panels_in_a_narrow_window():
     narrow = style.split("@media (max-width: 900px) {", 1)[1]
     assert "main { grid-template-columns: minmax(0, 1fr); }" in narrow
     assert "#stage { height: 70vh; }" in narrow
+
+
+def _note_with_verified(tmp_path: Path, verified: str) -> Path:
+    """A stable note whose `verified` frontmatter is *verified*, in its own tree."""
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "note.md").write_text(
+        f"""---
+title: A note
+type: architecture
+status: stable
+description: A note with verification records.
+{verified}---
+
+# A note
+""",
+        encoding="utf-8",
+    )
+    return okf_dir
+
+
+_DEPENDENCY_ONLY = """  - by: "claude/a"
+    at: "2026-10-12T00:00:00Z"
+    method: "Dependency-only: searched, not read."
+    status: unknown
+"""
+_PASSED = """  - by: "claude/b"
+    at: "2026-10-01T00:00:00Z"
+    method: "Read against the code."
+    status: pass
+"""
+
+
+def _tier_of(okf_dir: Path, tmp_path: Path) -> str:
+    graph = build_knowledge_graph(okf_dir, workspace_root=tmp_path)
+    node = next(node for node in graph.nodes if node.id == "okf/note.md")
+    return str(getattr(node.trust_tier, "value", node.trust_tier))
+
+
+def test_a_dependency_only_record_alone_leaves_a_note_unverified(tmp_path: Path):
+    okf_dir = _note_with_verified(tmp_path, "verified:\n" + _DEPENDENCY_ONLY)
+
+    assert _tier_of(okf_dir, tmp_path) == "unverified"
+
+
+def test_a_dependency_only_record_beside_a_passing_one_keeps_the_note_confirmed(
+    tmp_path: Path,
+):
+    okf_dir = _note_with_verified(tmp_path, "verified:\n" + _DEPENDENCY_ONLY + _PASSED)
+
+    assert _tier_of(okf_dir, tmp_path) == "machine_confirmed"
