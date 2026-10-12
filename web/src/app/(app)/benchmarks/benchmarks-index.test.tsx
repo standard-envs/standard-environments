@@ -339,7 +339,7 @@ describe("BenchmarksPage", () => {
       "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
     );
     // A contributor may also launch a fresh analysis of the round in the app.
-    expect(await screen.findByRole("button", { name: "Analyze" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeEnabled();
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",

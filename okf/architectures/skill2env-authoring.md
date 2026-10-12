@@ -40,6 +40,11 @@ verified:
     details: "The shared verifier panel now displays retained explanations and explicit report-read errors while preserving scalar scores and validity distinctions."
     method: "Dependency-only: read Normal Harbor runs and output collection against the verifier panel changes; conversion and hosted workflows were not re-verified."
     status: unknown
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Attestation only (GE analyze, 2026-10-12): workbench.tsx renames a button, client.ts reads job_id on a trial and hooks.ts returns it; nothing here describes them."
+    method: "Dependency-only: Searched the body for Analyze, job_id and trial links: the one hit is Harbor analyze in the audit paragraph, unchanged. Not re-read otherwise."
+    status: unknown
   - by: "claude/import-archives"
     at: "2026-10-12T13:42:28Z"
     details: "Import archives (2026-10-12): named only because security-threat-model.md changed one sentence about repository imports and nested archives."

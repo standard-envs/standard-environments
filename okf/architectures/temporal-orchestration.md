@@ -28,6 +28,11 @@ verified:
     details: "Dataset-loading note gains a dependency-only grading-display attestation; no workflow or schedule changes."
     method: "Dependency-only: searched dataset-loading references and compared its note diff; Temporal implementation and the remaining note were not re-read."
     status: unknown
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Dependency-only (GE analyze, 2026-10-12): run-submission.md, which this note depends on, gained only a frontmatter attestation."
+    method: "Dependency-only: diffed run-submission.md against origin/main (one verified entry, body unchanged). This note was not read."
+    status: unknown
   - by: "claude/import-archives"
     at: "2026-10-12T13:37:34Z"
     details: "Import archives (2026-10-12): named only because run-submission.md changed; that change adds one sentence on repository imports and nested archives."

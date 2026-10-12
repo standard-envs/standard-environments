@@ -36,6 +36,16 @@ verified:
     details: "Historical repair fills absent criterion descriptions and reasoning without replacing scores or admitting invalid evidence."
     method: "Read the amended verifier-details-backfill paragraph against the repair selection, immutable companion loader and idempotence tests; no full outcome audit."
     status: pass
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T14:20:00Z"
+    details: "GE analyze review (2026-10-12): the trial page shows GE analyze only for a finished run that GET /jobs/{id} returns to the viewer (submitter or admin)."
+    method: "Read the sentence against TrialRunAnalyze in trial-review.tsx (fetchJob, TERMINAL_JOB_STATUSES), routers/jobs.get_job (submitter-or-admin 404) and services/analyses.resolve_target (viewer_owns, _TERMINAL on upload); trial-run-analyze.test running, pending and unreadable cases failed before and pass after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "GE analyze (2026-10-12): the analyses paragraph says nothing picks a run for the user any more, and the run-analyses section says the button reads GE analyze and the trial page offers it for its run."
+    method: "Read both passages against analyze-control.tsx (default label, the removed AnalyzeTasks and AnalyzeBenchmark), trial-review.tsx (AnalyzeControl on runJobId), workbench.tsx and run-groups-table.tsx; client.test fetchTrialLinks and the analyze-control label tests failed before and pass after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:40Z"
     details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
@@ -963,7 +973,9 @@ on the analyst's machine: only its report is uploaded, never the run files it re
 Both reads still answer at their first paths, `/round-analyses/{id}` and its `/files/content`.
 
 An analysis can also target a run group or a chosen set of jobs (ge-analyze, 2026-10-10), so
-My tasks, a custom benchmark's runs and a single task's run get reports too. `POST /analyses`
+an entire run (an opened run group), a task's run and a trial's own run get reports too.
+Since 2026-10-12 nothing picks a run for the user: the My tasks pick and the custom benchmark
+card's "latest run" button are gone. `POST /analyses`
 names exactly one of `round_id`, `group_id` or repeated `job_id` (at most 200 jobs, each a
 finished `harbor_run`, while a read takes any `harbor_run` so a retried run keeps its analyses;
 none or several kinds is a 422) and takes the same body and limits; `POST /rounds/{round_id}/analyses`
@@ -1340,9 +1352,13 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
-A task's finished run offers "Analyze run" in its workbench, and the run's newest ready
+The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
+keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
+`GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. That read 404s for anyone but
+the run's submitter or an admin, so other viewers see no button, as the analysis would not find
+the run. A task's finished run offers it in its workbench. The run's newest ready
 analysis shows that task's suggestions beside its outputs: the file the report's own
 `run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
 the plugin's folder layout stays its own. The runs list's
-opened run group offers Analyze while some of its runs still go: an analysis reads what the
+opened run group offers GE analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).

@@ -546,7 +546,7 @@ function GroupRow({
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
-              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} label="Analyze runs" />
+              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} />
             ) : null}
             {cancellation.error ? (
               <span role="alert" className="text-err">
