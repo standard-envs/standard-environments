@@ -177,9 +177,11 @@ class PluginRunActivities:
         self._deployment = deployment or get_settings().deployment
 
     def _owns(self, analysis: Analysis | None) -> TypeGuard[Analysis]:
-        """Whether *analysis* is queued and this stack's to run; an unclaimed row from
-        an older API becomes this stack's here (the caller holds its row lock)."""
+        """Whether *analysis* is queued and this stack's to run; an unclaimed row not
+        yet launched becomes this stack's here (the caller holds its row lock)."""
         if analysis is not None and analysis.deployment is None:
+            if analysis.execution is not None:
+                return False  # launched before the upgrade: its own workflow follows it
             analysis.deployment = self._deployment
         return (
             analysis is not None

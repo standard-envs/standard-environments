@@ -240,6 +240,27 @@ async def test_a_relaunch_adopts_the_unstamped_run_an_older_api_queued(
     assert row.deployment == "local-djb"
 
 
+async def test_a_relaunch_never_restamps_an_unstamped_run_already_executing(
+    client, session, users, monkeypatch
+) -> None:
+    """Security review (PR 888): the dedupe returns an unstamped run that is already
+    executing but leaves it unstamped, so the stack that launched it still files it."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment, row.execution = None, "ge-plugin-run-x1"
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment is None
+
+
 async def test_refused_launches_create_nothing(client, session, users) -> None:
     """Not set up or admins only: each refusal names its code and queues nothing."""
     group_id = (await _custom_run_group(session, OWNER)).group_id

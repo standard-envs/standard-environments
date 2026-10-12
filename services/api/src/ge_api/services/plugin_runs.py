@@ -393,7 +393,7 @@ async def _active_launch(
         jobs[analysis_id].add(job_id)
     wanted = set(spec.job_ids)
     match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
-    if match is not None and match.deployment is None:
+    if match is not None and match.deployment is None and match.execution is None:
         match.deployment = current_deployment()  # this stack's worker now starts it
     return match
 

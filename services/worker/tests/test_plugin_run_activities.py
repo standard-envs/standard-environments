@@ -746,6 +746,30 @@ async def test_two_stacks_launching_one_unclaimed_run_launch_it_once(
     )
 
 
+async def test_an_unclaimed_run_already_launched_is_left_to_its_own_workflow(
+    sessions, store, tmp_path
+) -> None:
+    """Security review (PR 888): a pre-upgrade row with an execution is never claimed,
+    so another stack neither launches it again nor strands its secret and filing."""
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(deployment=None, execution=EXECUTION, producer="run-analysis@0.3.0")
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets), deployment="local-djb"
+    )
+
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    async with sessions() as session:
+        owner = (await session.get(Analysis, analysis_id)).deployment
+    assert (launched.execution, jobs.runs, owner) == ("", [], None)
+
+
 async def test_a_stack_with_no_plugin_job_fails_only_its_own_queued_runs(
     sessions, store
 ) -> None:
