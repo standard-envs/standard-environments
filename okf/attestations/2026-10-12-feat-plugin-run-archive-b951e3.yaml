@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for plugin, archive and the plugin-run routes: no mention in either body, only in earlier attestation records in their frontmatter. Did not re-read their API-key and harness sections, which this change does not touch."
   details: "settings.py gained only the plugin-run archive route and its zip helper."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-archive"
+  at: "2026-10-12T23:28:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: no match. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
+  details: "run-submission.md gained one sentence on the admin archive download route; nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-archive"
+  at: "2026-10-12T23:28:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: no match. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
+  details: "run-submission.md gained one sentence on the admin archive download route; nothing these notes describe changed."
