@@ -24,6 +24,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy.orm import raiseload
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 from watchfiles import awatch
@@ -159,9 +160,11 @@ logger = logging.getLogger(__name__)
 
 
 async def _analysis_read(
-    session: DbSession, analysis: TrialAnalysis
+    session: DbSession, analysis: TrialAnalysis, *, job: JobSubmission | None = None
 ) -> TrialAnalysisRead:
-    job = await session.get(JobSubmission, analysis.job_id)
+    """Serialize an attempt with its page-loaded job when available."""
+    if job is None:
+        job = await session.get(JobSubmission, analysis.job_id)
     if job is None:
         raise HTTPException(status_code=409, detail="analysis lost its durable job")
     return TrialAnalysisRead(
@@ -980,7 +983,10 @@ async def get_trial_analysis_readiness(
             status_code=403, detail="only the trial owner can analyze it"
         )
     readiness = await trial_analysis_readiness(
-        session, trial, user_id=principal.user_id
+        session,
+        trial,
+        user_id=principal.user_id,
+        gateway_available=services.gateway_route_lifecycle is not None,
     )
     options = [_credential_option(c) for c in readiness.credential_options]
     _, lane_refusal = _analysis_lane(services)
@@ -1006,6 +1012,7 @@ async def get_trial_analysis_readiness(
     summary="Analyze a completed retained trial trajectory",
 )
 async def analyze_trial(
+    settings: ApiConfig,
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
@@ -1037,6 +1044,8 @@ async def analyze_trial(
             registry=registry,
             catalogs=catalogs,
             may_spend_platform=may_spend_platform(principal, services.settings),
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc
@@ -1079,15 +1088,17 @@ async def list_trial_analyses(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(TrialAnalysis).where(condition)
     )
-    rows = await session.scalars(
-        sa.select(TrialAnalysis)
+    rows = await session.execute(
+        sa.select(TrialAnalysis, JobSubmission)
+        .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
+        .options(raiseload("*"))
         .where(condition)
         .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
         .limit(limit)
         .offset(offset)
     )
     return Page(
-        items=[await _analysis_read(session, row) for row in rows],
+        items=[await _analysis_read(session, row, job=job) for row, job in rows],
         total=total or 0,
         limit=limit,
         offset=offset,

@@ -663,9 +663,17 @@ async def test_readiness_reports_model_unknown_for_a_retained_trial_with_no_mode
 
 
 async def test_readiness_accepts_a_gateway_routed_source(
-    client, session, corpus, tmp_path
+    client, session, corpus, tmp_path, api_app
 ) -> None:
     """Gateway sources use a fresh gateway route rather than a native credential."""
+    from dataclasses import replace
+
+    from test_jobs_api import _RecordingGatewayRouteLifecycle
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
     trial = corpus["private_trial"]
     source = await _retain(session, trial, tmp_path)
     source.gateway_route = JobGatewayRoute(
@@ -1890,3 +1898,233 @@ def test_analysis_report_openapi_matches_markdown(api_app):
         "/trials/{trial_id}/analyses/{analysis_id}/report"
     ]["get"]["responses"]["200"]
     assert set(response["content"]) == {"text/markdown"}
+
+
+async def _gateway_analysis_source(session, corpus, tmp_path, api_app, *, byok=False):
+    """Retain a source with a production-shaped platform or BYOK route."""
+    from dataclasses import replace
+
+    from test_jobs_api import (
+        _RecordingGatewayRouteLifecycle,
+        _with_deepseek_byok,
+        _with_gateway_registry,
+    )
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    trial.agent_name = "goose"
+    trial.model_name = "deepseek/deepseek-flash"
+    credential = await _with_deepseek_byok(api_app, session, tmp_path) if byok else None
+    if not byok:
+        api_app.state.services = replace(
+            api_app.state.services,
+            gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+        )
+        _with_gateway_registry(api_app, smoke_proven=True)
+    if not credential:
+        source.gateway_route = JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{source.job_id}",
+            model=trial.model_name,
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+            secret_ref=f"secret://source/{source.job_id}",
+            funding_route="byo_api_key" if byok else "platform",
+            credential_id=credential.credential_id if credential else None,
+            provider=credential.provider if credential else None,
+        )
+    if credential:
+        from ge_api.deps import get_harness_registry
+        from ge_api.services.jobs import _litellm_byok_intent
+
+        intent = await _litellm_byok_intent(
+            session,
+            api_app.state.services.gateway_route_lifecycle,
+            await api_app.dependency_overrides[get_harness_registry](),
+            api_app.state.model_catalogs,
+            job_id=source.job_id,
+            submitted_by=RUNNER,
+            credential_id=credential.credential_id,
+            targets=(),
+            agents=["goose"],
+            models=[trial.model_name],
+            self_hosted={},
+            judge_selector=None,
+            judge_credential_id=None,
+        )
+        source.gateway_route = intent.route_row(
+            job_id=source.job_id, max_budget_usd=10.0
+        )
+    await session.flush()
+    return trial, source, credential
+
+
+async def test_gateway_readiness_exposes_replacement_byok_key(
+    client, session, corpus, tmp_path, api_app
+):
+    """Revoked source keys can be repaired with a caller-owned replacement."""
+    from ge_api.services.credentials import register_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    trial, _, old = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app, byok=True
+    )
+    old.revoked_at = datetime.now(UTC)
+    replacement = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=RUNNER,
+        provider=CredentialProvider.DEEPSEEK,
+        kind=CredentialKind.API_KEY,
+        label="replacement",
+        secret="sk-deepseek-replacement-A9x_Kd3Qw8Ex2m",
+        salt="replacement",
+    )
+    await session.flush()
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert readiness.status_code == 200
+    assert readiness.json()["credential_required"] is True
+    assert [c["credential_id"] for c in readiness.json()["credential_options"]] == [
+        str(replacement.credential_id)
+    ]
+    assert readiness.json()["preselected_credential_id"] == str(
+        replacement.credential_id
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"credential_id": str(replacement.credential_id)},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+
+
+async def test_gateway_active_analysis_rejects_changed_credential(
+    client, session, corpus, tmp_path, api_app
+):
+    """An explicit key change cannot silently reuse another key on an active job."""
+    trial, _, credential = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app, byok=True
+    )
+    url = f"/trials/{trial.trial_id}/analyze"
+    response = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert response.status_code == 202, response.text
+    conflict = await client.post(
+        url, json={"credential_id": str(uuid4())}, headers=as_user(RUNNER)
+    )
+    assert conflict.status_code == 409
+    assert "different credential" in conflict.text
+    for payload in ({}, {"credential_id": str(credential.credential_id)}):
+        reused = await client.post(url, json=payload, headers=as_user(RUNNER))
+        assert reused.status_code == 202
+        assert reused.json()["job_id"] == response.json()["job_id"]
+
+
+async def test_gateway_readiness_requires_available_lifecycle(
+    client, session, corpus, tmp_path, api_app
+):
+    """Readiness reports an unavailable gateway before launch."""
+    from dataclasses import replace
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["runnable"] is False
+    assert response.json()["blocked_code"] == "unsupported_route"
+    assert "gateway is unavailable" in response.json()["blocked_reason"]
+
+
+async def test_platform_analysis_estimate_enforces_real_ceiling(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """A zero balance refuses analysis using the actual ceiling decision."""
+    from ge_core.ports.meter import SpendCeiling
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    estimates = []
+
+    async def check(**kwargs):
+        """Exercise the real ceiling rule and record its estimate."""
+        estimates.append(kwargs["estimated_usd"])
+        return SpendCeiling(user_id=RUNNER, balance_usd=0).check(
+            estimated_usd=kwargs["estimated_usd"]
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", check)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert response.status_code == 402, response.text
+    assert estimates == [1.5]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 0
+    )
+    assert not api_app.state.services.gateway_route_lifecycle.prepared
+
+
+async def test_platform_analysis_persists_estimate_before_active_reuse(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """A fresh analysis reserves its estimate; active reuse does not admit again."""
+    from ge_core.ports.meter import SpendCeiling
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    estimates = []
+
+    async def check(**kwargs):
+        """Exercise the real ceiling rule and record its estimate."""
+        estimates.append(kwargs["estimated_usd"])
+        return SpendCeiling(user_id=RUNNER, balance_usd=2).check(
+            estimated_usd=kwargs["estimated_usd"]
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", check)
+    url = f"/trials/{trial.trial_id}/analyze"
+    response = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.estimated_usd == 1.5
+    reused = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert reused.json()["job_id"] == str(job.job_id)
+    assert estimates == [1.5]
+
+
+async def test_analysis_retains_legacy_self_hosted_alias(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Legacy aliases use self-hosted proof and retain their route on analysis."""
+    from test_self_hosted_run_api import _registry
+
+    from ge_api.services import jobs
+
+    trial, source, _ = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app
+    )
+    alias = "sh-00000000-legacy-model"
+    trial.model_name = source.gateway_route.model = alias
+    _registry(api_app)
+    readmissions = []
+
+    async def readmit(session, route, **kwargs):
+        """Record retained alias admission separately from transport proof."""
+        readmissions.append((route.model, kwargs))
+
+    monkeypatch.setattr(jobs, "_readmit_self_hosted_route", readmit)
+    await session.flush()
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(
+        JobSubmission,
+        UUID(response.json()["job_id"]),
+        options=[sa.orm.selectinload(JobSubmission.gateway_route)],
+    )
+    assert job.gateway_route.model == alias
+    assert job.harbor_job_config["agents"][0]["model_name"].endswith(alias)
+    assert readmissions == [(alias, {"user_id": RUNNER, "agent_only": True})]

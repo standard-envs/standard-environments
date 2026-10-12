@@ -14,10 +14,14 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
-  by: "claude/agent-compaction-switch"
-  at: "2026-10-07T12:30:18Z"
-  method: "Compaction switch (2026-10-07): provider_support.py gained a compaction field on its rows and three accessors; read this note's sentences that cite the file (the rows are re-checked by rederive_harness_provider_support; no per-module digests are kept) against it, and the change touches neither the gate symbols, source fragments, routes nor digests the note describes; the rest of the body was not re-read. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable red before, green after; the committed ledger proves the same 39 harnesses at 92832cdd."
-  status: pass
+  - by: "claude/agent-compaction-switch"
+    at: "2026-10-07T12:30:18Z"
+    method: "Compaction switch (2026-10-07): provider_support.py gained a compaction field on its rows and three accessors; read this note's sentences that cite the file (the rows are re-checked by rederive_harness_provider_support; no per-module digests are kept) against it, and the change touches neither the gate symbols, source fragments, routes nor digests the note describes; the rest of the body was not re-read. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable red before, green after; the committed ledger proves the same 39 harnesses at 92832cdd."
+    status: pass
+  - by: "codex/harbor-analysis-review"
+    at: "2026-10-12T14:47:12.731302+00:00"
+    method: "Dependency-only: searched this note for self-hosted, smoke and alias after self_hosted_plan accepted legacy alias shapes. Historical platform proof rows and their live evidence were not re-read or rerun."
+    status: unknown
 stale_after: "2027-09-02"
 related:
   - "okf/architectures/harbor-harness-matrix.md"

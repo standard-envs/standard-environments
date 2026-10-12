@@ -33,6 +33,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     candidate_credentials_for_agent,
     credential_health,
+    list_credentials,
     read_credential,
     select_credentials_for_job,
     unusable_reason,
@@ -53,8 +54,13 @@ from ge_core.bundle import (
 )
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.lanes import REMOTE_PHASE_LANES
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
-from ge_core.models.model_shapes import is_self_hosted_model
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialHealth,
+    CredentialKind,
+    CredentialRole,
+)
+from ge_core.models.model_shapes import names_self_hosted_model
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -194,12 +200,15 @@ async def enqueue_trial_analysis(
     catalogs: ModelCatalogService | None = None,
     may_spend_platform: bool = False,
     meter: CostMeter | None = None,
+    estimated_tokens_per_trial: int = 100_000,
+    blended_usd_per_million_tokens: float = 15.0,
 ) -> TrialAnalysis:
     """Queue an analysis job for *trial* on *agent* and *model*."""
     from ge_api.services.jobs import (
         JobSubmissionRefused,
         _litellm_byok_intent,
         _retry_gateway_route,
+        estimate_task_job_usd,
         user_spend_cap_usd,
     )
 
@@ -254,7 +263,15 @@ async def enqueue_trial_analysis(
                 )
             active_job = await _load_job(session, active.job_id)
             assert active_job is not None
-            if active_job.gateway_route is None:
+            if active_job.gateway_route is not None:
+                if (
+                    credential_id is not None
+                    and credential_id != active_job.gateway_route.credential_id
+                ):
+                    raise TrialAnalysisRefused(
+                        f"active analysis {active.job_id} uses a different credential"
+                    )
+            else:
                 resolved = await _resolve_analysis_credential(
                     session,
                     agent=agent or active.agent,
@@ -288,6 +305,15 @@ async def enqueue_trial_analysis(
         raise TrialAnalysisRefused(
             "Choose a model for this analysis.", code=BLOCKED_MODEL_UNKNOWN
         )
+    estimated_usd = estimate_task_job_usd(
+        agents=[agent],
+        models=[model],
+        n_attempts=1,
+        tokens_per_trial=estimated_tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    if meter is not None:
+        await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     job_id = uuid4()
     route = None
     channel = None
@@ -353,7 +379,7 @@ async def enqueue_trial_analysis(
                 assert route is not None
                 proof = (
                     registry.self_hosted_plan((agent,), route.model)
-                    if is_self_hosted_model(route.model)
+                    if names_self_hosted_model(route.model)
                     else registry.platform_litellm_plan((agent,), route.model)
                 )
                 channel = proof.delivery()
@@ -379,8 +405,6 @@ async def enqueue_trial_analysis(
             source_agent=previous.agent if previous else trial.agent_name,
         )
 
-    if meter is not None:
-        await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=0.0)
     credentials = (
         [JobCredential(role=CredentialRole.AGENT, credential_id=resolved_credential_id)]
         if resolved_credential_id is not None
@@ -399,7 +423,7 @@ async def enqueue_trial_analysis(
         status=RunStatus.PENDING,
         environment=environment,
         harbor_job_config=config,
-        estimated_usd=None,
+        estimated_usd=estimated_usd,
         max_attempts=3,
     )
     analysis = TrialAnalysis(
@@ -434,7 +458,7 @@ class AnalysisReadiness:
 
 
 async def trial_analysis_readiness(
-    session: AsyncSession, trial: Trial, *, user_id: str
+    session: AsyncSession, trial: Trial, *, user_id: str, gateway_available: bool = True
 ) -> AnalysisReadiness:
     """Server-owned readiness (ticket 170); guidance, not authorization.
 
@@ -479,14 +503,59 @@ async def trial_analysis_readiness(
             blocked_reason=None,
         )
     if source_job is not None and source_job.gateway_route is not None:
+        route = source_job.gateway_route
+        if not gateway_available:
+            return AnalysisReadiness(
+                artifact_available=True,
+                agent=agent,
+                model=model,
+                credential_required=route.funding_route == "byo_api_key",
+                runnable=False,
+                blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
+                blocked_reason="The model gateway is unavailable.",
+            )
+        if route.funding_route != "byo_api_key":
+            return AnalysisReadiness(
+                artifact_available=True,
+                agent=agent,
+                model=model,
+                credential_required=False,
+                runnable=True,
+                blocked_code=None,
+                blocked_reason=None,
+            )
+        candidates = [
+            credential
+            for credential in await list_credentials(
+                session, user_id=user_id, include_revoked=True
+            )
+            if credential.provider == route.provider
+            and credential.kind is CredentialKind.API_KEY
+        ]
+        runnable_candidates = [
+            c for c in candidates if credential_health(c) in RUNNABLE_HEALTH
+        ]
+        retained = next(
+            (c for c in runnable_candidates if c.credential_id == route.credential_id),
+            None,
+        )
+        gateway_preselected = retained or (
+            runnable_candidates[0] if len(runnable_candidates) == 1 else None
+        )
         return AnalysisReadiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=False,
-            runnable=True,
-            blocked_code=None,
-            blocked_reason=None,
+            credential_required=True,
+            runnable=bool(runnable_candidates),
+            blocked_code=None if runnable_candidates else BLOCKED_NO_CREDENTIAL,
+            blocked_reason=None
+            if runnable_candidates
+            else "Register a runnable API key for this model's provider.",
+            credential_options=runnable_candidates,
+            preselected_credential_id=gateway_preselected.credential_id
+            if gateway_preselected
+            else None,
         )
     try:
         requirement, candidates = await candidate_credentials_for_agent(
