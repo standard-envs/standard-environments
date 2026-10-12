@@ -1,0 +1,209 @@
+"""Resolve merge conflicts that sit only in OKF notes' attestation frontmatter.
+
+Usage: after `git merge origin/main` stops, run resolve_okf_attestations.py in the
+checkout; exits 1 naming every conflicted file it left for a person."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from typing import Any
+
+import yaml
+
+_START, _MIDDLE, _END = "<<<<<<< ", "=======", ">>>>>>> "
+_EARLIER = " Earlier: "
+
+
+def _git(*args: str) -> str:
+    """Output of one git command in the current checkout."""
+    return subprocess.run(
+        ["git", *args], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def _split(text: str) -> tuple[str, str]:
+    """A note's frontmatter (between the `---` lines) and the rest."""
+    if not text.startswith("---\n"):
+        raise ValueError("no frontmatter")
+    front, sep, body = text[4:].partition("\n---\n")
+    if not sep:
+        raise ValueError("frontmatter never closes")
+    return front, body
+
+
+def _meta(text: str) -> dict[str, Any]:
+    """A note's parsed frontmatter."""
+    return yaml.safe_load(_split(text)[0]) or {}
+
+
+def _stage(path: str, stage: int) -> str:
+    """One side of the merge: 1 the base, 2 ours, 3 theirs; empty when absent."""
+    try:
+        return _git("show", f":{stage}:{path}")
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def _ours_in_hunks(text: str) -> str:
+    """The merged file with our side of each conflict hunk; refuses a hunk in the
+    note's text, which no rule may resolve."""
+    lines = text.split("\n")
+    end = lines.index("---", 1)
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        if not lines[index].startswith(_START):
+            out.append(lines[index])
+            index += 1
+            continue
+        middle = lines.index(_MIDDLE, index)
+        stop = next(j for j in range(middle, len(lines)) if lines[j].startswith(_END))
+        if stop > end:
+            raise ValueError(f"a conflict at line {index + 1} is in the note's text")
+        out.extend(lines[index + 1 : middle])
+        index = stop + 1
+    return "\n".join(out)
+
+
+def _block(text: str) -> tuple[int, int]:
+    """Where the `verified:` block's indented lines start and stop in *text*."""
+    lines = text.split("\n")
+    start = lines.index("verified:") + 1
+    stop = start
+    while stop < len(lines) and lines[stop].startswith("  "):
+        stop += 1
+    return start, stop
+
+
+def _entries(text: str) -> list[list[str]]:
+    """A `verified:` list's entries, each as its own lines, verbatim."""
+    lines = text.split("\n")
+    start, stop = _block(text)
+    entries: list[list[str]] = []
+    for line in lines[start:stop]:
+        if line.startswith("  - "):
+            entries.append([])
+        entries[-1].append(line)
+    return entries
+
+
+def _parsed(entry: list[str]) -> Any:
+    """One entry's value, for comparing entries across the merge's sides."""
+    return yaml.safe_load("\n".join(entry))
+
+
+def _quoted(value: str) -> str:
+    """A YAML double-quoted scalar on one line."""
+    return yaml.safe_dump(value, default_style='"', width=10**9).strip()
+
+
+def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
+    """The `verified:` lines both sides' attestations need: for a list, ours then
+    theirs' new entries; for one mapping, ours with theirs chained in as "Earlier:"."""
+    mine, other = _meta(ours).get("verified"), _meta(theirs).get("verified")
+    if isinstance(mine, dict) and isinstance(other, dict):
+        merged = dict(mine)
+        for key in ("details", "method"):
+            own, _, shared = str(mine.get(key, "")).partition(_EARLIER)
+            new = str(other.get(key, "")).partition(_EARLIER)[0]
+            merged[key] = own + _EARLIER + new + (_EARLIER + shared if shared else "")
+        return [
+            f"  {key}: {_quoted(value) if key != 'status' else value}"
+            for key, value in merged.items()
+        ]
+    if not (isinstance(mine, list) and isinstance(other, list)):
+        raise ValueError("the sides disagree on the shape of `verified:`")
+    held = [_parsed(entry) for entry in _entries(base)] if base else []
+    ours_entries = _entries(ours)
+    seen = [_parsed(entry) for entry in ours_entries]
+    added = [entry for entry in _entries(theirs) if _parsed(entry) not in seen + held]
+    new_ours = [e for e in ours_entries if _parsed(e) not in held]
+    kept = [e for e in ours_entries if _parsed(e) in held]
+    return [line for entry in new_ours + added + kept for line in entry]
+
+
+def _timestamp(ours: str, theirs: str) -> str | None:
+    """The later of the two sides' `timestamp:` lines, compared by their digits."""
+    stamps = [
+        line
+        for text in (ours, theirs)
+        for line in text.split("\n")
+        if line.startswith("timestamp:")
+    ]
+    return max(stamps, key=lambda line: re.sub(r"[^0-9]", "", line)) if stamps else None
+
+
+def _expected(base: Any, ours: Any, theirs: Any) -> Any:
+    """What a three-way merge of one value gives, or a refusal when both changed it."""
+    if ours == theirs or theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    raise ValueError("both sides changed the same field")
+
+
+def _check(result: str, base: str, ours: str, theirs: str) -> None:
+    """Refuse a resolution that is not each side's attestations plus a three-way
+    merge of every other field."""
+    got, b, o, t = (
+        _meta(text) if text else {} for text in (result, base, ours, theirs)
+    )
+    for key in set(b) | set(o) | set(t):
+        if key in ("verified", "timestamp"):
+            continue
+        if got.get(key) != _expected(b.get(key), o.get(key), t.get(key)):
+            raise ValueError(f"field {key!r} did not merge cleanly")
+    mine, other = o.get("verified"), t.get("verified")
+    if isinstance(mine, list) and isinstance(other, list):
+        wanted = mine + [entry for entry in other if entry not in mine]
+        if sorted(map(repr, got.get("verified") or [])) != sorted(map(repr, wanted)):
+            raise ValueError("the attestations are not both sides' entries")
+    elif isinstance(mine, dict) and (got.get("verified") or {}).get("by") != mine.get(
+        "by"
+    ):
+        raise ValueError("the attestation is not ours")
+
+
+def resolve(path: str) -> str:
+    """The note at *path* with its frontmatter conflicts resolved, or ValueError."""
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    base, ours, theirs = (_stage(path, stage) for stage in (1, 2, 3))
+    if not ours or not theirs:
+        raise ValueError("one side deleted the note")
+    lines = _ours_in_hunks(text).split("\n")
+    start, stop = _block("\n".join(lines))
+    lines[start:stop] = _merged_block(base, ours, theirs)
+    stamp = _timestamp(ours, theirs)
+    if stamp is not None:
+        lines = [stamp if line.startswith("timestamp:") else line for line in lines]
+    result = "\n".join(lines)
+    _check(result, base, ours, theirs)
+    return result
+
+
+def main() -> int:
+    """Resolve and stage every conflicted OKF note; list what is left."""
+    left = []
+    for path in _git("diff", "--name-only", "--diff-filter=U").split():
+        if not (path.startswith("okf/") and path.endswith(".md")):
+            left.append(f"{path}: not an OKF note")
+            continue
+        try:
+            resolved = resolve(path)
+        except (ValueError, yaml.YAMLError) as exc:
+            left.append(f"{path}: {exc}")
+            continue
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(resolved)
+        _git("add", path)
+        print(f"resolved {path}")
+    for line in left:
+        print(f"left for you: {line}", file=sys.stderr)
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

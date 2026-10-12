@@ -2899,3 +2899,148 @@ def test_a_signal_during_the_before_command_ends_its_whole_process_group(
     assert wrapper.wait(timeout=15) == 128 + signal.SIGTERM
     assert not any(_alive(pid) for pid in pids)
     assert not starts.exists()
+
+
+def _okf_resolver():
+    """scripts/resolve_okf_attestations.py loaded as a module."""
+    path = Path(__file__).parents[2] / "scripts" / "resolve_okf_attestations.py"
+    spec = importlib.util.spec_from_file_location("ge_test_okf_resolver", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _note(verified: str, *, timestamp: str, body: str = "The note's text.\n") -> str:
+    """An OKF note shaped as okf/ writes one: frontmatter, then the text."""
+    return (
+        '---\ntype: architecture\ntitle: "Worker loop"\n'
+        f'timestamp: "{timestamp}"\nstatus: stable\nverified:\n{verified}---\n\n'
+        f"# Worker loop\n\n{body}"
+    )
+
+
+def _entry(by: str, at: str) -> str:
+    """One `verified:` list entry as a PR prepends it."""
+    return (
+        f'  - by: "{by}"\n    at: "{at}"\n    details: "Attestation only ({by})."\n'
+        f'    method: "Searched the note for {by}."\n    status: pass\n'
+    )
+
+
+def _conflicted_note(tmp_path: Path, base: str, ours: str, theirs: str) -> Path:
+    """A repository whose merge of `theirs` into `ours` stops on okf/note.md."""
+
+    def git(*args: str) -> None:
+        """One git command in the test repository."""
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    note = tmp_path / "okf" / "note.md"
+    note.parent.mkdir()
+    note.write_text(base)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    for branch, text in (("theirs", theirs), ("ours", ours)):
+        git("checkout", "-q", "-b", branch, "main")
+        note.write_text(text)
+        git("commit", "-qam", branch)
+    merged = subprocess.run(
+        ["git", "merge", "-q", "theirs"], cwd=tmp_path, capture_output=True
+    )
+    assert merged.returncode != 0, "the fixture must conflict"
+    return note
+
+
+def _run_resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    """The resolver's exit status, run in the test repository."""
+    monkeypatch.chdir(tmp_path)
+    return _okf_resolver().main()
+
+
+def test_okf_resolver_keeps_both_attestations_and_the_later_timestamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two PRs that each prepend an attestation and bump the timestamp."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    meta = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])
+    assert [entry["by"] for entry in meta["verified"]] == [
+        "claude/ours",
+        "claude/theirs",
+        "claude/older",
+    ]
+    assert meta["timestamp"] == "2026-10-12T05:00:00Z"
+    unmerged = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=U"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert unmerged.stdout == ""
+
+
+def test_okf_resolver_folds_a_single_attestation_both_sides_rewrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A note whose `verified:` is one mapping keeps ours and chains theirs in."""
+
+    def single(by: str, words: str) -> str:
+        """A one-mapping `verified:` block, as adr-0009 writes it."""
+        return (
+            f'  by: "{by}"\n  at: "2026-10-12T00:00:00Z"\n'
+            f'  details: "{words} Earlier: The first record."\n'
+            f'  method: "Read {by}. Earlier: Read the first."\n  status: pass\n'
+        )
+
+    note = _conflicted_note(
+        tmp_path,
+        _note(single("claude/first", "First."), timestamp="2026-10-11T00:00:00Z"),
+        _note(single("claude/ours", "Ours."), timestamp="2026-10-11T00:00:00Z"),
+        _note(single("claude/theirs", "Theirs."), timestamp="2026-10-11T00:00:00Z"),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["by"] == "claude/ours"
+    assert verified["details"] == "Ours. Earlier: Theirs. Earlier: The first record."
+    assert (
+        verified["method"]
+        == "Read claude/ours. Earlier: Read claude/theirs. Earlier: Read the first."
+    )
+    assert "  status: pass" in note.read_text()
+
+
+def test_okf_resolver_leaves_a_conflict_in_the_text_for_a_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A conflict in the note's text is never resolved by rule."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z", body="One.\n"),
+        _note(shared, timestamp="2026-10-11T00:00:00Z", body="Ours.\n"),
+        _note(shared, timestamp="2026-10-11T00:00:00Z", body="Theirs.\n"),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
