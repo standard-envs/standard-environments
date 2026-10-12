@@ -547,6 +547,9 @@ def _native_grading_criteria(source: str, path: str) -> tuple[CriterionProjectio
         statement = values.get("criteria")
         if not isinstance(identifier, str) or not isinstance(statement, str):
             continue
+        function = item.get("eval_config_id", "verifier")
+        if not isinstance(function, str):
+            raise ValueError("invalid native verifier function")
         config = dict(values)
         config["scoring_policy"] = scoring.get(
             "scoring_config_name", "Verifier-defined"
@@ -558,7 +561,7 @@ def _native_grading_criteria(source: str, path: str) -> tuple[CriterionProjectio
                 kind="judge",
                 path=path,
                 dimension=_dimension(path, "reward"),
-                function=item.get("eval_config_id", "verifier"),
+                function=function,
                 config=config,
                 weight=1.0,
                 editable=False,
@@ -646,14 +649,20 @@ async def read_draft_criteria(
     for entry in entries:
         if entry.directory or not is_criteria_source(entry.path, dimensions):
             continue
-        file = await read_draft_file(
-            session,
-            storage,
-            principal,
-            draft_id,
-            entry.path,
-        )
-        sources.append((entry.path, file.content))
+        try:
+            file = await read_draft_file(
+                session,
+                storage,
+                principal,
+                draft_id,
+                entry.path,
+            )
+            source = file.content
+        except AuthoringValidationError as exc:
+            if not _is_rubric_document(PurePosixPath(entry.path).name):
+                raise
+            source = f"Rubric could not be read: {exc}"
+        sources.append((entry.path, source))
     projection = project_criteria_sources(sources)
     return DraftCriteriaProjection(
         revision_id=draft.current_revision_id,

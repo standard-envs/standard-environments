@@ -3217,6 +3217,7 @@ async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversiz
 
     from ge_api.services.retained_grading import normalize_retained_grading
     from ge_api.services.run_outputs import StoredTree
+    from ge_api.services.trial_artifacts import list_artifacts, read_artifact
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
     from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -3258,6 +3259,15 @@ async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversiz
         result = await asyncio.to_thread(
             normalize_retained_grading, resolved, ["verifier/grade_details.json"], {}
         )
+        artifact = await asyncio.to_thread(
+            read_artifact, resolved, "verifier/grade_details.json"
+        )
+        listing = await asyncio.to_thread(list_artifacts, resolved)
+        listed = next(
+            item for item in listing if item.name == "verifier/grade_details.json"
+        )
+        assert artifact is not None
+        assert artifact.truncated == listed.truncated == oversized
         if oversized:
             assert result.status == "incomplete"
             assert result.details is None
@@ -3359,3 +3369,53 @@ async def test_step_companions_share_one_authorized_manifest_read(
             response.json()["details"][f"{step}/reward"]["criteria"][0]["description"]
             == f"Wording for {step}"
         )
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
+async def test_nonfinite_retained_report_is_incomplete(
+    client, session, users, tmp_path, number
+):
+    """Nonfinite retained values produce a diagnostic instead of a broken response."""
+    task = await _task(
+        session, name="nonfinite-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    path = (
+        Path(trial.trial_uri.removeprefix("file://")) / "verifier/reward-details.json"
+    )
+    path.write_text('{"reward":{"score":' + number + ',"criteria":[]}}')
+    _private(path)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert response.json()["details"] is None
+    assert response.json()["errors"]
+
+
+def test_step_scan_race_preserves_root_artifact_catalog(tmp_path, monkeypatch):
+    """A disappearing local steps directory must not hide safe root reports."""
+    from ge_api.services.trial_artifacts import list_artifacts, read_artifact
+
+    (tmp_path / "steps").mkdir()
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_text('{"reward":{"score":1,"criteria":[]}}')
+    _private(path)
+    original = Path.iterdir
+
+    def disappearing(self):
+        """Model a purge between the directory check and scan."""
+        if self == tmp_path / "steps":
+            raise FileNotFoundError("steps were removed")
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", disappearing)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    assert "verifier/reward-details.json" in [
+        entry.name for entry in list_artifacts(resolved)
+    ]
+    assert read_artifact(resolved, "verifier/reward-details.json") is not None

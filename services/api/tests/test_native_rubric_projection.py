@@ -140,3 +140,12 @@ def test_wordless_native_scoring_is_reported():
     )
     assert projection.criteria == ()
     assert projection.aggregation == "reported"
+
+
+@pytest.mark.parametrize("function", [None, 3, {}, []])
+def test_native_function_id_rejects_non_strings(function):
+    """Malformed native function IDs fail projection rather than response encoding."""
+    config = native_config()
+    config["verifiers"][0]["eval_config_id"] = function
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/grading_config.json", json.dumps(config))])

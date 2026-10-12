@@ -665,10 +665,13 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                     directories.add(f"steps/{parts[0]}/verifier")
     else:
         steps = Path(resolved.trial_dir) / "steps"
-        if steps.is_dir() and not steps.is_symlink():
-            for step in steps.iterdir():
-                if step.is_dir() and not step.is_symlink():
-                    directories.add(f"steps/{step.name}/verifier")
+        try:
+            if steps.is_dir() and not steps.is_symlink():
+                for step in steps.iterdir():
+                    if step.is_dir() and not step.is_symlink():
+                        directories.add(f"steps/{step.name}/verifier")
+        except OSError:
+            pass
     entries.extend(
         _Entry(
             name=f"{directory}/{row.filename}",
@@ -1071,7 +1074,12 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
                 media_type=_media_type(entry.name, entry.kind),
                 size_bytes=size,
                 modified_at=modified_at,
-                truncated=size > MAX_ARTIFACT_BYTES,
+                truncated=size
+                > (
+                    MAX_DETAILS_BYTES
+                    if entry.kind == "reward-details"
+                    else MAX_ARTIFACT_BYTES
+                ),
             )
         )
     for entry in _output_catalog(resolved):
@@ -1122,9 +1130,10 @@ def read_artifact(
         try:
             if entry.kind == "reward-details":
                 if opened.size > MAX_DETAILS_BYTES:
-                    return None
-                payload = opened.read_exact()
-                truncated = False
+                    payload, truncated = opened.read_tail()
+                else:
+                    payload = opened.read_exact()
+                    truncated = False
             elif entry.kind == "output-file":
                 payload = opened.read_exact()
                 truncated = opened.size > MAX_ARTIFACT_BYTES

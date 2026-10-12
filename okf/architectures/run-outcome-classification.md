@@ -1259,6 +1259,7 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
+Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
 The verifier panel reads the registered retained report through `grading-details` and merges
 indexed criterion rows beneath it. Errored criteria become dimension notes. Task-declared
 judge defaults are not reported as the model that judged an attempt, across ingest, repair,

@@ -20,7 +20,7 @@ sources:
 verified:
   - by: "codex/benchmark-grading-manifest-review"
     at: "2026-10-12T15:08:00Z"
-    details: "Dataset-loading documents one authorized manifest read for all grading companions."
+    details: "Dataset-loading documents one authorized manifest read for all grading companions and retained previews for oversized reports."
     method: "Dependency-only: compared the dataset-loading paragraph change and its reference here; Temporal workflows and the rest of this note were not re-verified."
     status: unknown
   - by: "codex/benchmark-grading-evidence-review"

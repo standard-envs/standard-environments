@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "codex/benchmark-grading-artifact-review"
+    at: "2026-10-12T15:14:00Z"
+    details: "Oversized grading reports retain raw truncated previews; disappearing local step directories preserve root artifact discovery."
+    method: "Dependency-only: compared artifact listing and read changes with Normal Harbor runs and output collection; conversion and hosted execution were not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-evidence-review"
     at: "2026-10-12T14:44:00Z"
     details: "Added component coverage for invalid-evidence warnings and preserved reported dimension scores when a criterion ID has the same spelling."

@@ -59,6 +59,7 @@ def normalize_retained_grading(
             try:
                 companion = companions.get(path)
                 document = row.convert(json.loads(artifact.text), companion)
+                json.dumps(document, allow_nan=False)
                 merge_reward_detail_document(details, document, step)
             except (
                 RecursionError,
