@@ -18,6 +18,7 @@ from test_dataset_reads_api import (
 
 from ge_api.db.tables import (
     CLI_TASK_RUN,
+    CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CliJobImport,
     CompletedRound,
@@ -37,7 +38,17 @@ async def _republish(
 ) -> tuple[UUID, list[Task]]:
     """Alpha 2.0.0 with task `changed` rewritten as `version`: its id, pinned tasks."""
     new = await _publication(
-        session, name="alpha", version="2.0.0", seed="a2", task_count=3
+        session,
+        name="alpha",
+        version="2.0.0",
+        seed="a2",
+        task_count=3,
+    )
+    # The catalog lists a name's newest publication; one transaction ties created_at.
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == new)
+        .values(created_at=sa.func.now() + timedelta(seconds=1))
     )
     members = list(
         await session.scalars(
@@ -262,7 +273,7 @@ async def test_catalog_counts_and_labels_runs_of_older_versions(
 
     page = await client.get("/datasets", headers=as_user(READER))
     [alpha] = [i for i in page.json()["items"] if i["name"] == "alpha"]
-    assert alpha["scored_run_count"] == 3
+    assert (alpha["dataset_id"], alpha["scored_run_count"]) == (str(new), 3)
     runs = await client.get(
         f"/runs?dataset_id={new}&graded_only=true", headers=as_user(READER)
     )

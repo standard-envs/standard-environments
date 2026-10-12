@@ -1441,3 +1441,49 @@ async def test_docker_single_job_holds_on_the_publish_too(
                 image_publisher=start,
             )
         assert pending.value.environment == "docker"
+
+
+async def test_docker_group_starts_no_publish_when_a_later_task_refuses(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A publish starts only once every task resolved; a later refusal starts none."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    unrecorded = _docker_bundle(
+        tmp_path / "a", 'docker_image = "pinchbench-grader:0.1.1"'
+    )
+    pulling = _docker_bundle(
+        tmp_path / "b",
+        'docker_image = "pinchbench-grader:0.1.1"',
+        compose="services:\n  a:\n    image: x\n    pull_policy: always\n",
+    )
+    roots = {"sha256:a": unrecorded, "sha256:b": pulling}
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def materialised(_storage, digest):
+        yield roots[digest]
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    tasks = [
+        SimpleNamespace(task_id=None, archive_digest=digest, org="example")
+        for digest in roots
+    ]
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=tasks,
+            session=session,
+            storage=object(),
+            image_publisher=start,
+        )
+    assert started == []

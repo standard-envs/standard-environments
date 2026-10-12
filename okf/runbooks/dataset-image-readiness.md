@@ -190,6 +190,8 @@ not have. Refused as before, without a publish: a ref bound to the task version 
 a digest, ambiguous bindings, a Compose `pull_policy`, a non-admin, and a deployment with
 no publisher; the refusal now names `ge-ingest dataset-images publish <org>` and why a
 start failed.
+A Docker run group starts the publish only after every task resolved, so a later task's
+refusal starts none.
 
 A failed workflow is read to the activity's own error (ticket 458). Temporal wraps
 it under "Activity task failed", and until 458 that wrapper was the whole error a job

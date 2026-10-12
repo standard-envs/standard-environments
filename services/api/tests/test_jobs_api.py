@@ -8090,6 +8090,46 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
 
 
+async def test_a_docker_job_whose_publish_started_is_held_on_the_docker_lane(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """The held row keeps the lane and the images the pending exception carries."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    frozen = "docker.io/acme/env@sha256:" + "e" * 64
+
+    async def pending(*_a, **_k):
+        raise ImagePublishPending(
+            dataset="example",
+            workflow_id="dataset-images/plain/example",
+            run_id="run-7",
+            environment_kwargs={"images": {frozen: frozen}},
+            environment="docker",
+        )
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "sandbox": {"provider": "docker"},
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.environment == "docker"
+    assert job.environment_kwargs == {"images": {frozen: frozen}}
+    assert job.wait_reason == "image_publish"
+
+
 async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
     client, api_app, session, users, task, tmp_path
 ) -> None:

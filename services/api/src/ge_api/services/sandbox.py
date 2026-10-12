@@ -122,11 +122,22 @@ class ImagePublishPending(JobSubmissionRefused):
         environment_kwargs: dict[str, Any],
         environment: str = RunnerEnvironment.GCPBATCH.value,
     ) -> None:
+        """*environment* is the lane the held job is created on."""
         super().__init__(f"waiting for image publish {workflow_id}")
         self.environment = environment
         self.dataset = dataset
         self.workflow_id = workflow_id
         self.run_id = run_id
+        self.environment_kwargs = environment_kwargs
+
+
+class UnrecordedImages(JobSubmissionRefused):
+    """A Docker task whose only refusal is Compose images with no recorded digest:
+    a dataset publish can fix it, so the caller may hold the job on one instead."""
+
+    def __init__(self, message: str, environment_kwargs: dict[str, Any]) -> None:
+        """*environment_kwargs* are the images this submit already froze or pinned."""
+        super().__init__(message)
         self.environment_kwargs = environment_kwargs
 
 
@@ -365,22 +376,22 @@ async def resolve_sandbox(
         environment = settings.runner.environment.value
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
-        return environment, await _docker_frozen_images(
+        return environment, await _docker_or_hold(
+            image_publisher,
             task,
             storage=storage,
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
-            image_publisher=image_publisher,
         )
     if selection.provider == "docker":
-        return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
+        return RunnerEnvironment.DOCKER.value, await _docker_or_hold(
+            image_publisher,
             task,
             storage=storage,
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
-            image_publisher=image_publisher,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -588,7 +599,6 @@ async def _docker_frozen_images(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
-    image_publisher: ImagePublishStarter | None = None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
@@ -621,7 +631,6 @@ async def _docker_frozen_images(
             trusted_runtime=trusted_runtime,
             egress_sidecar_image=egress_sidecar_image,
             bootstrap_pins=bootstrap_pins,
-            image_publisher=image_publisher,
         )
 
 
@@ -678,10 +687,9 @@ async def _docker_images_from(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
-    image_publisher: ImagePublishStarter | None = None,
 ) -> dict[str, Any]:
     """The Docker lane's image map from the task's Compose files; images with no
-    recorded digest start the dataset publish and hold the job on it."""
+    recorded digest raise `UnrecordedImages`, which a publish can fix."""
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(
@@ -752,23 +760,14 @@ async def _docker_images_from(
         fallback, missing = await registry_image_map(session, missing)
         images.update(fallback)
     if missing:
-        started, failure = await _start_publish(task.org, image_publisher)
-        if started is not None:
-            raise ImagePublishPending(
-                dataset=task.org,
-                workflow_id=started[0],
-                run_id=started[1],
-                environment_kwargs={"images": images} if images else {},
-                environment=RunnerEnvironment.DOCKER.value,
-            )
-        raise JobSubmissionRefused(
+        raise UnrecordedImages(
             "docker refused at submit: "
             + "; ".join(
                 f"image {ref!r} has no recorded central registry digest; "
                 f"publish it with `ge-ingest dataset-images publish {task.org}`"
                 for ref in missing
-            )
-            + (f" (auto-publish unavailable: {failure})" if failure else "")
+            ),
+            {"images": images} if images else {},
         )
     return {"images": images} if images else {}
 
@@ -796,7 +795,10 @@ async def resolve_run_group_sandboxes(
     bootstrap_pins: dict[str, str] = {}
     if selection.provider == "docker":
         docker: list[
-            tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
+            tuple[str, dict[str, Any]]
+            | ImagePublishPending
+            | SandboxPreflightPending
+            | UnrecordedImages
         ] = []
         for task in tasks:
             try:
@@ -807,13 +809,21 @@ async def resolve_run_group_sandboxes(
                     trusted_runtime=_trusted_runtime(task, trusted_ids),
                     egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
                     bootstrap_pins=bootstrap_pins,
-                    image_publisher=image_publisher,
                 )
-            except ImagePublishPending as pending:
-                docker.append(pending)
+            except UnrecordedImages as refusal:
+                docker.append(refusal)
             else:
                 docker.append((RunnerEnvironment.DOCKER.value, frozen))
-        return docker
+        # Every task resolved without another refusal: only now start the publishes.
+        held: list[
+            tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
+        ] = []
+        for task, entry in zip(tasks, docker, strict=True):
+            if isinstance(entry, UnrecordedImages):
+                held.append(await _hold_on_publish(task, entry, image_publisher))
+            else:
+                held.append(entry)
+        return held
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
         ("project_id", settings.gcpbatch.project),
@@ -1003,6 +1013,38 @@ async def _group_facts(
         gpus = _task_gpus(toml) if toml is not None else {}
         steps = _step_verifier_reasons(toml) if toml is not None else []
     return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
+
+
+async def _docker_or_hold(
+    publisher: ImagePublishStarter | None, task: StoredRunSubject, **kwargs: Any
+) -> dict[str, Any]:
+    """`_docker_frozen_images`, or `ImagePublishPending` once a publish is started
+    for images that have no recorded digest."""
+    try:
+        return await _docker_frozen_images(task, **kwargs)
+    except UnrecordedImages as refusal:
+        raise await _hold_on_publish(task, refusal, publisher) from None
+
+
+async def _hold_on_publish(
+    task: StoredRunSubject,
+    refusal: UnrecordedImages,
+    publisher: ImagePublishStarter | None,
+) -> ImagePublishPending:
+    """Start *task*'s dataset publish and hold on it, or raise *refusal*, naming why a
+    start failed, when there is no publisher or it cannot start."""
+    started, failure = await _start_publish(task.org, publisher)
+    if started is None:
+        if failure:
+            refusal.args = (f"{refusal} (auto-publish unavailable: {failure})",)
+        raise refusal
+    return ImagePublishPending(
+        dataset=task.org,
+        workflow_id=started[0],
+        run_id=started[1],
+        environment_kwargs=refusal.environment_kwargs,
+        environment=RunnerEnvironment.DOCKER.value,
+    )
 
 
 async def _start_publish(
