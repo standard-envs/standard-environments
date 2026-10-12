@@ -137,6 +137,10 @@ def load_attestations(
     problems: list[AttestationProblem] = []
     for path in sorted((okf_dir / ATTESTATIONS_DIR).glob("*.yaml")):
         source = path.relative_to(okf_dir.parent).as_posix()
+        if path.is_symlink():
+            # Never read through a planted link: its contents could reach a report.
+            problems.append(AttestationProblem(source, "is a symlink and is not read"))
+            continue
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
@@ -153,8 +157,12 @@ def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Pat
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "pr"
     # The hash keeps names that slug alike (`okf/foo`, `okf-foo`) in files of their own.
     tag = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:6]
+    folder = okf_dir / ATTESTATIONS_DIR
+    # A branch keeps the file it started, whatever day it records on.
+    for held in sorted(folder.glob(f"????-??-??-{slug}-{tag}.yaml")):
+        return held
     stamp = (today or datetime.now(UTC).date()).isoformat()
-    return okf_dir / ATTESTATIONS_DIR / f"{stamp}-{slug}-{tag}.yaml"
+    return folder / f"{stamp}-{slug}-{tag}.yaml"
 
 
 def render_record(record: AttestationRecord) -> str:

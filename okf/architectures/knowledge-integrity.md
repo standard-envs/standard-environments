@@ -53,7 +53,7 @@ re-verification.
 
 `ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A record for a note since renamed or deleted is harmless history and is not an error.
 `ge-okf impact` counts a note a record the PR adds to an attestation file names as updated,
-as an edit to it would; records the file already held at the merge base do not count. The graph's trust tier counts a note's own `verified` entries and its
+as an edit to it would; a record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose
 every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its
 own timestamp or its latest attestation, whichever is later, a dependency-only record

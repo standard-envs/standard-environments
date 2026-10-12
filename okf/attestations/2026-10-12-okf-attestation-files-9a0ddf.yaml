@@ -40,3 +40,10 @@
   status: pass
   method: "Read the Attestation files section against attestations.py (attestation_path, parse_records), cli.py attest_cmd (blank by, parsed-note and symlink refusals) and impact.py (_base_records); the eight new test_attestations tests fail on 7961cb98c and pass here. The rest of the note was not re-read."
   details: "Review round 2: the file name carries a hash; attest refuses a blank author, non-notes and symlinks; impact counts only records new since the merge base."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/lane5"
+  at: "2026-10-12T14:38:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Attestation files section against attestations.py (attestation_path reuse, symlink skip) and impact.py (_base_records over every attestation file at the merge base, yaml-only exclusion); four new test_attestations tests fail on fcc2d173c and pass here. Passages outside that section were not re-read."
+  details: "Review round 3: impact compares against all base records; symlinked attestation files are not read; a branch keeps one file."

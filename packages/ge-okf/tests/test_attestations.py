@@ -531,3 +531,60 @@ def test_attest_takes_the_branch_of_the_target_repository(
 
     assert result.exit_code == 0, result.output
     assert list((okf / "attestations").glob("*-feat-mine-*.yaml"))
+
+
+def test_copying_an_old_attestation_file_does_not_satisfy_impact(
+    repository: Path,
+) -> None:
+    """A record already in some file at the merge base is not new under a new name."""
+    _attest(repository / "okf", PASS)
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    _attest(repository / "okf", PASS, name="2026-10-13-copy.yaml")
+
+    copied = check_impact(repository / "okf", base=base, workspace_root=repository)
+    _attest(repository / "okf", DEPENDENCY, name="2026-10-13-copy.yaml")
+    stamped = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not copied.is_current
+    assert stamped.is_current
+
+
+def test_a_symlinked_attestation_file_is_a_problem_and_is_not_read(
+    tmp_path: Path,
+) -> None:
+    """A planted link is reported unopened, so its contents reach no report."""
+    okf = _bundle(tmp_path)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOPSECRET: [unclosed\n", encoding="utf-8")
+    (okf / "attestations").mkdir()
+    (okf / "attestations" / "leak.yaml").symlink_to(secret)
+
+    records, problems = load_attestations(okf)
+
+    assert records == [] and "symlink" in problems[0].message
+    assert "TOPSECRET" not in problems[0].message
+
+
+def test_attest_keeps_one_file_for_a_branch_across_days(tmp_path: Path) -> None:
+    """The branch's later records go to the file it started, not a new dated one."""
+    okf = _bundle(tmp_path)
+    first = attestation_path(okf, "n", date(2026, 10, 12))
+    first.parent.mkdir()
+    first.write_text(PASS, encoding="utf-8")
+
+    assert attestation_path(okf, "n", date(2026, 10, 13)) == first
+
+
+def test_a_non_yaml_file_under_the_attestation_folder_is_still_a_source_change(
+    repository: Path,
+) -> None:
+    """Only a YAML file there is an attestation; any other file there is not exempt."""
+    base = _commit(repository)
+    stray = repository / "okf/attestations/notes.txt"
+    stray.parent.mkdir()
+    stray.write_text("x\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert "okf/attestations/notes.txt" in report.unmapped_paths
