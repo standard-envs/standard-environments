@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ge_core import repo_tasks
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, TreeEntry
 from ge_core.repo_tasks import (
     FILES_IN_FLIGHT,
@@ -210,7 +211,10 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
     assert closed == ["task.toml"]
 
 
-async def test_a_folder_reads_several_files_from_github_at_once() -> None:
+@pytest.mark.parametrize("window", [1, 2, FILES_IN_FLIGHT])
+async def test_a_folder_reads_several_files_from_github_at_once(
+    window: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """GitHub's answers for the next files start while one file streams, so a folder of
     many small files waits a round trip per batch, never past FILES_IN_FLIGHT."""
     live: set[str] = set()
@@ -229,11 +233,12 @@ async def test_a_folder_reads_several_files_from_github_at_once() -> None:
         finally:
             live.discard(file.path)
 
+    monkeypatch.setattr(repo_tasks, "FILES_IN_FLIGHT", window)
     files = [entry(f"f{i}", size=2) for i in range(20)]
     data = await _collect(packed(files, read))
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
         assert archive.getnames() == [file.path for file in files]
-    assert peak == FILES_IN_FLIGHT and live == set()
+    assert peak == window and live == set()
 
 
 def _tracked() -> tuple[

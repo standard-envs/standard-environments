@@ -138,20 +138,16 @@ async def packed(
     # Up to FILES_IN_FLIGHT answers begin at once; each holds only its first chunk.
     ahead: deque[asyncio.Task[Opened]] = deque()
 
-    def refill(open_now: int) -> None:
-        """Start reads until *open_now* plus those ahead reach FILES_IN_FLIGHT."""
-        while (
-            open_now + len(ahead) < FILES_IN_FLIGHT
-            and (nxt := next(upcoming, None)) is not None
-        ):
-            ahead.append(asyncio.ensure_future(_opened(read, nxt)))
-
     try:
-        refill(0)
         for entry in files:
+            # Topped up only once the previous file closed, so at most FILES_IN_FLIGHT.
+            while (
+                len(ahead) < FILES_IN_FLIGHT
+                and (nxt := next(upcoming, None)) is not None
+            ):
+                ahead.append(asyncio.ensure_future(_opened(read, nxt)))
             first, chunks = await ahead.popleft()
             try:
-                refill(1)
                 info = tarfile.TarInfo(entry.path)
                 info.size = entry.size
                 info.mode = REGULAR_MODES[entry.mode]
