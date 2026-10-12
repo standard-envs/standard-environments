@@ -206,6 +206,8 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     return sa.and_(
         _operator_retry_candidates(group),
         JobSubmission.failure_stage == "grader",
+        # Graded in place: Harbor cannot regrade the task, so Retry reruns it whole.
+        ~JobSubmission.sandbox_graded_in_place,
         ran_for_one_slot,
         sa.or_(
             output_ref_alone,

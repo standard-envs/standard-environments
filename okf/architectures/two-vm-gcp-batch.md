@@ -180,7 +180,8 @@ phase's `done.json` lands, and reads the agent tree as the job's output
 machine, so the judge role reaches the verifier on the agent VM: inside the agent's
 own container for a shared verifier, where a later step also runs. A failed in-place
 job is rerun whole on retry, even when only its verifier failed (stage `grader`;
-`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`), and the
+`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`, and the
+run-group Regrade count leaves it out), and the
 Regrade button and `retry-grading` still refuse the task with the same reasons. A
 launch marks each task by its own task.toml (`graded_in_place` is a per-task kwarg on
 the gcpbatch lane row), so one benchmark can mix one-phase and
