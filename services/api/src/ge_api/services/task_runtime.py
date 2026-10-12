@@ -19,7 +19,7 @@ from ge_core.harbor.image_sources import (
 from ge_core.task_tree import TaskPath
 
 _FROM = re.compile(
-    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?[ \t\r]*$",
+    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -114,7 +114,7 @@ def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
             for line in dockerfile_instructions(dockerfile)
             if (m := _FROM.match(line))
         ]
-    except ImageSourceError:
+    except (ImageSourceError, ValueError):
         return list(_FROM.finditer(dockerfile))
 
 

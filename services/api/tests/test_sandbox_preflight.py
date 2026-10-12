@@ -101,6 +101,12 @@ def test_dockerfile_froms_are_read_by_instruction(tmp_path) -> None:
 
     dockerfile.write_text("FROM alpine:3.22\nRUN cat <<'EOF'\nunterminated\n")
     assert local_image_references(tmp_path) == ["alpine:3.22"]
+    # An unclosed quote in a heredoc opener makes shlex raise ValueError.
+    dockerfile.write_text("FROM alpine:3.22\nRUN cat <<'EOF\n")
+    assert local_image_references(tmp_path) == ["alpine:3.22"]
+    # The fallback is the old line scan: a continued FROM is still read.
+    dockerfile.write_text("FROM ubuntu:24.04 \\\n  AS b\nRUN cat <<'EOF\n")
+    assert local_image_references(tmp_path) == ["ubuntu:24.04"]
 
 
 def test_a_prebuilt_docker_image_skips_its_roles_dockerfile(tmp_path) -> None:
