@@ -92,6 +92,9 @@ def _spec(
     group_id: UUID | None,
     job_ids: list[UUID] | None,
     max_jobs: int | None = MAX_ANALYSIS_JOBS,
+    *,
+    analysis_ids: list[UUID] | None = None,
+    baseline_analysis_id: UUID | None = None,
 ) -> AnalysisTargetSpec:
     """The one target the query names, or 422."""
     try:
@@ -100,6 +103,8 @@ def _spec(
             group_id=group_id,
             job_ids=job_ids or [],
             max_jobs=max_jobs,
+            analysis_ids=analysis_ids or [],
+            baseline_analysis_id=baseline_analysis_id,
         )
     except AnalysisRefused as exc:
         raise HTTPException(
@@ -145,11 +150,11 @@ def analysis_read(
         round_id=row.round_id,
         round_revision=row.round_revision,
         current_revision=current,
-        stale=current is not None
-        and row.round_revision is not None
-        and row.round_revision < current,
+        stale=row.analysis_id in facts.stale,
         membership_digest=row.membership_digest,
         group_id=row.group_id,
+        previous_analysis_id=row.previous_analysis_id,
+        baseline_analysis_id=row.baseline_analysis_id,
         job_ids=facts.job_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
@@ -374,10 +379,24 @@ async def launch_analysis(
     # principal asked that selecting a whole run analyze all of it; the admin who pays
     # limits use with the launch switch and their ceiling, and the walk is bounded per
     # trial by its stored manifest.
-    spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
+    spec = _spec(
+        body.round_id,
+        body.group_id,
+        body.job_ids,
+        max_jobs=None,
+        analysis_ids=body.analysis_ids,
+        baseline_analysis_id=body.baseline_analysis_id,
+    )
     try:
         row = await launch_plugin_run(
-            session, services, settings, spec, principal, body.plugin, catalogs=catalogs
+            session,
+            services,
+            settings,
+            spec,
+            principal,
+            body.plugin,
+            catalogs=catalogs,
+            previous_analysis_id=body.previous_analysis_id,
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
@@ -422,10 +441,21 @@ async def read_analysis(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
     read = analysis_read(row, await _author(session, row), facts)
-    found_round = (
-        await session.get(CompletedRound, row.round_id) if row.round_id else None
+    context = (
+        await session.get(Analysis, row.baseline_analysis_id)
+        if row.baseline_analysis_id
+        else row
     )
-    group = await session.get(RunGroup, row.group_id) if row.group_id else None
+    found_round = (
+        await session.get(CompletedRound, context.round_id)
+        if context and context.round_id
+        else None
+    )
+    group = (
+        await session.get(RunGroup, context.group_id)
+        if context and context.group_id
+        else None
+    )
     return AnalysisDetailRead(
         **read.model_dump(),
         dataset_id=(

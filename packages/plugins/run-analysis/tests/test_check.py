@@ -212,3 +212,17 @@ def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():
     problems = ra_check.check_loop(block, prior)
 
     assert any("more than once" in problem for problem in problems), problems
+
+
+def test_behavior_metadata_requires_evidence_and_distinguishes_inference():
+    """Old reports remain valid; new observations require explicit provenance."""
+    assert ra_check.check_observations({}) == []
+    observation = {
+        "kind": "repeated_work",
+        "finding": "The same search was repeated",
+        "basis": "inferred",
+        "evidence": [{"path": "raw/trial/agent/trajectory.json", "locator": "steps 2 and 4"}],
+    }
+    assert ra_check.check_observations({"observations": [observation]}) == []
+    assert ra_check.check_observations({"observations": [{**observation, "evidence": []}]})
+    assert ra_check.check_observations({"observations": [{**observation, "basis": "certain"}]})

@@ -30,7 +30,7 @@ MANIFEST_NAME = "plugin.toml"
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
-TargetKind = Literal["round", "run_group", "jobs"]
+TargetKind = Literal["round", "run_group", "jobs", "comparison"]
 
 
 def plugins_root() -> Path | None:

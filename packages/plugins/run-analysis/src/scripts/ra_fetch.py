@@ -248,6 +248,22 @@ def job_executions(
                 "error_excerpt": (job.get("last_error") or "")[:400],
                 "tokens_in": facts.get("n_input_tokens"),
                 "tokens_out": facts.get("n_output_tokens"),
+                "tokens_cached": facts.get("n_cache_tokens"),
+                "cost_usd": facts.get("cost_usd"),
+                "cost_measurement_source": facts.get("cost_measurement_source"),
+                "configuration": {
+                    key: facts.get(key)
+                    for key in (
+                        "agent_name",
+                        "agent_version",
+                        "reported_agent_version",
+                        "model_provider",
+                        "resolved_model_name",
+                        "judge",
+                        "verifier_environment_mode",
+                        "task_digest",
+                    )
+                },
                 "files": {"dir": None, "count": 0, "bytes": 0, "omitted": [], "complete": trial is None},
             }
         )
@@ -465,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument(
         "--job", action="append", default=[], help="job id, for one task's run; repeatable for a set of tasks"
     )
+    which.add_argument("--comparison", help="a staged comparison analysis id")
     which.add_argument("--round", help="one completed leaderboard round id")
     parser.add_argument("--benchmark", help="benchmark id, needed to look up a short run-group id")
     parser.add_argument("--out", required=True, type=Path, help="output folder")
@@ -477,6 +494,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
+    if args.comparison:
+        import ra_compare
+
+        if args.recorded is None:
+            raise Fatal("comparisons read staged source analyses; --recorded is required")
+        summary = ra_compare.prepare(args.recorded, args.out)
+        emit(summary, args.json, [summary["brief"]])
+        return EXIT_OK
     index_path = args.out / INDEX_NAME
     previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
     bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar")

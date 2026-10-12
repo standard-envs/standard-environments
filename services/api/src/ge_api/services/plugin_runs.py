@@ -17,6 +17,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    AnalysisSource,
     CompletedRound,
     PluginSettings,
     UserCredential,
@@ -24,6 +25,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyses import (
     AnalysisTargetMissing,
     AnalysisTargetSpec,
+    analysis_facts,
     may_cancel,
     place_round,
     resolve_target,
@@ -255,6 +257,7 @@ async def launch_plugin_run(
     name: str,
     *,
     catalogs: ModelCatalogService | None,
+    previous_analysis_id: UUID | None = None,
 ) -> Analysis:
     """Queue one run of plugin *name* over *spec* on the admin's saved pick; the
     worker runs it. The caller's run on the same target still queued is returned."""
@@ -289,7 +292,24 @@ async def launch_plugin_run(
     # stops queued and running analyses, and any admin can switch the plugin off.
     if not await parties_active(session, credential.user_id):
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
-    active = await _active_launch(session, spec, principal, found.name)
+    previous = (
+        await session.get(Analysis, previous_analysis_id)
+        if previous_analysis_id
+        else None
+    )
+    if previous_analysis_id is not None:
+        facts = await analysis_facts(session, [previous] if previous else [], principal)
+        if (
+            previous is None
+            or previous.analysis_id not in facts.readable
+            or previous.status != AnalysisStatus.READY
+        ):
+            raise PluginRunRefused(
+                "previous analysis is unavailable", code="target_missing"
+            )
+    active = await _active_launch(
+        session, spec, principal, found.name, previous_analysis_id
+    )
     if active is not None:
         return active
     try:
@@ -336,7 +356,16 @@ async def launch_plugin_run(
         credential_id=credential.credential_id,
         submitted_by=principal.user_id,
         status=AnalysisStatus.QUEUED,
+        previous_analysis_id=previous_analysis_id,
+        baseline_analysis_id=spec.baseline_analysis_id,
+        public_inputs=(
+            previous.public_inputs and previous.target_kind == AnalysisTarget.ROUND
+        )
+        if previous
+        else True,
     )
+    if spec.kind == AnalysisTarget.COMPARISON:
+        analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)
     session.add(analysis)
@@ -345,18 +374,30 @@ async def launch_plugin_run(
         AnalysisJob(analysis_id=analysis.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
     )
+    session.add_all(
+        AnalysisSource(analysis_id=analysis.analysis_id, source_analysis_id=source_id)
+        for source_id in spec.analysis_ids
+    )
     await session.flush()
     return analysis
 
 
 async def _active_launch(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, name: str
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    name: str,
+    previous_analysis_id: UUID | None = None,
 ) -> Analysis | None:
     """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
     clicks cannot both start one; a second click returns it."""
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
-    named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
+    named = (
+        spec.round_id
+        or spec.group_id
+        or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
+    )
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
@@ -370,6 +411,10 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
+            Analysis.baseline_analysis_id.is_not_distinct_from(
+                spec.baseline_analysis_id
+            ),
         )
         .order_by(Analysis.created_at.desc())
     )
@@ -384,7 +429,15 @@ async def _active_launch(
     )
     for analysis_id, job_id in links:
         jobs[analysis_id].add(job_id)
-    wanted = set(spec.job_ids)
+    if spec.kind == AnalysisTarget.COMPARISON:
+        links = await session.execute(
+            sa.select(
+                AnalysisSource.analysis_id, AnalysisSource.source_analysis_id
+            ).where(AnalysisSource.analysis_id.in_(jobs))
+        )
+        for analysis_id, source_id in links:
+            jobs[analysis_id].add(source_id)
+    wanted = set(spec.analysis_ids or spec.job_ids)
     return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
 
 

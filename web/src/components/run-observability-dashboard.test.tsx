@@ -1,0 +1,54 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { RunObservabilityDashboard, type ObservedRun } from "./run-observability-dashboard";
+import type { ExecutionMetrics } from "@/data/observability";
+
+vi.mock("@/data/run-observability", () => ({ loadRunTraces: vi.fn(async (report) => ({ ...report, executions: report.executions.map((e: ExecutionMetrics) => ({ ...e, trace_status: "available", trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 10, cached_tokens: 50, cost_usd: .000393096 }], metrics: { ...e.metrics, cost_usd: { value: .000393096, source: "harbor_context", covered: 1, eligible: 1 } } })) })) }));
+import { loadRunTraces } from "@/data/run-observability";
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+/** Represent recorded failures separately from scored zeroes and missing costs. */
+function row(id: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
+  return { execution_id: id, trial_id: id, task_id: "immutable-task", task_name: "org/task", capability: "Review", configuration: {}, harness: "codex", model: "m", outcome, reward, metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable" };
+}
+
+/** Mount with independent query caches for each test. */
+function mount() {
+  const runs: ObservedRun[] = [
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("one", 0), row("two", null, "failed")] } },
+    { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
+  ];
+  return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+}
+
+it("drills from the outcome chart into failed trial evidence", async () => {
+  const user = userEvent.setup();
+  mount();
+  expect(screen.getByText("1 scored / 2 executions")).toBeInTheDocument();
+  expect(screen.getByText("Score and reported cost ($) must both be recorded.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "failed 1" }));
+  expect(screen.getByRole("tab", { name: "Trial explorer" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("link", { name: "org/task" })).toHaveAttribute("href", "/trials/two");
+});
+
+it("compares shared scored tasks without counting execution failures as zeros", async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByText(/1 shared scored tasks · 1 improved · 0 regressed · mean paired change 0.5/, { selector: "p" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "reward across selected runs" })).toBeInTheDocument();
+});
+
+it("automatically enriches every selected run and exposes token lines and subcent costs", async () => {
+  const user = userEvent.setup();
+  mount();
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledTimes(2));
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(await screen.findByRole("img", { name: "input_tokens by agent turn for selected runs" })).toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Token metric" }), "output_tokens");
+  expect(screen.getByRole("img", { name: "output_tokens by agent turn for selected runs" })).toBeInTheDocument();
+  expect(screen.getAllByText("$0.000393").length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: /Calculation: Each line is one run/ })).toBeInTheDocument();
+});

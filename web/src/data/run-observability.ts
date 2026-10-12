@@ -1,0 +1,109 @@
+import { z } from "zod";
+import { trialWireSchema } from "./client";
+import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
+import { API_BASE_URL } from "@/lib/api-base";
+import type { ExecutionMetrics, MetricsReport } from "./observability";
+
+/** Read existing authorized APIs; observability never launches or changes an analysis. */
+async function read(path: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+  if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
+  return response.json();
+}
+
+/** Keep artifact and trial reads bounded while retaining source order. */
+export async function boundedMap<T, R>(rows: T[], fn: (row: T) => Promise<R>): Promise<R[]> {
+  const result: R[] = new Array(rows.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= rows.length) return;
+      result[index] = await fn(rows[index]);
+    }
+  }));
+  return result;
+}
+
+/** Attach explicit coverage to indexed fields, including measured zero. */
+function measured(value: number | null, source: string) {
+  return { value, source, covered: value == null ? 0 : 1, eligible: 1 };
+}
+
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() });
+const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional() });
+
+/** Project the chosen private run directly, including failed and cancelled attempts. */
+export async function fetchRunObservability(groupId: string, signal: AbortSignal): Promise<MetricsReport> {
+  const group = await fetchRunGroup(groupId, signal);
+  const rows = [];
+  let cursor: string | null = null;
+  do {
+    const page = await fetchRunGroupLineage(groupId, { limit: 200, cursor }, signal);
+    rows.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  const executions = (await boundedMap(rows, async (row): Promise<ExecutionMetrics[]> => {
+    const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
+    const target = group.targets[row.targetOrdinal];
+    const base: ExecutionMetrics = {
+      execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
+      draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
+      model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
+      configuration: { agent_version: target?.harnessVersion, environment: group.environment, judge: target?.judge, reasoning_effort: target?.reasoningEffort },
+      metrics: {}, tools: {}, findings: {}, criteria: [],
+    };
+    if (!job.trial_ids.length) return [base];
+    return boundedMap(job.trial_ids, async (id) => {
+      const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
+      const scored = trial.rewards.some((r) => r.status === "scored") && !trial.rewards.some((r) => r.status === "errored");
+      const failed = trial.attempt_outcome === "failed" || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
+      const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
+      return { ...base, execution_id: id, trial_id: id, task_name: trial.task_name,
+        started_at: trial.started_at, finished_at: trial.finished_at,
+        outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
+        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ name: c.criterion_name ?? c.criterion_id, score: c.score })),
+        metrics: {
+          input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
+          cached_tokens: measured(trial.n_cache_tokens, "indexed trial"), cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
+          wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),
+        },
+        findings: { error_type: trial.attempt_failure?.code ?? trial.exception_type, weaknesses: trial.attempt_failure?.message ? [trial.attempt_failure.message] : [] },
+      };
+    });
+  })).flat();
+  return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
+}
+
+/** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */
+export async function loadRunTraces(report: MetricsReport): Promise<MetricsReport> {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  const { deriveRun } = await import("@/lib/atif");
+  let unreadable = 0;
+  const executions = await boundedMap(report.executions, async (entry) => {
+    if (!entry.trial_id) return entry;
+    try {
+      const recorded = await fetchRecordedTrajectory(entry.trial_id);
+      if (recorded?.kind !== "trajectory") { unreadable++; return entry; }
+      const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };
+      const derived = deriveRun(trajectory);
+      const modelSteps = trajectory.steps.filter((s) => s.source === "agent");
+      const calls = modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []);
+      const metrics = { ...entry.metrics,
+        trace_cost_usd: measured(trajectory.final_metrics?.total_cost_usd ?? null, "primary ATIF final_metrics.total_cost_usd"),
+        tool_calls: measured(derived.summary.toolCallCount, "primary ATIF trace"),
+        steps: measured(derived.summary.stepCount, "primary ATIF trace"),
+        llm_calls: { value: calls.length ? calls.reduce((a, b) => a + b, 0) : null, source: "ATIF steps", covered: calls.length, eligible: modelSteps.length },
+      };
+      return { ...entry,
+        trace_steps: modelSteps.map((step, i) => ({ turn: i + 1, input_tokens: step.metrics?.prompt_tokens ?? null,
+          output_tokens: step.metrics?.completion_tokens ?? null, cached_tokens: step.metrics?.cached_tokens ?? null, cost_usd: step.metrics?.cost_usd ?? null })),
+        trace_metadata: { schema_version: trajectory.schema_version, agent: trajectory.agent.name,
+          version: trajectory.agent.version ?? null, model: trajectory.agent.model_name ?? null },
+        trace_status: "available" as const, metrics,
+        tools: Object.fromEntries(derived.tools.map((t) => [t.name, t.calls])),
+      };
+    } catch { unreadable++; return entry; }
+  });
+  return { ...report, scope: `${report.scope}; primary trace reads requested (${unreadable} absent, truncated or unreadable)`, executions };
+}

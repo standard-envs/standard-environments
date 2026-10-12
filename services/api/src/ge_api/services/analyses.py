@@ -15,6 +15,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    AnalysisSource,
     AnalysisTarget,
     CompletedRound,
     JobSubmission,
@@ -92,6 +93,8 @@ class AnalysisTargetSpec:
     round_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: tuple[UUID, ...] = ()
+    analysis_ids: tuple[UUID, ...] = ()
+    baseline_analysis_id: UUID | None = None
 
 
 def target_spec(
@@ -100,6 +103,8 @@ def target_spec(
     group_id: UUID | None,
     job_ids: Sequence[UUID],
     max_jobs: int | None = MAX_ANALYSIS_JOBS,
+    analysis_ids: Sequence[UUID] = (),
+    baseline_analysis_id: UUID | None = None,
 ) -> AnalysisTargetSpec:
     """The one target the arguments name; refused when they name none or several, or
     more than *max_jobs* jobs (None for a launch, which reads every job it is given)."""
@@ -109,16 +114,29 @@ def target_spec(
             (AnalysisTarget.ROUND, round_id is not None),
             (AnalysisTarget.RUN_GROUP, group_id is not None),
             (AnalysisTarget.JOBS, bool(job_ids)),
+            (AnalysisTarget.COMPARISON, bool(analysis_ids)),
         )
         if given
     ]
     if len(named) != 1:
         raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
+    sources = tuple(dict.fromkeys(analysis_ids))
+    if sources and (len(sources) < 2 or baseline_analysis_id not in sources):
+        raise AnalysisRefused(
+            "a comparison needs at least two analyses and a baseline among them"
+        )
+    if baseline_analysis_id is not None and not sources:
+        raise AnalysisRefused("baseline_analysis_id requires analysis_ids")
     unique = tuple(dict.fromkeys(job_ids))
     if max_jobs is not None and len(unique) > max_jobs:
         raise AnalysisRefused(f"an analysis names at most {max_jobs} jobs")
     return AnalysisTargetSpec(
-        kind=named[0], round_id=round_id, group_id=group_id, job_ids=unique
+        kind=named[0],
+        round_id=round_id,
+        group_id=group_id,
+        job_ids=unique,
+        analysis_ids=sources,
+        baseline_analysis_id=baseline_analysis_id,
     )
 
 
@@ -128,9 +146,23 @@ async def resolve_target(
     principal: Principal,
     *,
     finished_only: bool = False,
-) -> CompletedRound | RunGroup | list[JobSubmission]:
+) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
     upload passes *finished_only*, so its jobs must be finished runs."""
+    if spec.kind is AnalysisTarget.COMPARISON:
+        sources = list(
+            await session.scalars(
+                sa.select(Analysis).where(Analysis.analysis_id.in_(spec.analysis_ids))
+            )
+        )
+        facts = await analysis_facts(session, sources, principal)
+        if len(sources) != len(spec.analysis_ids) or any(
+            row.analysis_id not in facts.readable
+            or row.target_kind == AnalysisTarget.COMPARISON
+            for row in sources
+        ):
+            raise AnalysisTargetMissing("a comparison source is unavailable")
+        return sources
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
         if round_row is None:
@@ -264,6 +296,7 @@ class AnalysisFacts:
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
     cancellable: frozenset[UUID] = frozenset()
+    stale: frozenset[UUID] = frozenset()
 
 
 def may_cancel(analysis: Analysis, principal: Principal) -> bool:
@@ -316,8 +349,42 @@ async def analysis_facts(
         )
         owners = {job_id: owner for job_id, owner in found_owners.all()}
 
+    comparison_ids = [
+        row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
+    ]
+    comparisons: dict[UUID, list[Analysis]] = {}
+    if comparison_ids:
+        links = await session.execute(
+            sa.select(AnalysisSource.analysis_id, Analysis)
+            .join(Analysis, Analysis.analysis_id == AnalysisSource.source_analysis_id)
+            .where(AnalysisSource.analysis_id.in_(comparison_ids))
+        )
+        for comparison_id, source in links:
+            comparisons.setdefault(comparison_id, []).append(source)
+        originals = [
+            source
+            for linked in comparisons.values()
+            for source in linked
+            if source.target_kind != AnalysisTarget.COMPARISON
+        ]
+        source_facts = await analysis_facts(session, originals, principal)
+    else:
+        source_facts = None
+
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if not row.public_inputs and not (
+            principal.is_admin or row.submitted_by == principal.user_id
+        ):
+            return False
+        if row.target_kind == AnalysisTarget.COMPARISON:
+            sources = comparisons.get(row.analysis_id, [])
+            return (
+                bool(sources)
+                and (principal.is_admin or row.submitted_by == principal.user_id)
+                and source_facts is not None
+                and all(s.analysis_id in source_facts.readable for s in sources)
+            )
         if row.target_kind == AnalysisTarget.ROUND:
             # A report that read only its launcher's runs is open to all; one that read
             # another's (an admin's launch reads every member) goes to admins and them.
@@ -341,6 +408,22 @@ async def analysis_facts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        stale=frozenset(
+            row.analysis_id
+            for row in rows
+            if (
+                row.round_id is not None
+                and row.round_revision is not None
+                and revisions.get(row.round_id, row.round_revision) > row.round_revision
+            )
+            or (
+                source_facts is not None
+                and any(
+                    source.analysis_id in source_facts.stale
+                    for source in comparisons.get(row.analysis_id, [])
+                )
+            )
+        ),
         cancellable=frozenset(
             row.analysis_id
             for row in rows
@@ -362,6 +445,10 @@ async def list_analyses(
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
+    if not principal.is_admin:
+        query = query.where(
+            sa.or_(Analysis.public_inputs, Analysis.submitted_by == principal.user_id)
+        )
     if only is not None:
         query = query.where(Analysis.status == only)
     if spec.kind is AnalysisTarget.ROUND:

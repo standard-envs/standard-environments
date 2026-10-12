@@ -1776,6 +1776,9 @@ The import records that store's scope beside its private snapshot digest; the co
   layer; its result document is the bucket's one named object,
   `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
   these through the CAS client, never through `batch_cas`.
+  Run-analysis reports now include `metrics.json`; comparison inputs pin source
+  report manifests and copy their summary, metrics and recommendations into the
+  staged CAS layer. Previous recommendations are staged alongside ordinary inputs.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2255,6 +2258,25 @@ health, a live probe and the model against its catalog, then queues an analysis 
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled`.
 
+Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
+`baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
+reuse includes membership, baseline and previous-analysis context. Comparison
+sources cannot themselves be comparisons. Every source is authorized at launch,
+staging and read time. Comparison reports are private to the launcher and admins;
+adding private previous recommendations also makes an otherwise public analysis
+private. A source round's stale revision propagates to its comparison.
+
+The shared Analyze tab on private and standard benchmarks selects groups or public
+registered rounds, launches each master, and queues a comparison that waits for them.
+It reads the last ready report even after a newer failure. Its metrics preserve
+missing measurements, sources and coverage, partition recorded model/harness
+configurations, and average scored repeats per matched task. Draft arms match their
+recorded base-task lineage and retain revision differences; task names never match
+versions. These means do not replace leaderboard attempt selection. Costs are
+reported subtotals, including failed attempts where measured, and analyst usage is
+separate. Old reports remain readable without metrics. Group changes do not yet
+produce a stale badge, and no automatic artifact backfill runs at ingestion.
+
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
 (`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
@@ -2295,3 +2317,15 @@ The job runs the `plugin-run` image, this release's control-plane image as root,
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
 `staging/`, no secret role of its own) and the worker's run, read and cancel rights;
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
+
+Custom-benchmark observability can also read existing group lineage, jobs and
+indexed trials when no structured report exists. It does not regenerate the master
+analysis. Primary traces load automatically for every selected run through the authorized trial reader;
+missing, truncated or unreadable traces are reported separately. This prototype
+adds no ingestion projection or new artifact storage.
+
+The local observability branch extends run-analysis task briefs with optional
+behavior observations: kind, finding, observed/inferred basis and evidence locators.
+The checker validates their shape and relative raw/facts paths; CSV and metrics
+exports retain them. Older reports without the field remain readable. Metrics are
+calculated from recorded facts, not numbers estimated by the analyst.

@@ -3832,6 +3832,8 @@ class AnalysisRead(BaseModel):
         default=None,
         description="Null unless a round analysis read its current revision.",
     )
+    previous_analysis_id: UUID | None = None
+    baseline_analysis_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
     file_count: int | None = Field(default=None, ge=1)
@@ -3856,6 +3858,9 @@ class PluginRunLaunch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    analysis_ids: list[UUID] = Field(default_factory=list)
+    baseline_analysis_id: UUID | None = None
+    previous_analysis_id: UUID | None = None
     plugin: str = Field(default=ANALYZE_PLUGIN, min_length=1, max_length=63)
     round_id: UUID | None = None
     group_id: UUID | None = None

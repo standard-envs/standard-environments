@@ -13,7 +13,7 @@ export default async function CustomBenchmarkPage({
     <CustomBenchmarkDetail
       benchmarkId={id}
       initialView={
-        search.view === "runs" || search.view === "scores" || search.view === "prompts"
+        search.view === "runs" || search.view === "scores" || search.view === "prompts" || search.view === "analyze"
           ? search.view
           : "tasks"
       }

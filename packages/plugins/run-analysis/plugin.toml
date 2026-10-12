@@ -1,10 +1,10 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
 name = "run-analysis"
 title = "Run analysis"
-version = "0.3.0"
+version = "0.4.0"
 description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
 # Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
-targets = ["round", "run_group", "jobs"]
+targets = ["round", "run_group", "jobs", "comparison"]
 # How long the agent may run; an admin cancels a stuck run by hand.
 agent_timeout_sec = 21600
 
@@ -27,7 +27,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 folder = "analysis"
 # Left in the container: the run files the plugin downloaded into its folder.
 exclude = ["raw"]
-files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json"]
+files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json", "metrics.json"]
 dirs = ["sections"]
 # Unfinished pages the final check never read, as `ra_publish` leaves them out.
 omit_prefixes = ["draft-"]
@@ -47,3 +47,4 @@ template = "src/app/instruction.md"
 round = "--round {id}"
 run_group = "--group {id}"
 jobs = "--job {id}"
+comparison = "--comparison {id}"

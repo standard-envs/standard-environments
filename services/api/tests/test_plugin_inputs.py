@@ -580,3 +580,64 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     await asyncio.sleep(0.3)
 
     assert late == []
+
+
+async def test_comparison_stages_exact_source_reports_and_rechecks_access(
+    session, users, api_app
+) -> None:
+    """Synthesis reads immutable reports under the launcher's permissions."""
+    from uuid import uuid4
+
+    from test_analyses_api import OWNER, STRANGER, _custom_run_group
+
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import comparison_inputs
+    from ge_api.services.analyses import AnalysisTargetMissing
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    storage = api_app.state.services.storage
+    entries = []
+    for name, content in {
+        "SUMMARY.md": "# Master report\n",
+        "metrics.json": '{"schema":1,"extractor_version":1,"executions":[]}',
+        "recommendations.json": '{"schema":1,"suggestions":[],"verdicts":[]}',
+    }.items():
+        raw = content.encode()
+        stored = await storage.put_bytes(raw)
+        entries.append(LayerEntry(name, stored.digest, len(raw)))
+    manifest = await storage.put_bytes(encode_layer_manifest(entries))
+    ids = [uuid4(), uuid4()]
+    session.add_all(
+        Analysis(
+            analysis_id=identifier,
+            target_kind="run_group",
+            group_id=group_id,
+            submitted_by=OWNER,
+            producer="run-analysis@0.4.0",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=3,
+            unpacked_bytes=sum(entry.size for entry in entries),
+        )
+        for identifier in ids
+    )
+    await session.flush()
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget.COMPARISON,
+        analysis_ids=tuple(ids),
+        baseline_analysis_id=ids[0],
+    )
+    reads = _reads(api_app, None)
+    staged = await comparison_inputs(
+        session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
+    )
+    assert len(staged) == 1 and staged[0].path == "comparison.json"
+    snapshot = json.loads(await storage.get_bytes(staged[0].digest))
+    assert snapshot["baseline_analysis_id"] == str(ids[0])
+    assert {s["manifest_digest"] for s in snapshot["sources"]} == {manifest.digest}
+    assert snapshot["sources"][0]["files"]["SUMMARY.md"] == "# Master report\n"
+    with pytest.raises(AnalysisTargetMissing):
+        await comparison_inputs(
+            session, reads, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), spec
+        )

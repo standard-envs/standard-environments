@@ -14,6 +14,7 @@ from typing import Any
 
 import ra_check
 import ra_common
+import ra_metrics
 from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
@@ -44,6 +45,7 @@ CSV_COLUMNS = (
     "what_changed",
     "improvement",
     "analysis_path",
+    "observations",
 )
 
 
@@ -420,6 +422,7 @@ def csv_text(run: Run) -> str:
                             "what_changed": judged.get("what_changed", ""),
                             "improvement": judged.get("improvement", ""),
                             "analysis_path": ra_common.analysis_path(run.index, task_id),
+                            "observations": json.dumps(judged.get("observations", []), ensure_ascii=False),
                         }.items()
                     }
                 )
@@ -462,6 +465,7 @@ def finish(run: Run) -> dict[str, Any]:
     text = csv_text(run)
     ra_common.write_text(run.out / "results.csv", text)
     ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, run.recommendations())
+    ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
     problems = [
@@ -495,6 +499,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
+    if ra_common.load_index(args.out).get("mode") == "comparison":
+        import ra_compare
+
+        payload = ra_compare.finish(args.out)
+        emit(payload, args.json, payload["problems"] or ["comparison complete"])
+        return EXIT_FINDINGS if payload["problems"] else EXIT_OK
     run = Run(args.out)
     if args.step == "groups":
         payload = (

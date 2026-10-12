@@ -38,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(found, dict) or not isinstance(found.get("suggestions"), list):
         raise Fatal(f"{RECOMMENDATIONS_NAME} holds no suggestions list")
     write_json(args.out / PREVIOUS_DIR / RECOMMENDATIONS_NAME, found)
-    write_json(args.out / PREVIOUS_DIR / "source.json", {"analysis_id": args.analysis})
+    write_json(
+        args.out / PREVIOUS_DIR / "source.json", {"analysis_id": args.analysis or found.get("source_analysis_id")}
+    )
     summary = {
         "suggestions": len(found["suggestions"]),
         "tasks": len({s.get("task") for s in found["suggestions"] if isinstance(s, dict)}),

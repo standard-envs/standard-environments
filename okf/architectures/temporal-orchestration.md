@@ -216,7 +216,11 @@ starts per repository import to read its task folders one activity each (`okf/ar
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis. It stages, launches the Cloud Run job, polls
-every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). The
+every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). A
+comparison target waits on source analyses during staging, before creating a credential
+secret or starting Cloud Run. Pending sources are checked after a 30-second workflow
+timer; a failed or cancelled source fails the comparison with a retry explanation.
+Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
 on the dataset task queue, shared by every deployment on the namespace. A

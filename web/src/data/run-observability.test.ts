@@ -1,0 +1,50 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { fetchRunObservability, loadRunTraces } from "./run-observability";
+
+const TASK = "11111111-1111-4111-8111-111111111111";
+const TRIAL = "22222222-2222-4222-8222-222222222222";
+const JOB = "33333333-3333-4333-8333-333333333333";
+vi.mock("./run-groups-client", () => ({
+  fetchRunGroup: vi.fn(async () => ({ targets: [{ harness: "codex", modelName: "model" }], environment: "gcpbatch" })),
+  fetchRunGroupLineage: vi.fn(async () => ({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null })),
+}));
+afterEach(() => vi.unstubAllGlobals());
+
+it("retains a graded timeout and distinguishes missing telemetry from measured zero", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+    trial_ids: [TRIAL], status: "succeeded",
+  } : {
+    trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: "AgentTimeoutError",
+    started_at: "2026-10-12T12:00:00Z", finished_at: "2026-10-12T12:01:00Z", cost_usd: null,
+    n_input_tokens: 0, n_output_tokens: 0, reward: 0.5, attempt_outcome: null,
+    rewards: [{ dimension: "reward", value: 0.5, status: "scored", error: null }],
+  }), { status: 200 })));
+  const report = await fetchRunObservability("group", new AbortController().signal);
+  expect(report.executions[0]).toMatchObject({ outcome: "scored", reward: 0.5 });
+  expect(report.executions[0].metrics.cost_usd).toMatchObject({ value: null, covered: 0 });
+  expect(report.executions[0].metrics.input_tokens).toMatchObject({ value: 0, covered: 1 });
+  expect(report.executions[0].metrics.wall_seconds.value).toBe(60);
+});
+
+vi.mock("./trial-stream", () => ({ fetchRecordedTrajectory: vi.fn(async () => ({ kind: "trajectory", trajectory: {
+  schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, final_metrics: { total_cost_usd: .4 },
+  steps: [{ step_id: 1, source: "agent", is_copied_context: true, metrics: { prompt_tokens: 999 } },
+    { step_id: 2, source: "agent", metrics: { prompt_tokens: 100, completion_tokens: 0 } },
+    { step_id: 3, source: "agent", metrics: {} }],
+} })) }));
+
+it("keeps cost sources separate and preserves missing turn usage while excluding copied context", async () => {
+  const { metricsReportSchema } = await import("./observability");
+  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {},
+    metrics: { cost_usd: { value: .5, covered: 1, eligible: 1, source: "model_gateway_snapshot" } },
+  }] });
+  const result = (await loadRunTraces(report)).executions[0];
+  expect(result.metrics.cost_usd.value).toBe(.5);
+  expect(result.metrics.trace_cost_usd.value).toBe(.4);
+  expect(result.trace_steps).toEqual([
+    { turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null },
+    { turn: 2, input_tokens: null, output_tokens: null, cached_tokens: null, cost_usd: null },
+  ]);
+});

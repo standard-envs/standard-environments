@@ -954,6 +954,18 @@
             "title": "Author",
             "type": "string"
           },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
+          },
           "cached_input_tokens": {
             "anyOf": [
               {
@@ -1121,6 +1133,18 @@
             ],
             "title": "Output Tokens"
           },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
+          },
           "producer": {
             "title": "Producer",
             "type": "string"
@@ -1221,6 +1245,18 @@
             "description": "`contributor_label` of the publisher, never an id",
             "title": "Author",
             "type": "string"
+          },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
           },
           "cached_input_tokens": {
             "anyOf": [
@@ -1343,6 +1379,18 @@
             ],
             "title": "Output Tokens"
           },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
+          },
           "producer": {
             "title": "Producer",
             "type": "string"
@@ -1422,7 +1470,8 @@
         "enum": [
           "round",
           "run_group",
-          "jobs"
+          "jobs",
+          "comparison"
         ],
         "title": "AnalysisTarget",
         "type": "string"
@@ -12165,6 +12214,26 @@
         "additionalProperties": false,
         "description": "Run an in-app plugin over exactly one target.",
         "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
+          },
           "group_id": {
             "anyOf": [
               {
@@ -12191,6 +12260,18 @@
             "minLength": 1,
             "title": "Plugin",
             "type": "string"
+          },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
           },
           "round_id": {
             "anyOf": [

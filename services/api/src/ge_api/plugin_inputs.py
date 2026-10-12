@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
+from ge_api.db.tables import Analysis, AnalysisJob, AnalysisSource, JobSubmission, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
 # recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
@@ -28,7 +28,12 @@ from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
 from ge_api.routers.tasks import get_task
 from ge_api.routers.trials import get_trial
-from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.analyses import (
+    AnalysisTargetSpec,
+    analysis_facts,
+    read_analysis_file,
+    resolve_target,
+)
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
@@ -170,6 +175,8 @@ async def record_inputs(
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
     stage each served run file; returns the inputs folder's entries, all in the CAS."""
+    if spec.kind == AnalysisTarget.COMPARISON:
+        return await comparison_inputs(session, reads, principal, spec)
     recorder = _Recorder(session, reads, principal)
     if spec.kind is AnalysisTarget.ROUND:
         assert spec.round_id is not None
@@ -404,6 +411,7 @@ class StagingTarget:
 
     spec: AnalysisTargetSpec
     principal: Principal
+    previous_analysis_id: UUID | None = None
 
 
 async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
@@ -413,11 +421,20 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         .where(AnalysisJob.analysis_id == analysis.analysis_id)
         .order_by(AnalysisJob.job_id)
     )
+    source_ids = tuple(
+        await session.scalars(
+            sa.select(AnalysisSource.source_analysis_id)
+            .where(AnalysisSource.analysis_id == analysis.analysis_id)
+            .order_by(AnalysisSource.source_analysis_id)
+        )
+    )
     spec = AnalysisTargetSpec(
         kind=AnalysisTarget(analysis.target_kind),
         round_id=analysis.round_id,
         group_id=analysis.group_id,
         job_ids=tuple(job_ids),
+        analysis_ids=source_ids,
+        baseline_analysis_id=analysis.baseline_analysis_id,
     )
     launcher = analysis.submitted_by
     if launcher is None:
@@ -425,7 +442,7 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
     # Every target reads as its launcher: an admin may analyze any run, owned or not.
     principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
-    return StagingTarget(spec, principal)
+    return StagingTarget(spec, principal, analysis.previous_analysis_id)
 
 
 async def stage_plugin_run(
@@ -445,4 +462,67 @@ async def stage_plugin_run(
         entries = await record_inputs(
             reading, reads, target.principal, target.spec, found, seen=recorded
         )
+    if target.previous_analysis_id is not None:
+        async with sessionmaker() as reading:
+            previous = await reading.get(Analysis, target.previous_analysis_id)
+            facts = await analysis_facts(
+                reading, [previous] if previous else [], target.principal
+            )
+            if previous is None or previous.analysis_id not in facts.readable:
+                raise ValueError("previous analysis is no longer readable")
+            document = await read_analysis_file(
+                reads.services.storage, previous, "recommendations.json"
+            )
+        recommendations = json.loads(document.content)
+        recommendations["source_analysis_id"] = str(target.previous_analysis_id)
+        body = json.dumps(recommendations).encode()
+        stored = await reads.services.storage.put_bytes(body)
+        entries.append(
+            LayerEntry("previous-recommendations.json", stored.digest, len(body))
+        )
     return await publish_skill(found, reads.services.storage, entries), recorded
+
+
+async def comparison_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+) -> list[LayerEntry]:
+    """Stage authorized source reports with their digests and a fixed baseline."""
+    await resolve_target(session, spec, principal)
+    sources = list(
+        await session.scalars(
+            sa.select(Analysis)
+            .where(Analysis.analysis_id.in_(spec.analysis_ids))
+            .order_by(Analysis.analysis_id)
+        )
+    )
+    snapshots = []
+    for row in sources:
+        if row.status != "ready":
+            raise ValueError(
+                "source analyses must be ready before staging a comparison"
+            )
+        files = {}
+        for path in ("SUMMARY.md", "metrics.json", "recommendations.json"):
+            document = await read_analysis_file(reads.services.storage, row, path)
+            files[path] = document.content
+        snapshots.append(
+            {
+                "analysis_id": str(row.analysis_id),
+                "manifest_digest": row.manifest_digest,
+                "round_revision": row.round_revision,
+                "membership_digest": row.membership_digest,
+                "files": files,
+            }
+        )
+    body = json.dumps(
+        {
+            "schema": 1,
+            "baseline_analysis_id": str(spec.baseline_analysis_id),
+            "sources": snapshots,
+        }
+    ).encode()
+    stored = await reads.services.storage.put_bytes(body)
+    return [LayerEntry("comparison.json", stored.digest, len(body))]

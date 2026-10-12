@@ -83,8 +83,9 @@ async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
 async def _launch(client, user: str = OWNER, **target):  # noqa: ANN001, ANN003
     """POST /analyses/launch for one target."""
     body = {key: str(value) for key, value in target.items()}
-    if "job_ids" in target:
-        body["job_ids"] = [str(job_id) for job_id in target["job_ids"]]
+    for key in ("job_ids", "analysis_ids"):
+        if key in target:
+            body[key] = [str(value) for value in target[key]]
     return await client.post("/analyses/launch", json=body, headers=as_user(user))
 
 
@@ -134,7 +135,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) ->
         "codex",
         "openai/gpt-6-luna",
     )
-    assert body["file_count"] is None and body["producer"] == "run-analysis@0.3.0"
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.4.0"
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
@@ -987,3 +988,149 @@ async def test_a_private_round_report_never_hides_an_older_public_one(
     assert [item["analysis_id"] for item in page.json()] == [
         older.json()["analysis_id"]
     ]
+
+
+async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
+    client, session, users
+) -> None:
+    """Prior recommendations require access and a distinct launch identity."""
+    from uuid import uuid4
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    previous = Analysis(
+        analysis_id=uuid4(),
+        target_kind="run_group",
+        group_id=group_id,
+        producer="run-analysis@0.3.0",
+        submitted_by=OWNER,
+        status="ready",
+        manifest_digest="sha256:" + "c" * 64,
+        file_count=1,
+        unpacked_bytes=10,
+    )
+    session.add(previous)
+    await session.commit()
+    plain = await _launch(client, group_id=group_id)
+    contextual = await _launch(
+        client, group_id=group_id, previous_analysis_id=previous.analysis_id
+    )
+    repeated = await _launch(
+        client, group_id=group_id, previous_analysis_id=previous.analysis_id
+    )
+    assert contextual.status_code == 201, contextual.text
+    assert repeated.json()["analysis_id"] == contextual.json()["analysis_id"]
+    assert plain.json()["analysis_id"] != contextual.json()["analysis_id"]
+    row = await session.get(Analysis, UUID(contextual.json()["analysis_id"]))
+    assert row.previous_analysis_id == previous.analysis_id
+    assert row.public_inputs is False
+    strangers_group = (await _custom_run_group(session, STRANGER)).group_id
+    denied = await _launch(
+        client,
+        STRANGER,
+        group_id=strangers_group,
+        previous_analysis_id=previous.analysis_id,
+    )
+    assert denied.status_code == 404
+
+
+async def test_previous_analysis_must_be_ready(client, session, users) -> None:
+    """A queued predecessor cannot supply recommendations."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    queued = await _launch(client, group_id=group_id)
+    denied = await _launch(
+        client, group_id=group_id, previous_analysis_id=queued.json()["analysis_id"]
+    )
+    assert denied.status_code == 404
+
+
+async def test_comparison_pins_sources_and_cancel_keeps_children_running(
+    client, session, users
+) -> None:
+    """Comparison cancellation preserves its source analyses."""
+    from ge_api.db.tables import AnalysisSource
+
+    await _set_up(client)
+    first_group = (await _custom_run_group(session, OWNER)).group_id
+    second_group = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=first_group)).json()["analysis_id"]
+    second = (await _launch(client, group_id=second_group)).json()["analysis_id"]
+    comparison = await _launch(
+        client, analysis_ids=[first, second], baseline_analysis_id=first
+    )
+    assert comparison.status_code == 201, comparison.text
+    comparison_id = comparison.json()["analysis_id"]
+    assert comparison.json()["target_kind"] == "comparison"
+    repeated = await _launch(
+        client, analysis_ids=[second, first], baseline_analysis_id=first
+    )
+    assert repeated.json()["analysis_id"] == comparison_id
+    sources = list(
+        await session.scalars(
+            sa.select(AnalysisSource.source_analysis_id).where(
+                AnalysisSource.analysis_id == UUID(comparison_id)
+            )
+        )
+    )
+    assert set(sources) == {UUID(first), UUID(second)}
+    denied = await _launch(
+        client, STRANGER, analysis_ids=[first, second], baseline_analysis_id=first
+    )
+    assert denied.status_code == 404
+    denied_read = await client.get(
+        f"/analyses/{comparison_id}", headers=as_user(STRANGER)
+    )
+    assert denied_read.status_code == 404
+    cancelled = await client.post(
+        f"/analyses/{comparison_id}/cancel", headers=as_user(OWNER)
+    )
+    assert cancelled.status_code == 202
+    for source_id in (first, second):
+        source = await session.get(Analysis, UUID(source_id), populate_existing=True)
+        assert source.status == "queued"
+    bad_baseline = await _launch(
+        client, analysis_ids=[first, second], baseline_analysis_id=comparison_id
+    )
+    assert bad_baseline.status_code == 422
+    recursive = await _launch(
+        client, analysis_ids=[first, comparison_id], baseline_analysis_id=first
+    )
+    assert recursive.status_code == 404
+
+
+async def test_admin_private_recommendations_do_not_leak_to_target_owner(
+    client, session, users
+) -> None:
+    """Private source reports stay private when used by an admin."""
+    from uuid import uuid4
+
+    await _set_up(client)
+    source_group = (await _custom_run_group(session, STRANGER)).group_id
+    target_group = (await _custom_run_group(session, OWNER)).group_id
+    previous = Analysis(
+        analysis_id=uuid4(),
+        target_kind="run_group",
+        group_id=source_group,
+        producer="run-analysis@0.4.0",
+        submitted_by=STRANGER,
+        status="ready",
+        manifest_digest="sha256:" + "c" * 64,
+        file_count=1,
+        unpacked_bytes=10,
+    )
+    session.add(previous)
+    await session.commit()
+    launched = await _launch(
+        client, ADMIN, group_id=target_group, previous_analysis_id=previous.analysis_id
+    )
+    assert launched.status_code == 201, launched.text
+    denied = await client.get(
+        f"/analyses/{launched.json()['analysis_id']}", headers=as_user(OWNER)
+    )
+    assert denied.status_code == 404
+    listed = await client.get(
+        f"/analyses?group_id={target_group}", headers=as_user(OWNER)
+    )
+    assert listed.status_code == 200
+    assert listed.json() == []

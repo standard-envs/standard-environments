@@ -12,7 +12,7 @@ import {
   type TaskFile,
 } from "./dataset-client";
 
-export type AnalysisTargetKind = "round" | "run_group" | "jobs";
+export type AnalysisTargetKind = "round" | "run_group" | "jobs" | "comparison";
 /** `queued` while its run goes, `ready` once the report is filed, `failed` without one,
  *  `cancelled` when its run was stopped. */
 export type AnalysisStatus = "queued" | "ready" | "failed" | "cancelled";
@@ -79,7 +79,7 @@ export interface AnalysisLaunchOptions {
 
 const analysisWireSchema = z.object({
   analysis_id: z.string().uuid(),
-  target_kind: z.enum(["round", "run_group", "jobs"]),
+  target_kind: z.enum(["round", "run_group", "jobs", "comparison"]),
   round_id: z.string().uuid().nullable().optional(),
   round_revision: z.number().int().positive().nullable().optional(),
   current_revision: z.number().int().positive().nullable().optional(),
@@ -112,7 +112,7 @@ const analysisDetailWireSchema = analysisWireSchema.extend({
 const launchOptionsWireSchema = z.object({
   plugin: z.string(),
   version: z.string(),
-  targets: z.array(z.enum(["round", "run_group", "jobs"])),
+  targets: z.array(z.enum(["round", "run_group", "jobs", "comparison"])),
   refusal: z.enum(["off", "admins_only", "not_set_up"]).nullable(),
 });
 
@@ -239,8 +239,9 @@ export class AnalysisLaunchError extends Error {
 
 /** Run the analysis plugin in the app on *target*, on the agent, model and credential an
  *  admin chose; the analysis comes back queued. */
-export async function launchAnalysis(target: AnalysisTarget): Promise<Analysis> {
+export async function launchAnalysis(target: AnalysisTarget, previousAnalysisId?: string): Promise<Analysis> {
   return analysisAction("/analyses/launch", {
+    ...(previousAnalysisId ? { previous_analysis_id: previousAnalysisId } : {}),
     ...(target.kind === "round" ? { round_id: target.roundId } : {}),
     ...(target.kind === "run_group" ? { group_id: target.groupId } : {}),
     ...(target.kind === "jobs" ? { job_ids: target.jobIds } : {}),
@@ -274,4 +275,9 @@ async function analysisAction(path: string, body?: object): Promise<Analysis> {
     throw new AnalysisLaunchError(message, code);
   }
   return analysisFromWire(analysisWireSchema.parse(payload));
+}
+
+/** Queue a persisted synthesis of selected source reports; the worker waits for queued sources. */
+export async function launchComparison(analysisIds: readonly string[], baselineAnalysisId: string): Promise<Analysis> {
+  return analysisAction("/analyses/launch", { analysis_ids: analysisIds, baseline_analysis_id: baselineAnalysisId });
 }

@@ -180,7 +180,7 @@ async def _seed(
         )
         analysis = Analysis(
             target_kind=AnalysisTarget.JOBS,
-            producer="run-analysis@0.3.0",
+            producer="run-analysis@0.4.0",
             submitted_by=LAUNCHER,
             status=status,
             agent="codex",

@@ -48,8 +48,8 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     """The repo's own plugin, read through the loader the launch uses."""
     found = plugin("run-analysis", REPO_PLUGINS)
 
-    assert found.version == "0.3.0"
-    assert found.targets == ("round", "run_group", "jobs")
+    assert found.version == "0.4.0"
+    assert found.targets == ("round", "run_group", "jobs", "comparison")
     assert found.skill.name == "analyze-runs"
     assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()
     assert [path.name for path in found.skill_folders] == ["scripts", "config"]

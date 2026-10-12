@@ -1,0 +1,119 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."

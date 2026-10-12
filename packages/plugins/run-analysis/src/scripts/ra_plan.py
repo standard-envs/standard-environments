@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import ra_common
+import ra_metrics
 import ra_report
 from ra_common import EXIT_OK, cli, emit
 
@@ -149,6 +150,7 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         facts["files_total"] = len(files)
         facts["largest_files"] = [{"path": path, "bytes": size} for path, size in files[:MAX_LISTED_FILES]]
         facts["omitted_files"] = execution["files"]["omitted"]
+    facts["observability"] = ra_metrics.execution(out, execution)
     facts["hints"] = [key for key, row in registry.items() if signals & set(row["signals"])]
     return facts
 

@@ -76,6 +76,36 @@ def check_loop(block: dict[str, Any], prior: list[dict[str, Any]]) -> list[str]:
     return problems
 
 
+def check_observations(entry: dict[str, Any]) -> list[str]:
+    """Validate optional behavior metadata and require explicit evidence locators."""
+    observations = entry.get("observations", [])
+    if not isinstance(observations, list):
+        return ["observations must be a list"]
+    problems = []
+    for observation in observations:
+        if not isinstance(observation, dict):
+            problems.append("observation must be an object")
+            continue
+        if not all(isinstance(observation.get(key), str) and observation[key].strip() for key in ("kind", "finding")):
+            problems.append("observation needs kind and finding strings")
+        if observation.get("basis") not in ("observed", "inferred"):
+            problems.append("observation basis must be observed or inferred")
+        evidence = observation.get("evidence")
+        if not isinstance(evidence, list) or not evidence:
+            problems.append("observation needs evidence locators")
+            continue
+        for ref in evidence:
+            if not isinstance(ref, dict):
+                problems.append("observation evidence must be an object")
+                continue
+            path = ref.get("path")
+            if not isinstance(path, str) or not path.startswith(("raw/", "facts/")) or ".." in Path(path).parts:
+                problems.append("observation evidence path must be relative to raw/ or facts/")
+            if not isinstance(ref.get("locator"), str) or not ref["locator"].strip():
+                problems.append("observation evidence needs a locator")
+    return problems
+
+
 def check_analysis(
     text: str,
     task_id: str,
@@ -115,6 +145,7 @@ def check_analysis(
             problems.append(f"names execution {execution_id}, which the index does not hold for this task")
             continue
         where = f"execution {execution_id}"
+        problems += [f"{where}: {message}" for message in check_observations(entry)]
         problems += [
             f"{where} states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry
         ]

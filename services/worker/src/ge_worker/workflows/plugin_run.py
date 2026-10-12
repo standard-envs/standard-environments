@@ -38,13 +38,17 @@ class PluginRunWorkflow:
         launched: Launched | None = None
         seen = Seen(state=ExecutionState.FAILED, message="the plugin run did not start")
         try:
-            skill: str = await workflow.execute_activity(
-                "plugin_run_stage",
-                analysis_id,
-                start_to_close_timeout=_STAGE_TIMEOUT,
-                retry_policy=_RETRY,
-                result_type=str,
-            )
+            skill = "wait:analyses"
+            while skill == "wait:analyses":
+                skill = await workflow.execute_activity(
+                    "plugin_run_stage",
+                    analysis_id,
+                    start_to_close_timeout=_STAGE_TIMEOUT,
+                    retry_policy=_RETRY,
+                    result_type=str,
+                )
+                if skill == "wait:analyses":
+                    await workflow.sleep(_LOOK_EVERY)
             if not skill:
                 seen = Seen(state=ExecutionState.CANCELLED)
                 return

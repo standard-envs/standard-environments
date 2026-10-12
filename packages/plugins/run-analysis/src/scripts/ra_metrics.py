@@ -1,0 +1,239 @@
+"""Deterministic benchmark observability, with coverage and artifact provenance."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+VERSION = 1
+MAX_BYTES = 16_000_000
+USAGE = {
+    "input_tokens": ("total_prompt_tokens", "prompt_tokens", "n_input_tokens"),
+    "output_tokens": ("total_completion_tokens", "completion_tokens", "n_output_tokens"),
+    "cached_tokens": ("total_cached_tokens", "cached_tokens", "n_cache_tokens"),
+    "cost_usd": ("total_cost_usd", "cost_usd", "cost_usd"),
+}
+
+
+def mapping(value: Any) -> dict[str, Any]:
+    """An object, including a JSON-encoded object used by some Harbor harnesses."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def objects(value: Any) -> list[dict[str, Any]]:
+    """Object entries of a possibly absent list."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def number(value: Any) -> float | int | None:
+    """A finite nonnegative measurement, preserving reported zero."""
+    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def elapsed(value: Any) -> float | None:
+    """Elapsed seconds only for a complete, ordered pair of timestamps."""
+    value = mapping(value)
+    try:
+        start = datetime.fromisoformat(value["started_at"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(value["finished_at"].replace("Z", "+00:00"))
+        return number((end - start).total_seconds())
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def measure(value: Any, source: str, covered: int = 1, eligible: int = 1) -> dict[str, Any]:
+    """A measurement and the explicit denominator behind its coverage."""
+    return {"value": value, "source": source, "covered": covered if value is not None else 0, "eligible": eligible}
+
+
+def extract(result: Any, trajectory: Any) -> dict[str, Any]:
+    """Extract primary-session usage and behavior without summing inclusive child totals."""
+    result, trace = mapping(result), mapping(trajectory)
+    final = mapping(trace.get("final_metrics"))
+    agent = mapping(result.get("agent_result"))
+    valid_steps = isinstance(trace.get("steps"), list) and all(isinstance(s, dict) for s in trace["steps"])
+    steps = [s for s in objects(trace.get("steps")) if not s.get("is_copied_context")]
+    model_steps = [s for s in steps if s.get("source") == "agent"]
+    metrics: dict[str, Any] = {}
+    for key, (total, per_step, harbor) in USAGE.items():
+        value = number(agent.get(harbor))
+        source = "result.agent_result"
+        if value is None:
+            value, source = number(final.get(total)), "trajectory.final_metrics"
+        if value is None and model_steps:
+            parts = [number(mapping(s.get("metrics")).get(per_step)) for s in model_steps]
+            known = [v for v in parts if v is not None]
+            metrics[key] = measure(sum(known) if known else None, "trajectory.steps", len(known), len(parts))
+        else:
+            metrics[key] = measure(value, source)
+    for phase in ("environment_setup", "agent_setup", "agent_execution", "verifier"):
+        metrics[f"{phase}_seconds"] = measure(elapsed(result.get(phase)), f"result.{phase}")
+    metrics["wall_seconds"] = measure(elapsed(result), "result")
+    for key, aliases in {
+        "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
+        "cache_write_tokens": ("cache_write_input_tokens", "cache_creation_input_tokens"),
+    }.items():
+        extra = mapping(final.get("extra"))
+        value = next((number(extra[a]) for a in aliases if number(extra.get(a)) is not None), None)
+        if value is not None:
+            metrics[key] = measure(value, "trajectory.final_metrics.extra")
+        else:
+            parts = [
+                next(
+                    (
+                        number(mapping(mapping(s.get("metrics")).get("extra")).get(a))
+                        for a in aliases
+                        if number(mapping(mapping(s.get("metrics")).get("extra")).get(a)) is not None
+                    ),
+                    None,
+                )
+                for s in model_steps
+            ]
+            known = [v for v in parts if v is not None]
+            metrics[key] = measure(
+                sum(known) if known else None, "trajectory.steps.metrics.extra", len(known), len(parts)
+            )
+    if not valid_steps:
+        return {"trace_status": "unavailable", "metrics": metrics, "tools": {}, "models": [], "child_sessions": []}
+    contexts = [number(mapping(s.get("metrics")).get("prompt_tokens")) for s in model_steps]
+    known_contexts = [v for v in contexts if v is not None]
+    metrics["peak_prompt_tokens"] = measure(
+        max(known_contexts) if known_contexts else None,
+        "trajectory.steps.metrics.prompt_tokens",
+        len(known_contexts),
+        len(contexts),
+    )
+    calls = [call for step in steps for call in objects(step.get("tool_calls"))]
+    names = Counter(str(c.get("function_name") or "unknown") for c in calls)
+    signatures = Counter(json.dumps([c.get("function_name"), c.get("arguments")], sort_keys=True) for c in calls)
+    observations = [r for s in steps for r in objects(mapping(s.get("observation")).get("results"))]
+    errors = [mapping(r.get("content")) for r in observations]
+    explicit = [r["isError"] for r in errors if isinstance(r.get("isError"), bool)]
+    metrics.update(
+        {
+            "steps": measure(len(steps), "trajectory.steps"),
+            "agent_steps": measure(len(model_steps), "trajectory.steps"),
+            "tool_calls": measure(len(calls), "trajectory.steps.tool_calls"),
+            "repeated_tool_calls": measure(
+                sum(n - 1 for n in signatures.values()), "identical name and arguments; heuristic"
+            ),
+            "tool_result_errors": measure(
+                sum(explicit) if explicit else None, "observation.content.isError", len(explicit), len(observations)
+            ),
+        }
+    )
+    call_counts = [number(s.get("llm_call_count")) for s in model_steps]
+    known_calls = [n for n in call_counts if n is not None]
+    metrics["llm_calls"] = measure(
+        sum(known_calls) if known_calls else None, "trajectory.steps.llm_call_count", len(known_calls), len(model_steps)
+    )
+    return {
+        "trace_status": "available",
+        "metrics": metrics,
+        "tools": dict(sorted(names.items())),
+        "models": sorted({s["model_name"] for s in model_steps if isinstance(s.get("model_name"), str)}),
+        "child_sessions": sorted(
+            {
+                str(ref.get("session_id"))
+                for s in steps
+                for r in objects(mapping(s.get("observation")).get("results"))
+                for ref in objects(r.get("subagent_trajectory_ref"))
+                if ref.get("session_id")
+            }
+        ),
+    }
+
+
+def read(path: Path, root: Path) -> tuple[Any, dict[str, Any]]:
+    """Read a bounded artifact and record its exact digest or absence."""
+    evidence: dict[str, Any] = {"path": path.relative_to(root).as_posix(), "status": "missing"}
+    if not path.is_file():
+        return None, evidence
+    if path.stat().st_size > MAX_BYTES:
+        return None, {**evidence, "status": "too_large"}
+    raw = path.read_bytes()
+    evidence.update(digest="sha256:" + hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+    try:
+        return json.loads(raw), {**evidence, "status": "available"}
+    except (ValueError, UnicodeDecodeError):
+        return None, {**evidence, "status": "malformed"}
+
+
+def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
+    """Read only this execution's primary artifacts, never duplicate nested traces."""
+    folder = out / (entry["files"].get("dir") or "raw/missing")
+    trial = (
+        next((p for p in sorted(folder.iterdir()) if p.is_dir() and (p / "result.json").is_file()), folder)
+        if folder.is_dir()
+        else folder
+    )
+    result, result_source = read(trial / "result.json", out)
+    trace, trace_source = read(trial / "agent" / "trajectory.json", out)
+    extracted = extract(result, trace)
+    config = mapping(mapping(result).get("config"))
+    agent = mapping(config.get("agent"))
+    kwargs = mapping(agent.get("kwargs"))
+    configuration = {
+        "agent_version": kwargs.get("version"),
+        "reported_agent_version": mapping(mapping(result).get("agent_info")).get("version"),
+        "reasoning_effort": kwargs.get("reasoning_effort"),
+        "environment": mapping(config.get("environment")).get("type"),
+        "verifier_environment_mode": mapping(result).get("verifier_environment_mode"),
+    }
+    configuration.update({k: v for k, v in mapping(entry.get("configuration")).items() if v is not None})
+    for key, field in (
+        ("input_tokens", "tokens_in"),
+        ("output_tokens", "tokens_out"),
+        ("cached_tokens", "tokens_cached"),
+        ("cost_usd", "cost_usd"),
+    ):
+        if number(entry.get(field)) is not None:
+            extracted["metrics"][key] = measure(
+                entry[field], "platform." + str(entry.get("cost_measurement_source") or field)
+            )
+    return {
+        "configuration": {k: v for k, v in configuration.items() if v is not None},
+        **{
+            key: entry.get(key)
+            for key in (
+                "execution_id",
+                "trial_id",
+                "task_id",
+                "harness",
+                "model",
+                "run_group_id",
+                "outcome",
+                "reward",
+                "started_at",
+                "finished_at",
+                "draft_revision_id",
+            )
+        },
+        **extracted,
+        "sources": [result_source, trace_source],
+    }
+
+
+def report(out: Path, index: dict[str, Any], judgments: dict[str, Any]) -> dict[str, Any]:
+    """An immutable report snapshot; numerical observations remain separate from judgments."""
+    executions = [execution(out, e) for e in index["executions"]]
+    for e in executions:
+        task = index["tasks"].get(e["task_id"], {})
+        e["task_name"], e["capability"] = task.get("name"), task.get("capability_label")
+        e["findings"] = judgments.get(e["execution_id"], {})
+    return {
+        "schema": VERSION,
+        "extractor_version": VERSION,
+        "scope": "benchmark executions; excludes analyst usage",
+        "executions": executions,
+    }

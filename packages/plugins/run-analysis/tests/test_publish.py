@@ -24,6 +24,7 @@ def test_a_round_report_posts_only_the_report_against_its_revision(api, out, cap
     (out / "SUMMARY.md").write_text("# Run analysis: master summary\n")
     (out / "results.csv").write_text("task_id,outcome\n")
     (out / "ledger.tsv").write_text("task_id\tstate\n")
+    (out / "metrics.json").write_text('{"schema": 1, "executions": []}\n')
     (out / "recommendations.json").write_text('{"schema": 1, "suggestions": [], "verdicts": []}\n')
     (out / "sections" / "tool_api_use").mkdir(parents=True)
     (out / "sections" / "tool_api_use" / "summary.md").write_text("# Tool & API Use\n")
@@ -52,6 +53,7 @@ def test_a_round_report_posts_only_the_report_against_its_revision(api, out, cap
     assert names == [
         "SUMMARY.md",
         "ledger.tsv",
+        "metrics.json",
         "recommendations.json",
         "results.csv",
         "run.json",
@@ -64,6 +66,7 @@ def _report(out) -> None:
     (out / "SUMMARY.md").write_text("# Run analysis: master summary\n")
     (out / "results.csv").write_text("task_id,outcome\n")
     (out / "ledger.tsv").write_text("task_id\tstate\n")
+    (out / "metrics.json").write_text('{"schema": 1, "executions": []}\n')
     (out / "recommendations.json").write_text('{"schema": 1, "suggestions": [], "verdicts": []}\n')
 
 

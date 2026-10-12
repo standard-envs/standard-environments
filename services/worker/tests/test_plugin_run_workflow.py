@@ -35,6 +35,7 @@ class FakeRun:
         launch_error: str | None = None,
         poll_failures: int = 0,
         hold_stage: asyncio.Event | None = None,
+        waiting_sources: int = 0,
     ) -> None:
         """A run that goes as these arguments say; the first *poll_failures* looks
         fail as a Cloud Run API outage would."""
@@ -42,6 +43,7 @@ class FakeRun:
         self.launch_error = launch_error
         self.poll_failures = poll_failures
         self.hold_stage = hold_stage
+        self.waiting_sources = waiting_sources
         self.calls: list[tuple[str, object]] = []
 
     @activity.defn(name="plugin_run_stage")
@@ -50,6 +52,9 @@ class FakeRun:
         self.calls.append(("stage", analysis_id))
         if self.hold_stage is not None:
             await self.hold_stage.wait()
+        if self.waiting_sources:
+            self.waiting_sources -= 1
+            return "wait:analyses"
         return self.skill
 
     @activity.defn(name="plugin_run_launch")
@@ -223,3 +228,16 @@ async def test_a_workflow_cancelled_during_staging_is_filed_cancelled() -> None:
             release.set()
 
     assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, None))
+
+
+async def test_comparison_waits_for_sources_before_starting_a_paid_execution() -> None:
+    """The workflow waits for source reports before launching synthesis."""
+    calls = await _run(FakeRun(waiting_sources=2))
+    assert [name for name, _ in calls] == [
+        "stage",
+        "stage",
+        "stage",
+        "launch",
+        "poll",
+        "finish",
+    ]

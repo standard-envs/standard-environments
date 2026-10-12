@@ -81,6 +81,12 @@ class Analysis(Base):
     group_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("run_groups.group_id", ondelete="CASCADE")
     )
+    baseline_analysis_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("analyses.analysis_id", ondelete="RESTRICT")
+    )
+    previous_analysis_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("analyses.analysis_id", ondelete="SET NULL")
+    )
     manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
     file_count: Mapped[int | None] = mapped_column(sa.Integer)
     unpacked_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
@@ -168,3 +174,19 @@ class PluginSettings(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime] = created_at()
+
+
+class AnalysisSource(Base):
+    """An immutable source report selected for a comparison synthesis."""
+
+    __tablename__ = "analysis_sources"
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    source_analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )

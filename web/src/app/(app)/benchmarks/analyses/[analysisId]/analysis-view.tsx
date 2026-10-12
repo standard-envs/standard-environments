@@ -152,7 +152,8 @@ function ResultsTable({ text }: { text: string }) {
 // Review (CI, PR 819), shown invalid: the table's checks `round_target` and
 // `run_group_target` make each kind carry its id, so these assertions cannot fail on a
 // row the API returns; a union type would restate that constraint, not enforce it.
-function targetOf(detail: AnalysisDetail): AnalysisTarget {
+function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
+  if (detail.targetKind === "comparison") return null;
   if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
   if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
   return { kind: "jobs", jobIds: detail.jobIds };
@@ -160,6 +161,10 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget {
 
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  if (detail.targetKind === "comparison") return {
+    href: detail.customBenchmarkId ? `/benchmarks/custom/${detail.customBenchmarkId}?view=analyze&comparison=${detail.analysisId}` : `/benchmarks/${detail.datasetId}?view=analyze&comparison=${detail.analysisId}`,
+    eyebrow: "benchmark / comparison", title: "Comparison analysis",
+  };
   if (detail.targetKind === "round") {
     return {
       href: `/benchmarks/${detail.datasetId}`,
@@ -258,13 +263,13 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 <Chip title={detail.configDigest ?? undefined}>revision {detail.roundRevision}</Chip>
               ) : null}
               {detail.tokens ? (
-                <Chip title={`${detail.tokens.cachedInput.toLocaleString()} of the input tokens were cached`}>
-                  {detail.tokens.input.toLocaleString()} in · {detail.tokens.output.toLocaleString()} out tokens
+                <Chip title={`Analysis usage: ${detail.tokens.cachedInput.toLocaleString()} input tokens were cached`}>
+                  Analysis: {detail.tokens.input.toLocaleString()} in · {detail.tokens.output.toLocaleString()} out tokens
                 </Chip>
               ) : null}
               {detail.stale ? (
-                <Chip tone="warn" title="The round's members changed after this analysis read it">
-                  round now at revision {detail.currentRevision}
+                <Chip tone="warn" title="A source round changed after this analysis read it">
+                  {detail.currentRevision ? `round now at revision ${detail.currentRevision}` : "source report is stale"}
                 </Chip>
               ) : null}
               {detail.status === "queued" ? <Chip tone="accent">running on {detail.agent}</Chip> : null}

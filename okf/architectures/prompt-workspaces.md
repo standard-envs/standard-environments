@@ -131,8 +131,14 @@ its reason, until a skill file or an instruction is edited and one task is inclu
 template edits are not run, since no generator runs on the platform. The arm summary
 names any draft that changes files besides its instruction. Each version runs twice, so
 the launcher refuses more than two versions with prompt arms. A launch switches the page
-to Run scores. On an archived benchmark, or for a caller without write access, the tab
+to Analyze with its new run groups selected. On an archived benchmark, or for a caller without write access, the tab
 opens files read-only and offers no save, pick, bulk edit, run or pull request.
+
+Analyze's Edit prompts link carries `previous_analysis` in the URL. The workspace
+reads that authorized report's recommendations beside the editors; applying them is
+manual. The URL retains the context when the new groups open in Analyze, and each
+subsequent analysis launch records `previous_analysis_id` and stages those suggestions.
+The run group itself does not yet persist this recommendation origin.
 
 ## Pull requests
 
