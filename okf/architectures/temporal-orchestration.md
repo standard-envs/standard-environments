@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
+    method: "Diffed run-submission.md against origin/main: the only change is one verified entry; nothing this note cites from it moved. Not re-read otherwise."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:46:08Z"
     details: "Attestation only: dataset-loading-pipeline.md, which this note depends on, gained only an attestation (the trial detail's regrade-eligibility outage handling). No workflow or schedule changes."

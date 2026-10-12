@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
+    method: "Diffed run-submission.md against origin/main: the only change is one verified entry; nothing this note cites from it moved. Not re-read otherwise."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission; the worker's held-job remap through admission_view is unchanged."
