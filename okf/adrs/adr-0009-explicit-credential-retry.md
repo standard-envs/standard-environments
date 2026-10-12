@@ -18,6 +18,11 @@ sources:
   - "services/api/tests/test_run_groups_api_replay.py"
   - "services/api/tests/test_run_groups_api_intent.py"
 verified:
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
+    status: unknown
   - by: "claude/test-session-autoflush"
     at: "2026-10-12T01:33:52Z"
     details: "Dependency only (test session autoflush, 2026-10-12): the three run-group test files this ADR lists now reach the retry service through two wrappers in run_groups_api_support that flush the test's own edits first. No sentence here is changed."

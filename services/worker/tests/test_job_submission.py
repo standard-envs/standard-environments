@@ -1060,6 +1060,58 @@ async def test_a_held_job_uses_a_newer_publish_that_already_succeeded(
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
 
 
+async def test_a_held_docker_job_keeps_the_images_its_submit_already_froze(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A Docker hold resumes with the publish's digests added, and a ref it already
+    froze keeps its own digest instead of colliding with the publish's."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    published = "sha256:" + "a" * 64
+    frozen = "us-east1-docker.pkg.dev/p/ge/python@sha256:" + "b" * 64
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=published,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"docker": runner})
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="docker",
+        environment_kwargs={"images": {"python:3.12-slim": frozen}},
+        image_publish_workflow_id=f"dataset-images/plain/{ingested_task.org}",
+    )
+
+    class Done:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Done()
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.environment_kwargs == {"images": {"python:3.12-slim": frozen}}
+
+
 async def test_a_failed_publish_error_is_scrubbed_and_bounded_on_the_job(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

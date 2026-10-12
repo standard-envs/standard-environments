@@ -235,6 +235,7 @@ function failureMeasurement(diagnostics: Diagnostics): ComparisonMeasurement {
   };
 }
 
+/** Compare document lines, treating an absent document as zero lines. */
 function lineDiff(parent: string | undefined, fork: string | undefined): TextFieldDiff {
   if (parent === fork) return { status: "unchanged", lines: [] };
   const parentLines = parent ? parent.split("\n") : [];

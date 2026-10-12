@@ -1323,3 +1323,267 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
         )
     # The publish still starts (179): the images are named either way.
     assert started == ["example"]
+
+
+# --- the Docker lane holds a job on the publish like gcpbatch --------------
+
+
+async def test_docker_lane_holds_a_task_on_the_publish_it_started(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """Images with no recorded digest start the dataset publish and hold the task."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    pinned = "docker.io/acme/env@sha256:" + "e" * 64
+    root = _docker_bundle(
+        tmp_path,
+        'docker_image = "pinchbench-grader:0.1.1"',
+        compose=f"services:\n  a:\n    image: {pinned}\n",
+    )
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-1"
+
+    [pending] = await _docker_resolve(monkeypatch, root, session, image_publisher=start)
+
+    assert isinstance(pending, ImagePublishPending)
+    assert (pending.environment, pending.dataset) == ("docker", "example")
+    assert pending.workflow_id == "dataset-images/plain/example"
+    assert pending.environment_kwargs == {"images": {pinned: pinned}}
+
+
+async def test_docker_lane_refuses_unrecorded_images_without_a_publisher(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """With nothing to start, the refusal names the dataset to publish."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+
+    with pytest.raises(
+        JobSubmissionRefused,
+        match=r"no recorded central registry digest.*dataset-images publish example",
+    ):
+        await _docker_resolve(monkeypatch, root, session)
+
+
+async def test_docker_lane_names_why_the_publish_could_not_start(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A publisher that fails leaves the refusal, with the failure in it."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+
+    async def start(_dataset: str) -> tuple[str, str | None]:
+        raise RuntimeError("temporal unreachable")
+
+    with pytest.raises(JobSubmissionRefused, match="auto-publish unavailable: Runtime"):
+        await _docker_resolve(monkeypatch, root, session, image_publisher=start)
+
+
+async def test_docker_lane_does_not_publish_for_a_link_a_publish_cannot_fix(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A ref bound to the version without a digest needs a re-review, not a publish."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+    started: list[str] = []
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    async def bound(_session, references, **_kwargs):
+        return set(references)
+
+    monkeypatch.setattr("ge_api.services.sandbox.bound_references", bound)
+    task = SimpleNamespace(
+        task_id=uuid4(), archive_digest="sha256:archive", org="example"
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="without a central registry digest"):
+        await _docker_resolve(
+            monkeypatch, root, session, task=task, image_publisher=start
+        )
+    assert started == []
+
+
+async def test_docker_single_job_holds_on_the_publish_too(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """The single-job route resolves through `resolve_sandbox` and holds alike."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+    from ge_core.config import Settings
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-9"
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    for selection in (None, SandboxSelection(provider="docker")):
+        with pytest.raises(ImagePublishPending) as pending:
+            await resolve_sandbox(
+                selection,
+                settings=Settings(),
+                storage=object(),
+                task=task,
+                session=session,
+                image_publisher=start,
+            )
+        assert pending.value.environment == "docker"
+
+
+async def test_docker_group_starts_no_publish_when_a_later_task_refuses(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A publish starts only once every task resolved; a later refusal starts none."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    unrecorded = _docker_bundle(
+        tmp_path / "a", 'docker_image = "pinchbench-grader:0.1.1"'
+    )
+    pulling = _docker_bundle(
+        tmp_path / "b",
+        'docker_image = "pinchbench-grader:0.1.1"',
+        compose="services:\n  a:\n    image: x\n    pull_policy: always\n",
+    )
+    roots = {"sha256:a": unrecorded, "sha256:b": pulling}
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def materialised(_storage, digest):
+        yield roots[digest]
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    tasks = [
+        SimpleNamespace(task_id=None, archive_digest=digest, org="example")
+        for digest in roots
+    ]
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=tasks,
+            session=session,
+            storage=object(),
+            image_publisher=start,
+        )
+    assert started == []
+
+
+async def test_docker_draft_keeps_the_immediate_refusal_for_an_unrecorded_image(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A draft's image is not in the saved tasks a publish inventories, so no hold."""
+    from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+    started: list[str] = []
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    draft = DraftRunSubject(
+        task_id=None,
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:archive",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="save the draft as a task version"):
+        await _docker_resolve(
+            monkeypatch, root, session, task=draft, image_publisher=start
+        )
+    assert started == []
+
+
+async def test_docker_group_draft_holds_like_its_saved_task(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A run-group draft rides its saved task's images, so the publish can fix it."""
+    from ge_api.services.jobs import DraftRunSubject
+    from ge_api.services.sandbox import ImagePublishPending
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-1"
+
+    draft = DraftRunSubject(
+        task_id=uuid4(),
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:archive",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    [pending] = await _docker_resolve(
+        monkeypatch, root, session, task=draft, image_publisher=start
+    )
+
+    assert isinstance(pending, ImagePublishPending)
+
+
+async def test_docker_group_decides_a_standalone_draft_before_any_publish(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A saved task first and a refusing draft second: the refusal starts no publish."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    saved = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="example")
+    draft = DraftRunSubject(
+        task_id=None,
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:b",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="save the draft as a task version"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=[saved, draft],
+            session=session,
+            storage=object(),
+            image_publisher=start,
+        )
+    assert started == []

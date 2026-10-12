@@ -43,6 +43,11 @@ verified:
     details: "Dataset-loading note gains a dependency-only grading-display attestation; no workflow or schedule changes."
     method: "Dependency-only: searched dataset-loading references and compared its note diff; Temporal implementation and the remaining note were not re-read."
     status: unknown
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): a note this change's dependency-only entries cascade from; the Docker lane's publish hold changed in sandbox.py, the jobs and run-groups routers and the worker's remap, and this note's own text was not changed."
+    method: "Dependency-only: not read against the change; named only because a note it depends on gained an entry. The note was not re-read."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Dependency-only (GE analyze, 2026-10-12): run-submission.md, which this note depends on, gained only a frontmatter attestation."

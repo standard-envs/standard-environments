@@ -85,7 +85,7 @@ from ge_api.services.jobs import (
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
-from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
+from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
@@ -323,7 +323,7 @@ async def create_job(
             # submission outright (422); the worker resubmits it once the
             # publish completes.
             pending = exc
-            environment = GCPBATCH
+            environment = exc.environment
             environment_kwargs = exc.environment_kwargs
         if refusal := services.settings.runner.lane_refusal(environment):
             raise JobSubmissionRefused(refusal)

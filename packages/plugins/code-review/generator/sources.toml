@@ -1,0 +1,9 @@
+# Repositories whose reviewed pull requests become eval cases (add_case.py). A new source is a row:
+# its key in code_review_private's cases.toml, its name in the rubric bundle, its main branch.
+# `ge = true` also writes the case here; only this repository's history can be snapshot here.
+
+["davidbzyk/general-environments"]
+key = "ge"
+source = "general-environments"
+main = "main"
+ge = true

@@ -68,6 +68,11 @@ verified:
     details: "The grading-details read endpoint uses existing retained artifact resolution; snapshot retention and import authority are unchanged."
     method: "Dependency-only: searched grading, verifier, rubric and criterion passages and read the retained snapshot section; no full pipeline audit."
     status: unknown
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
+    status: unknown
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:41Z"
     details: "Attestation only (target reads, 2026-10-12): deps.py, which this note lists as a source, gains target_slot and a shared _hold_slot (upload_slot keeps its behaviour); nothing this note describes changed."
