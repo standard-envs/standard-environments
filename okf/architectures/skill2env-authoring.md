@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T02:40:00Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): harness_releases.py adds helper members to codex's release row; the stores-nothing allowlist gains the plugin entrypoint; test_migrations lists plugin_settings.agent_options; pyproject's comment names run-analysis. Nothing this note describes changed."
+    method: "Searched the body for harness release, allowlist, migration, codex and pyproject: Skill2Env reads codex's pinned row and listing, not the release artifact, and names none of these."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. main.py mounts the rerun router and test_migrations names the new head 7c2e4b9d1f30; nothing this note states about Skill2Env changes."
