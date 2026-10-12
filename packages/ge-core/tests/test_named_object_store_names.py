@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectStore
@@ -117,21 +118,29 @@ async def test_gcs_names_limit_asks_the_bucket_for_one_page_only() -> None:
 
 
 class _UploadBlob:
-    """A blob that records the file it was handed."""
+    """A blob that records how it was opened and what was written."""
 
-    def __init__(self, name: str, uploads: list[tuple[str, str, str]]) -> None:
+    def __init__(self, name: str, uploads: list[tuple[str, str, dict]]) -> None:
         self.name, self._uploads = name, uploads
 
-    def upload_from_filename(self, path: str, *, content_type: str) -> None:
-        """Record the upload: object name, file path and content type."""
-        self._uploads.append((self.name, path, content_type))
+    def open(self, mode: str, **kwargs: object) -> io.StringIO:
+        """A writer whose text is recorded when it closes."""
+        uploads, name = self._uploads, self.name
+
+        class _Writer(io.StringIO):
+            def close(self) -> None:
+                """Record the finished object."""
+                uploads.append((name, self.getvalue(), {"mode": mode, **kwargs}))
+                super().close()
+
+        return _Writer()
 
 
 class _UploadBucket:
     """A bucket whose blobs record their uploads."""
 
     def __init__(self) -> None:
-        self.uploads: list[tuple[str, str, str]] = []
+        self.uploads: list[tuple[str, str, dict]] = []
 
     def blob(self, name: str) -> _UploadBlob:
         """The blob called *name*."""
@@ -150,20 +159,21 @@ class _UploadClient:
         return self.held
 
 
-async def test_gcs_store_uploads_a_trace_file_from_disk_under_its_name(
-    tmp_path: Path,
-) -> None:
-    """Codex (PR 883): the production store streams the masked file itself, under the
-    trace's own object name."""
+async def test_gcs_store_streams_a_trace_into_its_object_as_text() -> None:
+    """Codex (PR 883): the production store opens a text writer on the trace's own
+    object name, so a masked trace streams into it."""
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
 
     client = _UploadClient()
     store = GcsNamedObjectStore("cas-bucket", project="p", client=client)
-    masked = tmp_path / "0"
-    masked.write_text("line\n")
 
-    await store.write_file("plugin-runs/a/traces/cli/stdout.jsonl", masked)
+    with store.open_write("plugin-runs/a/traces/cli/stdout.jsonl") as target:
+        target.write("line\n")
 
     assert client.held.uploads == [
-        ("plugin-runs/a/traces/cli/stdout.jsonl", str(masked), "text/plain")
+        (
+            "plugin-runs/a/traces/cli/stdout.jsonl",
+            "line\n",
+            {"mode": "w", "content_type": "text/plain", "encoding": "utf-8"},
+        )
     ]

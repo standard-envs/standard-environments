@@ -120,8 +120,8 @@ def trace_name(analysis_id: UUID, path: str) -> str:
 class TraceStore(Protocol):
     """The part of a named store that keeps a run's traces."""
 
-    async def write_file(self, name: str, path: Path) -> None:
-        """Upload the file at *path* as *name*, streamed from disk."""
+    def open_write(self, name: str) -> IO[str]:
+        """A text writer streaming to *name*; closing it finishes the object."""
         ...
 
 
@@ -129,28 +129,39 @@ class TraceStore(Protocol):
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
+#: The longest event line parsed; a longer one (a huge tool output) is skipped unread.
+MAX_EVENT_LINE = 4 * 1024 * 1024
+
+
+def _event_lines(events: Path) -> Iterable[str]:
+    """The lines of a JSONL stream, each read with a bound; one past `MAX_EVENT_LINE` is
+    drained in pieces and skipped, so no line is ever held whole."""
+    with events.open(encoding="utf-8", errors="replace") as handle:
+        while line := handle.readline(MAX_EVENT_LINE):
+            if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
+                yield line
+                continue
+            while (rest := handle.readline(MAX_EVENT_LINE)) and not rest.endswith("\n"):
+                pass
+
+
 def parse_usage(events: Path) -> dict[str, int] | None:
     """Token counts summed over the `turn.completed` events of a JSONL stream, read
     line by line; None when the CLI reported none or a total overflows the column."""
     totals: dict[str, int] = {}
-    with events.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue  # banners and warnings are plain text
-            if not isinstance(event, dict):
-                continue
-            usage = event.get("usage")
-            if event.get("type") != "turn.completed" or not isinstance(usage, dict):
-                continue
-            for key, value in usage.items():
-                if (
-                    isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value >= 0
-                ):
-                    totals[key] = totals.get(key, 0) + value
+    for line in _event_lines(events):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # banners and warnings are plain text
+        if not isinstance(event, dict):
+            continue
+        usage = event.get("usage")
+        if event.get("type") != "turn.completed" or not isinstance(usage, dict):
+            continue
+        for key, value in usage.items():
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
     return totals or None
@@ -160,26 +171,25 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
-    with events.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            item = event.get("item")
-            if isinstance(item, dict) and item.get("type") == "agent_message":
-                text = item.get("text")
-            elif event.get("type") == "error":
-                text = event.get("message")
-            elif event.get("type") == "turn.failed":
-                error = event.get("error")
-                text = error.get("message") if isinstance(error, dict) else None
-            else:
-                continue
-            if isinstance(text, str) and text.strip():
-                said = text.strip()
+    for line in _event_lines(events):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        item = event.get("item")
+        if isinstance(item, dict) and item.get("type") == "agent_message":
+            text = item.get("text")
+        elif event.get("type") == "error":
+            text = event.get("message")
+        elif event.get("type") == "turn.failed":
+            error = event.get("error")
+            text = error.get("message") if isinstance(error, dict) else None
+        else:
+            continue
+        if isinstance(text, str) and text.strip():
+            said = text.strip()
     if said is None:
         return None
     data = said.encode()
@@ -381,6 +391,19 @@ TRACE_HOLD = 16 * 1024 * 1024
 _CUTS = ' \t",;'
 
 
+def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
+    """*cut* moved back until none of the run's own values spans it, so a forced cut
+    through a delimiter-free line never splits one of them."""
+    moved = True
+    while moved and cut > 0:
+        moved = False
+        for value in material:
+            start = text.rfind(value, max(0, cut - len(value) + 1), cut + len(value))
+            if 0 <= start <= cut < start + len(value) - 1:
+                cut, moved = start - 1, True
+    return max(cut, 0)
+
+
 def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
     """Copy *source* to *target* masked a line at a time, holding at most `TRACE_HOLD`:
     only a longer line is cut, where no credential value has a character."""
@@ -394,7 +417,7 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
                 continue
             cut = max(text.rfind(mark) for mark in _CUTS)
             if cut < 0:
-                cut = len(text) - 1
+                cut = _clear_cut(text, len(text) - 1, material)
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
     if carry:
@@ -412,40 +435,35 @@ async def store_traces(
 ) -> int:
     """Keep every trace file of a run, masked in bounded pieces, whole and uncapped; how
     many were kept. One that fails to upload is logged, never the run's failure."""
-    masked_dir = Path(tempfile.mkdtemp(prefix="masked-", dir=logs.parent))
     kept = 0
-    try:
-        for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
-            masked = masked_dir / str(index)
-            safe = _masked(name, material)  # the agent names the files it writes
-            # Two names masked alike would overwrite each other; the index parts them.
-            name = safe if safe == name else f"{safe}.{index}"
-            try:
-                # Review (2026-10-12), shown invalid: the file opened must be the inode
-                # checked under HOME, and the sandbox sees only HOME, so no outside file
-                # can be linked in. A trace the agent spoils is skipped, never the run's
-                # failure: the principal's rule that traces never fail a run.
-                flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-                with (
-                    open(
-                        os.open(path, flags), encoding="utf-8", errors="replace"
-                    ) as source,
-                    masked.open("w", encoding="utf-8") as target,
+    used: set[str] = set()
+    for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
+        safe = _masked(name, material)  # the agent names the files it writes
+        # A masked name, or one already taken, gets the file's index until it is unique.
+        name = safe if safe == name else f"{safe}.{index}"
+        while name in used:
+            name = f"{name}.{index}"
+        used.add(name)
+        try:
+            # Review (2026-10-12), shown invalid: the file opened must be the inode
+            # checked under HOME, and the sandbox sees only HOME, so no outside file
+            # can be linked in. A trace the agent spoils is skipped, never the run's
+            # failure: the principal's rule that traces never fail a run.
+            flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+            with open(
+                os.open(path, flags), encoding="utf-8", errors="replace"
+            ) as source:
+                opened = os.fstat(source.fileno())
+                if not stat.S_ISREG(opened.st_mode) or (
+                    (opened.st_dev, opened.st_ino) != identity
                 ):
-                    opened = os.fstat(source.fileno())
-                    if not stat.S_ISREG(opened.st_mode) or (
-                        (opened.st_dev, opened.st_ino) != identity
-                    ):
-                        raise ValueError("not the file that was checked")
+                    raise ValueError("not the file that was checked")
+                # Masked straight into the upload: no second copy in the job's memory.
+                with store.open_write(trace_name(analysis_id, name)) as target:
                     _mask_stream(source, target, material)
-                await store.write_file(trace_name(analysis_id, name), masked)
-                kept += 1
-            except Exception as exc:
-                logger.warning("trace %s not kept: %s", name, type(exc).__name__)
-            finally:
-                masked.unlink(missing_ok=True)
-    finally:
-        shutil.rmtree(masked_dir, ignore_errors=True)
+            kept += 1
+        except Exception as exc:
+            logger.warning("trace %s not kept: %s", name, type(exc).__name__)
     return kept
 
 

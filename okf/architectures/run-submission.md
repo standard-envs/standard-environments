@@ -2283,9 +2283,10 @@ container killed during that upload still leaves the result the run is filed fro
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
   each subagent; the sign-in file never matches.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
-holding at most 16 MiB: only a longer line is cut, at a character no credential value holds.
-Nothing is refused. A name masking
-changed gets the file's index so two stay apart. A file that fails to upload is logged and never fails the run. Nothing reads
+holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
+and never through one of the run's own values. It streams straight into its object, with no
+second copy in the job's memory-backed `/work`, and nothing is refused. A name masking
+changed, or one already taken, gets the file's index so no two collide. A file that fails to upload is logged and never fails the run. Nothing reads
 these traces back yet.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh

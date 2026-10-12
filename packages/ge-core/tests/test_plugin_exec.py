@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import IO
 from uuid import uuid4
 
 import pytest
@@ -931,11 +932,11 @@ async def test_a_trace_step_that_breaks_still_files_the_runs_result(
 class _FailsOnStderr(LocalNamedObjectStore):
     """A bucket whose upload of the CLI's stderr fails."""
 
-    async def write_file(self, name: str, path: Path) -> None:
+    def open_write(self, name: str) -> IO[str]:
         """Refuse the stderr trace; keep every other."""
         if name.endswith("cli/stderr.txt"):
             raise OSError("upload failed")
-        await super().write_file(name, path)
+        return super().open_write(name)
 
 
 async def test_one_trace_that_fails_to_upload_leaves_the_rest_and_the_result(
@@ -963,10 +964,10 @@ class _Ordered(LocalNamedObjectStore):
         super().__init__(root)
         self.order = order
 
-    async def write_file(self, name: str, path: Path) -> None:
+    def open_write(self, name: str) -> IO[str]:
         """Note the trace, then keep it."""
         self.order.append("trace")
-        await super().write_file(name, path)
+        return super().open_write(name)
 
 
 async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) -> None:
@@ -1009,6 +1010,86 @@ async def test_a_report_the_check_refuses_still_keeps_the_traces_and_the_check(
     assert result.report is None and result.error is not None
     assert "run.json" in kept["cli/check.txt"]
     assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl" in kept
+
+
+class _NoDiskCopy(LocalNamedObjectStore):
+    """A bucket that checks, as each trace opens, that no masked copy sits on disk."""
+
+    def __init__(self, root: Path, work: Path) -> None:
+        super().__init__(root)
+        self.work, self.streamed = work, 0
+
+    def open_write(self, name: str) -> IO[str]:
+        """Fail the trace if a whole masked copy was staged in the work directory."""
+        assert not list(self.work.glob("masked-*"))
+        self.streamed += 1
+        return super().open_write(name)
+
+
+async def test_traces_are_masked_straight_into_the_upload(tmp_path: Path) -> None:
+    """Codex (PR 883): /work is the job's memory, so a trace is masked into its upload
+    as it streams, never staged as a second full copy first."""
+    store = _NoDiskCopy(tmp_path / "bucket", tmp_path / "work")
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store)
+
+    assert store.streamed == len(_kept(tmp_path / "bucket")) == 4
+
+
+def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:
+    """Codex (PR 883): a delimiter-free line past the hold is cut before a run value
+    that would span the cut, so the value is masked whole."""
+    from ge_core import plugin_exec
+
+    text = "x" * 95 + "secret-token-value" + "y" * 50
+    cut = plugin_exec._clear_cut(text, 100, ("secret-token-value",))
+
+    assert cut == 94 and "secret-token-value" in text[cut + 1 :]
+
+
+async def test_a_name_that_reads_like_a_masked_one_does_not_overwrite_it(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a file whose own name equals another's masked name keeps its own
+    object too."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    day = home / SESSIONS
+    day.mkdir(parents=True)
+    (day / "a-at-old.jsonl").write_text("masked one\n")
+    (day / "a-[redacted].jsonl.1").write_text("plain one\n")
+    from ge_core import plugin_exec
+
+    kept = await plugin_exec.store_traces(
+        uuid4(),
+        home=home,
+        logs=logs,
+        globs=(".codex/sessions/**/*",),
+        material=("at-old",),
+        store=store,
+    )
+
+    assert kept == 2
+    assert sorted(_kept(tmp_path / "bucket").values()) == [
+        "masked one\n",
+        "plain one\n",
+    ]
+
+
+def test_usage_skips_an_event_line_too_long_to_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): a huge newline-free event is drained in pieces and skipped, and
+    the usage after it still counts."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 64)
+    events = tmp_path / "stdout.jsonl"
+    done = {"type": "turn.completed", "usage": {"output_tokens": 7}}
+    events.write_text('{"text": "' + "z" * 500 + '"}\n' + json.dumps(done) + "\n")
+
+    assert plugin_exec.parse_usage(events) == {"output_tokens": 7}
 
 
 async def test_a_timed_out_run_still_keeps_its_traces(
