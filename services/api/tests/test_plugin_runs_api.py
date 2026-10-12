@@ -705,6 +705,26 @@ async def test_a_queued_round_run_stops_once_its_launcher_lost_the_contributor_r
     )
 
 
+async def test_revoking_the_credential_cancels_the_runs_spending_it(
+    client, session, users
+) -> None:
+    """Codex security (PR 827): an admin who revokes the credential after a bad launch
+    stops the queued and running analyses that hold it."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+    launched = await _launch(client, job_ids=[job.job_id])
+    assert launched.status_code == 201, launched.text
+
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=as_user(ADMIN)
+    )
+
+    assert revoked.status_code in (200, 204), revoked.text
+    session.expire_all()
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None and row.status == "cancelled"
+
+
 async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
     client, session, users
 ) -> None:
