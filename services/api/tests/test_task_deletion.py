@@ -34,7 +34,13 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services import owned_run_deletion, task_deletion
-from ge_api.services.task_deletion import _blocking_columns
+from ge_api.services.task_deletion import (
+    CASCADE_OWNERS,
+    CLEARED,
+    HELD_BY_OTHERS,
+    OWNERS_OWN,
+    _blocking_columns,
+)
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
@@ -659,7 +665,7 @@ async def test_a_reference_that_lands_before_the_commit_refuses_cleanly(
     assert "preview again" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("held", ["analyses", "MCP intakes"])
+@pytest.mark.parametrize("held", ["analyses", "mcp_intake"])
 async def test_a_cascade_never_takes_another_persons_rows(
     client, session, users, held
 ) -> None:
@@ -702,3 +708,70 @@ async def test_a_cascade_never_takes_another_persons_rows(
     assert f"1 of other people's {held}" in response.json()["detail"]
     session.expire_all()
     assert await session.get(Task, task_id) is not None
+
+
+#: Column names that say whose row it is; a cascading table carrying one is classified.
+_PERSON_COLUMNS = {
+    "submitted_by",
+    "owner_id",
+    "user_id",
+    "contributor_id",
+    "lab_id",
+    "reviewer_id",
+    "trusted_by",
+    "granted_by",
+    "created_by",
+}
+
+
+def test_every_cascading_table_naming_a_person_is_classified() -> None:
+    """Security review (PR task-delete): a table cascading from a version or run group
+    that names a person fails here until CASCADE_OWNERS or OWNERS_OWN lists it."""
+    parents = {Base.metadata.tables["tasks"], Base.metadata.tables["run_groups"]}
+    skipped = {model.__tablename__ for model in CLEARED} | HELD_BY_OTHERS
+    unclassified = (
+        {
+            table.name
+            for table in Base.metadata.tables.values()
+            for fk in table.foreign_keys
+            if fk.column.table in parents
+            and (fk.ondelete or "").upper() == "CASCADE"
+            and table.name not in skipped
+            and _PERSON_COLUMNS & set(table.c.keys())
+        }
+        - set(CASCADE_OWNERS)
+        - OWNERS_OWN
+    )
+
+    assert unclassified == set()
+
+
+async def test_the_groups_a_delete_removes_are_locked_before_its_last_check(
+    client, session, users
+) -> None:
+    """Security review (PR task-delete): the run groups are locked before the final
+    check reads their analyses, so one filed in between cannot go by cascade."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await session.commit()
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Every statement the delete sends, in order."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        response = await client.post(
+            f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+        )
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+
+    assert response.status_code == 200, response.text
+    locked = next(
+        index
+        for index, sql in enumerate(statements)
+        if "FROM run_groups" in sql and "FOR UPDATE" in sql
+    )
+    assert any("FROM analyses" in sql for sql in statements[locked:])
