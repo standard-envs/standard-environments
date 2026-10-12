@@ -120,6 +120,12 @@ def _field(key: str, value: Any) -> list[str]:
     return [f"  {line}" for line in dumped.rstrip("\n").split("\n")]
 
 
+def _norm(record: dict[str, Any]) -> dict[str, Any]:
+    """A mapping attestation as `VerificationRecord` reads it: `status` defaults to
+    pass and a `null` field is the same as a missing one."""
+    return {"status": "pass", **{k: v for k, v in record.items() if v is not None}}
+
+
 def _chained(base: Any, mine: Any, other: Any) -> str:
     """One "Earlier:" chain merged three ways: our new segments, theirs, then the
     chain both started from; refuses a side that rewrote that shared chain."""
@@ -164,13 +170,13 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
         if held is not None and not isinstance(held, dict):
             raise ValueError("the sides disagree on the shape of `verified:`")
         start = held if isinstance(held, dict) else {}
-        if start and start in (mine, other):
+        if start and _norm(start) in (_norm(mine), _norm(other)):
             # One side left the record as it was: the other side's whole record stands.
-            record = other if mine == start else mine
+            record = other if _norm(mine) == _norm(start) else mine
             return [
                 line for key, value in record.items() for line in _field(key, value)
             ]
-        if mine.get("status") != other.get("status"):
+        if _norm(mine)["status"] != _norm(other)["status"]:
             raise ValueError("the sides' attestations disagree on `status`")
         merged = dict(mine)
         for key in (set(mine) | set(other)) - set(_RECORD):
@@ -204,6 +210,12 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
         else []
     )
     ours_entries = _entries(ours)
+    for entries in (ours_entries, _entries(theirs)):
+        tail = [_parsed(entry) for entry in entries[len(entries) - len(held) :]]
+        if len(entries) < len(held) or (held and tail != held):
+            raise ValueError(
+                "a side edited or removed an attestation both started from"
+            )
     seen = [_parsed(entry) for entry in ours_entries]
     added = [entry for entry in _entries(theirs) if _parsed(entry) not in seen + held]
     new_ours = [e for e in ours_entries if _parsed(e) not in held]
@@ -262,13 +274,13 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
         kept = got.get("verified") or {}
         start = b.get("verified")
         held: dict[str, Any] = start if isinstance(start, dict) else {}
-        if held and held in (mine, other):
-            if kept != (other if mine == held else mine):
+        if held and _norm(held) in (_norm(mine), _norm(other)):
+            if kept != (other if _norm(mine) == _norm(held) else mine):
                 raise ValueError("the attestation is not the side that changed it")
             return
-        if (kept.get("by"), kept.get("status")) != (
+        if (kept.get("by"), _norm(kept)["status"]) != (
             mine.get("by"),
-            other.get("status"),
+            _norm(other)["status"],
         ):
             raise ValueError("the attestation is not ours, or hides their status")
         for key in (set(mine) | set(other)) - set(_RECORD):

@@ -3902,3 +3902,101 @@ def test_okf_resolver_refuses_a_timestamp_theirs_deleted(
 
     assert _run_resolver(tmp_path, monkeypatch) == 1
     assert note.read_text() == before
+
+
+def test_okf_resolver_refuses_a_side_that_removed_a_shared_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ours dropped the entry both started from: its history is a person's call."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z"),
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_refuses_a_side_that_edited_a_shared_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Theirs corrected the entry both started from: never kept twice."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z")
+            + shared.replace("Attestation only", "Corrected"),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_reads_a_missing_status_as_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-attested mapping that leaves out `status` matches one that writes pass."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First.",
+                "Read ours. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: First.",
+                "Read theirs. Earlier: Read first.",
+            ).replace("  status: pass\n", ""),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["details"] == "Ours. Earlier: Theirs. Earlier: First."
+
+
+def test_okf_resolver_reads_a_null_method_as_an_unchanged_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ours only wrote `method: null` where the base had none: theirs' record stands."""
+    first = _single("claude/first", "First.", "-").replace('  method: "-"\n', "")
+    theirs = _single(
+        "claude/theirs", "Theirs. Earlier: First.", "Read theirs."
+    ).replace('at: "2026-10-12T00:00:00Z"', 'at: "2026-10-12T04:00:00Z"')
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(first + "  method: null\n", timestamp="2026-10-12T05:00:00Z"),
+        _note(theirs, timestamp="2026-10-12T04:00:00Z"),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert (verified["by"], verified["at"]) == ("claude/theirs", "2026-10-12T04:00:00Z")
