@@ -119,6 +119,16 @@ function CustomBenchmarkDetailView({
     });
   }
 
+  /** After a task delete: the benchmark, and every runs and run-group read its runs fed. */
+  async function refreshAfterDelete() {
+    await Promise.all([
+      refresh(),
+      ...["runs", "run-groups", "run-group"].map((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] }),
+      ),
+    ]);
+  }
+
   /** Refetches the benchmark and the list only; members, which can run to 100,000, stay. */
   async function refreshFields() {
     await Promise.all([
@@ -363,6 +373,7 @@ function CustomBenchmarkDetailView({
                     editable={editable}
                     devUserId={identity.userId}
                     onSaved={refresh}
+                    onDeleted={refreshAfterDelete}
                     onPendingChange={setTablePending}
                     onDirtyChange={setOrderDirty}
                   />
@@ -453,6 +464,7 @@ function MemberTable({
   editable,
   devUserId,
   onSaved,
+  onDeleted,
   onPendingChange,
   onDirtyChange,
 }: {
@@ -461,6 +473,8 @@ function MemberTable({
   editable: boolean;
   devUserId: string;
   onSaved: () => Promise<void>;
+  /** After a task delete, which also purged runs and changed run groups. */
+  onDeleted: () => Promise<void>;
   /** Told while an order save or a launch is pending, so the page holds its header. */
   onPendingChange?: (pending: boolean) => void;
   /** Told while the local order differs from the saved one. */
@@ -565,7 +579,7 @@ function MemberTable({
       setBase((ids) => ids.filter((id) => id !== taskId));
       setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
       setDeleting(null);
-      await onSaved();
+      await onDeleted();
     } catch (error) {
       const message = errorText(error, "Delete failed");
       // Any attempt spends the preview's token, so a retry needs a fresh preview.

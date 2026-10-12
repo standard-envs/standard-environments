@@ -877,3 +877,50 @@ async def test_a_benchmark_that_loses_the_member_records_the_change(
         )
     )
     assert after > before
+
+
+async def test_a_run_and_its_retained_regrade_delete_together(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): a kept regrade blocked its original even when both were
+    in the task's deletion, so a regraded task could never be deleted."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    original = await _run(session, task)
+    regrade = await _run(session, task)
+    regrade.source_agent_job_id = original.job_id
+    original_id, regrade_id = original.job_id, regrade.job_id
+    await session.commit()
+
+    preview = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["run_count"] == 2
+    deleted = await client.post(
+        f"/tasks/{task_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    assert set(deleted.json()["deleted_job_ids"]) == {str(original_id), str(regrade_id)}
+
+
+async def test_a_task_with_more_runs_than_one_confirmation_takes_refuses(
+    client, session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (PR task-delete): one confirmation purges at most as many runs
+    as `/runs/delete` accepts, so a long history cannot hold the pool."""
+    monkeypatch.setattr(task_deletion, "MAX_SELECTED_RUNS", 1)
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await _run(session, task)
+    await _run(session, task)
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "this task has 2 runs" in response.json()["detail"]

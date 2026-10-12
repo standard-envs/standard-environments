@@ -912,9 +912,12 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 ## Owner-selected run deletion
 
 `POST /runs/delete/preview` and `POST /runs/delete` operate on an owner's exact
-selected terminal Harbor runs, including successful runs. The durable preview is
+selected terminal Harbor runs, including successful runs, at most 200 per confirmation
+(`MAX_SELECTED_RUNS`). The durable preview is
 owner-bound and consumed once. Pending sharing requests, active regrades, retained replacement trials and
-pending or running trial analyses keep their source runs ineligible. Public
+pending or running trial analyses keep their source runs ineligible; a retained regrade
+selected in the same deletion does not, and confirmation purges each regrade before
+the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
 canonical graded runs and recoverable group results are also excluded. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
 
@@ -948,7 +951,10 @@ of another person (`_others`). Rows a cascade would take are read from
 `mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
 `run_group_operator_retry_requests` by a group the delete removes), and another
 person's row there refuses too; a row whose author was deleted (NULL) counts as
-another person's. A queued or running validity gate run of the version refuses, since
+another person's. A version with more runs than one confirmation takes
+(`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
+completed validity gate run's row goes with the version; the gate job's own row, with
+its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
 its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
 the member has its `updated_at` touched, as the other membership paths do. The owner's own `task_shares` grants and
 `task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade

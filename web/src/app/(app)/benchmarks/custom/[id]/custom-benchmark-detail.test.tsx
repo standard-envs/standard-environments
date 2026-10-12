@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -137,6 +138,7 @@ it("deletes a task version only after a preview that counts what goes", async ()
     previewToken: "token-1",
   });
   const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
   const user = userEvent.setup();
 
   renderDetail();
@@ -150,6 +152,10 @@ it("deletes a task version only after a preview that counts what goes", async ()
 
   expect(remove).toHaveBeenCalledWith(member(1).task.id, "token-1");
   await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
+  // Review (PR task-delete): the purged runs and changed groups leave no stale reads.
+  for (const key of ["runs", "run-groups", "run-group"]) {
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+  }
 });
 
 it("retries a failed delete with a fresh preview, since the first token is spent", async () => {

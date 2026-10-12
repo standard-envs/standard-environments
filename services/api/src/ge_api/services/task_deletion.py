@@ -25,6 +25,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
+    MAX_SELECTED_RUNS,
     delete_owned_runs,
     preview_owned_deletion,
 )
@@ -210,6 +211,11 @@ async def _admit(
         raise TaskDeletionRefused(
             "a validity gate run of this task is still queued or running; "
             "let it finish first"
+        )
+    if len(runs) > MAX_SELECTED_RUNS:
+        raise TaskDeletionRefused(
+            f"this task has {len(runs)} runs; delete all but {MAX_SELECTED_RUNS} "
+            "from the runs page first"
         )
     if any(run.status in _ACTIVE for run in runs):
         raise TaskDeletionRefused(
