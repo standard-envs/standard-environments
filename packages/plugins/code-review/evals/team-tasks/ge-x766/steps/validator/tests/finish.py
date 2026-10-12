@@ -19,6 +19,7 @@ from pathlib import Path
 
 FINDINGS = "findings.json"
 DIMENSION = "recall"
+SLOT = "{findings}"  # where each rubric prompt gets the findings themselves
 
 
 def load_findings(path: Path) -> tuple[list | None, str]:
@@ -32,6 +33,36 @@ def load_findings(path: Path) -> tuple[list | None, str]:
     if not isinstance(data, list) or not all(isinstance(f, dict) for f in data):
         return None, "findings file is not a list of objects"
     return data, ""
+
+
+def rubric_with_findings(rubric: Path, findings: list, work: Path) -> Path:
+    """A copy of the rubric whose prompts hold the findings, so no judge can grade without them.
+
+    An agent judge is only pointed at its working directory and may answer without opening
+    findings.json; text in the prompt reaches every backend.
+    """
+    copy = work / "rubric"
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(rubric, copy)
+    text = json.dumps(findings, indent=2)
+    prompts = [p for p in copy.rglob("*.md") if SLOT in p.read_text(encoding="utf-8")]
+    if not prompts:
+        raise ValueError(f"no rubric prompt under {rubric} has a {SLOT} slot")
+    for p in prompts:
+        p.write_text(p.read_text(encoding="utf-8").replace(SLOT, text), encoding="utf-8")
+    return copy
+
+
+def precision_and_f1(details: dict, findings: int, recall: float) -> tuple[float, float]:
+    """Precision against the key (known issues matched per finding) and its F1 with recall.
+
+    A real issue missing from the key counts against precision, so read it against the key only.
+    """
+    criteria = details.get(DIMENSION, {}).get("criteria", [])
+    matched = sum(1 for c in criteria if float(c.get("value") or 0) >= 1)
+    precision = min(matched, findings) / findings if findings else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return round(precision, 4), round(f1, 4)
 
 
 def run_rewardkit(rubric: Path, workspace: Path, output: Path) -> None:
@@ -68,7 +99,8 @@ def finish(
     """Grade the trial and write the reward; returns the process exit code."""
     findings, reason = load_findings(artifacts / FINDINGS)
     if not findings:
-        reward = {"reward": 0.0, "recall": 0.0, "format": 0.0 if findings is None else 1.0,
+        reward = {"reward": 0.0, "recall": 0.0, "precision": 0.0, "f1": 0.0,
+                  "format": 0.0 if findings is None else 1.0,
                   "findings": 0.0}  # fmt: skip
         # No judge ran: an empty criteria list marks the zero as unjudged, with the reason.
         unjudged = {"score": 0.0, "criteria": [], "note": reason or "empty findings list"}
@@ -82,10 +114,10 @@ def finish(
     (workspace / FINDINGS).write_text(json.dumps(findings, indent=2) + "\n")
     output = work / "reward.json"
     try:
-        judge(tests / "rubric", workspace, output)
+        judge(rubric_with_findings(tests / "rubric", findings, work), workspace, output)
         scores = json.loads(output.read_text())
         details = json.loads(output.with_name("reward-details.json").read_text())
-    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
         print(f"finish: the judge did not run: {exc}", file=sys.stderr)
         return 1
     if errors := judge_errors(details):
@@ -95,7 +127,9 @@ def finish(
         print(f"finish: Reward Kit wrote no {DIMENSION!r} score: {scores}", file=sys.stderr)
         return 1
     recall = float(scores[DIMENSION])
-    reward = {"reward": recall, "recall": recall, "format": 1.0, "findings": float(len(findings))}
+    precision, f1 = precision_and_f1(details, len(findings), recall)
+    reward = {"reward": recall, "recall": recall, "precision": precision, "f1": f1, "format": 1.0,
+              "findings": float(len(findings))}  # fmt: skip
     # Reward Kit's own document, unwrapped: graders and the platform read it as written. Its
     # shape is the one okf/schemas/ctrf-test-results.md already documents, so no note changes.
     _write(out, reward, details)

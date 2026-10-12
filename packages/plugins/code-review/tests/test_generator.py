@@ -204,6 +204,24 @@ def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_pat
     assert parse_reward_details(details) == []
 
 
+def test_the_judge_gets_the_findings_in_its_prompt(made, tmp_path):
+    """A CLI judge may never open findings.json, so its prompt carries every finding."""
+    task, _, _ = made
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"title": "t", "body": "unique-marker"}]))
+    seen = []
+
+    def judge(rubric, workspace, output):
+        """Record the prompt the judge would read, then fail so no reward is written."""
+        seen.append((rubric / "recall" / "prompt.md").read_text())
+        raise OSError("stop after reading the prompt")
+
+    FINISH.finish(artifacts, task / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                  judge=judge)  # fmt: skip
+    assert "unique-marker" in seen[0] and FINISH.SLOT not in seen[0]
+
+
 def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
     """reward-details.json is Reward Kit's own document, so the platform lists each criterion."""
     task, _, _ = made
@@ -269,3 +287,12 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
     assert not stale, f"run generator/generate.py; stale: {stale[:5]}"
     with tarfile.open(committed / "ge-x766" / "environment" / "repo.tar.gz") as tar:
         assert "repo/.git/index" not in tar.getnames()
+
+
+def test_precision_and_f1_are_reported_against_the_key():
+    """One of three findings matched a known issue: precision 1/3, F1 with recall 0.5 is 0.4."""
+    details = {"recall": {"criteria": [{"value": 1}, {"value": 0}]}}
+    assert FINISH.precision_and_f1(details, 3, 0.5) == (0.3333, 0.4)
+    three_matched = {"recall": {"criteria": [{"value": 1}] * 3}}
+    assert FINISH.precision_and_f1(three_matched, 1, 1.0) == (1.0, 1.0)  # capped at 1
+    assert FINISH.precision_and_f1({"recall": {"criteria": []}}, 0, 0.0) == (0.0, 0.0)
