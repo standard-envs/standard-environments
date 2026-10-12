@@ -441,14 +441,21 @@ def _field(text: str, path: Sequence[str]) -> object:
 
 
 def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
-    """The sign-in file as the CLI left it, when its rotation field changed for the
-    same account; a link or an oversized file is never read."""
+    """The sign-in file as the CLI left it in *home*, when it is a rotation of
+    *seeded* (`rotation_of`); a link or an oversized file is never read."""
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
     if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
         return None
-    after = path.read_text(encoding="utf-8")
+    return rotation_of(row, seeded, path.read_text(encoding="utf-8"))
+
+
+def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:
+    """*after* when it rotates *seeded*: a new non-empty token at the row's rotation
+    field, for the same account when the row names one; None otherwise."""
+    if not row.rotation_field or len(after.encode()) > MAX_SIGNIN_BYTES:
+        return None
     before_value = _field(seeded, row.rotation_field)
     after_value = _field(after, row.rotation_field)
     # Only a new non-empty token string may replace the vault copy

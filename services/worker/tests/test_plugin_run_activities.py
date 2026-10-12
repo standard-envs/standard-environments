@@ -337,3 +337,73 @@ def test_launched_round_trips_as_the_workflow_carries_it() -> None:
     launched = Launched(execution=EXECUTION, secret_version="v", secret_ref="r")
 
     assert Launched.model_validate_json(launched.model_dump_json()) == launched
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    ["rt-seeded", "another-account"],
+)
+async def test_a_newer_version_that_is_no_refresh_is_never_stored(
+    sessions, store, tmp_path, rewrite
+) -> None:
+    """The worker checks a handed-back sign-in as model listing does before storing
+    it: the same refresh token, or another account's, leaves the credential alone."""
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    secrets = FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    )
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    planted = json.loads(_codex_auth("rt-planted"))
+    if rewrite == "rt-seeded":
+        planted["tokens"]["refresh_token"] = "rt-seeded"
+        planted["tokens"]["access_token"] = "swapped"
+    else:
+        planted["tokens"]["account_id"] = "acct-other"
+    secrets.versions[f"ge-plugin-{analysis_id}"].append(json.dumps(planted).encode())
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+
+    async with sessions() as session:
+        settings = await session.get(PluginSettings, "run-analysis")
+        assert settings is not None and settings.credential_id is not None
+        credential = await session.get(UserCredential, settings.credential_id)
+    assert credential is not None and credential.secret_ref == launched.secret_ref
+
+
+@pytest.mark.parametrize("who", [LAUNCHER, ADMIN, "revoked"])
+async def test_a_launch_refuses_a_suspended_launcher_owner_or_dead_credential(
+    sessions, store, tmp_path, who
+) -> None:
+    """As the run lane refused, a run whose launcher or paying owner is suspended, or
+    whose credential was revoked after the click, never starts."""
+    from datetime import UTC, datetime
+
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        if who == "revoked":
+            settings = await session.get(PluginSettings, "run-analysis")
+            assert settings is not None and settings.credential_id is not None
+            credential = await session.get(UserCredential, settings.credential_id)
+            assert credential is not None
+            credential.revoked_at = datetime.now(UTC)
+        else:
+            user = await session.get(User, who)
+            assert user is not None
+            user.is_active = False
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(PluginRunUnavailable):
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert (jobs.runs, secrets.versions) == ([], {})

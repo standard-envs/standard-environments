@@ -19,16 +19,18 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, PluginSettings, UserCredential
+from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.plugin_inputs import RunReads, stage_plugin_run
 from ge_api.services.credentials import (
+    credential_health,
     publish_rotated_sign_in,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
@@ -223,8 +225,19 @@ class PluginRunActivities:
             if settings is None or settings.credential_id is None:
                 raise PluginRunUnavailable("the plugin has no credential set")
             credential = await session.get(UserCredential, settings.credential_id)
-            if credential is None or credential.kind not in _KINDS:
+            if (
+                credential is None
+                or credential.kind not in _KINDS
+                or credential_health(credential) not in RUNNABLE_HEALTH
+            ):
                 raise PluginRunUnavailable("the plugin's credential is not usable")
+            # As the run lane refused a suspended owner: the launcher and the payer.
+            for user_id in (analysis.submitted_by, credential.user_id):
+                user = await session.get(User, user_id) if user_id else None
+                if user is None or not user.is_active:
+                    raise PluginRunUnavailable(
+                        "the run's launcher or payer is suspended"
+                    )
             if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
                 await refresh_subscription_credential_if_due(
                     session,
@@ -423,6 +436,18 @@ async def _publish_rotation(
         return
     if current == handed:
         return
+    async with deps.sessions() as session:
+        agent = await session.scalar(
+            sa.select(Analysis.agent).where(Analysis.analysis_id == UUID(analysis_id))
+        )
+    row = listing_row(agent or "")
+    # The trusted entrypoint checked it; the store checks it again before keeping it.
+    blob = rotation_of(row, handed.decode(), current.decode()) if row else None
+    if blob is None:
+        logger.warning(
+            "plugin run %s: a handed-back sign-in is no refresh", analysis_id
+        )
+        return
     async with deps.sessions() as session, session.begin():
         settings_credential = await session.scalar(
             sa.select(UserCredential).where(
@@ -437,7 +462,7 @@ async def _publish_rotation(
             credential_id=settings_credential.credential_id,
             user_id=settings_credential.user_id,
             source_ref=launched.secret_ref,
-            blob=current.decode(),
+            blob=blob,
         )
 
 
