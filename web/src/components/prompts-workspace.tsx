@@ -109,8 +109,8 @@ function BenchmarkPromptsWorkspace({
     const listed = openablePaths(listing.data);
     setPruned(true);
     setOpen(
-      /** Keeps only the remembered paths the fresh listing still has. */
-      (paths) => paths.filter((path) => listed.has(path)),
+      /** Keeps the remembered paths the fresh listing still has, and any with a draft. */
+      (paths) => paths.filter((path) => listed.has(path) || dirty.has(path)),
     );
   }
   useEffect(
