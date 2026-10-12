@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-12T03:00:00Z"
+timestamp: "2026-10-12T10:01:40Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/drop-this-version-marker"
+    at: "2026-10-12T10:01:40Z"
+    details: "Attestation only (Version column, 2026-10-12): run-submission.md, which this note depends on, now says the runs table's Version column carries no mark for the row's own version; this note describes no runs table."
+    method: "Searched the body for version column, this version, task_version and CompletedRunsTable; the only hits (worker-loop.md) are about installing a version of the API, unrelated. The rest of the note was not re-read."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:46:08Z"
     details: "Attestation only: dataset-loading-pipeline.md, which this note depends on, gained only an attestation (the trial detail's regrade-eligibility outage handling). No workflow or schedule changes."

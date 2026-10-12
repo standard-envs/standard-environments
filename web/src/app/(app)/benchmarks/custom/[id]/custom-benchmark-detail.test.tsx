@@ -1208,7 +1208,8 @@ it("lists the runs of every version of a member, each marked with its version", 
   const table = await screen.findByRole("table", { name: "Completed graded runs" });
   expect(within(table).getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
   expect(within(table).getByText("v2")).toBeInTheDocument();
-  expect(within(table).getByText("· this version")).toBeInTheDocument();
+  // The principal: a row pinned to v1 marked "this version" beside newer runs read as wrong.
+  expect(within(table).queryByText(/this version/)).not.toBeInTheDocument();
   expect(within(table).getByText("v1")).toBeInTheDocument();
   expect(fetchRuns).toHaveBeenCalledWith(
     expect.objectContaining({ taskId: first.task.id, allVersions: true }),
