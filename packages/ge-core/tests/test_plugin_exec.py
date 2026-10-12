@@ -690,6 +690,47 @@ async def test_every_run_keeps_each_agents_trace_masked_in_the_bucket(
     assert "codex/auth.json" not in " ".join(kept)
 
 
+async def test_a_trace_file_named_after_the_runs_token_is_kept_under_a_masked_name(
+    tmp_path: Path,
+) -> None:
+    """Security review (2026-10-12): the agent names the files it writes, so a rollout
+    named after the token keeps that token out of the object name."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-at-old.jsonl').write_text('{}\\n')\n",
+        traces=store,
+    )
+
+    names = list(_kept(tmp_path / "bucket"))
+    assert f"home/{SESSIONS}/rollout-[redacted].jsonl" in names
+    assert not any("at-old" in name for name in names)
+
+
+async def test_a_rollout_the_agent_turned_into_a_link_is_not_kept(
+    tmp_path: Path,
+) -> None:
+    """A trace is read only from a regular file in HOME, never through a link."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not the run's file\n")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + f"(sessions / 'rollout-link.jsonl').symlink_to({str(outside)!r})\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert not any(name.endswith("rollout-link.jsonl") for name in kept)
+    assert all("not the run's file" not in text for text in kept.values())
+
+
 async def test_a_timed_out_run_still_keeps_its_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

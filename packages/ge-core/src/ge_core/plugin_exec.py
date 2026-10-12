@@ -355,6 +355,14 @@ def _trace_files(
     return files
 
 
+def _masked(text: str, material: Sequence[str]) -> str:
+    """*text* with credential shapes and each of the run's own values masked."""
+    text = scrub(text, material)
+    for value in material:
+        text = text.replace(value, "[redacted]")
+    return text
+
+
 async def store_traces(
     analysis_id: UUID,
     *,
@@ -371,16 +379,18 @@ async def store_traces(
     try:
         for index, (name, path) in enumerate(_trace_files(home, logs, globs)):
             masked = masked_dir / str(index)
+            name = _masked(name, material)  # the agent names the files it writes
             try:
+                # No link is followed even if the agent swapped one in after the check.
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 with (
-                    path.open(encoding="utf-8", errors="replace") as source,
+                    open(
+                        os.open(path, flags), encoding="utf-8", errors="replace"
+                    ) as source,
                     masked.open("w", encoding="utf-8") as target,
                 ):
                     for line in source:
-                        line = scrub(line, material)
-                        for value in material:
-                            line = line.replace(value, "[redacted]")
-                        target.write(line)
+                        target.write(_masked(line, material))
                 await store.write_file(trace_name(analysis_id, name), masked)
                 kept += 1
             except Exception as exc:
