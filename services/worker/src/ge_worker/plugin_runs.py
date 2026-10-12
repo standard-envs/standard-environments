@@ -351,18 +351,32 @@ class PluginRunActivities:
 
     @activity.defn(name="plugin_run_poll")
     async def poll(self, analysis_id: str, execution: str) -> Seen:
-        """One look at the execution; a run its launcher cancelled is stopped here."""
+        """One look at the execution; a run cancelled, or whose launcher or payer is
+        suspended or deleted since it started, is stopped here."""
         deps = self._ready()
         async with deps.sessions() as session:
-            status = await session.scalar(
-                sa.select(Analysis.status).where(
-                    Analysis.analysis_id == UUID(analysis_id)
+            row = (
+                await session.execute(
+                    sa.select(
+                        Analysis.status, Analysis.submitted_by, UserCredential.user_id
+                    )
+                    .outerjoin(
+                        UserCredential,
+                        UserCredential.credential_id == Analysis.credential_id,
+                    )
+                    .where(Analysis.analysis_id == UUID(analysis_id))
                 )
+            ).first()
+            status = row.status if row is not None else None
+            # As launch reads them: a deletion tombstone stops the run it paid for.
+            gone = row is not None and not await parties_active(
+                session, row.submitted_by, row.user_id
             )
         view = await deps.jobs.get(execution)
         if view is None:
             return Seen(state=ExecutionState.FAILED, message="the execution is gone")
-        if status == AnalysisStatus.CANCELLED and view.state is ExecutionState.RUNNING:
+        stop = status == AnalysisStatus.CANCELLED or gone
+        if stop and view.state is ExecutionState.RUNNING:
             await deps.jobs.cancel(execution)
             return Seen(state=ExecutionState.RUNNING)
         return Seen(state=view.state, message=view.message)

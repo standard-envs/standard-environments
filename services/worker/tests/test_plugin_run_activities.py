@@ -723,6 +723,34 @@ async def test_revoking_the_credential_stops_a_run_already_executing(
     assert jobs.cancelled == [EXECUTION]
 
 
+@pytest.mark.parametrize("deleted", [ADMIN, LAUNCHER])
+async def test_a_deleted_launcher_or_payer_stops_a_run_already_executing(
+    sessions, store, tmp_path, deleted: str
+) -> None:
+    """Codex security (PR 827): a deletion while the run executes is read on the next
+    look, as launch reads it, and the live execution is cancelled."""
+    from datetime import UTC, datetime
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        session.add(Identity(provider="workos", subject="sub", user_id=deleted))
+        session.add(
+            IdentityDeletion(
+                provider="workos",
+                subject="sub",
+                event_id="evt-1",
+                deleted_at=datetime.now(UTC),
+            )
+        )
+
+    await activities.poll(str(analysis_id), launched.execution)
+
+    assert jobs.cancelled == [EXECUTION]
+
+
 async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
     sessions, store, tmp_path
 ) -> None:
