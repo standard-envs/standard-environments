@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,6 +14,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ge_okf.attestations import (
+    DEPENDENCY_PREFIX,
+    AttestationRecord,
+    attestation_path,
+    render_record,
+)
 from ge_okf.external_roots import normalise_external_roots
 from ge_okf.freshness import check_freshness
 from ge_okf.freshness_diff import compare_freshness
@@ -291,6 +298,77 @@ def validate_cmd(
 
     if not report.is_valid or (fail_on_warnings and report.warning_count > 0):
         raise typer.Exit(code=1)
+
+
+@app.command("attest")
+def attest_cmd(
+    notes: Annotated[
+        list[Path],
+        typer.Argument(help="Notes the record names, as paths to the files."),
+    ],
+    by: Annotated[
+        str, typer.Option("--by", help="Who attests, e.g. claude/my-branch.")
+    ],
+    method: Annotated[
+        str,
+        typer.Option("--method", help="What was read or searched, and what was not."),
+    ],
+    dependency_only: Annotated[
+        bool,
+        typer.Option("--dependency-only", help="The note was named, not re-read."),
+    ] = False,
+    status: Annotated[
+        str, typer.Option(help="Verdict of a re-read: pass or warning.")
+    ] = "pass",
+    details: Annotated[str | None, typer.Option(help="What changed.")] = None,
+    name: Annotated[
+        str | None, typer.Option(help="The PR's file name; default: the branch.")
+    ] = None,
+    path: Annotated[Path, typer.Option("--okf", help="The OKF root.")] = Path("okf"),
+) -> None:
+    """Record a stamp for notes in this PR's own attestation file, never in the note."""
+    root = path.resolve()
+    if name is None:
+        branch = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        name = branch.stdout.strip() if branch.returncode == 0 else ""
+    if not name or name == "HEAD":
+        err_console.print("[bold red]error:[/bold red] name the file with --name.")
+        raise typer.Exit(code=2)
+    kind = "dependency-only" if dependency_only else "reread"
+    verdict = "unknown" if dependency_only else status
+    text = method
+    if dependency_only and not method.startswith(DEPENDENCY_PREFIX):
+        text = f"{DEPENDENCY_PREFIX} {method}"
+    target = attestation_path(root, name)
+    lines = []
+    for note in notes:
+        if not note.resolve().is_file() or root not in note.resolve().parents:
+            err_console.print(
+                f"[bold red]error:[/bold red] {note} is not a note in {path}."
+            )
+            raise typer.Exit(code=2)
+        record = AttestationRecord(
+            note=note.resolve().relative_to(root.parent).as_posix(),
+            by=by,
+            at=datetime.now(UTC),
+            kind=kind,
+            status=verdict,
+            method=text,
+            details=details,
+            source_file="",
+        )
+        lines.append(render_record(record))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write("".join(lines))
+    console.print(
+        f"Recorded {len(lines)} {kind} record(s) in {target.relative_to(root.parent)}"
+    )
 
 
 @app.command("graph")

@@ -1,0 +1,152 @@
+"""Per-PR attestation files: a PR records its stamps beside the notes, not in them.
+Each YAML file under `<okf>/attestations/` lists records, one file per PR."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ATTESTATIONS_DIR = "attestations"
+KINDS = ("reread", "dependency-only")
+STATUSES = ("pass", "warning", "unknown", "fail")
+#: Statuses that claim a check passed; the graph's trust tier counts only these.
+CONFIRMING = ("pass", "warning")
+DEPENDENCY_PREFIX = "Dependency-only:"
+
+
+@dataclass(frozen=True)
+class AttestationRecord:
+    """One stamp: who looked at which note, when, how, and with what verdict."""
+
+    note: str
+    by: str
+    at: datetime
+    kind: str
+    status: str
+    method: str
+    details: str | None
+    source_file: str
+
+
+@dataclass(frozen=True)
+class AttestationProblem:
+    """A record or file that breaks the attestation contract."""
+
+    source_file: str
+    message: str
+
+
+def _when(value: Any) -> datetime | None:
+    """A record's `at` as an aware datetime, or None when it is not a date."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
+    return None
+
+
+def _text(entry: dict[str, Any], key: str) -> str:
+    """A record's string field, empty when absent or not a string."""
+    value = entry.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _faults(entry: dict[str, Any]) -> list[str]:
+    """What is wrong with one record's fields, empty when it is valid."""
+    faults = [
+        f"needs a non-empty `{k}`"
+        for k in ("note", "by", "method")
+        if not _text(entry, k)
+    ]
+    kind, status, method = (
+        _text(entry, "kind"),
+        _text(entry, "status"),
+        _text(entry, "method"),
+    )
+    if _when(entry.get("at")) is None:
+        faults.append("needs `at` as an ISO date or time")
+    if kind not in KINDS:
+        faults.append(f"`kind` must be one of {', '.join(KINDS)}")
+    if status not in STATUSES:
+        faults.append(f"`status` must be one of {', '.join(STATUSES)}")
+    if kind == "dependency-only" and (
+        status != "unknown" or not method.startswith(DEPENDENCY_PREFIX)
+    ):
+        faults.append(
+            f"a dependency-only record is `unknown` with a `{DEPENDENCY_PREFIX}` method"
+        )
+    if kind == "reread" and status not in CONFIRMING:
+        faults.append("a reread record has `status: pass` or `warning`")
+    return faults
+
+
+def load_attestations(
+    okf_dir: Path,
+) -> tuple[list[AttestationRecord], list[AttestationProblem]]:
+    """Valid records of the bundle's attestation files, and the faults in the rest."""
+    records: list[AttestationRecord] = []
+    problems: list[AttestationProblem] = []
+    for path in sorted((okf_dir / ATTESTATIONS_DIR).glob("*.yaml")):
+        source = path.relative_to(okf_dir.parent).as_posix()
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            problems.append(AttestationProblem(source, f"cannot be read: {exc}"))
+            continue
+        if not isinstance(data, list) or not data:
+            problems.append(AttestationProblem(source, "must be a non-empty list"))
+            continue
+        for position, entry in enumerate(data, start=1):
+            faults = _faults(entry) if isinstance(entry, dict) else ["is not a mapping"]
+            problems.extend(
+                AttestationProblem(source, f"record {position}: {fault}")
+                for fault in faults
+            )
+            if not faults:
+                records.append(
+                    AttestationRecord(
+                        _text(entry, "note"),
+                        _text(entry, "by"),
+                        _when(entry["at"]) or datetime.now(UTC),
+                        _text(entry, "kind"),
+                        _text(entry, "status"),
+                        _text(entry, "method"),
+                        _text(entry, "details") or None,
+                        source,
+                    )
+                )
+    return records, problems
+
+
+def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Path:
+    """The file one PR (named *name*, usually its branch) writes its records to."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "pr"
+    stamp = (today or datetime.now(UTC).date()).isoformat()
+    return okf_dir / ATTESTATIONS_DIR / f"{stamp}-{slug}.yaml"
+
+
+def render_record(record: AttestationRecord) -> str:
+    """One record as YAML list lines, strings double-quoted (JSON strings are YAML)."""
+    at = record.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lines = [
+        f"- note: {json.dumps(record.note)}",
+        f"  by: {json.dumps(record.by)}",
+        f"  at: {json.dumps(at)}",
+        f"  kind: {record.kind}",
+        f"  status: {record.status}",
+        f"  method: {json.dumps(record.method)}",
+    ]
+    if record.details:
+        lines.append(f"  details: {json.dumps(record.details)}")
+    return "\n".join(lines) + "\n"

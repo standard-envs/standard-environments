@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ge_okf.attestations import load_attestations
 from ge_okf.external_roots import is_external_reference, normalise_external_roots
 from ge_okf.models import (
     InlineLink,
@@ -1124,6 +1125,30 @@ class OKFValidator:
 
         return cycles
 
+    def validate_attestations(
+        self, bundle_root: Path, notes: set[str]
+    ) -> list[ValidationErrorItem]:
+        """Errors for attestation files that break their contract or name no note."""
+        records, problems = load_attestations(bundle_root)
+        errors = [
+            ValidationErrorItem(
+                rule_id="ATT-001",
+                message=problem.message,
+                file_path=problem.source_file,
+            )
+            for problem in problems
+        ]
+        errors.extend(
+            ValidationErrorItem(
+                rule_id="ATT-002",
+                message=f"names {record.note}, which is not a note in this bundle",
+                file_path=record.source_file,
+            )
+            for record in records
+            if record.note not in notes
+        )
+        return errors
+
     def validate_knowledge_base(
         self,
         target_path: str | Path = "okf",
@@ -1222,6 +1247,8 @@ class OKFValidator:
                 )
             )
 
+        if target_obj.is_dir():
+            all_errors.extend(self.validate_attestations(target_obj, set(documents)))
         link_items = self.validate_link_integrity(
             documents,
             legacy_dirs=legacy_dirs,

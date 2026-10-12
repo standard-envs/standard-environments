@@ -1,0 +1,267 @@
+"""Per-PR attestation files: loading, impact, trust tier, clock and validation."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from ge_okf.attestations import load_attestations
+from ge_okf.cli import app
+from ge_okf.graph import build_knowledge_graph
+from ge_okf.impact import check_impact
+from ge_okf.validator import validate_directory
+
+runner = CliRunner()
+NOTE = "okf/architectures/service.md"
+
+PASS = """- note: okf/architectures/service.md
+  by: claude/a
+  at: "2026-10-12T10:00:00Z"
+  kind: reread
+  status: pass
+  method: "Read the passage against service.py."
+"""
+DEPENDENCY = """- note: okf/architectures/service.md
+  by: claude/b
+  at: "2026-10-12T11:00:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for upload, not read."
+"""
+
+
+def _bundle(root: Path, front: str = "") -> Path:
+    """A one-note bundle under *root*/okf; returns the okf folder."""
+    note = root / NOTE
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(
+        "---\ntype: architecture\ntitle: Service\ndescription: Governs the service.\n"
+        f"status: stable\n{front}---\n# Service\n",
+        encoding="utf-8",
+    )
+    return root / "okf"
+
+
+def _attest(okf: Path, text: str, name: str = "2026-10-12-pr.yaml") -> Path:
+    """Write an attestation file into the bundle."""
+    path = okf / "attestations" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _tier(okf: Path) -> str:
+    """The graph's trust tier for the bundle's note."""
+    graph = build_knowledge_graph(okf, workspace_root=okf.parent)
+    node = next(n for n in graph.nodes if n.id == NOTE)
+    return str(getattr(node.trust_tier, "value", node.trust_tier))
+
+
+def test_a_valid_file_loads_its_records(tmp_path: Path) -> None:
+    """Both kinds load, each remembering the file it came from."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS + DEPENDENCY)
+
+    records, problems = load_attestations(okf)
+
+    assert problems == []
+    assert [(r.kind, r.status) for r in records] == [
+        ("reread", "pass"),
+        ("dependency-only", "unknown"),
+    ]
+    assert {r.source_file for r in records} == {"okf/attestations/2026-10-12-pr.yaml"}
+
+
+@pytest.mark.parametrize(
+    "text,message",
+    [
+        ("not: a list\n", "non-empty list"),
+        (PASS.replace("kind: reread", "kind: guessed"), "`kind` must be one of"),
+        (DEPENDENCY.replace("unknown", "pass"), "dependency-only record is `unknown`"),
+        (
+            DEPENDENCY.replace("Dependency-only: searched", "searched"),
+            "dependency-only record is `unknown`",
+        ),
+        (PASS.replace("status: pass", "status: unknown"), "reread record has"),
+        (PASS.replace('"2026-10-12T10:00:00Z"', "yesterday"), "needs `at`"),
+        (PASS.replace("by: claude/a", "by: ''"), "non-empty `by`"),
+    ],
+)
+def test_a_record_that_breaks_the_contract_is_a_problem(
+    tmp_path: Path, text: str, message: str
+) -> None:
+    """Each fault is reported against its file, and the record is not loaded."""
+    okf = _bundle(tmp_path)
+    _attest(okf, text)
+
+    records, problems = load_attestations(okf)
+
+    assert records == []
+    assert any(message in problem.message for problem in problems)
+
+
+def test_a_dependency_only_record_confirms_nothing_a_reread_does(
+    tmp_path: Path,
+) -> None:
+    """The trust tier counts only records that claim a passing check."""
+    okf = _bundle(tmp_path)
+    _attest(okf, DEPENDENCY)
+    assert _tier(okf) == "unverified"
+
+    _attest(okf, PASS, name="2026-10-12-other.yaml")
+    assert _tier(okf) == "machine_confirmed"
+
+
+def test_an_attestation_later_than_the_note_moves_its_clock(tmp_path: Path) -> None:
+    """Any record, a dependency-only one too, moves the drift clock as a stamp does."""
+    okf = _bundle(tmp_path, "timestamp: 2026-01-01T00:00:00Z\n")
+    _attest(okf, DEPENDENCY)
+
+    graph = build_knowledge_graph(okf, workspace_root=tmp_path)
+
+    node = next(n for n in graph.nodes if n.id == NOTE)
+    assert node.timestamp.isoformat().startswith("2026-10-12T11:00:00")
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    """A git repository with the note covering a service source."""
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    _bundle(tmp_path, "covers:\n  - services/api/src/**/*.py\n")
+    source = tmp_path / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    return tmp_path
+
+
+def _commit(root: Path) -> str:
+    """Commit everything and return the commit."""
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-qm",
+            "c",
+        ],
+        cwd=root,
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_a_changed_attestation_file_satisfies_impact_for_its_note(
+    repository: Path,
+) -> None:
+    """The note is named, not edited; its attestation file in the diff is enough."""
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    missing = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    _attest(repository / "okf", DEPENDENCY)
+    covered = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not missing.is_current
+    assert covered.is_current
+    assert "okf/attestations/2026-10-12-pr.yaml" not in covered.unmapped_paths
+
+
+def test_an_attestation_naming_another_note_does_not_satisfy_impact(
+    repository: Path,
+) -> None:
+    """Only the notes a changed file names count."""
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    _attest(repository / "okf", DEPENDENCY.replace("service.md", "other.md"))
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
+def test_validation_reports_a_bad_record_and_a_note_that_does_not_exist(
+    tmp_path: Path,
+) -> None:
+    """A fault in a record is ATT-001; a record for a missing note is ATT-002."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS.replace("claude/a", "''"), name="2026-10-12-bad.yaml")
+    _attest(okf, PASS.replace("service.md", "missing.md"), name="2026-10-12-gone.yaml")
+
+    report = validate_directory(okf, repo_root=tmp_path)
+
+    rules = {(e.rule_id, Path(e.file_path).name) for e in report.errors}
+    assert ("ATT-001", "2026-10-12-bad.yaml") in rules
+    assert ("ATT-002", "2026-10-12-gone.yaml") in rules
+
+
+def test_attest_writes_this_prs_file_and_validation_accepts_it(tmp_path: Path) -> None:
+    """The helper prefixes `Dependency-only:` and appends to the PR's own file."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+
+    args = [
+        "attest",
+        str(note),
+        "--by",
+        "claude/x",
+        "--name",
+        "my branch",
+        "--okf",
+        str(okf),
+    ]
+    first = runner.invoke(
+        app, [*args, "--dependency-only", "--method", "searched for upload"]
+    )
+    second = runner.invoke(
+        app, [*args, "--method", "read the passage", "--details", "d"]
+    )
+
+    assert first.exit_code == 0 and second.exit_code == 0, first.output + second.output
+    files = list((okf / "attestations").glob("*-my-branch.yaml"))
+    assert len(files) == 1
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [(r.kind, r.status) for r in records] == [
+        ("dependency-only", "unknown"),
+        ("reread", "pass"),
+    ]
+    assert records[0].method.startswith("Dependency-only: searched")
+    assert validate_directory(okf, repo_root=tmp_path).errors == []
+
+
+def test_attest_refuses_a_path_outside_the_bundle(tmp_path: Path) -> None:
+    """Only a file under the OKF root can be attested."""
+    okf = _bundle(tmp_path)
+    stray = tmp_path / "stray.md"
+    stray.write_text("x\n", encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(stray),
+            "--by",
+            "b",
+            "--method",
+            "m",
+            "--name",
+            "n",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 2

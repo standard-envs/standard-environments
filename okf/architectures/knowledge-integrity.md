@@ -39,14 +39,26 @@ Use these evidence descriptions in maintained pages:
 format and links, not semantic correctness or successful deployment. Never reset
 timestamps merely to silence a warning. Leave historical observations dated.
 
-A note the impact check names only because something it depends on changed, and
-that was not read against the change, gets its own `verified` list entry with
-`status: unknown` and a `method` starting `Dependency-only:` that says what was
-searched and what was not read. It claims no re-verification: the graph's trust tier
-counts only `pass` and `warning` entries, so a stable note whose every entry is
-`unknown` is `unverified` and draws FRS-004. A note still holding one `verified`
-mapping becomes a list, the mapping its older item with its status and `Earlier:`
-history unchanged (2026-10-12).
+## Attestation files
+
+A PR records its stamps in one file of its own, `okf/attestations/<date>-<branch>.yaml`,
+written with `uv run ge-okf attest` and never in a note's `verified:` block, so two PRs
+never edit the same lines. Each record names a note (`note`), `by`, `at`, a `kind` and a
+`method`. A `reread` record says the note was read against the code and has `status:
+pass` or `warning`. A `dependency-only` record is for a note the impact check names only
+because something it depends on changed: `status: unknown`, and a `method` starting
+`Dependency-only:` that says what was searched and what was not read. It claims no
+re-verification.
+
+`ge-okf validate` checks each file (ATT-001) and that the note exists (ATT-002).
+`ge-okf impact` counts a note an attestation file in the diff names as updated, as an edit
+to it would. The graph's trust tier counts a note's own `verified` entries and its
+attestation records together, only those with `pass` or `warning`, so a stable note whose
+every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its
+own timestamp or its latest attestation, whichever is later, a dependency-only record
+included; a stricter rule, where only a re-read moves it, is a possible later change.
+Existing `verified:` entries stay as they are and are read with the files; a mapping that
+gets a list entry becomes a list, the mapping its older item unchanged (2026-10-12).
 
 ## Critical-flow impact policy
 

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
+from ge_okf.attestations import ATTESTATIONS_DIR, load_attestations
 from ge_okf.parser import OKFParser, ParserError
 
 
@@ -394,15 +395,32 @@ def check_impact(
     current_coverage = _coverage_index(target, workspace)
     base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
     known_concepts = current_coverage.concept_paths | base_coverage.concept_paths
-    changed_concepts = frozenset(path for path in changed if path in known_concepts)
+    attestation_files = frozenset(
+        path
+        for path in changed
+        if path.startswith(f"{okf_relative.as_posix()}/{ATTESTATIONS_DIR}/")
+    )
+    # A note a changed attestation file names counts as updated, as an edit to it does.
+    changed_files = {(workspace / path).resolve() for path in attestation_files}
+    attested = frozenset(
+        record.note
+        for record in load_attestations(target)[0]
+        if (target.parent / record.source_file).resolve() in changed_files
+    )
+    changed_concepts = frozenset(path for path in changed if path in known_concepts) | (
+        attested & known_concepts
+    )
     rules = current_coverage.rules
     base_rules = base_coverage.rules
     all_rules = rules + base_rules
     source_changes = tuple(
         path
         for path in changed
-        if path not in known_concepts
-        or any(_rule_matches(path, rule) for rule in all_rules)
+        if path not in attestation_files
+        and (
+            path not in known_concepts
+            or any(_rule_matches(path, rule) for rule in all_rules)
+        )
     )
 
     missing: list[MissingConceptUpdate] = []

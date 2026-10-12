@@ -1,0 +1,28 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new Attestation files section against attestations.py (the record contract), validator.validate_attestations, impact.check_impact, graph._clock and the trust-tier branch, and the new tests, which fail with each half removed. Only that section was re-read."
+  details: "Attestation files (2026-10-12): the section replaces the dependency-only paragraph and says where stamps go, what the records are, and how validate, impact, the trust tier and the drift clock read them."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trust_tier sentence against graph.py (the trust-tier branch, _clock) and attestations.load_attestations. Only that passage was re-read."
+  details: "Trust tier and timestamp now also read attestation records."
+- note: "okf/schemas/okf-frontmatter-v02.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the new attestation-files section in knowledge-integrity.md. Only that sentence was re-read."
+  details: "A PR may record a stamp in an attestation file instead of the note's verified."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for rule 2, false attestation, OKF rule and cheat; only a citation of OKF rule 3 matches, and rule 3 is unchanged. The rest of the note was not re-read."
+  details: "CLAUDE.md OKF rule 2 now points stamps at attestation files; the note cites OKF rule 3 only."
