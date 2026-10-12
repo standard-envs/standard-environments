@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/plugin-run-settings"
+    at: "2026-10-12T10:50:00Z"
+    details: "Plugin-run settings from Terraform (2026-10-12): the plugin-run paragraph adds that on the main VM both settings come from Terraform through deploy.env."
+    method: "Read the added clause against compose.yaml's worker environment and ge-release.sh's deploy.env lines. The rest of the note was not re-read."
+    status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
     details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
@@ -954,4 +959,5 @@ of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls
 30 s, and always files the result and deletes the secret. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
-launch saying the deployment has no plugin run job.
+launch saying the deployment has no plugin run job; on the main VM both come from Terraform
+through `deploy.env` (`okf/runbooks/main-vm.md`).

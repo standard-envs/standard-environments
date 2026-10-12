@@ -221,6 +221,8 @@ resource "google_compute_instance" "main_vm" {
     ge-temporal-endpoint    = "${module.temporal_server.internal_ip}:7233"
     ge-temporal-tls-prefix  = module.temporal_server.tls_secret_prefix
     ge-release-bucket       = google_storage_bucket.main_vm_release[each.key].name
+    # The worker launches in-app plugins as this account (deploy.env carries it).
+    ge-plugin-run-service-account = google_service_account.plugin_run.email
     # startup.sh fixes these at boot; releases arrive through the bucket, not metadata.
     ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
     ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")

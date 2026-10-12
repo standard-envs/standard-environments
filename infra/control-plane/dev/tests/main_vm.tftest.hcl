@@ -24,6 +24,16 @@ override_resource {
   values          = { address = "203.0.113.7" }
 }
 
+# A known plugin-run account at plan, so a test can say the VM is told it.
+override_resource {
+  target          = google_service_account.plugin_run
+  override_during = plan
+  values = {
+    email = "ge-dev-plugin-run@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-dev-plugin-run@test.iam.gserviceaccount.com"
+  }
+}
+
 override_resource {
   target          = google_secret_manager_secret.main_vm_env
   override_during = plan
@@ -141,6 +151,11 @@ run "main_vm_security_contract" {
       && !contains(keys(google_compute_instance.main_vm["ge-dev-main"].metadata), "ge-release")
     )
     error_message = "OS Login and guest attributes are on, and no release is set at create."
+  }
+
+  assert {
+    condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["ge-plugin-run-service-account"] == "ge-dev-plugin-run@test.iam.gserviceaccount.com"
+    error_message = "The VM is told the plugin-run job's account, so no one copies it into the env secret."
   }
 
   assert {

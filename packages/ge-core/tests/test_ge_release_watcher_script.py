@@ -200,6 +200,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         f"GE_CLOUD_SQL_INSTANCE={PROJECT}:us-east1:ge-dev-pg\n"
         "GE_TEMPORAL_ENDPOINT=10.122.0.2:7233\n"
         f"GE_RELEASE_BUCKET={BUCKET}\n"
+        f"GE_PLUGIN_RUN_PROJECT={PROJECT}\n"
+        f"GE_PLUGIN_RUN_SERVICE_ACCOUNT=ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com\n"
     )
     docker_log = tmp_path / "docker.log"
     env = {
@@ -246,6 +248,10 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         "GE_WEB_IMAGE": RELEASE["web"],
         "GE_CLOUD_SQL_INSTANCE": f"{PROJECT}:us-east1:ge-dev-pg",
         "GE_TEMPORAL_ENDPOINT": "10.122.0.2:7233",
+        "GE_PLUGIN_RUN_PROJECT": PROJECT,
+        "GE_PLUGIN_RUN_SERVICE_ACCOUNT": (
+            f"ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com"
+        ),
     }
     assert (watcher.root / "deploy.env").stat().st_mode & 0o777 == 0o600
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"

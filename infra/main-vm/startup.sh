@@ -202,7 +202,10 @@ project="$(curl -fsS -H "Metadata-Flavor: Google" \
 printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
   "GE_CLOUD_SQL_INSTANCE=$(metadata ge-cloud-sql-instance)" \
   "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" \
-  "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" >/etc/ge/release.conf.new
+  "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" \
+  "GE_PLUGIN_RUN_PROJECT=${project}" \
+  "GE_PLUGIN_RUN_SERVICE_ACCOUNT=$(metadata ge-plugin-run-service-account)" \
+  >/etc/ge/release.conf.new
 mv /etc/ge/release.conf.new /etc/ge/release.conf
 
 metadata ge-release-script >/usr/local/bin/ge-release.new
