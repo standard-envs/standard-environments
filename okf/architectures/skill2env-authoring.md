@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/import-archives"
+    at: "2026-10-12T13:42:28Z"
+    details: "Import archives (2026-10-12): named only because security-threat-model.md changed one sentence about repository imports and nested archives."
+    method: "Dependency-only: searched the body for archive, credential check, check_upload_secrets and threat; its archive passages are the grader archive and local project archives, not the upload credential check. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/main-suite-red"
     at: "2026-10-12T11:00:31Z"
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."
