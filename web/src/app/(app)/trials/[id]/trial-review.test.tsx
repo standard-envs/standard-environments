@@ -859,3 +859,38 @@ it("keeps an unparseable trace as raw text", async () => {
     await screen.findByText("harbor retained this diagnostic line"),
   ).toBeInTheDocument();
 });
+
+it("sends the selected replacement credential when retrying Harbor analysis", async () => {
+  const user = userEvent.setup();
+  const credentialId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/analyze") && init?.method === "POST") {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ detail: { code: "credential_expired", message: "Replace the revoked key" } }, { status: 409 });
+    }
+    if (String(input).endsWith("analysis-readiness")) {
+      return Response.json({
+        artifact_available: true, agent: "goose", model: "deepseek/deepseek-flash",
+        credential_required: true, runnable: true, blocked_code: null, blocked_reason: null,
+        credential_options: [{
+          credential_id: credentialId, provider: "deepseek", kind: "api_key",
+          label: "Replacement DeepSeek key", fingerprint: "replacement-fingerprint", hint: "test-key",
+          credential_source: "byo_api_key", health: "valid", usable: true,
+          is_default: false, unusable_reason: null, created_at: "2026-10-12T12:30:00Z",
+          last_used_at: null, expires_at: null, revoked_at: null,
+        }],
+        preselected_credential_id: credentialId, platform_gateway_available: true,
+        platform_gateway_reason: null,
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="goose" model="deepseek/deepseek-flash" />
+  </QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  await waitFor(() => expect(requests).toEqual([{}, { credential_id: credentialId }]));
+});
