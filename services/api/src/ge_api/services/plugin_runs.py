@@ -276,14 +276,11 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
-    credential = None
-    if row.credential_id:
-        # As every credential-funded launch: a revoke and this queueing serialize, and
-        # the row is read again under the lock.
-        await lock_credential_admission_scope(session, credential_id=row.credential_id)
-        credential = await session.get(
-            UserCredential, row.credential_id, populate_existing=True
-        )
+    credential = (
+        await session.get(UserCredential, row.credential_id)
+        if row.credential_id
+        else None
+    )
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
     _check_route(row.agent, credential)
@@ -314,6 +311,14 @@ async def launch_plugin_run(
         # The launcher may not own the credential: a fixed message, the detail logged.
         logger.warning("plugin run credential check refused: %s", exc)
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
+    # As `submit_task_job`: the network checks run unlocked, then a revoke and this
+    # queueing serialize and the row is read again under the lock.
+    await lock_credential_admission_scope(
+        session, credential_id=credential.credential_id
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
     analysis = Analysis(
         analysis_id=uuid4(),
         target_kind=spec.kind,

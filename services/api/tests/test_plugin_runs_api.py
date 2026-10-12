@@ -331,6 +331,41 @@ async def test_a_revoked_credential_is_refused_and_queues_nothing(
     assert await _counts(session) == before
 
 
+async def test_a_credential_revoked_while_the_checks_run_is_refused(
+    client, session, users, monkeypatch
+) -> None:
+    """Gitar (PR 827): the lock is taken after the network checks, so the row is read
+    again under it and a revoke committed meanwhile refuses the launch."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import UserCredential
+
+    credential_id = await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    async def revoked_meanwhile(session, **_):  # noqa: ANN001, ANN202
+        """The catalog admits the model; the credential is revoked as it answers."""
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == UUID(credential_id))
+            .values(revoked_at=datetime.now(UTC))
+        )
+        return {}
+
+    monkeypatch.setattr(
+        plugin_runs, "validate_models_for_selected_credential", revoked_meanwhile
+    )
+    before = await _counts(session)
+
+    refused = await _launch(client, group_id=group_id)
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
 async def test_analyze_after_cancel_starts_a_new_run(client, session, users) -> None:
     """A cancelled run is not returned to a new click; a fresh analysis is queued."""
     await _set_up(client)
