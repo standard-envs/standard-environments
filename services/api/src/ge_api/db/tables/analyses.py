@@ -101,10 +101,9 @@ class Analysis(Base):
     public_inputs: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
-    #: The stack that launched this analysis; only its worker starts the plugin run.
-    deployment: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, default=current_deployment, server_default="local"
-    )
+    #: The stack that launched this analysis; only its worker runs the plugin. NULL on
+    #: a row an older API wrote, until the first worker to see it claims it.
+    deployment: Mapped[str | None] = mapped_column(sa.Text, default=current_deployment)
     #: The Cloud Run execution running this plugin run; NULL for an upload.
     execution: Mapped[str | None] = mapped_column(sa.Text)
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

@@ -19,3 +19,31 @@
   status: pass
   method: "Re-read the 'Plugin runs' section against ge_worker.plugin_runs.PluginRunActivities._unstarted and start_workflows."
   details: "The dispatcher pass starts only the plugin runs its own deployment launched."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run ownership paragraph against ge_worker.plugin_runs (start_workflows' claim, _owns, stage, launch, finish) and the cutover steps against services/job_deployment.retag_job_deployment and cli._run_retag_deployment."
+  details: "Unstamped rows are claimed by the first worker; stage, launch and finish check the owner; retag-deployment moves plugin runs with jobs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run ownership paragraph against ge_worker.plugin_runs (start_workflows' claim, _owns, stage, launch, finish) and the cutover steps against services/job_deployment.retag_job_deployment and cli._run_retag_deployment."
+  details: "Unstamped rows are claimed by the first worker; stage, launch and finish check the owner; retag-deployment moves plugin runs with jobs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run paragraphs against ge_worker.plugin_runs (start_workflows' claim of unstamped rows, _owns in stage and launch, finish's early return for another stack's row)."
+  details: "Unstamped rows are claimed by the first worker; the workflow's steps skip another stack's run."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run paragraphs against ge_worker.plugin_runs (start_workflows' claim of unstamped rows, _owns in stage and launch, finish's early return for another stack's row)."
+  details: "Unstamped rows are claimed by the first worker; the workflow's steps skip another stack's run."

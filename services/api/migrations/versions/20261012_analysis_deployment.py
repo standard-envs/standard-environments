@@ -1,5 +1,5 @@
 """The deployment that launched a plugin analysis: only that stack's worker starts it,
-as `job_submissions.deployment` scopes jobs."""
+as `job_submissions.deployment` scopes jobs; NULL until a worker claims it."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -11,11 +11,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add `analyses.deployment`; earlier rows take `local`, as earlier job rows did."""
-    op.add_column(
-        "analyses",
-        sa.Column("deployment", sa.Text(), nullable=False, server_default="local"),
-    )
+    """Add `analyses.deployment`, empty on earlier rows and on rows an older API writes
+    while this migration runs ahead of its deploy; the first worker to see one claims it."""
+    op.add_column("analyses", sa.Column("deployment", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:

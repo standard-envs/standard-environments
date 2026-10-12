@@ -1005,7 +1005,8 @@ latency before changing the worker count.
 A plugin analysis is no job, so no lane claims it. The control worker's dispatcher pass
 `dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis its own
 deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop stack and the
-VM share Cloud SQL, and each starts only its own. It stages the inputs, writes the run's secret, runs one execution
+VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
+the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
 30 s, and always files the result and deletes the secret. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Without

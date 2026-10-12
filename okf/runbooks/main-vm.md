@@ -381,8 +381,8 @@ Set up once:
    vault entry: `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` names the account it impersonates.
 4. `ge-ingest storage-sync --from-root <the laptop's local store root> --referenced-only`
    until it exits 0: nothing referenced is missing, corrupt or mismatched.
-5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's rows to the VM's
-   deployment (`--dry-run` counts them first).
+5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's job rows and
+   plugin analyses to the VM's deployment (`--dry-run` counts them first).
 6. Set `DEPLOY_PAUSED=false` and run `gh workflow run migrate-database.yml`; Deploy
    follows it and releases `main`. The VM worker
    takes the control lease for `prod`, ensures its Schedules and starts its dispatcher.
@@ -393,8 +393,9 @@ Set up once:
 undo what was done, newest first:
 
 1. After step 6: release `none` and wait for `none stopped`, so no `prod` dispatcher or sweep runs.
-2. After step 5: let `prod`'s in-flight jobs finish or cancel them (`retag-deployment` refuses
-   in-flight rows), then `ge-ingest retag-deployment --from prod --to local`, `--dry-run` first.
+2. After step 5: let `prod`'s in-flight jobs and plugin runs finish or cancel them
+   (`retag-deployment` refuses in-flight rows and executing plugin runs), then
+   `ge-ingest retag-deployment --from prod --to local`, `--dry-run` first.
    It hands every row, including jobs the VM created, back to the laptop's deployment.
 3. `ge-ingest credentials migrate-store --from kms --to file` rewrites the references back;
    the file vault was never modified, and any secret registered after cutover is copied back.

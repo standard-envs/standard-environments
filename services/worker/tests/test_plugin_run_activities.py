@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 
@@ -633,6 +634,83 @@ async def test_a_worker_starts_only_the_plugin_runs_its_own_stack_launched(
     ).start_workflows()
 
     assert (started, client.ids) == (1, [str(mine)])
+
+
+async def test_a_run_an_older_api_wrote_is_claimed_by_the_first_worker_only(
+    sessions, store
+) -> None:
+    """Codex (PR 888): a row written while the migration ran ahead of the API's deploy
+    has no owner; the first worker to look takes it, and the next starts nothing."""
+    mine, _ = await _two_stacks(sessions, store)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == mine)
+            .values(deployment=None)
+        )
+    ready = SimpleNamespace(sessions=sessions)  # start_workflows reads only sessions
+    first, second = _Starts(), _Starts()
+
+    for client, name in ((first, "prod"), (second, "local-djb")):
+        await PluginRunActivities(
+            ready,  # type: ignore[arg-type]
+            client,  # type: ignore[arg-type]
+            "control",
+            deployment=name,
+        ).start_workflows()
+
+    async with sessions() as session:
+        owner = (await session.get(Analysis, mine)).deployment
+    assert (owner, str(mine) in first.ids, str(mine) in second.ids) == (
+        "prod",
+        True,
+        False,
+    )
+
+
+async def test_a_workflow_on_the_wrong_stack_touches_neither_the_row_nor_its_secret(
+    sessions, store, tmp_path
+) -> None:
+    """Codex (PR 888): a workflow an older worker started for another stack's run
+    stages nothing, launches nothing, and at finish stops only its own execution."""
+    _, theirs = await _two_stacks(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets), deployment="local-djb"
+    )
+    own = Launched(execution="exec-mine", secret_version="1", secret_ref="ref")
+
+    staged = await activities.stage(str(theirs))
+    launched = await activities.launch(str(theirs), "cas:x/y")
+    await activities.finish(str(theirs), Seen(state=ExecutionState.FAILED), own)
+
+    async with sessions() as session:
+        row = await session.get(Analysis, theirs)
+    assert (staged, launched.execution, jobs.runs) == ("", "", [])
+    assert (jobs.cancelled, secrets.deleted) == (["exec-mine"], [])
+    assert row is not None and row.status == AnalysisStatus.QUEUED
+
+
+async def test_an_unclaimed_run_in_flight_at_the_upgrade_still_launches(
+    sessions, store, tmp_path
+) -> None:
+    """Self-review (PR 888): a pre-migration row whose workflow was already running
+    has no owner; the upgraded worker still launches it instead of cancelling it."""
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(deployment=None, producer="run-analysis@0.3.0")
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets), deployment="local-djb"
+    )
+
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert launched.execution and len(jobs.runs) == 1
 
 
 async def test_a_stack_with_no_plugin_job_fails_only_its_own_queued_runs(

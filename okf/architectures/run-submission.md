@@ -2259,9 +2259,15 @@ queued returns it. Cancel marks the analysis `cancelled`.
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
 its own stack launched (`ge_worker.plugin_runs`). The launch stamps `analyses.deployment`
 with the API's `Settings.deployment`, as `job_submissions.deployment` scopes jobs, and a
-worker starts, or fails as unrunnable, only rows carrying its own name. A laptop stack and
-the VM share Cloud SQL but not one Temporal, so without the stamp both started the same
-run (two executions of `2f4c470b` on 2026-10-12). It records the target as the launcher and stages the inputs
+worker starts, or fails as unrunnable, only rows carrying its own name. A row with no stamp
+(written by an older API while the migration ran ahead of its deploy) is claimed by the
+first worker to look, in one conditional update. Stage, launch and finish each check the
+owner again, so a workflow an older worker started for another stack's run stages and
+launches nothing, and at finish stops only its own execution, leaving the row and its
+secret alone. `ge-ingest retag-deployment` moves a stopped stack's plugin runs with its jobs
+and refuses while one is executing. A laptop stack and the VM share Cloud SQL but not one
+Temporal, so without the stamp both started the same run (two executions of `2f4c470b`
+on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
 download, scrubbed, inside the published skill folder. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
