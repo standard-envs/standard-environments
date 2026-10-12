@@ -182,7 +182,13 @@ own container for a shared verifier, where a later step also runs. A failed in-p
 job reports `agent` as its stage, so Retry failed reruns it whole, and the Regrade
 button and `retry-grading` still refuse the task with the same reasons. A launch
 marks each task by its own task.toml, so one benchmark can mix one-phase and
-two-phase jobs.
+two-phase jobs. A step whose verifier runs separately (the code-review team tasks'
+validator) is built from `steps/<name>/tests`, so that folder is a build role like
+`tests/` (`image_sources.step_verifier_roles`): admission reads its Dockerfile, maps or
+approves its images, and `SourceDockerEnvironment` builds it from the task root
+(`task_build_role`). Admission still refuses an in-place task whose step verifier
+needs GPUs, since the one VM is shaped for the agent's GPUs alone
+(`sandbox._step_verifier_reasons`, both admission paths).
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 

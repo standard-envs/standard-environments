@@ -936,7 +936,8 @@ into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submi
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and compose files) plus, for an `on_demand` task, the
-Dockerfiles its compose names (`declared_build_files`, matched by exact path),
+Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
+each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
@@ -1037,7 +1038,10 @@ were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 (fixture `data/frontier-swe-v2-flash-fs`). Admission reads the bundle, but a
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
-`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`.
+`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`. Since
+2026-10-12 a step whose verifier runs separately is a role too, keyed
+`steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
+table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 

@@ -406,6 +406,7 @@ async def resolve_sandbox(
                     if config_regrade_reasons(config):
                         # Harbor cannot regrade it, so its one phase grades in place.
                         kwargs[GRADED_IN_PLACE] = True
+                        reasons.extend(_step_verifier_reasons(toml_path.read_text()))
                 kwargs.update(_task_gpus(toml_path.read_text()))
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources = (
@@ -488,6 +489,33 @@ def _task_gpus(task_toml: str) -> dict[str, Any]:
     return {
         "gpus": {phase: req.model_dump(mode="json") for phase, req in requests.items()}
     }
+
+
+def _step_verifier_reasons(task_toml: str) -> list[str]:
+    """Why one phase cannot run a step's separate verifier: it needs GPUs, and the one
+    VM is shaped for the agent's alone."""
+    # Imported here, as in `task_gpu_requests`: Harbor resolves each step's verifier.
+    from harbor.models.task.config import TaskConfig
+    from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
+
+    try:
+        raw = tomllib.loads(task_toml)
+        config = TaskConfig.model_validate(
+            {
+                key: raw[key]
+                for key in ("environment", "verifier", "steps")
+                if key in raw
+            }
+        )
+    except ValueError as exc:
+        return [f"task.toml steps unreadable: {exc}"]
+    return [
+        f"step {step.name!r} verifier needs GPUs, which a one-phase gcpbatch run "
+        "does not place beside the agent"
+        for step in config.steps or ()
+        if (environment := resolve_effective_verifier_env_config(config, step))
+        and environment.gpus
+    ]
 
 
 #: Compose pull policies that keep a staged image; anything else re-pulls.
@@ -844,6 +872,10 @@ async def resolve_run_group_sandboxes(
             has_explicit_steps=has_steps, verifier_environment_mode=mode
         ):
             # Harbor cannot regrade it, so its one phase grades in place.
+            if found is not None and found.step_verifiers:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: " + "; ".join(found.step_verifiers)
+                )
             task_in_place.add(task.archive_digest)
         task_refs.append(list(refs if live_refs is None else live_refs))
 
@@ -908,6 +940,8 @@ class _GroupFacts:
     refs: list[str]
     runtime: tuple[str | None, bool | None, list[str] | None]
     gpus: dict[str, Any]
+    #: Why one phase cannot place its steps' verifiers; applied when it grades in place.
+    step_verifiers: list[str]
 
 
 async def _group_facts(
@@ -932,8 +966,10 @@ async def _group_facts(
         )
         runtime = (None, None, None) if indexed else _retain_runtime(task, root)
         toml_path = root / "task.toml"
-        gpus = _task_gpus(toml_path.read_text()) if toml_path.is_file() else {}
-    return _GroupFacts(sources, approved, refs, runtime, gpus)
+        toml = toml_path.read_text() if toml_path.is_file() else None
+        gpus = _task_gpus(toml) if toml is not None else {}
+        steps = _step_verifier_reasons(toml) if toml is not None else []
+    return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
 
 
 async def _unmapped_reasons(

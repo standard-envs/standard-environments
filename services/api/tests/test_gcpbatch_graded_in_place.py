@@ -15,7 +15,11 @@ import pytest
 
 from ge_api.db.tables import JobSubmission
 from ge_api.schemas import SandboxSelection
-from ge_api.services.jobs import sandbox_columns, stored_sandbox_kwargs
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    sandbox_columns,
+    stored_sandbox_kwargs,
+)
 from ge_api.services.sandbox import (
     SandboxPreflightPending,
     resolve_run_group_sandboxes,
@@ -42,11 +46,20 @@ timeout_sec = 3600.0
 SELECTION = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, task_toml: str) -> None:
-    """Serve a bundle holding *task_toml* as every stored bundle, images all mapped."""
+def _serve(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    task_toml: str,
+    files: dict[str, str] | None = None,
+) -> None:
+    """Serve a bundle holding *task_toml* (and *files*) as every stored bundle,
+    images all mapped."""
     root = tmp_path / "bundle"
     root.mkdir()
     (root / "task.toml").write_text(task_toml)
+    for name, text in (files or {}).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
 
     @asynccontextmanager
     async def materialised(_storage, _digest):
@@ -78,9 +91,11 @@ def _settings() -> Settings:
     return settings
 
 
-async def _single(task_toml: str, monkeypatch, tmp_path) -> dict[str, object]:
+async def _single(
+    task_toml: str, monkeypatch, tmp_path, files: dict[str, str] | None = None
+) -> dict[str, object]:
     """The kwargs one task's gcpbatch admission records."""
-    _serve(monkeypatch, tmp_path, task_toml)
+    _serve(monkeypatch, tmp_path, task_toml, files)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="wab")
     environment, kwargs = await resolve_sandbox(
         SELECTION,
@@ -113,6 +128,109 @@ async def test_a_shared_verifier_task_is_admitted_to_grade_in_place(
     )
     kwargs = await _single(toml, monkeypatch, tmp_path)
     assert kwargs[GRADED_IN_PLACE] is True
+
+
+#: The root verifier environment asks for a GPU, so every step's separate verifier does.
+GPU_VERIFIER = TASK_TOML.read_text().replace(
+    "storage_mb = 4096\ngpus = 0", "storage_mb = 4096\ngpus = 1"
+)
+
+
+@pytest.mark.parametrize(
+    ("steps", "files"),
+    [
+        (
+            STEPS.replace(
+                "[steps.agent]\ntimeout_sec = 3600.0\n\n[[steps]]",
+                "[steps.agent]\ntimeout_sec = 3600.0\n[steps.verifier.environment]\n"
+                'docker_image = "step-grader:1"\n\n[[steps]]',
+                1,
+            ),
+            None,
+        ),
+        (STEPS, {"steps/security/tests/Dockerfile": "FROM step-grader:1\n"}),
+    ],
+    ids=["step-environment", "step-dockerfile"],
+)
+async def test_a_step_verifier_image_is_staged_for_the_one_phase(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    steps: str,
+    files: dict[str, str] | None,
+) -> None:
+    """Review (Codex, PR 840): a step's own verifier image, named in its environment
+    or built from its `tests/Dockerfile`, is mapped like the root roles' images."""
+    kwargs = await _single(TASK_TOML.read_text() + steps, monkeypatch, tmp_path, files)
+    assert kwargs[GRADED_IN_PLACE] is True
+    assert kwargs["images"]["step-grader:1"].startswith(
+        "registry.example/step-grader:1@"
+    )
+
+
+async def test_a_launch_stages_a_step_verifier_image(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A benchmark launch maps a step's own verifier image like a single run does."""
+    _serve(
+        monkeypatch,
+        tmp_path,
+        TASK_TOML.read_text() + STEPS,
+        {"steps/security/tests/Dockerfile": "FROM step-grader:1\n"},
+    )
+    steps = SimpleNamespace(
+        task_id=None,
+        org="team",
+        archive_digest="sha256:steps",
+        runtime_verifier_environment_mode="separate",
+        runtime_has_explicit_steps=True,
+        runtime_image_references=[],
+    )
+    [resolved] = await resolve_run_group_sandboxes(
+        SELECTION,
+        settings=_settings(),
+        tasks=[steps],
+        session=AsyncMock(),
+        storage=object(),  # type: ignore[arg-type]
+    )
+    kwargs = (
+        resolved.environment_kwargs
+        if isinstance(resolved, SandboxPreflightPending)
+        else resolved[1]  # type: ignore[index]
+    )
+    assert kwargs[GRADED_IN_PLACE] is True
+    assert "step-grader:1" in kwargs["images"]
+
+
+async def test_a_step_verifier_needing_gpus_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One phase places only the agent's GPUs, so a GPU verifier stays refused."""
+    assert TASK_TOML.read_text() != GPU_VERIFIER
+    with pytest.raises(JobSubmissionRefused, match="needs GPUs"):
+        await _single(GPU_VERIFIER + STEPS, monkeypatch, tmp_path)
+
+
+async def test_a_launch_refuses_a_step_verifier_needing_gpus(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A benchmark launch applies the same refusal to an indexed multi-step task."""
+    _serve(monkeypatch, tmp_path, GPU_VERIFIER + STEPS)
+    steps = SimpleNamespace(
+        task_id=None,
+        org="team",
+        archive_digest="sha256:steps",
+        runtime_verifier_environment_mode="separate",
+        runtime_has_explicit_steps=True,
+        runtime_image_references=[],
+    )
+    with pytest.raises(JobSubmissionRefused, match="needs GPUs"):
+        await resolve_run_group_sandboxes(
+            SELECTION,
+            settings=_settings(),
+            tasks=[steps],
+            session=AsyncMock(),
+            storage=object(),  # type: ignore[arg-type]
+        )
 
 
 async def test_a_regradable_task_keeps_the_separate_grader_phase(

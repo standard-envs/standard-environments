@@ -9,7 +9,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ge_core.bundle import COMPOSE_FILES
-from ge_core.harbor.image_sources import image_policy, inspect_image_sources
+from ge_core.harbor.image_sources import (
+    image_policy,
+    inspect_image_sources,
+    step_verifier_roles,
+)
 from ge_core.task_tree import TaskPath
 
 _FROM = re.compile(
@@ -56,10 +60,16 @@ def inspect_image_references(
 
 
 def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
-    """Each role's Dockerfile, keyed by the directory Harbor builds it from."""
+    """Each role's Dockerfile, keyed by the directory Harbor builds it from, a separate
+    step verifier's `steps/<name>/tests` included."""
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        raw = {}
+    roles = ("tests", "environment", *(role for role, _ in step_verifier_roles(raw)))
     return {
         role: path.read_text(encoding="utf-8")
-        for role in ("tests", "environment")
+        for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
 
@@ -111,6 +121,7 @@ def image_references(
     for role, environment in (
         ("environment", raw.get("environment")),
         ("tests", verifier_environment),
+        *step_verifier_roles(raw),
     ):
         if isinstance(environment, dict):
             image = environment.get("docker_image")

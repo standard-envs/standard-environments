@@ -9,7 +9,7 @@ import posixpath
 import re
 import shlex
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -343,6 +343,46 @@ class ImageSources:
 BUILD_ROLES = ("environment", "tests")
 
 
+def _separate(verifier: Mapping[str, Any]) -> bool | None:
+    """Whether a verifier table asks for its own environment, as Harbor's
+    `_resolve_mode` reads it; None when the table leaves it unset."""
+    mode = verifier.get("environment_mode")
+    if mode is not None:
+        return mode == "separate"
+    return True if verifier.get("environment") is not None else None
+
+
+def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """`(steps/<name>/tests, environment table)` for each step whose verifier runs
+    separately, the table Harbor picks: the step's, the task verifier's, the task's."""
+    from ge_core.harbor.task_instruction import declared_step_names, is_step_name
+
+    verifier = raw.get("verifier") or {}
+    task_separate = bool(_separate(verifier))
+    declared = raw.get("steps")
+    steps = {
+        step.get("name"): step
+        for step in (declared if isinstance(declared, list) else ())
+        if isinstance(step, Mapping)
+    }
+    roles: list[tuple[str, dict[str, Any]]] = []
+    for name in declared_step_names(raw):
+        if not is_step_name(name):
+            continue
+        step_verifier = steps[name].get("verifier") or {}
+        separate = _separate(step_verifier)
+        if not (task_separate if separate is None else separate):
+            continue
+        config = (
+            step_verifier.get("environment")
+            or verifier.get("environment")
+            or raw.get("environment")
+            or {}
+        )
+        roles.append((f"steps/{name}/tests", config))
+    return roles
+
+
 def declared_build_files(compose: dict[str, str]) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
@@ -389,9 +429,14 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     image_services: dict[str, str] = {}
     image_service_platforms: dict[str, str] = {}
     verifier = raw.get("verifier") or {}
+    # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
+    steps = [
+        (role, c) for role, c in step_verifier_roles(raw) if (root / role).is_dir()
+    ]
     for role, config in (
         ("environment", raw.get("environment") or {}),
         ("tests", verifier.get("environment") or {}),
+        *steps,
     ):
         directory = root / role
         if directory.is_symlink():
@@ -553,6 +598,6 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 f"{key}: platform {platform} conflicts with source alias {alias} "
                 f"built for {producer.platform or 'an implicit platform'}"
             )
-    result.ordered("environment")
-    result.ordered("tests")
+    for role in ("environment", "tests", *(role for role, _ in steps)):
+        result.ordered(role)
     return result
