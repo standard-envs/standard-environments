@@ -966,6 +966,7 @@ async def test_an_allowlist_without_registry_hosts_still_fetches_approved_bases(
 async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never_pulls(
     tmp_path, monkeypatch
 ):
+    """The compose merge the run performs leaves the service built and never pulled."""
     from harbor.environments.docker.docker import DockerEnvironment
     from harbor.models.task.config import EnvironmentConfig
     from harbor.models.trial.paths import TrialPaths
@@ -990,12 +991,15 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     )
 
     async def command(self, *args, **kwargs):
+        """Answers the builder's docker commands without a daemon."""
         return network_command_result(args)
 
     async def build_recipe(self, recipe, timeout):
+        """Records a tag per recipe instead of building."""
         self.images[recipe.key] = f"built/{recipe.service}:1"
 
     async def started(self, force_build):
+        """Skips `docker compose up`; only the overlay is under test."""
         return None
 
     monkeypatch.setattr(TaskImageBuilder, "command", command)

@@ -548,12 +548,13 @@ _FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
 
 
 def _compose_pull_policies(
-    root: TaskPath, *, built: bool = False, overlaid: bool = False
+    root: TaskPath, *, sources: ImageSources | None = None, overlaid: bool = False
 ) -> dict[str, str]:
-    """`service -> pull_policy` for every compose service that would re-pull; a `build:`
-    service is spared when `overlaid`, or `built` and its policy is `build`."""
+    """`service -> pull_policy` for every compose service that would re-pull; one the
+    source recipes build is spared when `overlaid`, or when its policy is `build`."""
     import yaml
 
+    built = {(r.role, r.service) for r in sources.recipes} if sources else set()
     offending: dict[str, str] = {}
     for name in COMPOSE_FILES:
         path = root / name
@@ -571,8 +572,12 @@ def _compose_pull_policies(
             # The overlay in `source_environment.py` sets `never`; `build` never pulls.
             if (
                 isinstance(body, dict)
-                and body.get("build") is not None
-                and (overlaid or (built and policy == "build"))
+                and (
+                    body.get("build") is not None
+                    or (name.split("/")[0], service) in built
+                )
+                and sources is not None
+                and (overlaid or policy == "build")
             ):
                 continue
             if isinstance(policy, str) and policy not in _FROZEN_PULL_POLICIES:
@@ -703,7 +708,7 @@ async def _docker_images_from(
     sources = _admission_sources(root, "docker")
     policies = _compose_pull_policies(
         root,
-        built=sources is not None,
+        sources=sources,
         overlaid=sources is not None and trusted_runtime,
     )
     if policies:

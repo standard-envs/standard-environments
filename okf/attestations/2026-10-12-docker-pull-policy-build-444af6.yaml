@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read the changed clause against _compose_pull_policies and _docker_images_from in sandbox.py and the three new tests in test_sandbox_preflight.py. The rest of the note was not re-read."
-  details: "Docker pull_policy build (2026-10-12): the Docker-lane hold paragraph says a build: service of an on-demand task is spared when its policy is build, and in a source-build run whatever its policy, since the overlay sets the built image and pull_policy never."
+  details: "Docker pull_policy build (2026-10-12): the Docker-lane hold paragraph says a service the source recipes build (main included) is spared when its policy is build, and in a source-build run whatever its policy, since the overlay sets the built image and pull_policy never."
 - note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
   by: "claude/docker-pull-policy-build"
   at: "2026-10-12T17:48:55Z"

@@ -757,6 +757,7 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
 
     @asynccontextmanager
     async def materialised(_storage, _digest):
+        """Serves *root* as the task's materialised bundle."""
         yield root
 
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
@@ -1657,6 +1658,7 @@ def _on_demand_with_compose(
 
 
 async def _docker_resolve_on_demand(monkeypatch, root: Path, *, draft: bool = False):
+    """The Docker lane's per-task resolution of the bundle at *root*."""
     from uuid import uuid4
 
     from ge_api.schemas import SandboxSelection
@@ -1778,3 +1780,30 @@ async def test_docker_lane_admits_a_re_pulling_build_service_the_overlay_covers(
 
     assert environment == "docker"
     assert "large-base:1" in kwargs["source_build_images"]
+
+
+async def test_docker_lane_admits_pull_policy_build_on_the_implicit_main_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """`main` has no `build:` key but the source recipes build it from
+    `environment/Dockerfile`, so its `pull_policy: build` never pulls."""
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(root, "services:\n  main:\n    pull_policy: build\n")
+
+    [(environment, kwargs)] = await _docker_resolve_on_demand(monkeypatch, root)
+
+    assert environment == "docker"
+    assert "large-base:1" in kwargs["images"]
+
+
+async def test_docker_lane_refuses_a_re_pulling_policy_on_the_implicit_main_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Without the overlay only the never-pulling `build` policy is spared."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(root, "services:\n  main:\n    pull_policy: always\n")
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy 'always'"):
+        await _docker_resolve_on_demand(monkeypatch, root)
