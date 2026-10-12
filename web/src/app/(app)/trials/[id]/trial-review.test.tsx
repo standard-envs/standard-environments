@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Credential, Transcript } from "@/contracts";
 import * as api from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
-import { retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
+import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
@@ -47,7 +47,13 @@ const ROW: TrialTrace = {
   truncated: false,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+const initialUrl = window.location.href;
+const initialHistoryState = window.history.state;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(initialHistoryState, "", initialUrl);
+});
 
 it("offers the run folder only to a viewer the trial is not redacted for", () => {
   expect(shouldOfferRunFolder(true, { ...BASE_TRANSCRIPT, canAnalyze: true })).toBe(true);
@@ -699,354 +705,59 @@ it("normalizes a non-JSON accepted retry response", async () => {
   );
 });
 
-it("opens a setup dialog, launches on an exact route, and renders Harbor's report", async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 404 })) // GET .../analysis
-    .mockResolvedValueOnce(
-      Response.json({
-        artifact_available: true,
-        agent: "antigravity-cli",
-        model: "gemini-3.7-flash-medium",
-        credential_required: false,
-        runnable: true,
-        blocked_code: null,
-        blocked_reason: null,
-        credential_options: [],
-        preselected_credential_id: null,
-        platform_gateway_available: true,
-        platform_gateway_reason: null,
-      }),
-    ) // GET .../analysis-readiness
-    .mockResolvedValueOnce(
-      Response.json(
-        {
-          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-          source_trial_id: TRIAL,
-          status: "succeeded",
-          agent: "antigravity-cli",
-          model: "gemini-3.7-flash-medium",
-          report: {
-            summary: "The run completed the workbook update.",
-            checks: {
-              reward_hacking: {
-                outcome: "pass",
-                explanation: "The trajectory shows legitimate work.",
-              },
-            },
-          },
-          error: null,
-        },
-        { status: 202 },
-      ),
-    ); // POST .../analyze
-  vi.stubGlobal("fetch", fetchMock);
+it("launches Harbor in one click and preserves a downloadable history without a dialog", async () => {
   const user = userEvent.setup();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TrialAnalysisControl
-        trialId={TRIAL}
-        devUserId="dev-contributor"
-        agent="antigravity-cli"
-        model="gemini-3.7-flash-medium"
-      />
-    </QueryClientProvider>,
-  );
-
-  await user.click(await screen.findByRole("button", { name: "Analyze" }));
-  const dialog = await screen.findByRole("dialog", { name: "Trial analysis" });
-  // Clicking Analyze must open a setup control, not POST -- the dialog shows
-  // the exact route before anything is submitted.
-  expect(fetchMock.mock.calls[1]?.[0]).toContain("/analysis-readiness");
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-
-  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
-
-  expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "POST" });
-  expect(
-    await screen.findByText("The run completed the workbook update."),
-  ).toBeVisible();
-  expect(dialog).toHaveAttribute("aria-label", "Trial analysis");
-});
-
-it("labels a retained analysis failure as a view action", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      Response.json({
-        job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-        source_trial_id: TRIAL,
-        status: "failed",
-        agent: "antigravity-cli",
-        model: "gemini-3.7-flash-medium",
-        report: null,
-        error: "Harbor retained no analysis report.",
-      }),
-    ),
-  );
-  const user = userEvent.setup();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TrialAnalysisControl
-        trialId={TRIAL}
-        devUserId="dev-contributor"
-        agent="antigravity-cli"
-        model="gemini-3.7-flash-medium"
-      />
-    </QueryClientProvider>,
-  );
-
-  await user.click(await screen.findByRole("button", { name: "View analysis" }));
-
-  expect(
-    await screen.findByRole("dialog", { name: "Trial analysis" }),
-  ).toHaveTextContent("Harbor retained no analysis report.");
-});
-
-it("shows the full blocked reason and a repair link when nothing is runnable", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/analysis-readiness")) {
-        return Response.json({
-          artifact_available: true,
-          agent: "claude-code",
-          model: "anthropic/claude-sonnet-5",
-          credential_required: true,
-          runnable: false,
-          blocked_code: "no_credential",
-          blocked_reason:
-            "analysis requires one exact runnable credential; register a " +
-            "anthropic credential to continue",
-          credential_options: [],
-          preselected_credential_id: null,
-          platform_gateway_available: false,
-          platform_gateway_reason: "not implemented",
-        });
-      }
-      return new Response(null, { status: 404 });
-    }),
-  );
-  const user = userEvent.setup();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TrialAnalysisControl
-        trialId={TRIAL}
-        devUserId="dev-contributor"
-        agent="claude-code"
-        model="anthropic/claude-sonnet-5"
-      />
-    </QueryClientProvider>,
-  );
-
-  await user.click(await screen.findByRole("button", { name: "Analyze" }));
-
-  // The full sentence, not a truncated fragment beside the button.
-  expect(
-    await screen.findByText(
-      "analysis requires one exact runnable credential; register a " +
-        "anthropic credential to continue",
-    ),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("link", { name: "Manage credentials" }),
-  ).toHaveAttribute("href", "/settings");
-  expect(
-    screen.queryByRole("button", { name: "Launch analysis" }),
-  ).not.toBeInTheDocument();
-});
-
-it("requires an exact credential pick before Launch is enabled", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/analysis-readiness")) {
-        return Response.json({
-          artifact_available: true,
-          agent: "claude-code",
-          model: "anthropic/claude-sonnet-5",
-          credential_required: true,
-          runnable: true,
-          blocked_code: null,
-          blocked_reason: null,
-          credential_options: [
-            {
-              credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
-              provider: "anthropic",
-              kind: "api_key",
-              label: "first key",
-              fingerprint: "fp-1",
-              hint: "sk-ant-...1111",
-              credential_source: "byo_api_key",
-              health: "valid",
-              usable: true,
-              is_default: false,
-              unusable_reason: null,
-              created_at: "2026-08-01T00:00:00Z",
-              last_used_at: null,
-              expires_at: null,
-              revoked_at: null,
-            },
-            {
-              credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
-              provider: "anthropic",
-              kind: "api_key",
-              label: "second key",
-              fingerprint: "fp-2",
-              hint: "sk-ant-...2222",
-              credential_source: "byo_api_key",
-              health: "valid",
-              usable: true,
-              is_default: false,
-              unusable_reason: null,
-              created_at: "2026-08-02T00:00:00Z",
-              last_used_at: null,
-              expires_at: null,
-              revoked_at: null,
-            },
-          ],
-          preselected_credential_id: null,
-          platform_gateway_available: false,
-          platform_gateway_reason: "not implemented",
-        });
-      }
-      return new Response(null, { status: 404 });
-    }),
-  );
-  const user = userEvent.setup();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TrialAnalysisControl
-        trialId={TRIAL}
-        devUserId="dev-contributor"
-        agent="claude-code"
-        model="anthropic/claude-sonnet-5"
-      />
-    </QueryClientProvider>,
-  );
-
-  await user.click(await screen.findByRole("button", { name: "Analyze" }));
-  const launchButton = await screen.findByRole("button", { name: "Launch analysis" });
-  // Two usable credentials and neither preselected: the API does not choose
-  // one silently, so Launch must stay disabled until the user picks.
-  expect(launchButton).toBeDisabled();
-
-  await user.selectOptions(screen.getByRole("combobox"), "second key (anthropic)");
-  expect(launchButton).toBeEnabled();
-});
-
-it("drops a stale credential pick on Recheck and never launches a removed id", async () => {
-  const FIRST = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-  const SECOND = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-  function credentialWire(id: string, label: string) {
-    return {
-      credential_id: id,
-      provider: "anthropic",
-      kind: "api_key",
-      label,
-      fingerprint: `fp-${id}`,
-      hint: "sk-ant-...1111",
-      credential_source: "byo_api_key",
-      health: "valid",
-      usable: true,
-      is_default: false,
-      unusable_reason: null,
-      created_at: "2026-08-01T00:00:00Z",
-      last_used_at: null,
-      expires_at: null,
-      revoked_at: null,
-    };
-  }
-  let readinessCalls = 0;
+  const jobId = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
+  const result = { job_id: jobId, source_trial_id: TRIAL, status: "succeeded", agent: "codex", model: "gpt-5.4", report: { summary: "Original report" }, error: null, created_at: "2026-10-12T12:30:00Z", result_recorded_at: "2026-10-12T12:31:00Z", report_available: true };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes("/analysis-readiness")) {
-      readinessCalls += 1;
-      // After Recheck the second credential was revoked and dropped from
-      // the runnable set; the first is now the sole, preselected option.
-      const options =
-        readinessCalls === 1
-          ? [credentialWire(FIRST, "first key"), credentialWire(SECOND, "second key")]
-          : [credentialWire(FIRST, "first key")];
-      return Response.json({
-        artifact_available: true,
-        agent: "claude-code",
-        model: "anthropic/claude-sonnet-5",
-        credential_required: true,
-        runnable: true,
-        blocked_code: null,
-        blocked_reason: null,
-        credential_options: options,
-        preselected_credential_id: readinessCalls === 1 ? null : FIRST,
-        platform_gateway_available: false,
-        platform_gateway_reason: "not implemented",
-      });
-    }
-    if (url.includes("/analyze") && init?.method === "POST") {
-      return Response.json(
-        {
-          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-          source_trial_id: TRIAL,
-          status: "pending",
-          agent: "claude-code",
-          model: "anthropic/claude-sonnet-5",
-          report: null,
-          error: null,
-        },
-        { status: 202 },
-      );
-    }
+    if (url.endsWith("/report")) return new Response("# Original report\n\nSaved evidence");
+    if (url.includes("/analyses?")) return Response.json({ items: [result], total: 1 });
+    if (url.endsWith("/analyze") && init?.method === "POST") return Response.json(result);
+    if (url.endsWith(`/analyses/${jobId}`)) return Response.json(result);
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
-  const user = userEvent.setup();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TrialAnalysisControl
-        trialId={TRIAL}
-        devUserId="dev-contributor"
-        agent="claude-code"
-        model="anthropic/claude-sonnet-5"
-      />
-    </QueryClientProvider>,
-  );
-
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queryClient}><TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="codex" model="gpt-5.4" /></QueryClientProvider>);
   await user.click(await screen.findByRole("button", { name: "Analyze" }));
-  await user.selectOptions(await screen.findByRole("combobox"), "second key (anthropic)");
-  await user.click(await screen.findByRole("button", { name: "Recheck" }));
+  expect(await screen.findByRole("heading", { name: "Original report" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Download Markdown" })).toHaveAttribute("href", expect.stringContaining(`/analyses/${jobId}/report`));
+  await user.click(screen.getByRole("button", { name: "History" }));
+  expect(await screen.findByRole("heading", { name: "Analysis history" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: /succeeded · codex/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Analyze" }));
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
+  expect(window.location.search).toContain(jobId);
+});
 
-  // The stale pick (the now-removed second key) must not survive the
-  // recheck -- the select falls back to the fresh preselection.
-  const select = await screen.findByRole("combobox");
-  await waitFor(() => expect(select).toHaveValue(FIRST));
-  expect(within(select).queryByText("second key (anthropic)")).not.toBeInTheDocument();
+it("opens the running analysis without spending on another run", async () => {
+  const result = { job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0", source_trial_id: TRIAL, status: "running", agent: "codex", model: "gpt-5.4", report: null, error: null };
+  const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json(result));
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queryClient}><TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="codex" model="gpt-5.4" /></QueryClientProvider>);
+  const analyzing = await screen.findByRole("button", { name: "Analyzing…" });
+  expect(screen.queryByRole("region", { name: "Harbor analysis" })).not.toBeInTheDocument();
+  await userEvent.click(analyzing);
+  expect(screen.getByRole("region", { name: "Harbor analysis" })).toBeVisible();
+  expect(await screen.findByText("Harbor is analyzing the retained trajectory…")).toBeVisible();
+  expect(fetchMock.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
+});
 
-  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
-
-  const launchCall = fetchMock.mock.calls.find(
-    ([requestInput, requestInit]) =>
-      String(requestInput).includes("/analyze") &&
-      (requestInit as RequestInit | undefined)?.method === "POST",
-  );
-  const body = JSON.parse(String(launchCall?.[1]?.body));
-  expect(body.credential_id).toBe(FIRST);
+it("shows launch failures and credential repair inline", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") return Response.json({ detail: { code: "no_credential", message: "Register a credential to continue" } }, { status: 409 });
+    if (String(input).endsWith("analysis-readiness")) return Response.json({ artifact_available: true, agent: "codex", model: "gpt-5.4", credential_required: true, runnable: false, blocked_code: "no_credential", blocked_reason: "Register a credential", credential_options: [], preselected_credential_id: null, platform_gateway_available: false, platform_gateway_reason: null });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="codex" model="gpt-5.4" /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Analyze" }));
+  expect(await screen.findByText("Register a credential to continue")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Manage credentials" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
 it.each(["agent-trajectory", "agent-transcript"] as const)(
@@ -1156,4 +867,104 @@ it("keeps an unparseable trace as raw text", async () => {
   expect(
     await screen.findByText("harbor retained this diagnostic line"),
   ).toBeInTheDocument();
+});
+
+it.each([false, true])("uses the readiness credential unless explicitly overridden (override=%s)", async (override) => {
+  const user = userEvent.setup();
+  const credentialId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const preselectedId = "4634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/analyze") && init?.method === "POST") {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ detail: { code: "credential_expired", message: "Replace the revoked key" } }, { status: 409 });
+    }
+    if (String(input).endsWith("analysis-readiness")) {
+      return Response.json({
+        artifact_available: true, agent: "goose", model: "deepseek/deepseek-flash",
+        credential_required: true, runnable: true, blocked_code: null, blocked_reason: null,
+        credential_options: (override ? [preselectedId, credentialId] : [preselectedId]).map((id) => ({
+          credential_id: id, provider: "deepseek", kind: "api_key",
+          label: "Replacement DeepSeek key", fingerprint: "replacement-fingerprint", hint: "test-key",
+          credential_source: "byo_api_key", health: "valid", usable: true,
+          is_default: false, unusable_reason: null, created_at: "2026-10-12T12:30:00Z",
+          last_used_at: null, expires_at: null, revoked_at: null,
+        })),
+        preselected_credential_id: preselectedId, platform_gateway_available: true,
+        platform_gateway_reason: null,
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="goose" model="deepseek/deepseek-flash" />
+  </QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const picker = await screen.findByRole("combobox", { name: "Credential" });
+  if (override) await user.selectOptions(picker, credentialId);
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  await waitFor(() => expect(requests).toEqual([{}, { credential_id: override ? credentialId : preselectedId }]));
+});
+
+it("parses retained analysis reports and labels them in the trace list", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    { name: "artifacts/analysis.json", kind: "analysis-report", media_type: "application/json", size_bytes: 42, modified_at: null, truncated: false },
+    { name: "harbor.log", kind: "harbor-log", media_type: "text/plain", size_bytes: 12, modified_at: null, truncated: false },
+  ])));
+  const rows = await fetchTrialTraces(TRIAL);
+  expect(rows).toHaveLength(2);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Traces trialId={TRIAL} devUserId="dev-contributor" rows={rows} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+  </QueryClientProvider>);
+  expect(screen.getByRole("button", { name: /artifacts\/analysis.json.*analysis report/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /harbor.log.*harbor process log/ })).toBeVisible();
+});
+
+it.each(["replacement", "none", "fetch-error"] as const)("reconciles credential selection after a failed launch (%s)", async (refresh) => {
+  const user = userEvent.setup();
+  const originalId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const replacementId = "4634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const requests: unknown[] = [];
+  let readinessRequests = 0;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/analyze") && init?.method === "POST") {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ detail: { code: "credential_expired", message: "Replace the revoked key" } }, { status: 409 });
+    }
+    if (String(input).endsWith("analysis-readiness")) {
+      readinessRequests += 1;
+      if (readinessRequests > 1 && refresh === "fetch-error") return new Response(null, { status: 503 });
+      const options = readinessRequests === 1 ? [originalId] : refresh === "replacement" ? [replacementId] : [];
+      return Response.json({
+        artifact_available: true, agent: "goose", model: "deepseek/deepseek-flash",
+        credential_required: true, runnable: options.length > 0, blocked_code: null, blocked_reason: null,
+        credential_options: options.map((id) => ({
+          credential_id: id, provider: "deepseek", kind: "api_key",
+          label: id === originalId ? "Original key" : "Replacement key", fingerprint: id, hint: "test-key",
+          credential_source: "byo_api_key", health: "valid", usable: true,
+          is_default: false, unusable_reason: null, created_at: "2026-10-12T12:30:00Z",
+          last_used_at: null, expires_at: null, revoked_at: null,
+        })),
+        preselected_credential_id: options[0] ?? null, platform_gateway_available: true,
+        platform_gateway_reason: null,
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  render(<QueryClientProvider client={queryClient}>
+    <TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="goose" model="deepseek/deepseek-flash" />
+  </QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), originalId);
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  await waitFor(() => {
+    expect(readinessRequests).toBe(2);
+    expect(queryClient.isFetching()).toBe(0);
+  });
+  if (refresh === "replacement") await screen.findByRole("option", { name: "Replacement key" });
+  if (refresh === "none") await waitFor(() => expect(screen.queryByRole("combobox", { name: "Credential" })).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  const expected = refresh === "none" ? {} : { credential_id: refresh === "replacement" ? replacementId : originalId };
+  await waitFor(() => expect(requests).toEqual([{}, { credential_id: originalId }, expected]));
 });

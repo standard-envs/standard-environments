@@ -31,6 +31,9 @@ const trialAnalysisSchema = z.object({
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
   agent: z.string(),
   model: z.string(),
+  created_at: z.string().optional(),
+  result_recorded_at: z.string().nullable().optional(),
+  report_available: z.boolean().optional(),
   report: unknownRecord.nullable(),
   error: z.string().nullable(),
 });
@@ -41,22 +44,32 @@ export type TrialAnalysis = {
   status: "pending" | "running" | "succeeded" | "failed" | "cancelled";
   agent: string;
   model: string;
+  createdAt?: string;
+  resultRecordedAt?: string | null;
+  reportAvailable?: boolean;
   report: Record<string, unknown> | null;
   error: string | null;
 };
 
-function mapTrialAnalysis(value: z.infer<typeof trialAnalysisSchema>): TrialAnalysis {
+/** Map a retained analysis attempt from the API response. */
+function mapTrialAnalysis(
+  value: z.infer<typeof trialAnalysisSchema>,
+): TrialAnalysis {
   return {
     jobId: value.job_id,
     sourceTrialId: value.source_trial_id,
     status: value.status,
     agent: value.agent,
     model: value.model,
+    createdAt: value.created_at,
+    resultRecordedAt: value.result_recorded_at,
+    reportAvailable: value.report_available,
     report: value.report,
     error: value.error,
   };
 }
 
+/** Read the latest analysis attempt, or null when none exists. */
 export async function fetchTrialAnalysis(
   trialId: string,
 ): Promise<TrialAnalysis | null> {
@@ -65,7 +78,8 @@ export async function fetchTrialAnalysis(
     { cache: "no-store" },
   );
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Analysis read failed (${response.status}).`);
+  if (!response.ok)
+    throw new Error(`Analysis read failed (${response.status}).`);
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
 }
 
@@ -76,7 +90,8 @@ export type TrialAnalysisBlockedCode =
   | "credential_expired"
   | "credential_ambiguous"
   | "unsupported_route"
-  | "artifact_unavailable";
+  | "artifact_unavailable"
+  | "model_unknown";
 
 const analysisReadinessSchema = z.object({
   artifact_available: z.boolean(),
@@ -91,6 +106,7 @@ const analysisReadinessSchema = z.object({
       "credential_ambiguous",
       "unsupported_route",
       "artifact_unavailable",
+      "model_unknown",
     ])
     .nullable(),
   blocked_reason: z.string().nullable(),
@@ -128,6 +144,7 @@ function refusalMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Read the repair code from a structured analysis refusal. */
 function refusalCode(payload: unknown): TrialAnalysisBlockedCode | null {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const detail = (payload as { detail?: unknown }).detail;
@@ -139,7 +156,9 @@ function refusalCode(payload: unknown): TrialAnalysisBlockedCode | null {
   return null;
 }
 
+/** Preserve the server refusal and its credential or route repair code. */
 export class TrialAnalysisRefusedError extends Error {
+  /** Keep the structured repair code alongside the visible error. */
   constructor(
     message: string,
     readonly code: TrialAnalysisBlockedCode | null,
@@ -161,7 +180,10 @@ export async function fetchTrialAnalysisReadiness(
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      refusalMessage(payload, `Analysis readiness failed (${response.status}).`),
+      refusalMessage(
+        payload,
+        `Analysis readiness failed (${response.status}).`,
+      ),
     );
   }
   const wire = analysisReadinessSchema.parse(payload);
@@ -180,9 +202,10 @@ export async function fetchTrialAnalysisReadiness(
   };
 }
 
+/** Launch analysis; omitted targets reuse the caller's prior or source settings. */
 export async function startTrialAnalysis(
   trialId: string,
-  target: { agent: string; model: string; credentialId?: string },
+  target: { agent?: string; model?: string; credentialId?: string } = {},
 ): Promise<TrialAnalysis> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyze`,
@@ -204,6 +227,58 @@ export async function startTrialAnalysis(
     );
   }
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
+}
+
+/** Load a page of attempts, including failures and cancellations. */
+export async function fetchTrialAnalysisHistory(
+  trialId: string,
+  offset = 0,
+): Promise<{ items: TrialAnalysis[]; total: number }> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyses?offset=${offset}`,
+    { cache: "no-store" },
+  );
+  if (!response.ok)
+    throw new Error(`Analysis history failed (${response.status}).`);
+  const page = z
+    .object({ items: z.array(trialAnalysisSchema), total: z.number() })
+    .parse(await response.json());
+  return { items: page.items.map(mapTrialAnalysis), total: page.total };
+}
+
+/** Address an immutable report through its source trial's visibility check. */
+export function trialAnalysisReportUrl(
+  trialId: string,
+  analysisId: string,
+): string {
+  return `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyses/${encodeURIComponent(analysisId)}/report`;
+}
+
+/** Read a selected attempt, independently of the latest analysis. */
+export async function fetchTrialAnalysisAttempt(
+  trialId: string,
+  analysisId: string,
+): Promise<TrialAnalysis> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyses/${encodeURIComponent(analysisId)}`,
+    { cache: "no-store" },
+  );
+  if (!response.ok)
+    throw new Error(`Analysis read failed (${response.status}).`);
+  return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
+}
+
+/** Read the saved Markdown bytes for both rendering and downloading. */
+export async function fetchTrialAnalysisReport(
+  trialId: string,
+  analysisId: string,
+): Promise<string> {
+  const response = await fetch(trialAnalysisReportUrl(trialId, analysisId), {
+    cache: "no-store",
+  });
+  if (!response.ok)
+    throw new Error(`Analysis report failed (${response.status}).`);
+  return response.text();
 }
 
 const toolCallSchema = z
@@ -633,6 +708,7 @@ const artifactSchema = z.object({
   kind: z.enum([
     "agent-transcript",
     "agent-trajectory",
+    "analysis-report",
     "harbor-log",
     "reward-details",
     "output-archive",

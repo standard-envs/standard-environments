@@ -2184,19 +2184,26 @@ class TrialCriterionResultRead(ORMModel):
 
 
 class TrialAnalyzeRequest(BaseModel):
+    """Omitted targets reuse the caller's last analysis or source trial settings."""
+
     model_config = ConfigDict(extra="forbid")
 
-    agent: str = Field(min_length=1, max_length=200)
-    model: str = Field(min_length=1, max_length=200)
+    agent: str | None = Field(default=None, min_length=1, max_length=200)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
     credential_id: UUID | None = None
 
 
 class TrialAnalysisRead(BaseModel):
+    """One retained analysis attempt, with timestamps and report availability."""
+
     job_id: UUID
     source_trial_id: UUID
     status: str
     agent: str
     model: str
+    created_at: datetime
+    result_recorded_at: datetime | None = None
+    report_available: bool = False
     report: dict[str, Any] | None = None
     error: str | None = None
 
@@ -2222,13 +2229,8 @@ class TrialAnalysisReadiness(BaseModel):
     blocked_reason: str | None = None
     credential_options: list[UserCredentialRead] = Field(default_factory=list)
     preselected_credential_id: UUID | None = None
-    #: Direct credential routes only in this pass; the platform gateway
-    #: handoff used by ordinary launch remains ticket 152's to finish.
     platform_gateway_available: bool = False
-    platform_gateway_reason: str | None = (
-        "completed-trial Analyze does not yet route through the platform "
-        "gateway; choose a direct credential for this agent instead"
-    )
+    platform_gateway_reason: str | None = None
 
 
 class AttemptFailureRead(BaseModel):

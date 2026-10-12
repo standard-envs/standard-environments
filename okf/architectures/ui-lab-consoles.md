@@ -234,12 +234,22 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 
 Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
 
+A finished trial with no scored reward dimension (every dimension errored because the agent failed) is a result, not an error: `fetchGrade` returns null for it and `useWorkspace` leaves `resources.grade` undefined, so the verifier panel's headline reward reads "—" and any retained Harbor dimension is listed under it, such as `recall 0.00` on trial 15514d03. `fetchTranscript` returns null only for a trial with no `started_at`; a started trial that failed still gets a transcript with status `error`, and a trial that failed before starting shows its failure, not "queued". The grade query is not a page-loading gate, so a failing grade request cannot hold the page on "loading trial…". These rules apply to every lane's trial page and to the workbench, which share `useWorkspace`.
+
 An empty structured-criteria list does not assert that a task cannot pass its validity gate: imported tasks can carry their own verifier or judge rubric. A filtered view with no matching criteria is labeled separately. The gate's server-reported outcome remains authoritative.
 
 The live activity list also describes a missing trial destination without claiming the trajectory is private; link and log authorization remain unchanged.
 
 Status text colors meet the same 4.5:1 contrast threshold as neutral text on the four theme surfaces; this includes error text on the lighter dark surfaces.
 
+
+### Harbor trial analysis
+
+The trial toolbar and task inspector share a one-click Harbor Analyze control.
+A small History link opens timestamped attempts inline, with saved Markdown rendering
+and download. Existing reports never replace the launch action. Clicking an active
+analysis reopens it; a terminal attempt permits a new run. Missing credentials or
+models are repaired inline. This control does not launch GE Analyze.
 ## Retained benchmark rubrics and grading reports
 
 Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list and both task inspectors; RewardKit weights remain editable. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.

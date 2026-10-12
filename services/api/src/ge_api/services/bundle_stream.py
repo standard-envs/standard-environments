@@ -367,6 +367,10 @@ async def store_streamed_bundle(
         with suppress(BaseException):
             await consumer
         raise
+    finally:
+        # A body left early is closed now, so a source holding connections frees them.
+        if (close := getattr(body, "aclose", None)) is not None:
+            await close()
     await put(_END)
     collected = await consumer
     try:

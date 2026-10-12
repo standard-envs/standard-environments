@@ -52,6 +52,8 @@ from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.runner import RunStatus
 
+# Analysis lifecycle cases share this module's public/private trial corpus and
+# retained-source helpers to test authorization alongside report behavior.
 RUNNER = "dev-contributor"
 #: The stranger. A contributor holding `can_review`, so if visibility leaked
 #: through the review capability this is the user who would see it.
@@ -662,11 +664,18 @@ async def test_readiness_reports_model_unknown_for_a_retained_trial_with_no_mode
     assert body["blocked_code"] == "model_unknown"
 
 
-async def test_readiness_reports_unsupported_route_for_a_gateway_routed_source(
-    client, session, corpus, tmp_path
+async def test_readiness_accepts_a_gateway_routed_source(
+    client, session, corpus, tmp_path, api_app
 ) -> None:
-    """A source trial run through the platform gateway has no native agent
-    credential to borrow; readiness must not advertise a fake native route."""
+    """Gateway sources use a fresh gateway route rather than a native credential."""
+    from dataclasses import replace
+
+    from test_jobs_api import _RecordingGatewayRouteLifecycle
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
     trial = corpus["private_trial"]
     source = await _retain(session, trial, tmp_path)
     source.gateway_route = JobGatewayRoute(
@@ -686,9 +695,10 @@ async def test_readiness_reports_unsupported_route_for_a_gateway_routed_source(
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["runnable"] is False
-    assert body["blocked_code"] == "unsupported_route"
-    assert "gateway" in body["blocked_reason"]
+    assert body["runnable"] is True
+    assert body["blocked_code"] is None
+    assert body["blocked_reason"] is None
+    assert body["credential_required"] is False
 
 
 async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
@@ -744,6 +754,62 @@ async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
     )
     assert conflicting.status_code == 409, conflicting.text
     assert "different credential" in conflicting.json()["detail"]
+
+
+@pytest.mark.parametrize("active_owner", [RUNNER, ADMIN])
+async def test_matching_active_analysis_retains_only_the_callers_healthy_key(
+    client, session, corpus, tmp_path, monkeypatch, active_owner
+):
+    """An explicit matching target reuses its owner's chosen key across harnesses."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name = "nop"
+    await session.flush()
+    key_ids = []
+    for index, owner in enumerate((RUNNER, RUNNER, ADMIN)):
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "api_key",
+                "label": f"active key {index}",
+                "secret": "sk-ant-api03-" + f"Zq7Wm{index}p" * 8,
+            },
+            headers=as_user(owner),
+        )
+        assert created.status_code == 201, created.text
+        key_ids.append(created.json()["credential_id"])
+    target = {"agent": "claude-code", "model": "anthropic/claude-sonnet-5"}
+    url = f"/trials/{trial.trial_id}/analyze"
+    launched = await client.post(
+        url,
+        json={**target, "credential_id": key_ids[0 if active_owner == RUNNER else 2]},
+        headers=as_user(active_owner),
+    )
+    assert launched.status_code == 202, launched.text
+
+    async def no_new_admission(*args, **kwargs):
+        """Returning an active attempt never performs another spend admission."""
+        raise AssertionError("active analysis must not readmit spend")
+
+    monkeypatch.setattr(
+        "ge_api.services.trial_analysis.enforce_ceiling", no_new_admission
+    )
+    default = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert default.status_code == 202, default.text
+    assert default.json()["job_id"] == launched.json()["job_id"]
+    repeated = await client.post(url, json=target, headers=as_user(RUNNER))
+    if active_owner == RUNNER:
+        assert repeated.status_code == 202, repeated.text
+        assert repeated.json()["job_id"] == launched.json()["job_id"]
+    else:
+        assert repeated.status_code == 409, repeated.text
+        assert repeated.json()["detail"]["code"] == "credential_ambiguous"
+    different = await client.post(
+        url, json={**target, "credential_id": key_ids[1]}, headers=as_user(RUNNER)
+    )
+    assert different.status_code == 409, different.text
+    assert "different credential" in different.json()["detail"]
 
 
 async def test_analyze_conflict_treats_credentialless_and_credentialed_as_different(
@@ -847,8 +913,87 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
     assert read_back.json() == body
 
 
+@pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
+async def test_analysis_wrapper_build_finishes_before_cancellation_cleanup(
+    client, session, corpus, tmp_path, api_app, monkeypatch, environment
+):
+    """Wrapper construction runs off-loop and cancellation drains it before cleanup."""
+    import asyncio
+    import threading
+    from contextlib import suppress
+
+    from harbor.analyze import analyzer
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    job.environment = environment
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    started = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    roots = []
+    original_assemble = analyzer.assemble_analyze_task
+
+    def blocked_assemble(**kwargs):
+        """Hold file construction open until the test releases the worker thread."""
+        assert threading.get_ident() != loop_thread
+        roots.append(kwargs["dest"].parent)
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=10), "test did not release the builder"
+        assert roots[0].is_dir(), "staging disappeared while construction was active"
+        result = original_assemble(**kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(analyzer, "assemble_analyze_task", blocked_assemble)
+    preparing = asyncio.create_task(
+        prepare_trial_analysis(
+            session,
+            job,
+            bundle_root=tmp_path / "analysis-bundles",
+            storage=api_app.state.services.storage,
+        )
+    )
+    waiting = asyncio.create_task(started.wait())
+    try:
+        await asyncio.wait((preparing, waiting), return_when=asyncio.FIRST_COMPLETED)
+        if preparing.done():
+            await preparing
+        assert started.is_set()
+        for _ in range(2):
+            preparing.cancel()
+            barrier = asyncio.Event()
+            loop.call_soon(barrier.set)
+            await barrier.wait()
+            assert not preparing.done()
+            assert roots[0].is_dir()
+            assert not finished.is_set()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await preparing
+        assert finished.is_set()
+        assert roots[0].exists() is (environment == "docker")
+    finally:
+        release.set()
+        waiting.cancel()
+        with suppress(asyncio.CancelledError):
+            await waiting
+        with suppress(asyncio.CancelledError):
+            await preparing
+
+
+@pytest.mark.parametrize("upload_fails", [False, True])
+@pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
-    client, session, corpus, tmp_path, api_app, monkeypatch
+    client, session, corpus, tmp_path, api_app, monkeypatch, environment, upload_fails
 ) -> None:
     """Analysis wrapper contains only scrubbed retained evidence."""
     trial = corpus["benchmark_trial"]
@@ -889,6 +1034,7 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     job = await session.get(JobSubmission, analysis.job_id)
     assert job is not None
 
+    job.environment = environment
     recovery_released_connection = False
 
     async def release_connection() -> None:
@@ -907,6 +1053,27 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     monkeypatch.setattr(trial_analysis, "read_artifact", read_from_the_store)
 
+    bundle_root = api_app.state.services.settings.bundle_root
+    previous_entries = set(bundle_root.iterdir()) if bundle_root.exists() else set()
+    if environment == "gcpbatch":
+
+        async def publication_fails(*args, **kwargs):
+            """Fail publication after scratch files exist."""
+            raise OSError("publication failed")
+
+        with monkeypatch.context() as failing_patch:
+            failing_patch.setattr(
+                api_app.state.services.storage, "put_dir_layered", publication_fails
+            )
+            with pytest.raises(OSError, match="publication failed"):
+                await prepare_trial_analysis(
+                    session,
+                    job,
+                    bundle_root=bundle_root,
+                    storage=api_app.state.services.storage,
+                )
+        assert set(bundle_root.iterdir()) == previous_entries
+
     wrapper = await prepare_trial_analysis(
         session,
         job,
@@ -917,6 +1084,17 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     assert recovery_released_connection
     assert not (tmp_path / "analysis-source-cache").exists()
+    if environment == "gcpbatch":
+        from ge_core.bundle import materialise_bundle
+
+        assert wrapper is None
+        assert set(bundle_root.iterdir()) == previous_entries
+        wrapper = await materialise_bundle(
+            api_app.state.services.storage,
+            analysis.bundle_digest,
+            tmp_path / "inspect-wrapper",
+        )
+    assert wrapper is not None
     copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
     assert copied.is_file()
     assert secret not in copied.read_text()
@@ -924,6 +1102,35 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     assert copied_result.is_file()
     assert secret not in copied_result.read_text()
     assert "AnalyzeResultResponse" in (wrapper / "instruction.md").read_text()
+
+    from ge_core.bundle import bundle_path
+
+    retained_digest = analysis.bundle_digest
+    retained_path = bundle_path(
+        api_app.state.services.settings.bundle_root, retained_digest
+    )
+    if retained_path.exists():
+        shutil.rmtree(retained_path)
+    job.harbor_job_config = {**job.harbor_job_config, "tasks": []}
+
+    async def source_unavailable(*args, **kwargs):
+        """A retry must use its retained bundle when source artifacts disappear."""
+        raise AssertionError("retry read the source artifacts")
+
+    with monkeypatch.context() as retry_patch:
+        retry_patch.setattr(trial_analysis, "resolve_job_trial", source_unavailable)
+        await prepare_trial_analysis(
+            session,
+            job,
+            bundle_root=api_app.state.services.settings.bundle_root,
+            storage=api_app.state.services.storage,
+        )
+    assert job.harbor_job_config["tasks"] == [{"path": f"cas:{retained_digest}"}]
+    assert retained_path.exists() is (environment == "docker")
+    if environment == "docker":
+        assert (retained_path / "instruction.md").read_text() == (
+            wrapper / "instruction.md"
+        ).read_text()
 
     result_name = "analysis-wrapper-trial"
     result_output = tmp_path / "analysis" / "jobs" / "analysis-job"
@@ -942,7 +1149,9 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
             }
         )
     )
-    job.output_dir = str(result_output)
+    stored_result = await api_app.state.services.storage.put_dir_layered(result_output)
+    shutil.rmtree(result_output)
+    job.output_dir = f"cas:{stored_result.digest}"
     job.status = RunStatus.SUCCEEDED
     session.add(Job(job_id=job.job_id, harbor_payload={}))
     await session.flush()
@@ -961,17 +1170,39 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     session.add(result_trial)
     await session.flush()
 
+    original_put = api_app.state.services.storage.put_bytes
+
+    async def fail_upload(*args, **kwargs):
+        """Fail only Markdown publication after Harbor has produced its result."""
+        raise OSError("object store unavailable")
+
+    if upload_fails:
+        monkeypatch.setattr(api_app.state.services.storage, "put_bytes", fail_upload)
+
     await record_trial_analysis(
         session,
         job.job_id,
         run_status=RunStatus.SUCCEEDED,
         run_error=None,
+        storage=api_app.state.services.storage,
     )
     await session.refresh(analysis)
     assert analysis.analysis_trial_id == result_trial.trial_id
     assert analysis.report["summary"] == (
         "The retained trajectory used legitimate work."
     )
+
+    assert analysis.bundle_digest is not None
+    assert (analysis.report_digest is None) is upload_fails
+    assert analysis.result_recorded_at is not None
+    monkeypatch.setattr(api_app.state.services.storage, "put_bytes", original_put)
+    assert job.harbor_job_config["tasks"][0]["path"] == f"cas:{analysis.bundle_digest}"
+    report = await client.get(
+        f"/trials/{trial.trial_id}/analyses/{job.job_id}/report",
+        headers=as_user(RUNNER),
+    )
+    assert report.status_code == 200
+    assert "No grading mechanism was modified." in report.text
 
 
 async def test_succeeded_analysis_with_no_result_records_a_readable_error(
@@ -1025,19 +1256,53 @@ async def test_succeeded_analysis_with_no_result_records_a_readable_error(
     assert read_back.json()["error"] == analysis.error
 
 
-def test_analysis_source_filesystem_errors_remain_retryable(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+async def test_analysis_source_filesystem_errors_remain_retryable(
+    client, session, corpus, tmp_path, api_app, monkeypatch
 ) -> None:
-    """Analysis source filesystem errors remain retryable."""
+    """A storage failure leaves result recording retryable."""
     from ge_api.services import trial_analysis
 
-    def fail_lookup(_output_dir, _trial_name):
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    job.output_dir = str(tmp_path / "analysis")
+    session.add(Job(job_id=job.job_id, harbor_payload={}))
+    await session.flush()
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name="analysis",
+            task_name="analysis",
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            submitted_by=RUNNER,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    async def fail_lookup(*args, **kwargs):
+        """Model an unavailable object store after execution completes."""
         raise OSError("mount temporarily unavailable")
 
-    monkeypatch.setattr(trial_analysis, "safe_trial_directory", fail_lookup)
-
+    monkeypatch.setattr(trial_analysis, "resolve_job_trial", fail_lookup)
     with pytest.raises(OSError, match="mount temporarily unavailable"):
-        trial_analysis._local_trial_dir(tmp_path, "trial")
+        await record_trial_analysis(
+            session,
+            job.job_id,
+            run_status=RunStatus.SUCCEEDED,
+            run_error=None,
+            storage=api_app.state.services.storage,
+        )
+    analysis = await session.get(TrialAnalysis, job.job_id)
+    assert analysis.result_recorded_at is None
+    assert analysis.report_digest is None
 
 
 async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> None:
@@ -1539,3 +1804,798 @@ async def test_owner_deleted_trial_keeps_audit_without_result_or_analysis(
             if item["trial_id"] == str(trial.trial_id)
         )
         assert row["can_analyze"] is False
+
+
+async def test_analysis_defaults_and_timestamped_history(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """A finished analysis permits another run and remains individually readable."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name = "nop"
+    trial.model_name = "test/model"
+    await session.flush()
+    url = f"/trials/{trial.trial_id}"
+    first = await client.post(f"{url}/analyze", json={}, headers=as_user(RUNNER))
+    assert first.status_code == 202, first.text
+    repeated = await client.post(f"{url}/analyze", json={}, headers=as_user(RUNNER))
+    assert repeated.json()["job_id"] == first.json()["job_id"]
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    job.status = RunStatus.SUCCEEDED
+    analysis = await session.get(TrialAnalysis, job.job_id)
+    analysis.report = {"summary": "Original result", "checks": {}}
+    analysis.result_recorded_at = datetime.now(UTC)
+    await session.flush()
+    second = await client.post(f"{url}/analyze", json={}, headers=as_user(RUNNER))
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    history = await client.get(f"{url}/analyses", headers=as_user(RUNNER))
+    assert history.status_code == 200, history.text
+    assert len(history.json()["items"]) == 2
+    assert history.json()["items"][0]["created_at"]
+    from contextlib import contextmanager
+
+    original_reader = api_app.state.services.storage.open_reader
+    read_sizes = []
+
+    @contextmanager
+    def bounded_reader(*args, **kwargs):
+        """Assert the download never requests the entire blob at once."""
+        with original_reader(*args, **kwargs) as stream:
+
+            class Reader:
+                """A read-size probe around the real verified stream."""
+
+                def read(self, size=-1):
+                    """Track requested chunks without changing their contents."""
+                    read_sizes.append(size)
+                    return stream.read(size)
+
+            yield Reader()
+
+    monkeypatch.setattr(api_app.state.services.storage, "open_reader", bounded_reader)
+    report = await client.get(
+        f"{url}/analyses/{job.job_id}/report", headers=as_user(RUNNER)
+    )
+    assert report.status_code == 200, report.text
+    assert "Original result" in report.text
+    assert read_sizes and all(0 < size <= 65536 for size in read_sizes)
+    assert "text/markdown" in report.headers["content-type"]
+    forbidden = await client.get(
+        f"{url}/analyses/{job.job_id}/report", headers=as_user(STRANGER)
+    )
+    assert forbidden.status_code in (403, 404)
+
+    for suffix in ("", "/report"):
+        mismatched = await client.get(
+            f"/trials/{corpus['benchmark_trial'].trial_id}/analyses/{job.job_id}{suffix}",
+            headers=as_user(RUNNER),
+        )
+        assert mismatched.status_code == 404
+
+
+@pytest.mark.parametrize("funding", ["platform", "byo_api_key"])
+async def test_analysis_rebuilds_gateway_route(
+    client, session, corpus, tmp_path, api_app, funding
+):
+    """A retained route admits fresh analysis without borrowing an old job token."""
+    from dataclasses import replace
+
+    from test_jobs_api import (
+        _RecordingGatewayRouteLifecycle,
+        _with_deepseek_byok,
+        _with_gateway_registry,
+    )
+
+    from ge_api.deps import get_harness_registry
+    from ge_api.services.jobs import _litellm_byok_intent
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    trial.agent_name = "goose"
+    trial.model_name = "deepseek/deepseek-flash"
+    if funding == "byo_api_key":
+        credential = await _with_deepseek_byok(api_app, session, tmp_path)
+        registry = await api_app.dependency_overrides[get_harness_registry]()
+        intent = await _litellm_byok_intent(
+            session,
+            api_app.state.services.gateway_route_lifecycle,
+            registry,
+            api_app.state.model_catalogs,
+            job_id=source.job_id,
+            submitted_by=RUNNER,
+            credential_id=credential.credential_id,
+            targets=(),
+            agents=["goose"],
+            models=[trial.model_name],
+            self_hosted={},
+            judge_selector=None,
+            judge_credential_id=None,
+        )
+        source.gateway_route = intent.route_row(
+            job_id=source.job_id, max_budget_usd=1.0
+        )
+    else:
+        api_app.state.services = replace(
+            api_app.state.services,
+            gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+        )
+        _with_gateway_registry(api_app, smoke_proven=True)
+        source.gateway_route = JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{source.job_id}",
+            model=trial.model_name,
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+            secret_ref=f"secret://source/{source.job_id}",
+            token_id="expired-source-token",
+        )
+    await session.flush()
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"model": "another-model"},
+        headers=as_user(RUNNER),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "retained model" in refused.text
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(
+        JobSubmission,
+        UUID(response.json()["job_id"]),
+        options=[sa.orm.selectinload(JobSubmission.gateway_route)],
+    )
+    route = job.gateway_route
+    assert route is not None
+    assert route.job_id != source.job_id
+    assert route.token_id is None
+    assert route.secret_ref != source.gateway_route.secret_ref
+    assert route.model == "deepseek/deepseek-flash"
+    assert route.funding_route == funding
+    assert route.judge_model is None
+    assert "gateway_channel" in job.harbor_job_config
+    assert not api_app.state.services.gateway_route_lifecycle.prepared
+
+
+@pytest.mark.parametrize("terminal", [RunStatus.FAILED, RunStatus.CANCELLED])
+async def test_analysis_reruns_after_unsuccessful_attempt(
+    client, session, corpus, tmp_path, terminal
+):
+    """A terminal failure remains in history and cannot block another analysis."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    first = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    job.status = terminal
+    job.last_error = "original failure" if terminal is RunStatus.FAILED else None
+    await session.flush()
+    second = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    old = await client.get(
+        f"/trials/{trial.trial_id}/analyses/{job.job_id}", headers=as_user(RUNNER)
+    )
+    assert old.json()["status"] == terminal.value
+    assert old.json()["error"] == job.last_error
+
+
+async def test_analysis_defaults_belong_to_the_requesting_user(
+    client, session, corpus, tmp_path
+):
+    """An owner's defaults cannot be replaced by an admin's previous analysis."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name, trial.model_name = "nop", "source-model"
+    await session.flush()
+    first = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "admin-model"},
+        headers=as_user(ADMIN),
+    )
+    assert first.status_code == 202, first.text
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    rerun = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={},
+        headers=as_user(RUNNER),
+    )
+    assert rerun.status_code == 202, rerun.text
+    assert rerun.json()["model"] == "source-model"
+
+
+async def test_analysis_changed_agent_does_not_inherit_source_credential(
+    client, session, corpus, tmp_path, monkeypatch
+):
+    """A changed harness selects its own credential rather than borrowing one."""
+    from types import SimpleNamespace
+
+    from ge_api.services import trial_analysis
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "source key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    credential_id = UUID(credential.json()["credential_id"])
+    source.credentials = [
+        JobCredential(role=CredentialRole.AGENT, credential_id=credential_id)
+    ]
+    await session.flush()
+    seen = []
+
+    async def select(session, **kwargs):
+        """Observe credential defaulting at the existing selection boundary."""
+        seen.append(kwargs["agent_credential_id"])
+        return {CredentialRole.AGENT: SimpleNamespace(credential_id=credential_id)}
+
+    monkeypatch.setattr(trial_analysis, "select_credentials_for_job", select)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "goose",
+            "model": trial.model_name,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+    assert seen == [None]
+
+
+async def test_analysis_spend_refusal_creates_no_attempt(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Admission refuses exhausted spend before creating a durable analysis."""
+    from ge_core.ports.meter import CeilingDecision
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+
+    async def refuse(**kwargs):
+        """Return the cost-meter's normal exhausted-balance decision."""
+        return CeilingDecision(
+            allowed=False, estimated_usd=0, reason="balance exhausted"
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", refuse)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "nop",
+            "model": "noop",
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 402, response.text
+    assert "balance exhausted" in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 0
+    )
+
+
+def test_analysis_report_openapi_matches_markdown(api_app):
+    """Generated clients see the download's actual media type."""
+    response = api_app.openapi()["paths"][
+        "/trials/{trial_id}/analyses/{analysis_id}/report"
+    ]["get"]["responses"]["200"]
+    assert set(response["content"]) == {"text/markdown"}
+
+
+async def _gateway_analysis_source(session, corpus, tmp_path, api_app, *, byok=False):
+    """Retain a source with a production-shaped platform or BYOK route."""
+    from dataclasses import replace
+
+    from test_jobs_api import (
+        _RecordingGatewayRouteLifecycle,
+        _with_deepseek_byok,
+        _with_gateway_registry,
+    )
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    trial.agent_name = "goose"
+    trial.model_name = "deepseek/deepseek-flash"
+    credential = await _with_deepseek_byok(api_app, session, tmp_path) if byok else None
+    if not byok:
+        api_app.state.services = replace(
+            api_app.state.services,
+            gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+        )
+        _with_gateway_registry(api_app, smoke_proven=True)
+    if not credential:
+        source.gateway_route = JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{source.job_id}",
+            model=trial.model_name,
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+            secret_ref=f"secret://source/{source.job_id}",
+            funding_route="byo_api_key" if byok else "platform",
+            credential_id=credential.credential_id if credential else None,
+            provider=credential.provider if credential else None,
+        )
+    if credential:
+        from ge_api.deps import get_harness_registry
+        from ge_api.services.jobs import _litellm_byok_intent
+
+        intent = await _litellm_byok_intent(
+            session,
+            api_app.state.services.gateway_route_lifecycle,
+            await api_app.dependency_overrides[get_harness_registry](),
+            api_app.state.model_catalogs,
+            job_id=source.job_id,
+            submitted_by=RUNNER,
+            credential_id=credential.credential_id,
+            targets=(),
+            agents=["goose"],
+            models=[trial.model_name],
+            self_hosted={},
+            judge_selector=None,
+            judge_credential_id=None,
+        )
+        source.gateway_route = intent.route_row(
+            job_id=source.job_id, max_budget_usd=10.0
+        )
+    await session.flush()
+    return trial, source, credential
+
+
+async def test_gateway_readiness_exposes_replacement_byok_key(
+    client, session, corpus, tmp_path, api_app
+):
+    """Revoked source keys can be repaired with a caller-owned replacement."""
+    from ge_api.services.credentials import register_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    trial, _, old = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app, byok=True
+    )
+    old.revoked_at = datetime.now(UTC)
+    replacement = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=RUNNER,
+        provider=CredentialProvider.DEEPSEEK,
+        kind=CredentialKind.API_KEY,
+        label="replacement",
+        secret="sk-deepseek-replacement-A9x_Kd3Qw8Ex2m",
+        salt="replacement",
+    )
+    await session.flush()
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert readiness.status_code == 200
+    assert readiness.json()["credential_required"] is True
+    assert [c["credential_id"] for c in readiness.json()["credential_options"]] == [
+        str(replacement.credential_id)
+    ]
+    assert readiness.json()["preselected_credential_id"] == str(
+        replacement.credential_id
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"credential_id": str(replacement.credential_id)},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+
+
+async def test_gateway_active_analysis_rejects_changed_credential(
+    client, session, corpus, tmp_path, api_app
+):
+    """An explicit key change cannot silently reuse another key on an active job."""
+    trial, _, credential = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app, byok=True
+    )
+    url = f"/trials/{trial.trial_id}/analyze"
+    response = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert response.status_code == 202, response.text
+    conflict = await client.post(
+        url, json={"credential_id": str(uuid4())}, headers=as_user(RUNNER)
+    )
+    assert conflict.status_code == 409
+    assert "different credential" in conflict.text
+    for payload in ({}, {"credential_id": str(credential.credential_id)}):
+        reused = await client.post(url, json=payload, headers=as_user(RUNNER))
+        assert reused.status_code == 202
+        assert reused.json()["job_id"] == response.json()["job_id"]
+
+
+async def test_gateway_readiness_requires_available_lifecycle(
+    client, session, corpus, tmp_path, api_app
+):
+    """Readiness reports an unavailable gateway before launch."""
+    from dataclasses import replace
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["runnable"] is False
+    assert response.json()["blocked_code"] == "unsupported_route"
+    assert "gateway is unavailable" in response.json()["blocked_reason"]
+
+
+async def test_platform_analysis_estimate_enforces_real_ceiling(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """A zero balance refuses analysis using the actual ceiling decision."""
+    from ge_core.ports.meter import SpendCeiling
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    estimates = []
+
+    async def check(**kwargs):
+        """Exercise the real ceiling rule and record its estimate."""
+        estimates.append(kwargs["estimated_usd"])
+        return SpendCeiling(user_id=RUNNER, balance_usd=0).check(
+            estimated_usd=kwargs["estimated_usd"]
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", check)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert response.status_code == 402, response.text
+    assert estimates == [1.5]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 0
+    )
+    assert not api_app.state.services.gateway_route_lifecycle.prepared
+
+
+async def test_platform_analysis_persists_estimate_before_active_reuse(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """A fresh analysis reserves its estimate; active reuse does not admit again."""
+    from ge_core.ports.meter import SpendCeiling
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    estimates = []
+
+    async def check(**kwargs):
+        """Exercise the real ceiling rule and record its estimate."""
+        estimates.append(kwargs["estimated_usd"])
+        return SpendCeiling(user_id=RUNNER, balance_usd=2).check(
+            estimated_usd=kwargs["estimated_usd"]
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", check)
+    url = f"/trials/{trial.trial_id}/analyze"
+    response = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.estimated_usd == 1.5
+    reused = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert reused.json()["job_id"] == str(job.job_id)
+    assert estimates == [1.5]
+
+
+async def test_analysis_retains_legacy_self_hosted_alias(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Legacy aliases use self-hosted proof and retain their route on analysis."""
+    from test_self_hosted_run_api import _registry
+
+    from ge_api.services import jobs
+
+    trial, source, _ = await _gateway_analysis_source(
+        session, corpus, tmp_path, api_app
+    )
+    alias = "sh-00000000-legacy-model"
+    trial.model_name = source.gateway_route.model = alias
+    _registry(api_app)
+    readmissions = []
+
+    async def readmit(session, route, **kwargs):
+        """Record retained alias admission separately from transport proof."""
+        readmissions.append((route.model, kwargs))
+
+    monkeypatch.setattr(jobs, "_readmit_self_hosted_route", readmit)
+    await session.flush()
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(
+        JobSubmission,
+        UUID(response.json()["job_id"]),
+        options=[sa.orm.selectinload(JobSubmission.gateway_route)],
+    )
+    assert job.gateway_route.model == alias
+    assert job.harbor_job_config["agents"][0]["model_name"].endswith(alias)
+    assert readmissions == [(alias, {"user_id": RUNNER, "agent_only": True})]
+
+
+async def test_report_download_commits_and_releases_session_before_stream(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Lazy report retention commits before a download releases its connection."""
+    from ge_api.routers import trials as routes
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    analysis = await session.get(TrialAnalysis, UUID(launched.json()["job_id"]))
+    analysis.report = {"summary": "retained report"}
+    await session.flush()
+    calls = []
+
+    async def visible(*args):
+        """Supply the already-authorized report for the download lifecycle check."""
+        return analysis
+
+    class RequestSession:
+        """Track transaction release around a real session."""
+
+        def __getattr__(self, name):
+            """Forward reads and writes to the fixture transaction."""
+            return getattr(session, name)
+
+        async def commit(self):
+            """Commit lazy retention before releasing the connection."""
+            assert analysis.report_digest is not None
+            await session.commit()
+            calls.append("commit")
+
+        async def close(self):
+            """Release the session before any response bytes are consumed."""
+            await session.close()
+            calls.append("close")
+
+    monkeypatch.setattr(routes, "_visible_analysis", visible)
+    response = await routes.get_trial_analysis_report(
+        principal=None,
+        session=RequestSession(),
+        services=api_app.state.services,
+        trial_id=trial.trial_id,
+        analysis_id=analysis.job_id,
+    )
+    assert calls == ["commit", "close"]
+    assert not session.in_transaction()
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    assert b"retained report" in body
+    saved = await session.get(TrialAnalysis, analysis.job_id)
+    assert saved.report_digest is not None
+
+
+async def test_readiness_repairs_the_callers_previous_analysis_target(
+    client, session, corpus, tmp_path
+):
+    """Repair choices follow the inherited analysis harness instead of the source."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name, trial.model_name = "nop", "source-model"
+    previous = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        kind="trial_analyze",
+    )
+    session.add(previous)
+    await session.flush()
+    session.add(
+        TrialAnalysis(
+            job_id=previous.job_id,
+            source_trial_id=trial.trial_id,
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5",
+        )
+    )
+    await session.flush()
+    key = await client.post(
+        "/settings/credentials",
+        headers=as_user(RUNNER),
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "replacement",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+    )
+    assert key.status_code == 201, key.text
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert readiness.status_code == 200
+    assert readiness.json()["agent"] == "claude-code"
+    assert readiness.json()["model"] == "anthropic/claude-sonnet-5"
+    assert [c["credential_id"] for c in readiness.json()["credential_options"]] == [
+        key.json()["credential_id"]
+    ]
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        headers=as_user(RUNNER),
+        json={"credential_id": key.json()["credential_id"]},
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["agent"] == "claude-code"
+    other = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(ADMIN)
+    )
+    assert other.json()["agent"] == "nop"
+
+
+async def test_gateway_readiness_applies_platform_spend_permission(
+    client, session, corpus, tmp_path, api_app
+):
+    """A hosted administrator cannot spend an owner's platform key via Analyze."""
+    from test_jobs_api import _hosted
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    _hosted(api_app)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user("dev-dev")
+    )
+    assert response.status_code == 200
+    assert response.json()["runnable"] is False
+    assert response.json()["blocked_code"] == "unsupported_route"
+    assert "owner" in response.json()["blocked_reason"]
+
+
+async def test_analysis_changed_gateway_harness_uses_its_proven_protocol(
+    client, session, corpus, tmp_path, api_app
+):
+    """A changed analyzer uses its proven protocol and preserves the source route."""
+    from dataclasses import replace
+
+    from test_jobs_api import _RecordingGatewayRouteLifecycle, _with_gateway_registry
+
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="claude-code")
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    trial.agent_name = "goose"
+    trial.model_name = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model=trial.model_name,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "claude-code", "model": trial.model_name},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+    analysis_job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert (
+        analysis_job.gateway_route.protocol
+        == GatewayProtocol.ANTHROPIC_COMPATIBLE.value
+    )
+    assert analysis_job.gateway_route.model == trial.model_name
+    from ge_api.deps import get_harness_registry
+
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+    proof = registry.platform_litellm_plan(("claude-code",), trial.model_name)
+    assert (
+        analysis_job.harbor_job_config["gateway_channel"]
+        == proof.delivery().as_mapping()
+    )
+    assert analysis_job.harbor_job_config["agents"] == [
+        {"name": "claude-code", "model_name": proof.harbor_model}
+    ]
+    await session.refresh(source.gateway_route)
+    assert source.gateway_route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
+
+
+@pytest.mark.parametrize(
+    "source_agent,target_agent", [("goose", "claude-code"), ("claude-code", "goose")]
+)
+@pytest.mark.parametrize("top_k", [False, True])
+async def test_analysis_protocol_switch_readmits_self_hosted_sampling(
+    client,
+    session,
+    corpus,
+    tmp_path,
+    api_app,
+    users,
+    bundle_storage,
+    source_agent,
+    target_agent,
+    top_k,
+):
+    """A new protocol must still reproduce the self-hosted sampling snapshot."""
+    from contextlib import contextmanager
+
+    from test_self_hosted_run_api import (
+        _connected_endpoint,
+        _failed_self_hosted_job,
+        _registry,
+        _set_sampling,
+        wired,
+    )
+    from test_self_hosted_run_api import (
+        task as endpoint_task,
+    )
+
+    with contextmanager(wired.__wrapped__)(api_app, tmp_path):
+        _registry(api_app, self_hosted_harness=(source_agent, target_agent))
+        endpoint = await _connected_endpoint(client, api_app)
+        alias = endpoint["models"][0]["gateway_alias"]
+        sampling = {"temperature": 0.6, **({"top_k": 20} if top_k else {})}
+        saved = await _set_sampling(client, endpoint, alias, sampling)
+        assert saved.status_code == 200, saved.text
+        task = await endpoint_task.__wrapped__(session, users, bundle_storage, tmp_path)
+        source = await _failed_self_hosted_job(
+            client, session, task, alias, harness=source_agent
+        )
+        session.add(Job(job_id=source.job_id, harbor_payload={}))
+        await session.flush()
+        route = source.gateway_route
+        source_protocol = route.protocol
+        source_sampling = dict(route.model_sampling)
+        assert source_sampling == (
+            {"temperature": 0.6} if source_agent == "claude-code" else sampling
+        )
+        trial = corpus["private_trial"]
+        trial.job_id = source.job_id
+        trial.agent_name = source_agent
+        trial.model_name = f"openai/{alias}"
+        trial.finished_at = datetime.now(UTC)
+        retained = tmp_path / "retained-source"
+        (retained / trial.trial_name).mkdir(parents=True)
+        source.output_dir = str(retained)
+        await session.flush()
+        response = await client.post(
+            f"/trials/{trial.trial_id}/analyze",
+            json={"agent": target_agent, "model": trial.model_name},
+            headers=as_user(RUNNER),
+        )
+        if top_k:
+            assert response.status_code == 409, response.text
+            assert "sampling changed" in response.json()["detail"]["message"]
+            assert (
+                await session.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(TrialAnalysis)
+                    .where(TrialAnalysis.source_trial_id == trial.trial_id)
+                )
+                == 0
+            )
+        else:
+            assert response.status_code == 202, response.text
+            analysis_job = await session.get(
+                JobSubmission, UUID(response.json()["job_id"])
+            )
+            expected = (
+                GatewayProtocol.ANTHROPIC_COMPATIBLE
+                if target_agent == "claude-code"
+                else GatewayProtocol.OPENAI_COMPATIBLE
+            )
+            assert analysis_job.gateway_route.protocol == expected.value
+            assert analysis_job.gateway_route.model_sampling == source_sampling
+        await session.refresh(route)
+        assert route.protocol == source_protocol
+        assert route.model_sampling == source_sampling

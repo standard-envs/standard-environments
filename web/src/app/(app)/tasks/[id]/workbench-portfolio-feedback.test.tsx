@@ -60,7 +60,7 @@ async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: Veri
   const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(job);
   vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
   vi.spyOn(api, "fetchTranscript").mockResolvedValue(TRANSCRIPT);
-  vi.spyOn(api, "fetchGrade").mockRejectedValue(new Error(`Authoritative grade for trial ${TRIAL_ID} is not available yet.`));
+  vi.spyOn(api, "fetchGrade").mockResolvedValue(null);
   stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
   vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);

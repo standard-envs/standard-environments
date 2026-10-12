@@ -35,7 +35,7 @@ REGISTRY = Path("src/targets/cases.toml")
 MAPPING = Path("private/key/cases.private.toml")
 PR_CASES = Path("private/pr-cases")
 INTENTS = Path("private/intents")
-EVAL_FOLDERS = ("evals/tasks", "evals/team-tasks")
+TEAM_TASKS = "evals/team-tasks"  # the only evals: the review team as multi-step tasks
 # Written beside the miner's outputs: which repository the pr-<n> folder was mined from.
 MARKER = "add-case.json"
 # A slug names folders and TOML rows, so it is a plain name: no dots, separators or quotes.
@@ -292,18 +292,13 @@ def publish(
     registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
     if registry.get("repos", {}).get(key, {}).get("private", True):
         raise CaseError(f"{key} is marked private in {REGISTRY}: its cases are never published")
-    missing = [str(private / e / slug) for e in EVAL_FOLDERS if not (private / e / slug).is_dir()]
-    if missing:
-        raise CaseError(f"{', '.join(missing)} missing: regenerate the private evals first")
-    copied = []
-    for evals in EVAL_FOLDERS:
-        source = private / evals / slug
-        target = public / evals / slug
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(source, target)
-        copied.append(str(target))
-    return copied
+    source, target = private / TEAM_TASKS / slug, public / TEAM_TASKS / slug
+    if not source.is_dir():
+        raise CaseError(f"{source} missing: regenerate the private evals first")
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(source, target)
+    return [str(target)]
 
 
 def main(argv: list[str] | None = None) -> int:

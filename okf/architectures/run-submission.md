@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T13:37:16Z"
 status: stable
 verified:
+  - by: "codex/harbor-analyze"
+    at: "2026-10-12T19:25:00Z"
+    details: "Harbor Analyze storage review: the storage map now states remote wrapper and snapshot staging is transient and removed on success or failure, while retries use retained CAS."
+    method: "Scoped to prepare_trial_analysis and its worker caller; local/remote scrubbed-wrapper and retry tests cover publication failure cleanup and success cleanup. No hosted run or full-note verification."
+    status: pass
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
     details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
@@ -1742,6 +1747,15 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 ## Where run files live (2026-10-05, #710)
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
+Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
+by `trial_analyses.bundle_digest` and `report_digest`. Digest constraints make these
+references visible to the storage sweep. Local workers materialize the wrapper;
+remote lanes build the bounded scrubbed wrapper and snapshot in transient staging under
+`bundle_root` (the hosted capped data tmpfs), publish CAS, and remove staging before
+return or error. They receive only its CAS task reference; a retry uses the retained
+bundle without reading the source again. Result recording reads retained artifacts
+through the shared resolver on both lanes. A report-upload failure retries terminal
+bookkeeping without launching Harbor again.
 Skill2Env source intake commits owner-scoped rows with exact planned CAS digests in a separate transaction before snapshot writes. The request keeps its owner admission lock through CAS persistence, and cancellation joins the whole bounded batch before staging cleanup. Aborted or incomplete writes retain that quota charge for operator review; the shared sweep reports unknown objects and does not delete them.
 CLI imports may retain private originals in a separately configured protected evidence store.
 The import records that store's scope beside its private snapshot digest; the content sweep visits it and preserves live or shared roots.
