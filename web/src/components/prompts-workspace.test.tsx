@@ -283,6 +283,57 @@ it("prunes on a return visit while the cached listing is still fresh", async () 
   );
 });
 
+/** Answers the listing GET with *answer*, every other request as the suite's stub. */
+function stubListing(answer: () => Promise<Response>): void {
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET"
+        ? answer()
+        : base(input, init),
+    ),
+  );
+}
+
+it("never prunes against the cached listing when this visit's fetch fails", async () => {
+  const ADDED = "src/plugin/skills/review-orchestrator/NEW.md";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  await client.fetchQuery({ queryKey: key, queryFn: () => fetchPromptListing(BENCHMARK) });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([ADDED, SKILL]));
+  stubListing(async () => Response.json({ detail: "unavailable" }, { status: 503 }));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(client.getQueryState(key)?.status).toBe("error"));
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([ADDED, SKILL]);
+});
+
+it("remembers a tick made before this visit's listing arrives", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  stubListing(() => new Promise<Response>(() => {}));
+
+  const { unmount } = render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  unmount();
+
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+});
+
 it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
   const user = userEvent.setup();
   renderWorkspace();

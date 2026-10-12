@@ -103,9 +103,9 @@ function BenchmarkPromptsWorkspace({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
   // Remembered files the benchmark no longer lists are dropped once, against the first
-  // listing fetched on this visit; later listings leave open editors and drafts alone.
+  // listing fetched on this visit; a failed fetch prunes nothing, later ones touch nothing.
   const [pruned, setPruned] = useState(false);
-  if (listing.data && listing.isFetchedAfterMount && !pruned) {
+  if (listing.isSuccess && listing.isFetchedAfterMount && !pruned) {
     const listed = openablePaths(listing.data);
     setPruned(true);
     setOpen(
@@ -114,11 +114,9 @@ function BenchmarkPromptsWorkspace({
     );
   }
   useEffect(
-    /** Saves the open files once the fresh listing has pruned them. */
-    () => {
-      if (pruned) writeOpen(benchmarkId, open);
-    },
-    [benchmarkId, open, pruned],
+    /** Saves the open files on every change; the prune only ever narrows them. */
+    () => writeOpen(benchmarkId, open),
+    [benchmarkId, open],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
