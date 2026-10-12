@@ -29,6 +29,7 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_cancel,
     place_round,
+    read_recommendations,
     require_comparison_metrics,
     resolve_target,
 )
@@ -326,6 +327,11 @@ async def launch_plugin_run(
             "earlier recommendations need a different run group to evaluate changes",
             code="same_run",
         )
+    if previous is not None:
+        try:
+            await read_recommendations(services.storage, previous)
+        except AnalysisRefused as exc:
+            raise PluginRunRefused(str(exc), code="target_missing") from exc
     active = await _active_launch(
         session, spec, principal, found.name, previous_analysis_id
     )

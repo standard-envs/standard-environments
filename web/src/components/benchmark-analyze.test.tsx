@@ -8,7 +8,7 @@ import { fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: () => <span>Analyze control</span> }));
 vi.mock("@/data/run-groups-client", () => ({
   fetchRunGroups: vi.fn(async () => ({ total: 2, items: [FIRST, SECOND].map((id) => ({
@@ -37,7 +37,7 @@ afterEach(cleanup);
 
 /** Mount the real comparison view with isolated query state. */
 function mount() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
@@ -96,4 +96,19 @@ it("does not apply a report's recommendations back to its source run", async () 
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
+});
+
+
+it("opens the existing Prompts workspace with the displayed report's recommendations", async () => {
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getAllByRole("button", { name: "Use recommendations" })[1]);
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("view")).toBe("prompts");
+  expect(params.get("previous_analysis")).toBe(SECOND);
+  expect(params.getAll("compare")).toEqual([FIRST, SECOND]);
+  expect(params.get("baseline")).toBe(FIRST);
+  expect(screen.queryByRole("link", { name: "Edit prompts" })).not.toBeInTheDocument();
 });

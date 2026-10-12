@@ -171,3 +171,39 @@ def test_oversize_artifact_remains_unknown_and_platform_usage_wins(tmp_path, mon
         "eligible": 1,
     }
     assert "tool_calls" not in result["metrics"]
+
+
+def test_saved_report_preserves_retained_criterion_performance(tmp_path):
+    """Saved reports retain scored rubric dimensions and omit errored criterion scores."""
+    trial = tmp_path / "raw" / "trial"
+    verifier = trial / "verifier"
+    verifier.mkdir(parents=True)
+    (trial / "result.json").write_text("{}")
+    (verifier / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "rubric": {
+                    "recall": {
+                        "criteria": [
+                            {"id": "bug-a", "name": "Known bug", "value": 1},
+                            {"id": "bug-b", "value": 0},
+                        ]
+                    }
+                },
+                "quality": [
+                    {
+                        "criteria": [
+                            {"name": "Explanation", "value": 0.75},
+                            {"name": "Broken judge", "value": 1, "error": "timeout"},
+                        ]
+                    }
+                ],
+            }
+        )
+    )
+    found = ra_metrics.execution(tmp_path, {"files": {"dir": "raw"}})
+    assert found["criteria"] == [
+        {"name": "Known bug", "score": 1},
+        {"name": "bug-b", "score": 0},
+        {"name": "Explanation", "score": 0.75},
+    ]

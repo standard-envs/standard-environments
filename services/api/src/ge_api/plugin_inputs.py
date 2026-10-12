@@ -7,7 +7,7 @@ import asyncio
 import io
 import json
 from collections.abc import Awaitable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -32,6 +32,8 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     read_analysis_file,
+    read_analysis_tree,
+    read_recommendations,
     require_comparison_metrics,
     resolve_target,
 )
@@ -60,6 +62,10 @@ RESPONSES_FILE = "responses.json"
 STAGE_CONCURRENCY = 16
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
+#: Bound source text retained by a comparison and simultaneous staging per worker.
+MAX_COMPARISON_INPUT_BYTES = 32 * 1024 * 1024
+COMPARISON_STAGE_CONCURRENCY = 2
+COMPARISON_FILES = ("SUMMARY.md", "metrics.json", "recommendations.json")
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,9 @@ class RunReads:
     original_storage: ObjectStorage
     lane_outputs: LaneOutputStorage
     live_relays: LiveRelayStore
+    comparison_slots: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(COMPARISON_STAGE_CONCURRENCY)
+    )
 
 
 def run_reads(services: Services, api_settings: ApiSettings) -> RunReads:
@@ -471,10 +480,9 @@ async def stage_plugin_run(
             )
             if previous is None or previous.analysis_id not in facts.readable:
                 raise ValueError("previous analysis is no longer readable")
-            document = await read_analysis_file(
-                reads.services.storage, previous, "recommendations.json"
+            recommendations = await read_recommendations(
+                reads.services.storage, previous
             )
-        recommendations = json.loads(document.content)
         recommendations["source_analysis_id"] = str(target.previous_analysis_id)
         body = json.dumps(recommendations).encode()
         stored = await reads.services.storage.put_bytes(body)
@@ -490,6 +498,17 @@ async def comparison_inputs(
     principal: Principal,
     spec: AnalysisTargetSpec,
 ) -> list[LayerEntry]:
+    """Bound concurrent comparison staging across the worker's shared readers."""
+    async with reads.comparison_slots:
+        return await _comparison_inputs(session, reads, principal, spec)
+
+
+async def _comparison_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+) -> list[LayerEntry]:
     """Stage authorized source reports with their digests and a fixed baseline."""
     await resolve_target(session, spec, principal)
     sources = list(
@@ -499,7 +518,16 @@ async def comparison_inputs(
             .order_by(Analysis.analysis_id)
         )
     )
+    declared = 0
+    for row in sources:
+        tree = await read_analysis_tree(reads.services.storage, row)
+        declared += sum(
+            entry.size_bytes or 0 for entry in tree if entry.path in COMPARISON_FILES
+        )
+        if declared > MAX_COMPARISON_INPUT_BYTES:
+            raise ValueError("comparison inputs exceed 32 MiB; select fewer reports")
     snapshots = []
+    actual = 0
     for row in sources:
         if row.status != "ready":
             raise ValueError(
@@ -507,8 +535,13 @@ async def comparison_inputs(
             )
         await require_comparison_metrics(reads.services.storage, row)
         files = {}
-        for path in ("SUMMARY.md", "metrics.json", "recommendations.json"):
+        for path in COMPARISON_FILES:
             document = await read_analysis_file(reads.services.storage, row, path)
+            actual += len(document.content.encode("utf-8"))
+            if actual > MAX_COMPARISON_INPUT_BYTES:
+                raise ValueError(
+                    "comparison inputs exceed 32 MiB; select fewer reports"
+                )
             files[path] = document.content
         snapshots.append(
             {

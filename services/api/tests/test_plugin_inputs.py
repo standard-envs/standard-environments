@@ -582,8 +582,9 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     assert late == []
 
 
+@pytest.mark.parametrize("budget", [None, 1])
 async def test_comparison_stages_exact_source_reports_and_rechecks_access(
-    session, users, api_app
+    session, users, api_app, monkeypatch, budget
 ) -> None:
     """Synthesis reads immutable reports under the launcher's permissions."""
     from uuid import uuid4
@@ -630,6 +631,22 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
         baseline_analysis_id=ids[0],
     )
     reads = _reads(api_app, None)
+    if budget is not None:
+        from unittest.mock import AsyncMock
+
+        from ge_api import plugin_inputs
+
+        monkeypatch.setattr(
+            plugin_inputs, "MAX_COMPARISON_INPUT_BYTES", budget, raising=False
+        )
+        read = AsyncMock(wraps=plugin_inputs.read_analysis_file)
+        monkeypatch.setattr(plugin_inputs, "read_analysis_file", read)
+        with pytest.raises(ValueError, match="comparison inputs exceed"):
+            await comparison_inputs(
+                session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
+            )
+        read.assert_not_awaited()
+        return
     staged = await comparison_inputs(
         session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
     )
@@ -642,3 +659,39 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
         await comparison_inputs(
             session, reads, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), spec
         )
+
+
+async def test_comparison_staging_slots_bound_parallel_materialization(
+    api_app, monkeypatch
+) -> None:
+    """Concurrent launches share two staging slots and cancellation releases them."""
+    import asyncio
+
+    from ge_api import plugin_inputs
+
+    reads = _reads(api_app, None)
+    started = 0
+    release = asyncio.Event()
+
+    async def materialize(*args):
+        """Hold a source snapshot in memory until released."""
+        nonlocal started
+        started += 1
+        await release.wait()
+        return []
+
+    monkeypatch.setattr(plugin_inputs, "_comparison_inputs", materialize)
+    tasks = [
+        asyncio.create_task(plugin_inputs.comparison_inputs(None, reads, None, None))
+        for _ in range(4)
+    ]
+    try:
+        await asyncio.sleep(0.02)
+        assert started == 2
+        tasks[0].cancel()
+        await asyncio.gather(tasks[0], return_exceptions=True)
+        await asyncio.sleep(0.02)
+        assert started == 3
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)

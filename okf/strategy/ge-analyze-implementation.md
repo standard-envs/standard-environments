@@ -253,3 +253,12 @@ reports, retain comparison history and source IDs, bound source waits, align fil
 limits, preserve coverage in charts, and use a shared paired-score fixture. Trace
 loading remains automatic as requested; four trial reads run at once across all
 selected runs, and cancellation stops queued reads after the bounded in-flight work.
+
+
+PR feedback fixes preserve each distinct trial when lineage slots share a job, and
+retain scored criteria after the dashboard switches to saved reports. Criterion IDs
+identify recall matches, with names only as a legacy fallback; shared fixtures cover
+ID-only criteria, duplicate labels and rejected duplicate IDs. **Use recommendations**
+opens the existing Prompts tab with the displayed report as follow-up context.
+Admission validates prior recommendation objects before queuing. Comparison staging
+preflights a 32 MiB aggregate source budget and uses two slots per worker.

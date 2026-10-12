@@ -29,7 +29,7 @@ def calculate(recall: float | None, submitted: float | None, criteria: list[dict
     ):
         return result
     result.update(weighted_recall=recall, submitted_findings=submitted)
-    names = [c.get("name") for c in criteria]
+    names = [c.get("id") if c.get("id") is not None else c.get("name") for c in criteria]
     if not criteria or any(not isinstance(name, str) or not name for name in names) or len(set(names)) != len(names):
         return result
     if any(

@@ -46,9 +46,11 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     rows.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);
-  const executions = (await boundedMap(rows, async (row): Promise<ExecutionMetrics[]> => {
+  const jobs = Map.groupBy(rows, (row) => row.jobId);
+  const executions = (await boundedMap([...jobs.values()], async (slots): Promise<ExecutionMetrics[]> => {
+    const row = slots[0];
     const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
-    const target = group.targets[row.targetOrdinal];
+    const target = slots.length === 1 ? group.targets[row.targetOrdinal] : undefined;
     const base: ExecutionMetrics = {
       execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
@@ -57,7 +59,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) return [base];
-    return boundedMap(job.trial_ids, async (id) => {
+    return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
       const scored = trial.rewards.some((r) => r.status === "scored") && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
@@ -65,7 +67,10 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       /** Read only explicit scored reward dimensions. */
       const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
       const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), trial.criterion_results.filter((c) => c.dimension === "recall").map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
-      return { ...base, execution_id: id, trial_id: id, task_name: trial.task_name,
+      return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
+        harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name ?? trial.resolved_model_name,
+        configuration: { ...base.configuration, agent_version: target?.harnessVersion ?? trial.agent_version,
+          reported_agent_version: trial.reported_agent_version, judge: target?.judge ?? trial.judge },
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ name: c.criterion_name ?? c.criterion_id, score: c.score })),

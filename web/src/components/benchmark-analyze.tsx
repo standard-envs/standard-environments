@@ -2,7 +2,7 @@
 
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
@@ -132,7 +132,8 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
 }
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
-export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
+export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: BenchmarkSource; hasPrompts?: boolean }) {
+  const router = useRouter();
   const { identity } = useIdentity();
   const params = useSearchParams();
   const requested = params.getAll("compare").filter(Boolean);
@@ -196,6 +197,15 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
   }
 
+  /** Open the existing prompt editor with this report as explicit follow-up context. */
+  function openRecommendations(analysisId: string) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("previous_analysis", analysisId);
+    url.searchParams.set("view", "prompts");
+    url.searchParams.delete("group");
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
+
   const comparisonId = params.get("comparison");
   const comparison = useQuery({
     queryKey: ["analyses", identity.userId, "comparison", comparisonId],
@@ -235,7 +245,7 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
       </tr>)}</tbody>
     </table></div></details>
     {workspace === "metrics" && source.kind === "custom" ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, revision: reports[i].data!.metricsRevision, report: reports[i].data!.metrics! }] : [])} /> : null}
-    {workspace === "analysis" ? <div className="space-y-5">{chosen.map((c, i) => <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5"><h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>{reports[i].isPending ? <p>Loading report status…</p> : reports[i].error ? <p role="alert">{reports[i].error.message}</p> : null}{reports[i].data?.newest?.status && reports[i].data?.newest?.status !== "ready" ? <p>Latest GE Analyze: {reports[i].data?.newest?.status} {reports[i].data?.newest?.error}</p> : null}{reports[i].data?.ready ? <GEAnalysisResults analysisId={reports[i].data!.ready!.analysisId} /> : !reports[i].isPending && !reports[i].error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}</article>)}</div> : null}
+    {workspace === "analysis" ? <div className="space-y-5">{chosen.map((c, i) => <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5"><h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>{reports[i].isPending ? <p>Loading report status…</p> : reports[i].error ? <p role="alert">{reports[i].error.message}</p> : null}{reports[i].data?.newest?.status && reports[i].data?.newest?.status !== "ready" ? <p>Latest GE Analyze: {reports[i].data?.newest?.status} {reports[i].data?.newest?.error}</p> : null}{reports[i].data?.ready ? <>{hasPrompts ? <Button onClick={() => openRecommendations(reports[i].data!.ready!.analysisId)}>Use recommendations</Button> : null}<GEAnalysisResults analysisId={reports[i].data!.ready!.analysisId} /></> : !reports[i].isPending && !reports[i].error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}</article>)}</div> : null}
     {workspace === "metrics" ? <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
       const result = reports[i], data = result.data;
       return <article key={c.id} className="space-y-3 rounded border border-border-soft p-4">

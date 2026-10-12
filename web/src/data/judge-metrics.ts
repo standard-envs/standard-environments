@@ -7,12 +7,12 @@ export const JUDGE_RATES: Record<string, { label: string; method: string }> = {
 };
 
 /** Answer-key metrics use explicit recall and finding counts, never a generic judge score. */
-export function judgeMetrics(recall: number | null, submitted: number | null, criteria: { name: string | null; value: number | null; status?: string; error?: string | null }[]) {
+export function judgeMetrics(recall: number | null, submitted: number | null, criteria: { id?: string | null; name?: string | null; value: number | null; status?: string; error?: string | null }[]) {
   const result: Record<string, number | null> = Object.fromEntries(["weighted_recall", "key_recall", "key_precision", "key_f1", "weighted_key_f1", "known_bugs", "matched_bugs", "submitted_findings"].map((key) => [key, null]));
   if (recall == null || !Number.isFinite(recall) || recall < 0 || recall > 1 || submitted == null || !Number.isInteger(submitted) || submitted < 0) return result;
   Object.assign(result, { weighted_recall: recall, submitted_findings: submitted });
-  const names = criteria.map((c) => c.name);
-  if (!criteria.length || names.some((name) => !name) || new Set(names).size !== names.length || criteria.some((c) => ![0, 1].includes(c.value!) || c.value == null || c.error || (c.status ?? "scored") !== "scored")) return result;
+  const names = criteria.map((c) => c.id ?? c.name);
+  if (!criteria.length || names.some((name) => typeof name !== "string" || !name) || new Set(names).size !== names.length || criteria.some((c) => ![0, 1].includes(c.value!) || c.value == null || c.error || (c.status ?? "scored") !== "scored")) return result;
   const matched = criteria.filter((c) => c.value === 1).length;
   Object.assign(result, { known_bugs: criteria.length, matched_bugs: matched, key_recall: matched / criteria.length });
   if (submitted === 0 || matched > submitted) return result;

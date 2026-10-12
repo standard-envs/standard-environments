@@ -141,5 +141,68 @@
       "key_f1": 0,
       "weighted_key_f1": 0
     }
+  },
+  {
+    "name": "id-only-criteria",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "value": 1
+      },
+      {
+        "id": "b",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": 2,
+      "key_precision": 0.5,
+      "key_f1": 0.5
+    }
+  },
+  {
+    "name": "distinct-ids-shared-display-name",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "name": "Bug",
+        "value": 1
+      },
+      {
+        "id": "b",
+        "name": "Bug",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": 2,
+      "key_precision": 0.5,
+      "key_f1": 0.5
+    }
+  },
+  {
+    "name": "duplicate-explicit-id",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "name": "First",
+        "value": 1
+      },
+      {
+        "id": "a",
+        "name": "Second",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": null,
+      "key_precision": null
+    }
   }
 ]

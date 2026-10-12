@@ -173,3 +173,24 @@
   status: pass
   method: "Re-read the merged Where run files live paragraph against plugin_exec result_name, trace_name, report_file_limit and comparison staging; preserved the new trace retention description and the metrics manifest description. Other sections were not re-read in this merge check."
   details: "Mechanical resolution with main PR 883 keeps trace retention and saved comparison inputs together."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."

@@ -2272,7 +2272,10 @@ verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons 
 the named target, and each response identifies its sources and baseline. A follow-up
 cannot reuse its source run group as evidence of changes. Structured `metrics.json`
 uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
-whole report at 64 MiB. A task-deletion preview names saved comparisons that pin
+whole report at 64 MiB. Comparison staging checks a 32 MiB aggregate source-file
+budget from verified manifests before loading report contents, rechecks actual UTF-8
+bytes, and shares two materialization slots per worker. Missing or non-object previous
+recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
 reports in a sole-member group before deleting any of that task's runs.
 
 The shared Analyze tab on private and standard benchmarks selects groups or public
@@ -2355,7 +2358,10 @@ creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete on
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
 
 Custom-benchmark observability can also read existing group lineage, jobs and
-indexed trials when no structured report exists. It does not regenerate the master
+indexed trials when no structured report exists. Shared lineage jobs are read once;
+each distinct trial retains its recorded model and harness when the job has multiple
+targets. Saved reports retain scored criterion labels and values from reward details.
+It does not regenerate the master
 analysis. Primary traces load automatically for every selected run through the authorized trial reader;
 missing, truncated or unreadable traces are reported separately. This prototype
 adds no ingestion projection or new artifact storage.

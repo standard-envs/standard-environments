@@ -991,8 +991,23 @@ async def test_a_private_round_report_never_hides_an_older_public_one(
     ]
 
 
+async def _recommendations_manifest(api_app) -> str:  # noqa: ANN001
+    """A retained recommendation object, as the report publisher stores it."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    storage = api_app.state.services.storage
+    raw = b'{"schema":1,"suggestions":[],"verdicts":[]}'
+    blob = await storage.put_bytes(raw)
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(
+            [LayerEntry("recommendations.json", blob.digest, len(raw))]
+        )
+    )
+    return manifest.digest
+
+
 async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
-    client, session, users
+    client, session, users, api_app
 ) -> None:
     """Prior recommendations require access and a distinct launch identity."""
     from uuid import uuid4
@@ -1006,7 +1021,7 @@ async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
         producer="run-analysis@0.3.0",
         submitted_by=OWNER,
         status="ready",
-        manifest_digest="sha256:" + "c" * 64,
+        manifest_digest=await _recommendations_manifest(api_app),
         file_count=1,
         unpacked_bytes=10,
     )
@@ -1108,7 +1123,7 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
 
 
 async def test_admin_private_recommendations_do_not_leak_to_target_owner(
-    client, session, users
+    client, session, users, api_app
 ) -> None:
     """Private source reports stay private when used by an admin."""
     from uuid import uuid4
@@ -1123,7 +1138,7 @@ async def test_admin_private_recommendations_do_not_leak_to_target_owner(
         producer="run-analysis@0.4.0",
         submitted_by=STRANGER,
         status="ready",
-        manifest_digest="sha256:" + "c" * 64,
+        manifest_digest=await _recommendations_manifest(api_app),
         file_count=1,
         unpacked_bytes=10,
     )
@@ -1325,3 +1340,41 @@ async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
 
     assert (wild.status_code, wild.json()) == (200, [])
     assert (under.status_code, under.json()) == (200, [])
+
+
+@pytest.mark.parametrize("content", [None, "[]", "null", "not json", "[[]]"])
+async def test_previous_recommendations_refused_before_queue(
+    client, session, users, api_app, content
+) -> None:
+    """Missing or non-object recommendations fail admission, not worker staging."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    await _set_up(client)
+    storage = api_app.state.services.storage
+    summary = await storage.put_bytes(b"# Summary")
+    entries = [LayerEntry("SUMMARY.md", summary.digest, 9)]
+    if content is not None:
+        raw = content.encode()
+        blob = await storage.put_bytes(raw)
+        entries.append(LayerEntry("recommendations.json", blob.digest, len(raw)))
+    manifest = await storage.put_bytes(encode_layer_manifest(entries))
+    source = Analysis(
+        target_kind="run_group",
+        group_id=(await _custom_run_group(session, OWNER)).group_id,
+        submitted_by=OWNER,
+        producer="run-analysis@0.4.0",
+        status="ready",
+        manifest_digest=manifest.digest,
+        file_count=len(entries),
+        unpacked_bytes=sum(e.size for e in entries),
+    )
+    session.add(source)
+    await session.commit()
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    before = await _counts(session)
+    response = await _launch(
+        client, group_id=group_id, previous_analysis_id=source.analysis_id
+    )
+    assert response.status_code == 404, response.text
+    assert "recommendations" in response.json()["detail"]["message"]
+    assert await _counts(session) == before

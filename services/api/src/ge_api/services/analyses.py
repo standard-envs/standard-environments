@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -33,6 +34,7 @@ from ge_api.services.task_tree import (
     TaskFileNotFound,
     TaskFileUnsupported,
     TaskTreeEntry,
+    TaskTreeError,
     project_entries,
     read_manifest,
     read_manifest_file,
@@ -559,6 +561,22 @@ async def require_comparison_metrics(
         raise AnalysisRefused(
             "run GE Analyze again; this source has unsupported comparison metrics"
         )
+
+
+async def read_recommendations(
+    storage: ObjectStorage, analysis: Analysis
+) -> dict[str, Any]:
+    """Require a readable recommendation object before accepting follow-up context."""
+    try:
+        document = await read_analysis_file(storage, analysis, "recommendations.json")
+        value = json.loads(document.content)
+    except (TaskTreeError, ValueError, RecursionError) as exc:
+        raise AnalysisRefused(
+            "previous analysis has no readable recommendations"
+        ) from exc
+    if not isinstance(value, dict):
+        raise AnalysisRefused("previous analysis recommendations must be an object")
+    return value
 
 
 async def read_analysis_tree(

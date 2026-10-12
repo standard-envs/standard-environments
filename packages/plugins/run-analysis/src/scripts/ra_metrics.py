@@ -171,6 +171,32 @@ def read(path: Path, root: Path) -> tuple[Any, dict[str, Any]]:
         return None, {**evidence, "status": "malformed"}
 
 
+def criterion_scores(details: Any, depth: int = 0) -> list[dict[str, Any]]:
+    """Retain scored criterion labels through RewardKit dimension/component wrappers."""
+    if depth > 16:
+        return []
+    if isinstance(details, list):
+        return [row for child in details for row in criterion_scores(child, depth + 1)]
+    if not isinstance(details, dict):
+        return []
+    if "criteria" not in details:
+        return [row for child in details.values() for row in criterion_scores(child, depth + 1)]
+    rows = []
+    for criterion in objects(details["criteria"]):
+        name = criterion.get("name") or criterion.get("id")
+        score = criterion.get("value")
+        if (
+            isinstance(name, str)
+            and name
+            and type(score) in (int, float)
+            and math.isfinite(score)
+            and not criterion.get("error")
+            and criterion.get("status", "scored") == "scored"
+        ):
+            rows.append({"name": name, "score": score})
+    return rows
+
+
 def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     """Read only this execution's primary artifacts, never duplicate nested traces."""
     folder = out / (entry["files"].get("dir") or "raw/missing")
@@ -184,6 +210,7 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     extracted = extract(result, trace)
     reward, reward_source = read(trial / "verifier" / "reward.json", out)
     details, details_source = read(trial / "verifier" / "reward-details.json", out)
+    extracted["criteria"] = criterion_scores(details)
     extracted["metrics"].update(
         {
             key: measure(value, "verifier recall rubric and findings reward")

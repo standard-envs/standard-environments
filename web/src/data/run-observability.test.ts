@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
 import { fetchRunObservability, loadRunTraces } from "./run-observability";
 
 const TASK = "11111111-1111-4111-8111-111111111111";
@@ -47,4 +48,28 @@ it("keeps cost sources separate and preserves missing turn usage while excluding
     { turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null },
     { turn: 2, input_tokens: null, output_tokens: null, cached_tokens: null, cost_usd: null },
   ]);
+});
+
+
+it("expands a shared job once and retains each trial's own recorded configuration", async () => {
+  const second = "44444444-4444-4444-8444-444444444444";
+  vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "first" }, { harness: "claude", modelName: "second" }], environment: "gcpbatch" } as never);
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [0, 1].map((targetOrdinal) => ({ jobId: JOB, taskId: TASK, targetOrdinal })), nextCursor: null } as never);
+  const fetcher = vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+    trial_ids: [TRIAL, second], status: "succeeded",
+  } : {
+    trial_id: path.endsWith(TRIAL) ? TRIAL : second, task_id: TASK,
+    agent_name: path.endsWith(TRIAL) ? "codex" : "claude", model_name: path.endsWith(TRIAL) ? "first" : "second",
+    agent_version: "recorded-version", exception_type: null, started_at: null, finished_at: null,
+    cost_usd: path.endsWith(TRIAL) ? 2 : 3, n_input_tokens: 100,
+  }), { status: 200 }));
+  vi.stubGlobal("fetch", fetcher);
+  const report = await fetchRunObservability("group", new AbortController().signal);
+  expect(report.executions).toHaveLength(2);
+  expect(report.executions.map((e) => [e.trial_id, e.harness, e.model, e.configuration.agent_version])).toEqual([
+    [TRIAL, "codex", "first", "recorded-version"], [second, "claude", "second", "recorded-version"],
+  ]);
+  expect(report.executions.reduce((sum, e) => sum + e.metrics.cost_usd.value!, 0)).toBe(5);
+  expect(report.executions.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0)).toBe(200);
+  expect(fetcher.mock.calls.filter(([path]) => path.includes("/jobs/"))).toHaveLength(1);
 });
