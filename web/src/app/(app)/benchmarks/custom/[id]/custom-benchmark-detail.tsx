@@ -13,6 +13,7 @@ import { RepoBenchmarkPanel, repoImportKeys, useRepoSources } from "@/components
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { Button } from "@/components/ui/button";
+import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
@@ -450,7 +451,14 @@ function TaskDeleteConfirm({
           {busy ? "Deleting…" : "Delete task"}
         </Button>
       ) : null}
-      <Button size="sm" variant="ghost" disabled={busy && preview !== undefined} onClick={onKeep}>
+      {/* Focus lands on the safe choice when a menu choice turns the row into this confirm. */}
+      <Button
+        size="sm"
+        variant="ghost"
+        autoFocus
+        disabled={busy && preview !== undefined}
+        onClick={onKeep}
+      >
         Keep
       </Button>
     </span>
@@ -806,7 +814,7 @@ function MemberTable({
                   <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
                     Remove {task.name}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
+                  <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
                     Keep
                   </Button>
                 </span>
@@ -830,24 +838,19 @@ function MemberTable({
                   >
                     ↓
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Remove ${task.name}`}
+                  <RowMenu
+                    label={`Actions for ${task.name}`}
                     disabled={saving}
-                    onClick={() => setConfirmRemove(task.id)}
-                  >
-                    ×
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Delete ${task.name}`}
-                    disabled={saving || deleting !== null}
-                    onClick={() => void previewDelete(task.id)}
-                  >
-                    Delete
-                  </Button>
+                    items={[
+                      { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
+                      {
+                        label: "Delete task…",
+                        tone: "danger",
+                        disabled: deleting !== null,
+                        onSelect: () => void previewDelete(task.id),
+                      },
+                    ]}
+                  />
                 </span>
               )
             ) : null

@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-12T05:47:05Z"
+timestamp: "2026-10-12T10:08:33Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -454,8 +454,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move and remove
-  kept local until "Save order", a row's Delete (2026-10-12: a preview counting the
+  the reason and cannot be ticked) with move (`↑ ↓`) and a `⋯` menu
+  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Remove from benchmark",
+  kept local until "Save order", and "Delete task…" (2026-10-12: a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
