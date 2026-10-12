@@ -95,7 +95,8 @@ def test_report_retains_all_executions_and_artifact_provenance(api, out):
     report = json.loads((out / "metrics.json").read_text())
     assert len(report["executions"]) == len(index["executions"])
     assert report["scope"] == "benchmark executions; excludes analyst usage"
-    assert all(len(e["sources"]) == 2 for e in report["executions"])
+    assert all(len(e["sources"]) == 4 for e in report["executions"])
+    assert all(e["sources"][-1]["path"].endswith("verifier/reward-details.json") for e in report["executions"])
 
 
 def test_retained_result_recovers_version_without_exporting_agent_environment(tmp_path):
@@ -115,3 +116,58 @@ def test_retained_result_recovers_version_without_exporting_agent_environment(tm
     found = ra_metrics.execution(tmp_path, {"files": {"dir": "raw"}, "configuration": {"agent_version": None}})
     assert found["configuration"] == {"agent_version": "2.1.292", "environment": "docker"}
     assert "do-not-export" not in json.dumps(found)
+
+
+def test_nested_json_is_unavailable_instead_of_aborting_the_report(tmp_path):
+    """One malformed trace cannot prevent metrics for the remaining executions."""
+    path = tmp_path / "trajectory.json"
+    path.write_text("[" * 10000)
+    value, source = ra_metrics.read(path, tmp_path)
+    assert value is None
+    assert source["status"] == "malformed"
+    assert ra_metrics.mapping("[" * 10000) == {}
+
+
+def test_extra_usage_peak_and_invalid_timing_keep_coverage():
+    """Optional per-step fields retain partial coverage and unordered time is unknown."""
+    found = ra_metrics.extract(
+        {"started_at": "2026-10-12T12:00:04Z", "finished_at": "2026-10-12T12:00:00Z"},
+        {
+            "steps": [
+                {
+                    "source": "agent",
+                    "metrics": {
+                        "prompt_tokens": 10,
+                        "extra": {"reasoning_output_tokens": 3, "cache_creation_input_tokens": 4},
+                    },
+                },
+                {"source": "agent", "metrics": {}},
+            ]
+        },
+    )
+    for key, value in (("reasoning_tokens", 3), ("cache_write_tokens", 4), ("peak_prompt_tokens", 10)):
+        assert found["metrics"][key]["value"] == value
+        assert (found["metrics"][key]["covered"], found["metrics"][key]["eligible"]) == (1, 2)
+    assert found["metrics"]["wall_seconds"]["value"] is None
+
+
+def test_oversize_artifact_remains_unknown_and_platform_usage_wins(tmp_path, monkeypatch):
+    """A bounded trace read does not discard indexed usage or manufacture tool counts."""
+    trial = tmp_path / "raw"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "trajectory.json").write_text(" " * 20)
+    monkeypatch.setattr(ra_metrics, "MAX_BYTES", 10)
+    result = ra_metrics.execution(
+        tmp_path,
+        {"files": {"dir": "raw"}, "tokens_in": 7, "cost_usd": 2, "cost_measurement_source": "model_gateway_snapshot"},
+    )
+    assert result["sources"][1]["status"] == "too_large"
+    assert result["trace_status"] == "unavailable"
+    assert result["metrics"]["input_tokens"]["value"] == 7
+    assert result["metrics"]["cost_usd"] == {
+        "value": 2,
+        "source": "platform.model_gateway_snapshot",
+        "covered": 1,
+        "eligible": 1,
+    }
+    assert "tool_calls" not in result["metrics"]

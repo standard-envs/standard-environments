@@ -14,7 +14,7 @@ related:
 depends_on: []
 ---
 
-# GE Analyze implementation
+# GE Analyze implementation and real-run evidence
 
 The feature branch `feat/ge-analyze-observability` adds a shared Analyze tab to
 private and standard benchmarks. Select run groups or registered rounds, choose a
@@ -216,3 +216,40 @@ See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and
 133 plugin tests passed; TypeScript, touched-file ESLint and Ruff checks passed.
+
+
+## Judge quality metrics and PR review
+
+The extractor now reads the retained recall and findings rewards together with
+binary recall criteria from `verifier/reward-details.json`. The live dashboard uses
+the same indexed reward dimensions and criterion results. A shared numeric fixture
+checks both implementations. No task or grader change is required for this rubric
+shape, including its LLM-backed criteria. A standalone judge that emits only an
+overall score cannot supply finding precision or recall; it needs structured matches,
+the answer-key denominator, and the submitted finding count.
+
+- Weighted recall: the recorded importance-weighted recall reward.
+- Key precision: known bugs scored 1 divided by submitted findings. This is an
+  answer-key proxy, not overall finding validity or proof of one-to-one matching.
+- Key F1: harmonic mean of key precision and count recall (matched / known bugs).
+- Key F1 with weighted recall: the requested harmonic mean using weighted recall,
+  separately labelled because its two inputs use different weighting.
+
+Run charts show macro averages of per-trial rates with coverage, never sums of rates
+or F1 calculated from averaged inputs. Missing, partial and nonbinary match evidence
+leaves derived rates unavailable. Zero submissions leave precision undefined; zero
+matches with positive submissions yield zero. More key matches than submissions
+also withholds precision instead of showing a rate above 100 percent.
+
+A retained real trial, `rubric-codex-luna/vo-t02__25SC4BU`, records 4 matches among
+13 known bugs and 6 findings: weighted recall 0.3529, key precision 0.6666667,
+count-based key F1 0.4210526, and weighted-recall harmonic score 0.4615033. This is
+separate evidence from the broken Public Code Review prototype runs; their missing
+or errored grading is not filled with these values.
+
+The first-push review covered commit `404f67868`. Follow-up fixes cache telemetry
+independently of status polling, restrict comparison sources to supported hosted
+reports, retain comparison history and source IDs, bound source waits, align file
+limits, preserve coverage in charts, and use a shared paired-score fixture. Trace
+loading remains automatic as requested; four trial reads run at once across all
+selected runs, and cancellation stops queued reads after the bounded in-flight work.

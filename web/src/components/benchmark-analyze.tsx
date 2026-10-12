@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, type BenchmarkSource } from "@/data/run-groups-client";
-import { configurationKey, matchedTasks, metricMaximum, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
+import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 
 interface Candidate {
@@ -50,14 +50,22 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
 }
 
 /** Read the last successful report, even if a newer analysis failed. */
-async function report(target: AnalysisTarget, signal: AbortSignal) {
+async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null) {
   const analyses = await fetchAnalyses(target, signal);
   const ready = analyses.find((a) => a.status === "ready");
-  if (!ready) return { newest: analyses[0], ready, metrics: target.kind === "run_group" ? await fetchRunObservability(target.groupId, signal) : null };
-  const detail = await fetchAnalysis(ready.analysisId, signal);
-  const metrics = detail.files.some((f) => f.path === "metrics.json")
-    ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : target.kind === "run_group" ? await fetchRunObservability(target.groupId, signal) : null;
-  return { newest: analyses[0], ready, metrics };
+  const saved = ready ? await client.fetchQuery({
+    queryKey: ["analysis-metric-file", userId, ready.analysisId], staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const detail = await fetchAnalysis(ready.analysisId, signal);
+      return detail.files.some((f) => f.path === "metrics.json")
+        ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
+    },
+  }) : null;
+  const metrics = saved ?? (target.kind === "run_group" ? await client.fetchQuery({
+    queryKey: ["indexed-observability", userId, target.groupId], staleTime: 300_000,
+    queryFn: ({ signal }) => fetchRunObservability(target.groupId, signal),
+  }) : null);
+  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
@@ -67,7 +75,7 @@ function value(n: number | null): string {
 
 /** Show a subtotal and how many executions supplied complete measurements. */
 function total(executions: readonly ExecutionMetrics[], key: string): string {
-  const m = metricTotal(executions, key);
+  const m = metricSummary(executions, key);
   return `${value(m.value)} (${m.covered}/${m.eligible} complete)`;
 }
 
@@ -127,23 +135,32 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
 export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
   const { identity } = useIdentity();
   const params = useSearchParams();
-  const requested = params.getAll("compare");
+  const requested = params.getAll("compare").filter(Boolean);
   const [filter, setFilter] = useState("");
   const [workspace, setWorkspace] = useState("metrics");
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
-  const selected = requested.length ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
+  const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const baseline = params.get("baseline") ?? selected[0];
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const chosen = (list.data ?? []).filter((c) => selected.includes(c.id)).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target],
-    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId),
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
+  const histories = useQueries({ queries: chosen.map((c) => ({
+    queryKey: ["comparison-history", identity.userId, c.target],
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target, signal, true),
+    enabled: workspace === "analysis",
+  })) });
+  const savedComparisons = [...new Map(histories.flatMap((h) => (h.data ?? []).filter((a) => a.targetKind === "comparison").map((a) => [a.analysisId, a] as const))).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const launch = useMutation({
     mutationFn: async () => {
-      const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target, params.get("previous_analysis") ?? undefined)));
+      const previousId = params.get("previous_analysis");
+      const previous = previousId ? await fetchAnalysis(previousId) : null;
+      const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target,
+        previous && c.target.kind === "run_group" && previous.groupId === c.target.groupId ? undefined : previousId ?? undefined)));
       const failed = results.filter((r) => r.status === "rejected");
       await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
@@ -161,6 +178,7 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
       const saved = await launchComparison(sources.map((s) => s!.analysisId), baselineSource.analysisId);
       const url = new URL(window.location.href);
       url.searchParams.set("comparison", saved.analysisId);
+      await client.invalidateQueries({ queryKey: ["comparison-history", identity.userId] });
       window.history.replaceState(null, "", `${url.pathname}${url.search}`);
     },
   });
@@ -170,6 +188,7 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
     const url = new URL(window.location.href);
     url.searchParams.delete("compare");
     ids.forEach((id) => url.searchParams.append("compare", id));
+    if (!ids.length) url.searchParams.set("compare", "");
     const nextBase = base && ids.includes(base) ? base : ids[0];
     if (nextBase !== baseline) url.searchParams.delete("baseline_configuration");
     if (nextBase) url.searchParams.set("baseline", nextBase);
@@ -192,8 +211,8 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
     <div className="flex flex-wrap items-center gap-3">
       <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>
-      <Button disabled={chosen.length < 2 || reports.some((r) => !r.data?.ready || !r.data?.metrics) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
-      <Button variant="ghost" onClick={() => { void list.refetch(); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
+      <Button variant="ghost" onClick={() => { void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>
@@ -201,6 +220,7 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
       {comparison.error ? <p role="alert">{comparison.error.message}</p> : null}
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
+    {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId}><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link></li>)}</ul></details> : null}
     {options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
@@ -211,10 +231,10 @@ export function BenchmarkAnalyze({ source }: { source: BenchmarkSource }) {
         <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
         <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
-        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td><AnalyzeControl target={c.target} /></td>
+        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
       </tr>)}</tbody>
     </table></div></details>
-    {workspace === "metrics" && source.kind === "custom" ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, report: reports[i].data!.metrics! }] : [])} /> : null}
+    {workspace === "metrics" && source.kind === "custom" ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, revision: reports[i].data!.metricsRevision, report: reports[i].data!.metrics! }] : [])} /> : null}
     {workspace === "analysis" ? <div className="space-y-5">{chosen.map((c, i) => <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5"><h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>{reports[i].isPending ? <p>Loading report status…</p> : reports[i].error ? <p role="alert">{reports[i].error.message}</p> : null}{reports[i].data?.newest?.status && reports[i].data?.newest?.status !== "ready" ? <p>Latest GE Analyze: {reports[i].data?.newest?.status} {reports[i].data?.newest?.error}</p> : null}{reports[i].data?.ready ? <GEAnalysisResults analysisId={reports[i].data!.ready!.analysisId} /> : !reports[i].isPending && !reports[i].error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}</article>)}</div> : null}
     {workspace === "metrics" ? <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
       const result = reports[i], data = result.data;

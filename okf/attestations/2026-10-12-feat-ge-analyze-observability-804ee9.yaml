@@ -117,3 +117,52 @@
   status: pass
   method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
   details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:29:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyses on a run and Plugin runs passages against analysis_facts, read_analysis, BenchmarkDetailForDataset, PluginRunActivities.stage and PluginRunWorkflow.run. Updated comparison visibility, staleness and waiting behavior. Other sections were not re-read."
+  details: "Documents selected-run metrics and reports, source access, private follow-up reports and pre-launch comparison waits."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:29:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyses on a run and Plugin runs passages against analysis_facts, read_analysis, BenchmarkDetailForDataset, PluginRunActivities.stage and PluginRunWorkflow.run. Updated comparison visibility, staleness and waiting behavior. Other sections were not re-read."
+  details: "Documents selected-run metrics and reports, source access, private follow-up reports and pre-launch comparison waits."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."

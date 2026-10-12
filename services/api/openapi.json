@@ -1185,6 +1185,14 @@
             ],
             "title": "Round Revision"
           },
+          "source_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Source Analysis Ids",
+            "type": "array"
+          },
           "stale": {
             "default": false,
             "title": "Stale",
@@ -1418,6 +1426,14 @@
               }
             ],
             "title": "Round Revision"
+          },
+          "source_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Source Analysis Ids",
+            "type": "array"
           },
           "stale": {
             "default": false,
@@ -12219,6 +12235,7 @@
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 20,
             "title": "Analysis Ids",
             "type": "array"
           },
@@ -22799,6 +22816,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "comparisons",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Comparisons",
+              "type": "boolean"
             }
           }
         ],

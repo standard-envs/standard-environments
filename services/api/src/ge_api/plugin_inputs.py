@@ -32,6 +32,7 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     read_analysis_file,
+    require_comparison_metrics,
     resolve_target,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
@@ -504,6 +505,7 @@ async def comparison_inputs(
             raise ValueError(
                 "source analyses must be ready before staging a comparison"
             )
+        await require_comparison_metrics(reads.services.storage, row)
         files = {}
         for path in ("SUMMARY.md", "metrics.json", "recommendations.json"):
             document = await read_analysis_file(reads.services.storage, row, path)

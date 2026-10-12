@@ -23,11 +23,13 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.analyses import (
+    AnalysisRefused,
     AnalysisTargetMissing,
     AnalysisTargetSpec,
     analysis_facts,
     may_cancel,
     place_round,
+    require_comparison_metrics,
     resolve_target,
 )
 from ge_api.services.credentials import (
@@ -279,6 +281,14 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
+    if spec.kind is AnalysisTarget.COMPARISON:
+        assert isinstance(target, list)
+        try:
+            for source in target:
+                assert isinstance(source, Analysis)
+                await require_comparison_metrics(services.storage, source)
+        except AnalysisRefused as exc:
+            raise PluginRunRefused(str(exc), code="target_missing") from exc
     credential = (
         await session.get(UserCredential, row.credential_id)
         if row.credential_id
@@ -307,6 +317,15 @@ async def launch_plugin_run(
             raise PluginRunRefused(
                 "previous analysis is unavailable", code="target_missing"
             )
+    if (
+        previous is not None
+        and spec.group_id is not None
+        and previous.group_id == spec.group_id
+    ):
+        raise PluginRunRefused(
+            "earlier recommendations need a different run group to evaluate changes",
+            code="same_run",
+        )
     active = await _active_launch(
         session, spec, principal, found.name, previous_analysis_id
     )

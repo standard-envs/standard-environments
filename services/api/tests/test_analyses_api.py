@@ -573,3 +573,29 @@ async def test_an_uploaded_report_file_a_reader_cannot_open_is_refused(
 
     assert refused.status_code == 422, refused.text
     assert "results.csv is not UTF-8 text" in refused.text
+
+
+async def test_metrics_larger_than_prose_limit_publish_and_read(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Large structured reports use the same bounded limit on publish and read."""
+    from ge_api.services.bundles import archive_dir
+
+    job_id = (await _job(session, OWNER)).job_id
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "SUMMARY.md").write_text("# Metrics\n")
+    content = '{"executions":[]}' + " " * (3 * 1024 * 1024)
+    (root / "metrics.json").write_text(content)
+    response = await client.post(
+        f"/analyses?job_id={job_id}&producer=p",
+        content=archive_dir(root),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert response.status_code == 201, response.text
+    read = await client.get(
+        f"/analyses/{response.json()['analysis_id']}/files/content?path=metrics.json",
+        headers=as_user(OWNER),
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["content"] == content

@@ -843,3 +843,16 @@ async def test_a_failed_sign_in_hand_back_still_files_the_report(
 
     assert (result.exit_code, result.error) == (0, None)
     assert result.report is not None
+
+
+async def test_large_metrics_file_is_published_within_its_own_limit(
+    tmp_path: Path,
+) -> None:
+    """Metrics can exceed prose limits while remaining bounded report artifacts."""
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then="(out / 'metrics.json').write_text('{}' + ' ' * (3 * 1024 * 1024))\n",
+    )
+    assert result.exit_code == 0
+    assert result.report is not None, result.error

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { judgeMetrics } from "./judge-metrics";
 import { trialWireSchema } from "./client";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -15,11 +16,13 @@ async function read(path: string, signal: AbortSignal): Promise<unknown> {
 export async function boundedMap<T, R>(rows: T[], fn: (row: T) => Promise<R>): Promise<R[]> {
   const result: R[] = new Array(rows.length);
   let next = 0;
+  let failed = false;
   await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => {
-    for (;;) {
+    while (!failed) {
       const index = next++;
       if (index >= rows.length) return;
-      result[index] = await fn(rows[index]);
+      try { result[index] = await fn(rows[index]); }
+      catch (error) { failed = true; throw error; }
     }
   }));
   return result;
@@ -59,11 +62,15 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       const scored = trial.rewards.some((r) => r.status === "scored") && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
+      /** Read only explicit scored reward dimensions. */
+      const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
+      const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), trial.criterion_results.filter((c) => c.dimension === "recall").map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
       return { ...base, execution_id: id, trial_id: id, task_name: trial.task_name,
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ name: c.criterion_name ?? c.criterion_id, score: c.score })),
         metrics: {
+          ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
           cached_tokens: measured(trial.n_cache_tokens, "indexed trial"), cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
           wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),
@@ -75,15 +82,28 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
   return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
 }
 
+const traceWaiters: (() => void)[] = [];
+let traceReaders = 0;
+
+/** Bound trace downloads across selected runs; cancellation stops queued work. */
+async function withTraceSlot<T>(signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
+  if (traceReaders >= 4) await new Promise<void>((resolve) => traceWaiters.push(resolve));
+  else traceReaders++;
+  try { signal?.throwIfAborted(); return await read(); }
+  finally { const next = traceWaiters.shift(); if (next) next(); else traceReaders--; }
+}
+
 /** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */
-export async function loadRunTraces(report: MetricsReport): Promise<MetricsReport> {
+export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal): Promise<MetricsReport> {
   const { fetchRecordedTrajectory } = await import("./trial-stream");
   const { deriveRun } = await import("@/lib/atif");
   let unreadable = 0;
   const executions = await boundedMap(report.executions, async (entry) => {
+    signal?.throwIfAborted();
     if (!entry.trial_id) return entry;
     try {
-      const recorded = await fetchRecordedTrajectory(entry.trial_id);
+      const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!));
+      signal?.throwIfAborted();
       if (recorded?.kind !== "trajectory") { unreadable++; return entry; }
       const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };
       const derived = deriveRun(trajectory);
@@ -103,7 +123,7 @@ export async function loadRunTraces(report: MetricsReport): Promise<MetricsRepor
         trace_status: "available" as const, metrics,
         tools: Object.fromEntries(derived.tools.map((t) => [t.name, t.calls])),
       };
-    } catch { unreadable++; return entry; }
+    } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
   });
   return { ...report, scope: `${report.scope}; primary trace reads requested (${unreadable} absent, truncated or unreadable)`, executions };
 }

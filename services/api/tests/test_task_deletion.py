@@ -1227,3 +1227,44 @@ async def test_a_delete_locks_identity_then_benchmarks_then_the_task(
     identity = first(lambda sql: "pg_advisory_xact_lock" in sql)
     version = first(lambda sql: "FROM tasks" in sql and "FOR UPDATE" in sql)
     assert identity < benchmarks < version
+
+
+async def test_a_saved_comparison_is_named_before_deleting_its_source_task(
+    client, session, users
+) -> None:
+    """Pinned source reports are refused in preview, before any runs are removed."""
+    from ge_api.db.tables import AnalysisSource
+
+    task = await _imported_task(session)
+    group_id = await session.scalar(
+        sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task.task_id)
+    )
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.flush()
+    comparison = Analysis(
+        target_kind="comparison",
+        baseline_analysis_id=source.analysis_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(comparison)
+    await session.flush()
+    session.add(
+        AnalysisSource(
+            analysis_id=comparison.analysis_id, source_analysis_id=source.analysis_id
+        )
+    )
+    await session.commit()
+    response = await client.post(
+        f"/tasks/{task.task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    assert response.status_code == 409, response.text
+    assert "saved analysis comparisons" in response.json()["detail"]

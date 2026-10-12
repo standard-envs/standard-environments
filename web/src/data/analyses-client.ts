@@ -39,6 +39,9 @@ export interface Analysis {
   /** True once the round's members changed after the revision this read. */
   readonly stale: boolean;
   readonly groupId: string | null;
+  readonly sourceAnalysisIds?: readonly string[];
+  readonly baselineAnalysisId?: string | null;
+  readonly previousAnalysisId?: string | null;
   readonly jobIds: readonly string[];
   readonly status: AnalysisStatus;
   readonly agent: string | null;
@@ -85,6 +88,9 @@ const analysisWireSchema = z.object({
   current_revision: z.number().int().positive().nullable().optional(),
   stale: z.boolean().optional(),
   group_id: z.string().uuid().nullable().optional(),
+  source_analysis_ids: z.array(z.string().uuid()).optional(),
+  baseline_analysis_id: z.string().uuid().nullable().optional(),
+  previous_analysis_id: z.string().uuid().nullable().optional(),
   job_ids: z.array(z.string().uuid()).optional(),
   status: z.enum(["queued", "ready", "failed", "cancelled"]).optional(),
   agent: z.string().nullable().optional(),
@@ -126,6 +132,9 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     currentRevision: wire.current_revision ?? null,
     stale: wire.stale ?? false,
     groupId: wire.group_id ?? null,
+    sourceAnalysisIds: wire.source_analysis_ids ?? [],
+    baselineAnalysisId: wire.baseline_analysis_id ?? null,
+    previousAnalysisId: wire.previous_analysis_id ?? null,
     jobIds: wire.job_ids ?? [],
     status: wire.status ?? "ready",
     agent: wire.agent ?? null,
@@ -195,9 +204,12 @@ export async function fetchAnalysis(
 export async function fetchAnalyses(
   target: AnalysisTarget,
   signal?: AbortSignal,
+  comparisons = false,
 ): Promise<Analysis[]> {
+  const query = targetQuery(target);
+  if (comparisons) query.set("comparisons", "true");
   const wire = z.array(analysisWireSchema).parse(
-    await datasetJson(`/analyses?${targetQuery(target)}`, signal),
+    await datasetJson(`/analyses?${query}`, signal),
   );
   return wire.map(analysisFromWire);
 }

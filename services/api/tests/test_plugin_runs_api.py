@@ -1001,7 +1001,7 @@ async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
     previous = Analysis(
         analysis_id=uuid4(),
         target_kind="run_group",
-        group_id=group_id,
+        group_id=(await _custom_run_group(session, OWNER)).group_id,
         producer="run-analysis@0.3.0",
         submitted_by=OWNER,
         status="ready",
@@ -1062,6 +1062,8 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
     assert comparison.status_code == 201, comparison.text
     comparison_id = comparison.json()["analysis_id"]
     assert comparison.json()["target_kind"] == "comparison"
+    assert set(comparison.json()["source_analysis_ids"]) == {first, second}
+    assert comparison.json()["baseline_analysis_id"] == first
     repeated = await _launch(
         client, analysis_ids=[second, first], baseline_analysis_id=first
     )
@@ -1074,6 +1076,11 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
         )
     )
     assert set(sources) == {UUID(first), UUID(second)}
+    history = await client.get(
+        f"/analyses?group_id={first_group}&comparisons=true", headers=as_user(OWNER)
+    )
+    assert history.status_code == 200, history.text
+    assert [item["analysis_id"] for item in history.json()] == [comparison_id]
     denied = await _launch(
         client, STRANGER, analysis_ids=[first, second], baseline_analysis_id=first
     )
@@ -1134,3 +1141,41 @@ async def test_admin_private_recommendations_do_not_leak_to_target_owner(
     )
     assert listed.status_code == 200
     assert listed.json() == []
+
+
+@pytest.mark.parametrize("agent", [None, "codex"])
+async def test_comparison_refuses_unverified_or_pre_metrics_sources(
+    client, session, users, api_app, agent
+) -> None:
+    """A missing metric contract is refused before a comparison is queued."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    await _set_up(client)
+    group = (await _custom_run_group(session, OWNER)).group_id
+    storage = api_app.state.services.storage
+    summary = await storage.put_bytes(b"# Older report")
+    manifest = await storage.put_bytes(
+        encode_layer_manifest([LayerEntry("SUMMARY.md", summary.digest, 14)])
+    )
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group,
+        submitted_by=OWNER,
+        producer="run-analysis@0.3.0",
+        agent=agent,
+        status="ready",
+        manifest_digest=manifest.digest,
+        file_count=1,
+        unpacked_bytes=14,
+    )
+    session.add(source)
+    await session.commit()
+    other_group = (await _custom_run_group(session, OWNER)).group_id
+    other = (await _launch(client, group_id=other_group)).json()["analysis_id"]
+    response = await _launch(
+        client,
+        analysis_ids=[str(source.analysis_id), other],
+        baseline_analysis_id=source.analysis_id,
+    )
+    assert response.status_code == 404, response.text
+    assert "GE Analyze" in response.json()["detail"]["message"]

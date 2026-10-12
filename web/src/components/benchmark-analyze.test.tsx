@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { launchAnalysis, launchComparison } from "@/data/analyses-client";
+import { fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -15,6 +15,7 @@ vi.mock("@/data/run-groups-client", () => ({
     groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc",
   })) })),
 }));
+vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
 vi.mock("@/data/dataset-client", () => ({ fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
 vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", createdAt: "2026-10-12T12:00:00Z" }]),
@@ -61,5 +62,38 @@ it("carries the earlier recommendations into each follow-up analysis", async () 
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await user.click(await screen.findByRole("button", { name: "Run GE Analyze (2)" }));
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
+});
+
+it("does not compare older reports using live metrics as a substitute", async () => {
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ files: [] } as never).mockResolvedValueOnce({ files: [] } as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findAllByText(/indexed/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+});
+
+it("pins the chosen baseline when saving a comparison", async () => {
+  window.history.replaceState(null, "", `/?compare=${FIRST}&compare=${SECOND}&baseline=${SECOND}`);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([SECOND, FIRST], SECOND));
+  expect(new URLSearchParams(window.location.search).get("comparison")).toBe("33333333-3333-4333-8333-333333333333");
+});
+
+it("does not apply a report's recommendations back to its source run", async () => {
+  window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, files: [] } as never);
+  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
 });

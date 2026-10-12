@@ -134,8 +134,8 @@ the launcher refuses more than two versions with prompt arms. A launch switches 
 to Analyze with its new run groups selected. On an archived benchmark, or for a caller without write access, the tab
 opens files read-only and offers no save, pick, bulk edit, run or pull request.
 
-Analyze's Edit prompts link carries `previous_analysis` in the URL. The workspace
-reads that authorized report's recommendations beside the editors; applying them is
+A `previous_analysis` URL parameter carries optional report context into the existing
+Prompts tab. The workspace reads that authorized report's recommendations beside the editors; applying them is
 manual. The URL retains the context when the new groups open in Analyze, and each
 subsequent analysis launch records `previous_analysis_id` and stages those suggestions.
 The run group itself does not yet persist this recommendation origin.

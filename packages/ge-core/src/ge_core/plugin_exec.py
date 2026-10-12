@@ -46,6 +46,7 @@ _KEY_FILE = ".plugin-api-key"
 MAX_REPORT_FILES = 5_000
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
+REPORT_FILE_LIMITS = {"metrics.json": 16 * 1024 * 1024}
 #: Exports the key file as the row's env name, then runs the CLI.
 _WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
 
@@ -261,6 +262,11 @@ def _holds_material(path: Path, material: Sequence[str]) -> bool:
     return False
 
 
+def report_file_limit(path: str) -> int:
+    """The shared publishing and read limit for a report artifact."""
+    return REPORT_FILE_LIMITS.get(path, MAX_REPORT_FILE_BYTES)
+
+
 def _report_files(
     found: Plugin, out: Path, material: Sequence[str] = ()
 ) -> list[LayerEntry]:
@@ -274,9 +280,13 @@ def _report_files(
             continue
         size = path.stat().st_size
         total += size
-        if size > MAX_REPORT_FILE_BYTES:
+        if size > report_file_limit(relative):
             # No path in the message: an agent-chosen name can be key-shaped.
-            raise ReportTooLarge("a report file is past the 2 MiB a reader can open")
+            raise ReportTooLarge(
+                "a report file is past the "
+                f"{report_file_limit(relative) // (1024 * 1024)} MiB "
+                "a reader can open"
+            )
         if len(files) == MAX_REPORT_FILES:
             raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
         if total > MAX_REPORT_BYTES:

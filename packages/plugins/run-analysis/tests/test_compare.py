@@ -80,3 +80,25 @@ def test_draft_lineage_pairs_preserve_the_changed_revisions():
     assert result["mean_paired_delta"] == 1
     assert result["matched_tasks"][0]["baseline_draft_revisions"] == ["old"]
     assert result["matched_tasks"][0]["candidate_draft_revisions"] == ["new"]
+
+
+def test_browser_and_saved_comparison_share_paired_contract():
+    """Only scored repeats contribute scores and draft provenance on either surface."""
+    from pathlib import Path
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/paired_metrics.json").read_text())
+    sources = [
+        {
+            "analysis_id": key,
+            "files": {"metrics.json": json.dumps({"schema": 1, "extractor_version": 1, "executions": fixture[key]})},
+        }
+        for key in ("baseline", "candidate")
+    ]
+    result = ra_compare.calculate({"baseline_analysis_id": "baseline", "sources": sources})
+    matched = result["comparisons"][0]["matched_tasks"]
+    assert len(matched) == 1
+    for key in ("task_id", "baseline", "candidate", "delta"):
+        assert matched[0][key] == fixture["expected"][key]
+    assert (matched[0]["baseline_draft_revisions"] != matched[0]["candidate_draft_revisions"]) == fixture["expected"][
+        "draft_changed"
+    ]

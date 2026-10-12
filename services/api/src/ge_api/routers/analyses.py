@@ -153,6 +153,7 @@ def analysis_read(
         stale=row.analysis_id in facts.stale,
         membership_digest=row.membership_digest,
         group_id=row.group_id,
+        source_analysis_ids=facts.source_ids.get(row.analysis_id, []),
         previous_analysis_id=row.previous_analysis_id,
         baseline_analysis_id=row.baseline_analysis_id,
         job_ids=facts.job_ids.get(row.analysis_id, []),
@@ -243,10 +244,14 @@ async def readable_analyses(
     principal: Principal,
     limit: int,
     only: AnalysisStatus | None = None,
+    *,
+    comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, principal, limit=limit, only=only)
+    listed = await list_analyses(
+        session, spec, principal, limit=limit, only=only, comparisons=comparisons
+    )
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
@@ -310,11 +315,14 @@ async def list_target_analyses(
     # No cursor past 200 (Codex, PR 814, shown edge-case): nothing caps a target's
     # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """The newest *limit* analyses of one target the caller may read; for jobs, every
     analysis that read any of them, uncapped since a launch takes any number."""
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
-    return await readable_analyses(session, spec, principal, limit)
+    return await readable_analyses(
+        session, spec, principal, limit, comparisons=comparisons
+    )
 
 
 #: The status a launch refusal answers with, by its code.

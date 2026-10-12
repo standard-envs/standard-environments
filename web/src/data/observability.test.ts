@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { totalTokens, matchedTasks, metricMaximum, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -7,6 +7,12 @@ function execution(task: string, reward: number | null, outcome = "scored"): Exe
 }
 
 describe("benchmark observability", () => {
+  it("averages count recall across measured trials without adding missing grades", () => {
+    const rows = [execution("a", 1), execution("b", 0), execution("c", null)];
+    rows[0].metrics.key_recall = { value: 1, source: "judge", covered: 1, eligible: 1 };
+    rows[1].metrics.key_recall = { value: 0.5, source: "judge", covered: 1, eligible: 1 };
+    expect(metricSummary(rows, "key_recall")).toEqual({ value: 0.75, covered: 2, eligible: 3 });
+  });
   it("pairs immutable IDs, averages repeats, and excludes ungraded errors", () => {
     const before = [execution("a", 0), execution("a", 1), execution("a", null, "failed"), execution("old", 1)];
     const after = [execution("a", 1), execution("new", 0)];
@@ -44,4 +50,15 @@ it("does not combine input-only and output-only attempts into a fabricated total
   expect(totalTokens([a, b])).toEqual({ value: null, covered: 0, eligible: 2 });
   a.metrics.output_tokens = { value: 0, covered: 1, eligible: 1, source: "indexed" };
   expect(totalTokens([a, b])).toEqual({ value: 100, covered: 1, eligible: 2 });
+});
+
+it("shares scored-repeat pairing and draft provenance with the saved extractor", async () => {
+  const { default: fixture } = await import("../../../packages/plugins/run-analysis/tests/fixtures/paired_metrics.json");
+  const { metricsReportSchema, matchedTasks } = await import("./observability");
+  /** Parse the same wire shape the saved report reader consumes. */
+  const report = (executions: unknown) => metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "contract", executions }).executions;
+  const pairs = matchedTasks(report(fixture.baseline), report(fixture.candidate));
+  expect(pairs).toHaveLength(1);
+  expect(pairs[0]).toMatchObject({ taskId: fixture.expected.task_id, before: fixture.expected.baseline, after: fixture.expected.candidate, delta: fixture.expected.delta });
+  expect(Boolean(pairs[0].draftChanged)).toBe(fixture.expected.draft_changed);
 });

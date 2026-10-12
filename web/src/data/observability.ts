@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { JUDGE_RATES } from "./judge-metrics";
 
 const measurement = z.object({
   value: z.number().finite().nonnegative().nullable(),
@@ -72,10 +73,10 @@ export function scoredMean(executions: readonly ExecutionMetrics[]): number | nu
 export function matchedTasks(baseline: readonly ExecutionMetrics[], candidate: readonly ExecutionMetrics[]) {
   const ids = [...new Set(baseline.map((e) => e.task_id))];
   return ids.flatMap((taskId) => {
-    const before = baseline.filter((e) => e.task_id === taskId);
-    const after = candidate.filter((e) => e.task_id === taskId);
+    const before = baseline.filter((e) => e.task_id === taskId && e.outcome === "scored" && e.reward != null);
+    const after = candidate.filter((e) => e.task_id === taskId && e.outcome === "scored" && e.reward != null);
     const a = scoredMean(before), b = scoredMean(after);
-    const draftChanged = JSON.stringify([...new Set(before.map((e) => e.draft_revision_id ?? "committed"))].sort()) !== JSON.stringify([...new Set(after.map((e) => e.draft_revision_id ?? "committed"))].sort());
+    const draftChanged = JSON.stringify([...new Set(before.map((e) => e.draft_revision_id || "committed"))].sort()) !== JSON.stringify([...new Set(after.map((e) => e.draft_revision_id || "committed"))].sort());
     return a == null || b == null ? [] : [{ taskId, name: before[0].task_name ?? taskId, capability: before[0].capability, before: a, after: b, delta: b - a, ...(draftChanged ? { draftChanged: true } : {}) }];
   }).sort((a, b) => a.delta - b.delta);
 }
@@ -92,4 +93,11 @@ export function totalTokens(executions: readonly ExecutionMetrics[]) {
   return { value: rows.length ? rows.reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0) : null,
     covered: rows.filter((e) => [e.metrics.input_tokens, e.metrics.output_tokens].every((m) => m.covered === m.eligible)).length,
     eligible: executions.length };
+}
+
+/** Average per-trial quality rates; resource counters retain subtotal semantics. */
+export function metricSummary(executions: readonly ExecutionMetrics[], key: string) {
+  const total = metricTotal(executions, key);
+  const measured = executions.filter((e) => e.metrics[key]?.value != null).length;
+  return { ...total, value: key in JUDGE_RATES && total.value != null ? total.value / measured : total.value };
 }

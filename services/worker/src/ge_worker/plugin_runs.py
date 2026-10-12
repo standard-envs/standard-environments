@@ -139,6 +139,9 @@ class Seen(BaseModel):
     message: str | None = None
 
 
+STAGE_WAIT = "wait:analyses"
+
+
 @dataclass(frozen=True)
 class PluginRunDeps:
     """Everything a plugin run touches, built once per worker."""
@@ -261,7 +264,7 @@ class PluginRunActivities:
                         "retry that source and create a new comparison"
                     )
                 if any(s.status == AnalysisStatus.QUEUED for s in sources):
-                    return "wait:analyses"
+                    return STAGE_WAIT
         # No transaction is held while the inputs are read and uploaded.
         skill, recorded = await stage_plugin_run(
             target, found, sessionmaker=deps.sessions, reads=deps.reads

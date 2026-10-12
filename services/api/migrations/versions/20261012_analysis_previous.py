@@ -18,7 +18,7 @@ def upgrade() -> None:
         "analyses", sa.Column("baseline_analysis_id", sa.Uuid(), nullable=True)
     )
     op.create_foreign_key(
-        "fk_analyses_baseline_analysis_id_analyses",
+        op.f("fk_analyses_baseline_analysis_id"),
         "analyses",
         "analyses",
         ["baseline_analysis_id"],
@@ -47,7 +47,7 @@ def upgrade() -> None:
         ),
     )
     op.create_foreign_key(
-        "fk_analyses_previous_analysis_id_analyses",
+        op.f("fk_analyses_previous_analysis_id"),
         "analyses",
         "analyses",
         ["previous_analysis_id"],
@@ -59,12 +59,12 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Remove the optional analysis provenance link."""
     op.drop_constraint(
-        "fk_analyses_previous_analysis_id_analyses", "analyses", type_="foreignkey"
+        op.f("fk_analyses_previous_analysis_id"), "analyses", type_="foreignkey"
     )
     op.drop_column("analyses", "previous_analysis_id")
     op.drop_table("analysis_sources")
     op.drop_constraint(
-        "fk_analyses_baseline_analysis_id_analyses", "analyses", type_="foreignkey"
+        op.f("fk_analyses_baseline_analysis_id"), "analyses", type_="foreignkey"
     )
     op.drop_column("analyses", "baseline_analysis_id")
     op.execute("DELETE FROM analyses WHERE target_kind = 'comparison'")

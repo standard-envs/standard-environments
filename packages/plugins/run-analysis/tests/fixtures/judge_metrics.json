@@ -1,0 +1,145 @@
+[
+  {
+    "name": "retained-rubric-example",
+    "recall": 0.3529,
+    "submitted": 6,
+    "criteria": [
+      {
+        "name": "bug-0",
+        "value": 1
+      },
+      {
+        "name": "bug-1",
+        "value": 1
+      },
+      {
+        "name": "bug-2",
+        "value": 1
+      },
+      {
+        "name": "bug-3",
+        "value": 1
+      },
+      {
+        "name": "bug-4",
+        "value": 0
+      },
+      {
+        "name": "bug-5",
+        "value": 0
+      },
+      {
+        "name": "bug-6",
+        "value": 0
+      },
+      {
+        "name": "bug-7",
+        "value": 0
+      },
+      {
+        "name": "bug-8",
+        "value": 0
+      },
+      {
+        "name": "bug-9",
+        "value": 0
+      },
+      {
+        "name": "bug-10",
+        "value": 0
+      },
+      {
+        "name": "bug-11",
+        "value": 0
+      },
+      {
+        "name": "bug-12",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "weighted_recall": 0.3529,
+      "key_recall": 0.3076923076923077,
+      "key_precision": 0.6666666666666666,
+      "key_f1": 0.42105263157894735,
+      "weighted_key_f1": 0.4615032530159872
+    }
+  },
+  {
+    "name": "zero-submissions",
+    "recall": 0,
+    "submitted": 0,
+    "criteria": [],
+    "expected": {
+      "weighted_recall": 0,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "scalar-judge-only",
+    "recall": 0.7,
+    "submitted": null,
+    "criteria": [],
+    "expected": {
+      "weighted_recall": null,
+      "key_precision": null
+    }
+  },
+  {
+    "name": "partial-judge",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 1
+      },
+      {
+        "name": "b",
+        "value": null,
+        "status": "errored"
+      }
+    ],
+    "expected": {
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "many-key-matches-per-finding",
+    "recall": 1,
+    "submitted": 1,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 1
+      },
+      {
+        "name": "b",
+        "value": 1
+      }
+    ],
+    "expected": {
+      "key_recall": 1,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "zero-matches",
+    "recall": 0,
+    "submitted": 2,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "key_precision": 0,
+      "key_f1": 0,
+      "weighted_key_f1": 0
+    }
+  }
+]

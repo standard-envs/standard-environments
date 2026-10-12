@@ -3832,6 +3832,7 @@ class AnalysisRead(BaseModel):
         default=None,
         description="Null unless a round analysis read its current revision.",
     )
+    source_analysis_ids: list[UUID] = Field(default_factory=list)
     previous_analysis_id: UUID | None = None
     baseline_analysis_id: UUID | None = None
     group_id: UUID | None = None
@@ -3858,7 +3859,7 @@ class PluginRunLaunch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    analysis_ids: list[UUID] = Field(default_factory=list)
+    analysis_ids: list[UUID] = Field(default_factory=list, max_length=20)
     baseline_analysis_id: UUID | None = None
     previous_analysis_id: UUID | None = None
     plugin: str = Field(default=ANALYZE_PLUGIN, min_length=1, max_length=63)

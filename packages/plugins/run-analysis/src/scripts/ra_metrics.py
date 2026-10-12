@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import ra_judge_metrics
+
 VERSION = 1
 MAX_BYTES = 16_000_000
 USAGE = {
@@ -25,7 +27,7 @@ def mapping(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
     return value if isinstance(value, dict) else {}
 
@@ -165,7 +167,7 @@ def read(path: Path, root: Path) -> tuple[Any, dict[str, Any]]:
     evidence.update(digest="sha256:" + hashlib.sha256(raw).hexdigest(), bytes=len(raw))
     try:
         return json.loads(raw), {**evidence, "status": "available"}
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None, {**evidence, "status": "malformed"}
 
 
@@ -180,6 +182,14 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     result, result_source = read(trial / "result.json", out)
     trace, trace_source = read(trial / "agent" / "trajectory.json", out)
     extracted = extract(result, trace)
+    reward, reward_source = read(trial / "verifier" / "reward.json", out)
+    details, details_source = read(trial / "verifier" / "reward-details.json", out)
+    extracted["metrics"].update(
+        {
+            key: measure(value, "verifier recall rubric and findings reward")
+            for key, value in ra_judge_metrics.from_artifacts(reward, details).items()
+        }
+    )
     config = mapping(mapping(result).get("config"))
     agent = mapping(config.get("agent"))
     kwargs = mapping(agent.get("kwargs"))
@@ -220,7 +230,7 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
             )
         },
         **extracted,
-        "sources": [result_source, trace_source],
+        "sources": [result_source, trace_source, reward_source, details_source],
     }
 
 

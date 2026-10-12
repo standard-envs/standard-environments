@@ -4,8 +4,9 @@ live in CAS only."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -40,8 +41,8 @@ from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.layer_manifest import LayerEntry
 from ge_core.plugin_exec import (
     MAX_REPORT_BYTES,
-    MAX_REPORT_FILE_BYTES,
     MAX_REPORT_FILES,
+    report_file_limit,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -121,6 +122,8 @@ def target_spec(
     if len(named) != 1:
         raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
     sources = tuple(dict.fromkeys(analysis_ids))
+    if len(sources) > 20:
+        raise AnalysisRefused("a comparison names at most 20 analyses")
     if sources and (len(sources) < 2 or baseline_analysis_id not in sources):
         raise AnalysisRefused(
             "a comparison needs at least two analyses and a baseline among them"
@@ -201,7 +204,13 @@ async def check_report_readable(
     async def opens(path: str) -> None:
         """One file read as a reader reads it."""
         async with pool:
-            await read_manifest_file(storage, files, path, subject="analysis")
+            await read_manifest_file(
+                storage,
+                files,
+                path,
+                subject="analysis",
+                max_bytes=report_file_limit(path),
+            )
 
     await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
 
@@ -236,11 +245,15 @@ async def store_analysis(
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)
     too_large = next(
-        (e.path for e in streamed.entries if (e.size or 0) > MAX_REPORT_FILE_BYTES),
+        (e.path for e in streamed.entries if (e.size or 0) > report_file_limit(e.path)),
         None,
     )
     if too_large is not None:
-        raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
+        raise UploadRefused(
+            f"{too_large} is past the "
+            f"{report_file_limit(too_large) // (1024 * 1024)} MiB "
+            "a reader can open"
+        )
     if streamed.manifest.size_bytes > MAX_MANIFEST_BYTES:
         raise UploadRefused(
             "the report's manifest is past the 16 MiB a reader can open"
@@ -297,6 +310,7 @@ class AnalysisFacts:
     readable: frozenset[UUID]
     cancellable: frozenset[UUID] = frozenset()
     stale: frozenset[UUID] = frozenset()
+    source_ids: dict[UUID, list[UUID]] = field(default_factory=dict)
 
 
 def may_cancel(analysis: Analysis, principal: Principal) -> bool:
@@ -408,6 +422,10 @@ async def analysis_facts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        source_ids={
+            key: sorted(s.analysis_id for s in sources)
+            for key, sources in comparisons.items()
+        },
         stale=frozenset(
             row.analysis_id
             for row in rows
@@ -439,6 +457,7 @@ async def list_analyses(
     *,
     limit: int,
     only: AnalysisStatus | None = None,
+    comparisons: bool = False,
 ) -> list[tuple[Analysis, str | None]]:
     """The target's newest *limit* analyses (of status *only* if given) with publishers'
     names; for a job, `jobs` analyses of only the caller's jobs (any, for admins)."""
@@ -486,12 +505,60 @@ async def list_analyses(
                 .exists()
             )
             query = query.where(~foreign)
+    if comparisons:
+        source_ids = query.with_only_columns(Analysis.analysis_id)
+        query = (
+            sa.select(Analysis, User.display_name)
+            .outerjoin(User, User.user_id == Analysis.submitted_by)
+            .where(
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisSource.analysis_id).where(
+                        AnalysisSource.source_analysis_id.in_(source_ids)
+                    )
+                )
+            )
+        )
+        if not principal.is_admin:
+            query = query.where(Analysis.submitted_by == principal.user_id)
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit
         )
     )
     return [(row, name) for row, name in rows.all()]
+
+
+async def require_comparison_metrics(
+    storage: ObjectStorage, analysis: Analysis
+) -> None:
+    """Only hosted extractor reports with supported metrics can feed a comparison."""
+    if analysis.agent is None:
+        raise AnalysisRefused(
+            "run GE Analyze for this source; uploaded reports are not verified metrics"
+        )
+    if analysis.status != AnalysisStatus.READY:
+        return
+    entries = await read_analysis_tree(storage, analysis)
+    if "metrics.json" not in {entry.path for entry in entries}:
+        raise AnalysisRefused(
+            "run GE Analyze again for this source to extract comparison metrics"
+        )
+    try:
+        metrics = json.loads(
+            (await read_analysis_file(storage, analysis, "metrics.json")).content
+        )
+        supported = (
+            isinstance(metrics, dict)
+            and metrics.get("schema") == 1
+            and metrics.get("extractor_version") == 1
+            and isinstance(metrics.get("executions"), list)
+        )
+    except (ValueError, RecursionError):
+        supported = False
+    if not supported:
+        raise AnalysisRefused(
+            "run GE Analyze again; this source has unsupported comparison metrics"
+        )
 
 
 async def read_analysis_tree(
@@ -512,4 +579,6 @@ async def read_analysis_file(
     if analysis.manifest_digest is None:
         raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no report yet")
     entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
-    return await read_manifest_file(storage, entries, path, subject="analysis")
+    return await read_manifest_file(
+        storage, entries, path, subject="analysis", max_bytes=report_file_limit(path)
+    )

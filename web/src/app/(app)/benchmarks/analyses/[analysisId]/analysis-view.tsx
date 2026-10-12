@@ -259,6 +259,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
         meta={
           detail ? (
             <>
+              {detail.sourceAnalysisIds?.map((id) => <Link key={id} href={`/benchmarks/analyses/${id}`} className="text-accent underline">{id === detail.baselineAnalysisId ? "Baseline" : "Source"} {id.slice(0, 8)}</Link>)}
               {detail.targetKind === "round" ? (
                 <Chip title={detail.configDigest ?? undefined}>revision {detail.roundRevision}</Chip>
               ) : null}

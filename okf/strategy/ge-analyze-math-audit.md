@@ -12,7 +12,7 @@ related:
 depends_on: []
 ---
 
-# Private benchmark observability arithmetic audit
+# GE Analyze private-run arithmetic audit
 
 2026-10-12. Read-only API audit of Public Code Review. Each group has 12 jobs and 12 unique trials; no duplicated trial IDs. Amounts below are USD, with no cents/dollars conversion.
 
@@ -32,3 +32,14 @@ Reviewed formulas: per-run measured subtotals; scored-only reward mean; per-task
 Fixed: total-token cards now sum input + output only on the same attempts with both measurements, rather than combining differently covered cohorts. Cost source tables show the recorded numerical value. Missing metrics stay unknown; zero remains a measurement.
 
 GE Analyze is separate: the referenced report contains 240 execution rows, 184 recorded passes, 52 agent_wrong_output classifications, three infra_error classifications and one task_authoring_issue. Those are saved analyst/report facts, not live execution failure counts. Its model/producer/date identifies the analysis, and its token usage must not enter benchmark-execution costs.
+
+
+## Answer-key rates
+
+Read the retained `rubric-codex-luna/vo-t02__25SC4BU/verifier/reward.json` and
+`reward-details.json` in the private code-review workspace. The rubric's recall
+criteria use numeric `value`, under the `rubric.recall` wrapper. Four criteria score
+1 out of 13; `findings` is 6 and recorded weighted recall is 0.3529. The new extractor
+reproduces precision 4/6, count recall 4/13, conventional key F1 8/19, and the
+weighted-recall harmonic score 0.461503253. These figures do not describe the broken
+prototype runs. No new judge call or evaluation was launched for this audit.

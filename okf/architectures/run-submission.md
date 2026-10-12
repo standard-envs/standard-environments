@@ -2265,9 +2265,18 @@ sources cannot themselves be comparisons. Every source is authorized at launch,
 staging and read time. Comparison reports are private to the launcher and admins;
 adding private previous recommendations also makes an otherwise public analysis
 private. A source round's stale revision propagates to its comparison.
+Comparison launch accepts at most 20 hosted GE Analyze sources. Ready sources need
+supported structured metrics; uploaded reports remain readable but cannot establish
+verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons using
+the named target, and each response identifies its sources and baseline. A follow-up
+cannot reuse its source run group as evidence of changes. Structured `metrics.json`
+uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
+whole report at 64 MiB. A task-deletion preview names saved comparisons that pin
+reports in a sole-member group before deleting any of that task's runs.
 
 The shared Analyze tab on private and standard benchmarks selects groups or public
-registered rounds, launches each master, and queues a comparison that waits for them.
+registered rounds and launches each master. A separate action compares ready reports;
+the API also permits queued sources and waits before starting synthesis.
 It reads the last ready report even after a newer failure. Its metrics preserve
 missing measurements, sources and coverage, partition recorded model/harness
 configurations, and average scored repeats per matched task. Draft arms match their

@@ -223,6 +223,7 @@ async def read_manifest_file(
     raw_path: str,
     *,
     subject: str = "task",
+    max_bytes: int = MAX_FILE_BYTES,
 ) -> TaskFile:
     """One bounded, verified UTF-8 file of an already authorized manifest."""
     path = _requested_path(raw_path, subject)
@@ -234,8 +235,10 @@ async def read_manifest_file(
     assert (
         entry.digest is not None and entry.size is not None and entry.mode is not None
     )
-    if entry.size > MAX_FILE_BYTES:
-        raise TaskFileTooLarge(f"{subject} file {path} exceeds 2 MiB")
+    if entry.size > max_bytes:
+        raise TaskFileTooLarge(
+            f"{subject} file {path} exceeds {max_bytes // (1024 * 1024)} MiB"
+        )
     try:
         raw = await storage.get_prefix(entry.digest, entry.size + 1)
     except (FileNotFoundError, OSError, ValueError) as exc:

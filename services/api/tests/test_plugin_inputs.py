@@ -615,6 +615,7 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
             group_id=group_id,
             submitted_by=OWNER,
             producer="run-analysis@0.4.0",
+            agent="codex",
             status="ready",
             manifest_digest=manifest.digest,
             file_count=3,
