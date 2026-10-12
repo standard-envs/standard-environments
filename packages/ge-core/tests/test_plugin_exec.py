@@ -961,6 +961,7 @@ class _Ordered(LocalNamedObjectStore):
     """A bucket that records the order its traces arrive in."""
 
     def __init__(self, root: Path, order: list[str]) -> None:
+        """A local bucket at *root* noting arrivals in *order*."""
         super().__init__(root)
         self.order = order
 
@@ -1016,6 +1017,7 @@ class _NoDiskCopy(LocalNamedObjectStore):
     """A bucket that checks, as each trace opens, that no masked copy sits on disk."""
 
     def __init__(self, root: Path, work: Path) -> None:
+        """A local bucket at *root* watching the run's *work* directory."""
         super().__init__(root)
         self.work, self.streamed = work, 0
 
@@ -1120,6 +1122,105 @@ def test_usage_skips_an_event_line_too_long_to_hold(
     events.write_text('{"text": "' + "z" * 500 + '"}\n' + json.dumps(done) + "\n")
 
     assert plugin_exec.parse_usage(events) == {"output_tokens": 7}
+
+
+#: A sanitized real Codex rollout (`codex_live/README.md`), as a session file holds it.
+NATIVE_ROLLOUT = Path(__file__).parent / "data" / "codex_live" / "native.jsonl"
+
+
+async def test_each_rollout_is_kept_with_harbors_own_trajectory_beside_it(
+    tmp_path: Path,
+) -> None:
+    """Principal (PR 883): each agent's rollout is also kept as the ATIF trajectory
+    Harbor's own Codex agent writes from it, so no converter is ported."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    copy = (
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        f"source = Path({str(NATIVE_ROLLOUT)!r})\n"
+        "(sessions / 'rollout-a.jsonl').write_bytes(source.read_bytes())\n"
+    )
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=copy, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    trajectory = json.loads(kept[f"home/{SESSIONS}/rollout-a.jsonl.trajectory.json"])
+    assert trajectory["schema_version"].startswith("ATIF") and trajectory["steps"]
+
+
+async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:
+    """Codex (PR 883): an API-key run's key, echoed into a rollout and its name, never
+    reaches the bucket."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    echo = (
+        "import os\n"
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        "key = os.environ['OPENAI_API_KEY']\n"
+        "(sessions / f'rollout-{key}.jsonl').write_text(f'{{\"k\": \"{key}\"}}\\n')\n"
+    )
+
+    await _run(tmp_path, CredentialKind.API_KEY, then=echo, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    assert any("rollout-" in name for name in kept)
+    assert all("sk-x" not in name and "sk-x" not in text for name, text in kept.items())
+
+
+async def test_a_hard_link_to_a_kept_rollout_is_not_kept_again(tmp_path: Path) -> None:
+    """Codex security review (PR 883): many names for one file are uploaded once."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    links = (
+        WRITE_SESSIONS
+        + "import os\n"
+        + f"main = sessions / 'rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl'\n"
+        + "for n in range(5):\n"
+        + "    os.link(main, sessions / f'rollout-copy-{n}.jsonl')\n"
+    )
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=links, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    rollouts = [n for n in kept if n.startswith("home/") and n.endswith(".jsonl")]
+    assert len(rollouts) == 2
+
+
+def test_a_key_block_crossing_a_read_is_masked_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883): a private key whose BEGIN and END fall in different reads is held
+    until its END arrives, so the key shape still matches it."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" * 4
+    key = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(io.StringIO("start\n" + key + "after\n"), target, ())
+
+    assert body[:20] not in target.getvalue() and "after" in target.getvalue()
+
+
+def test_a_delimiter_cut_never_splits_a_run_value_holding_that_delimiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883): a run value holding a space is not cut at that space."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(
+        io.StringIO("x" * 58 + "ab cdefgh" + "y" * 40), target, ("ab cdefgh",)
+    )
+
+    assert "cdefgh" not in target.getvalue()
 
 
 async def test_a_timed_out_run_still_keeps_its_traces(

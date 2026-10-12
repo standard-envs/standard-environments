@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -24,7 +25,13 @@ from pydantic import BaseModel, ConfigDict
 from ge_core.bundle import skill_reference_parts
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
-from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
+from ge_core.pinned_clis import (
+    PluginRun,
+    child_env,
+    make_home,
+    pinned_cli,
+    plain_file,
+)
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
 from ge_core.scrubber import scrub
@@ -389,6 +396,40 @@ TRACE_CHUNK = 1024 * 1024
 TRACE_HOLD = 16 * 1024 * 1024
 #: Where a line past the hold is cut: characters no credential value holds.
 _CUTS = ' \t",;'
+#: A key block's first and last markers; the private-key shape needs both in one piece.
+_KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
+
+
+def _keep_trajectory(
+    analysis_id: UUID,
+    name: str,
+    path: Path,
+    identity: tuple[int, int],
+    material: Sequence[str],
+    store: TraceStore,
+    convert: Callable[[Path, tuple[int, int]], Path | None],
+) -> int:
+    """Store *path*'s converted trajectory, masked, as `<name>.trajectory.json`; 1 when
+    kept. A conversion that fails or writes nothing is logged, never a run failure."""
+    made: Path | None = None
+    try:
+        made = convert(path, identity)
+        if made is None:
+            return 0
+        with (
+            made.open(encoding="utf-8", errors="replace") as source,
+            store.open_write(
+                trace_name(analysis_id, f"{name}.trajectory.json")
+            ) as target,
+        ):
+            _mask_stream(source, target, material)
+        return 1
+    except Exception as exc:
+        logger.warning("trajectory of %s not kept: %s", name, type(exc).__name__)
+        return 0
+    finally:
+        if made is not None:
+            shutil.rmtree(made.parent, ignore_errors=True)
 
 
 def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
@@ -411,19 +452,54 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
     for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
         text = carry + piece
         cut = text.rfind("\n")
+        begin = text.rfind(_KEY_BEGIN)
+        end = text.find(_KEY_END, begin) if begin >= 0 else -1
+        if begin >= 0 and (end < 0 or text.find("\n", end) < 0):
+            cut = min(cut, text.rfind("\n", 0, begin))  # a key block is masked whole
         if cut < 0:
             if len(text) < TRACE_HOLD:
                 carry = text  # a shape can span spaces and quotes: mask the line whole
                 continue
-            cut = max(text.rfind(mark) for mark in _CUTS)
+            # Hold back a value's length, so one running into the next read stays.
+            longest = max((len(value) for value in material), default=1)
+            cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)
             if cut < 0:
-                # Hold back a value's length, so one running into the next read stays.
-                longest = max((len(value) for value in material), default=1)
-                cut = _clear_cut(text, len(text) - longest, material)
+                cut = len(text) - longest
+            cut = _clear_cut(text, cut, material)
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
     if carry:
         target.write(_masked(carry, material))
+
+
+def harbor_trajectory(
+    path: Path,
+    identity: tuple[int, int],
+    *,
+    agent: str,
+    place: str,
+    model: str,
+    scratch: Path,
+) -> Path | None:
+    """The ATIF trajectory Harbor's own *agent* writes from one trace file, linked into
+    a fresh logs folder at *place*; None when it writes none. The caller removes it."""
+    from harbor.agents.factory import AgentFactory
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.agent.name import AgentName
+
+    logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
+    linked = logs / place / path.name
+    linked.parent.mkdir(parents=True, exist_ok=True)
+    os.link(path, linked, follow_symlinks=False)
+    info = linked.lstat()
+    if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+        raise ValueError("not the file that was checked")
+    made = AgentFactory.get_agent_class(AgentName(agent))(
+        logs_dir=logs, model_name=model
+    )
+    made.populate_context_post_run(AgentContext())
+    out = logs / "trajectory.json"
+    return out if out.is_file() else None
 
 
 async def store_traces(
@@ -434,12 +510,17 @@ async def store_traces(
     globs: Sequence[str],
     material: Sequence[str],
     store: TraceStore,
+    convert: Callable[[Path, tuple[int, int]], Path | None] | None = None,
 ) -> int:
-    """Keep every trace file of a run, masked in bounded pieces, whole and uncapped; how
-    many were kept. One that fails to upload is logged, never the run's failure."""
+    """Keep every trace file of a run, masked in bounded pieces, whole and uncapped, and
+    each HOME trace's *convert*ed trajectory beside it; how many objects were kept."""
     kept = 0
     used: set[str] = set()
+    seen: set[tuple[int, int]] = set()
     for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
+        if identity in seen:
+            continue  # a hard link to a file already kept
+        seen.add(identity)
         safe = _masked(name, material)  # the agent names the files it writes
         # A masked name, or one already taken, gets the file's index until it is unique.
         name = safe if safe == name else f"{safe}.{index}"
@@ -469,6 +550,11 @@ async def store_traces(
             kept += 1
         except Exception as exc:
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
+            continue
+        if convert is not None and name.startswith("home/"):
+            kept += _keep_trajectory(
+                analysis_id, name, path, identity, material, store, convert
+            )
     return kept
 
 
@@ -549,6 +635,21 @@ def sandboxed(
     for key, value in env.items():
         flags += ["--env", f"{key}={value}"]
     return [str(launcher), *flags, "--", *argv]
+
+
+def _converter(
+    run: PluginRun, model: str, scratch: Path
+) -> Callable[[Path, tuple[int, int]], Path | None] | None:
+    """Harbor's converter for *run*'s traces, from its row; None when it names none."""
+    if run.harbor_agent is None:
+        return None
+    return functools.partial(
+        harbor_trajectory,
+        agent=run.harbor_agent,
+        place=run.harbor_logs,
+        model=model,
+        scratch=scratch,
+    )
 
 
 async def run_plugin(
@@ -689,6 +790,7 @@ async def run_plugin(
                         globs=row.run.traces,
                         material=material,
                         store=traces,
+                        convert=_converter(row.run, order.model, logs.parent),
                     )
                 except Exception as exc:
                     # Lost traces cost the trace; never the run's result.

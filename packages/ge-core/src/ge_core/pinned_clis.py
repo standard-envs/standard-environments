@@ -100,6 +100,10 @@ class PluginRun:
     api_key_env: str | None = None
     #: Globs under HOME for the files the CLI keeps of a run (its sessions); kept whole.
     traces: tuple[str, ...] = ()
+    #: The Harbor agent whose post-run step turns one trace into an ATIF trajectory, and
+    #: where under that agent's logs it reads the trace from.
+    harbor_agent: str | None = None
+    harbor_logs: str = ""
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -174,12 +178,18 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         parts = PurePosixPath(glob)
         if not glob or parts.is_absolute() or ".." in parts.parts:
             raise ValueError(f"{cli}: run.traces must stay inside HOME")
+    agent = raw.get("harbor_agent")
+    logs = PurePosixPath(str(raw.get("harbor_logs", "")))
+    if logs.is_absolute() or ".." in logs.parts:
+        raise ValueError(f"{cli}: run.harbor_logs must stay inside the agent's logs")
     return PluginRun(
         skills_dir=str(skills),
         argv=argv,
         effort=tuple(str(part) for part in raw.get("effort") or ()),
         api_key_env=None if key is None else str(key),
         traces=traces,
+        harbor_agent=None if agent is None else str(agent),
+        harbor_logs="" if str(logs) == "." else str(logs),
     )
 
 

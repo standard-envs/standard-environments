@@ -121,6 +121,7 @@ class _UploadBlob:
     """A blob that records how it was opened and what was written."""
 
     def __init__(self, name: str, uploads: list[tuple[str, str, dict]]) -> None:
+        """A blob called *name* recording into *uploads*."""
         self.name, self._uploads = name, uploads
 
     def open(self, mode: str, **kwargs: object) -> io.StringIO:
@@ -140,6 +141,7 @@ class _UploadBucket:
     """A bucket whose blobs record their uploads."""
 
     def __init__(self) -> None:
+        """An empty upload record."""
         self.uploads: list[tuple[str, str, dict]] = []
 
     def blob(self, name: str) -> _UploadBlob:
@@ -151,6 +153,7 @@ class _UploadClient:
     """A GCS client holding one recording bucket."""
 
     def __init__(self) -> None:
+        """A client over one fresh recording bucket."""
         self.held = _UploadBucket()
 
     def bucket(self, name: str) -> _UploadBucket:
