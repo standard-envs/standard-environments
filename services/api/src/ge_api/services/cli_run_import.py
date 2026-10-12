@@ -1222,11 +1222,14 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
         artifact.source_analysis_trial_id,
     )
     analysis.analysis_trial_id = artifact.source_analysis_trial_id
-    analysis.report = (
+    report = (
         _scrubbed_report(artifact.report)
         if item.evidence_policy == "full"
         else numeric_analysis_report(artifact.report)
     )
+    if analysis.report != report:
+        analysis.report_digest = None
+    analysis.report = report
     analysis.result_recorded_at = (
         recorded_at or _timestamp(payload.get("finished_at")) or datetime.now(UTC)
     )

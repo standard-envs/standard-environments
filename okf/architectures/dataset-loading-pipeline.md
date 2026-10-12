@@ -874,7 +874,7 @@ still needs on disk are the local Docker lane's (its jobs and gates), and they a
 bounded: `bundle_cache_max_bytes` (16 GiB) and `bundle_cache_max_files` (500,000) in
 `ApiSettings`. A remote lane's draft gate checks the revision's Harbor digest and task
 identity from the stored manifest (`gate._check_draft_identity` over `parse_view`) and
-writes nothing; draft quality checks and trial analysis are local-lane work and are
+writes nothing; draft quality checks are local-lane work and are
 refused on a remote lane (SN-U6, Q-SN5). Where the deployment allows no local lane (the
 hosted VM), `POST /trials/{id}/analyze` answers 409 with `RunnerSettings.lane_refusal`'s
 reason and `analysis-readiness` reports it as `blocked_reason`, so no analysis job is

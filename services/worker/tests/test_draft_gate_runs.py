@@ -2288,16 +2288,11 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
         )
 
 
-async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
-    """Q-SN5: quality checks and trial analysis build wrappers only a local lane
-    can run; a remote lane refuses them at claim with the lane named."""
+async def test_quality_check_is_refused_on_a_remote_lane() -> None:
+    """Quality checks still require a local lane; Harbor analysis has a CAS wrapper."""
     from types import SimpleNamespace
 
     from ge_api.db.tables import DraftQualityCheckRun
-    from ge_api.services.trial_analysis import (
-        TrialAnalysisRefused,
-        prepare_trial_analysis,
-    )
 
     class _Session:
         """The one session read the claim makes."""
@@ -2311,8 +2306,4 @@ async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
     with pytest.raises(GateRunRefused, match="local lane, not gcpbatch"):
         await prepare_gate_run(  # type: ignore[arg-type]
             _Session(), job, storage=None, bundle_root=Path("bundles")
-        )
-    with pytest.raises(TrialAnalysisRefused, match="local lane, not gcpbatch"):
-        await prepare_trial_analysis(  # type: ignore[arg-type]
-            None, job, bundle_root=Path("bundles")
         )

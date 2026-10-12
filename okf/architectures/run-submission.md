@@ -1722,6 +1722,12 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 ## Where run files live (2026-10-05, #710)
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
+Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
+by `trial_analyses.bundle_digest` and `report_digest`. Digest constraints make these
+references visible to the storage sweep. Local workers materialize the wrapper;
+remote lanes receive its CAS task reference. Result recording reads retained artifacts
+through the shared resolver on both lanes. A report-upload failure retries terminal
+bookkeeping without launching Harbor again.
 Skill2Env source intake commits owner-scoped rows with exact planned CAS digests in a separate transaction before snapshot writes. The request keeps its owner admission lock through CAS persistence, and cancellation joins the whole bounded batch before staging cleanup. Aborted or incomplete writes retain that quota charge for operator review; the shared sweep reports unknown objects and does not delete them.
 CLI imports may retain private originals in a separately configured protected evidence store.
 The import records that store's scope beside its private snapshot digest; the content sweep visits it and preserves live or shared roots.

@@ -43,10 +43,19 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
     trial_present,
 )
-from ge_core.bundle import resolve_task_path, wrapper_reference
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.bundle import (
+    materialise_bundle,
+    resolve_task_path,
+    task_reference,
+    wrapper_reference,
+)
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.lanes import REMOTE_PHASE_LANES
-from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
+from ge_core.models.model_shapes import is_self_hosted_model
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
+from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
@@ -171,13 +180,25 @@ async def enqueue_trial_analysis(
     session: AsyncSession,
     trial: Trial,
     *,
-    agent: str,
-    model: str,
+    agent: str | None,
+    model: str | None,
     credential_id: UUID | None,
     submitted_by: str,
     environment: str,
+    gateway_lifecycle: GatewayRouteLifecycle | None = None,
+    registry: HarnessRegistryView | None = None,
+    catalogs: ModelCatalogService | None = None,
+    may_spend_platform: bool = False,
+    meter: CostMeter | None = None,
 ) -> TrialAnalysis:
     """Queue an analysis job for *trial* on *agent* and *model*."""
+    from ge_api.services.jobs import (
+        JobSubmissionRefused,
+        _litellm_byok_intent,
+        _retry_gateway_route,
+        user_spend_cap_usd,
+    )
+
     trial_id = trial.trial_id
     refreshed = await session.get(Trial, trial_id, populate_existing=True)
     if refreshed is None:
@@ -209,16 +230,6 @@ async def enqueue_trial_analysis(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"trial-analysis:{trial.trial_id}"},
     )
-    # Resolved before the duplicate check: the implicit pick (source borrow or
-    # the launch path's own default) must be what is actually compared below.
-    resolved_credential_id = await _resolve_analysis_credential(
-        session,
-        agent=agent,
-        trial=trial,
-        source_job=source_job,
-        credential_id=credential_id,
-        submitted_by=submitted_by,
-    )
     active = await session.scalar(
         sa.select(TrialAnalysis)
         .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
@@ -230,39 +241,156 @@ async def enqueue_trial_analysis(
         .limit(1)
     )
     if active is not None:
-        if active.agent != agent or active.model != model:
-            raise TrialAnalysisRefused(
-                f"active analysis {active.job_id} uses a different agent or model"
-            )
-        active_job = await _load_job(session, active.job_id)
-        active_credential_id = (
-            active_job.credential_for(CredentialRole.AGENT)
-            if active_job is not None
-            else None
-        )
-        # `!=` alone: credentialless vs credentialed is a different target too,
-        # not a case to skip because one side happens to be None.
-        if resolved_credential_id != active_credential_id:
-            raise TrialAnalysisRefused(
-                f"active analysis {active.job_id} uses a different credential"
-            )
+        if agent is not None or model is not None or credential_id is not None:
+            if (agent is not None and active.agent != agent) or (
+                model is not None and active.model != model
+            ):
+                raise TrialAnalysisRefused(
+                    f"active analysis {active.job_id} uses a different agent or model"
+                )
+            active_job = await _load_job(session, active.job_id)
+            assert active_job is not None
+            if active_job.gateway_route is None:
+                resolved = await _resolve_analysis_credential(
+                    session,
+                    agent=agent or active.agent,
+                    trial=trial,
+                    source_job=source_job,
+                    credential_id=credential_id,
+                    submitted_by=submitted_by,
+                )
+                if resolved != active_job.credential_for(CredentialRole.AGENT):
+                    raise TrialAnalysisRefused(
+                        f"active analysis {active.job_id} uses a different credential"
+                    )
         return active
+    previous = await session.scalar(
+        sa.select(TrialAnalysis)
+        .where(TrialAnalysis.source_trial_id == trial_id)
+        .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
+        .limit(1)
+    )
+    target_job = await _load_job(session, previous.job_id) if previous else source_job
+    assert target_job is not None
+    agent = agent or (previous.agent if previous else trial.agent_name)
+    model = model or (
+        previous.model if previous else trial.resolved_model_name or trial.model_name
+    )
+    if not model:
+        raise TrialAnalysisRefused(
+            "Choose a model for this analysis.", code=BLOCKED_MODEL_UNKNOWN
+        )
+    job_id = uuid4()
+    route = None
+    channel = None
+    launch_model = model
+    source_route = target_job.gateway_route
+    if source_route is not None:
+        if model != (
+            previous.model
+            if previous
+            else trial.resolved_model_name or trial.model_name
+        ):
+            raise TrialAnalysisRefused("A gateway analysis uses its retained model.")
+        if gateway_lifecycle is None or registry is None:
+            raise TrialAnalysisRefused(
+                "The model gateway is unavailable.", code=BLOCKED_UNSUPPORTED_ROUTE
+            )
+        try:
+            if source_route.funding_route == "byo_api_key":
+                if catalogs is None:
+                    raise TrialAnalysisRefused("Model catalog is unavailable.")
+                selected_credential_id = credential_id or source_route.credential_id
+                if selected_credential_id is None:
+                    raise TrialAnalysisRefused(
+                        "Choose a credential for this model.",
+                        code=BLOCKED_NO_CREDENTIAL,
+                    )
+                intent = await _litellm_byok_intent(
+                    session,
+                    gateway_lifecycle,
+                    registry,
+                    catalogs,
+                    job_id=job_id,
+                    submitted_by=submitted_by,
+                    credential_id=selected_credential_id,
+                    targets=(),
+                    agents=[agent],
+                    models=[source_route.model],
+                    self_hosted={},
+                    judge_selector=None,
+                    judge_credential_id=None,
+                )
+                if intent is None:
+                    raise TrialAnalysisRefused(
+                        "The source credential cannot serve this model."
+                    )
+                route = intent.route_row(
+                    job_id=job_id,
+                    max_budget_usd=await user_spend_cap_usd(session, submitted_by),
+                )
+                channel = intent.plan.channel
+                launch_model = intent.plan.harbor_model
+            else:
+                route = await _retry_gateway_route(
+                    session,
+                    source_route,
+                    gateway_lifecycle,
+                    job_id,
+                    user_id=submitted_by,
+                    credential_override=credential_id is not None,
+                    may_spend_platform=may_spend_platform,
+                    agent_only=True,
+                )
+                assert route is not None
+                proof = (
+                    registry.self_hosted_plan((agent,), route.model)
+                    if is_self_hosted_model(route.model)
+                    else registry.platform_litellm_plan((agent,), route.model)
+                )
+                channel = proof.delivery()
+                launch_model = proof.harbor_model
+        except (
+            JobSubmissionRefused,
+            ValueError,
+            CredentialForbidden,
+            CredentialNotFound,
+        ) as exc:
+            raise TrialAnalysisRefused(
+                str(exc), code=BLOCKED_UNSUPPORTED_ROUTE
+            ) from exc
+        resolved_credential_id = None
+    else:
+        resolved_credential_id = await _resolve_analysis_credential(
+            session,
+            agent=agent,
+            trial=trial,
+            source_job=target_job,
+            credential_id=credential_id
+            or target_job.credential_for(CredentialRole.AGENT),
+            submitted_by=submitted_by,
+        )
 
+    if meter is not None:
+        await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=0.0)
     credentials = (
         [JobCredential(role=CredentialRole.AGENT, credential_id=resolved_credential_id)]
         if resolved_credential_id is not None
         else []
     )
-    job_id = uuid4()
     wrapper = wrapper_reference(f"analysis-{job_id}")
+    config = _config(wrapper, agent=agent, model=launch_model)
+    if channel is not None:
+        config["gateway_channel"] = channel.as_mapping()
     job = JobSubmission(
         job_id=job_id,
+        gateway_route=route,
         credentials=credentials,
         kind=TRIAL_ANALYZE_KIND,
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
         environment=environment,
-        harbor_job_config=_config(wrapper, agent=agent, model=model),
+        harbor_job_config=config,
         estimated_usd=None,
         max_attempts=3,
     )
@@ -347,14 +475,10 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=True,
-            runnable=False,
-            blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
-            blocked_reason=(
-                "the source trial ran through the platform gateway route; "
-                "completed-trial Analyze does not yet support re-analyzing "
-                "a gateway-routed trial"
-            ),
+            credential_required=False,
+            runnable=True,
+            blocked_code=None,
+            blocked_reason=None,
         )
     try:
         requirement, candidates = await candidate_credentials_for_agent(
@@ -438,17 +562,6 @@ async def trial_analysis_readiness(
     )
 
 
-def _local_trial_dir(output_dir: Path, trial_name: str) -> Path:
-    """The analysis job's own trial directory on this host, or a refusal."""
-    try:
-        trial_dir = safe_trial_directory(output_dir, trial_name)
-    except ValueError as exc:
-        raise TrialAnalysisRefused("source trial artifacts are unavailable") from exc
-    if not trial_dir.is_dir():
-        raise TrialAnalysisRefused("source trial artifacts are unavailable")
-    return trial_dir
-
-
 def read_trial_analysis_report(
     paths: Sequence[Path],
 ) -> tuple[dict | None, str | None]:
@@ -477,10 +590,6 @@ async def prepare_trial_analysis(
 ) -> Path:
     """Build Harbor's wrapper under this host's *bundle_root* from a bounded,
     scrubbed trial snapshot."""
-    if job.environment in REMOTE_PHASE_LANES:
-        raise TrialAnalysisRefused(
-            f"trial analysis runs on a local lane, not {job.environment}"
-        )
     analysis_job_id = job.job_id
     analysis = await session.get(TrialAnalysis, analysis_job_id)
     if analysis is None:
@@ -491,7 +600,17 @@ async def prepare_trial_analysis(
     source_job = await _load_job(session, trial.job_id)
     if source_job is None or source_job.output_dir is None:
         raise TrialAnalysisRefused("analysis source job is unavailable")
-    wrapper = resolve_task_path(job.harbor_job_config["tasks"][0]["path"], bundle_root)
+    wrapper = resolve_task_path(
+        wrapper_reference(f"analysis-{analysis_job_id}"), bundle_root
+    )
+    if analysis.bundle_digest and storage is not None:
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "tasks": [{"path": task_reference(analysis.bundle_digest)}],
+        }
+        if job.environment not in REMOTE_PHASE_LANES:
+            await materialise_bundle(storage, analysis.bundle_digest, bundle_root)
+        return wrapper
     trial_id = trial.trial_id
     trial_name = trial.trial_name
     agent_name = trial.agent_name
@@ -562,6 +681,15 @@ async def prepare_trial_analysis(
         analysis.wrapper_digest = digest
     elif analysis.wrapper_digest != digest:
         raise TrialAnalysisRefused("analysis wrapper changed between launch attempts")
+    if storage is not None:
+        stored = await storage.put_dir_layered(wrapper)
+        analysis.bundle_digest = stored.digest
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "tasks": [{"path": task_reference(stored.digest)}],
+        }
+        if job.environment not in REMOTE_PHASE_LANES:
+            await materialise_bundle(storage, stored.digest, bundle_root)
     await session.flush()
     return wrapper
 
@@ -572,6 +700,8 @@ async def record_trial_analysis(
     *,
     run_status: RunStatus,
     run_error: str | None,
+    storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
 ) -> None:
     """Record an analysis job's result for its trial."""
     analysis = await session.get(TrialAnalysis, job_id)
@@ -594,20 +724,26 @@ async def record_trial_analysis(
     result_job = await _load_job(session, job_id)
     if result_job is None or result_job.output_dir is None:
         raise TrialAnalysisRefused("analysis job disappeared")
-    try:
-        trial_dir = _local_trial_dir(
-            Path(result_job.output_dir), result_trial.trial_name
-        )
-    except TrialAnalysisRefused:
-        analysis.error = "analysis result invalid: result artifact is missing"
-        analysis.result_recorded_at = datetime.now(UTC)
-        await session.flush()
-        return
-    candidates = (
-        trial_dir / "artifacts" / "analysis.json",
-        trial_dir / "analysis.json",
+    resolved = await resolve_job_trial(
+        session,
+        result_job,
+        trial_id=result_trial.trial_id,
+        trial_name=result_trial.trial_name,
+        agent_name=result_trial.agent_name,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
     )
-    report, error = read_trial_analysis_report(candidates)
+    if resolved is None:
+        raise TrialAnalysisRefused("Analysis result storage is unavailable.")
+    try:
+        artifact = None
+        for name in ("artifacts/analysis.json", "analysis.json"):
+            artifact = await asyncio.to_thread(read_artifact, resolved, name)
+            if artifact is not None:
+                break
+        report, error = parse_trial_analysis_report(artifact.text if artifact else None)
+    finally:
+        await resolved.aclose()
     if error is not None:
         analysis.error = error
         analysis.result_recorded_at = datetime.now(UTC)
@@ -616,4 +752,78 @@ async def record_trial_analysis(
     analysis.analysis_trial_id = result_trial.trial_id
     analysis.report = report
     analysis.result_recorded_at = datetime.now(UTC)
+    if storage is not None:
+        await retain_analysis_markdown(session, analysis, storage)
     await session.flush()
+
+
+def parse_trial_analysis_report(text: str | None) -> tuple[dict | None, str | None]:
+    """Validate and scrub a report read from any execution lane."""
+    if text is None:
+        return None, "analysis result invalid: result artifact is missing"
+    try:
+        value = json.loads(scrub(text))
+    except json.JSONDecodeError as exc:
+        return None, f"analysis result invalid: malformed JSON: {exc.msg}"
+    if not isinstance(value, dict):
+        return None, "analysis result invalid: result is not an object"
+    return value, None
+
+
+def analysis_markdown(analysis: TrialAnalysis) -> str:
+    """Render the retained public report without inventing analysis findings."""
+    report = analysis.report or {}
+    recorded = (
+        analysis.result_recorded_at.isoformat()
+        if analysis.result_recorded_at
+        else "unknown"
+    )
+    lines = [
+        "# Harbor analysis",
+        "",
+        f"- Trial: {analysis.source_trial_id}",
+        f"- Analysis: {analysis.job_id}",
+        f"- Started: {analysis.created_at.isoformat()}",
+        f"- Recorded: {recorded}",
+        f"- Harness: {analysis.agent}",
+        f"- Model: {analysis.model}",
+        "",
+    ]
+    if isinstance(report.get("summary"), str):
+        lines.extend([report["summary"], ""])
+    checks = report.get("checks")
+    if isinstance(checks, dict):
+        for name, check in checks.items():
+            lines.extend([f"## {name.replace('_', ' ')}", ""])
+            if isinstance(check, dict):
+                for key, value in check.items():
+                    text = (
+                        value
+                        if isinstance(value, str)
+                        else json.dumps(value, ensure_ascii=False)
+                    )
+                    lines.extend(
+                        [
+                            f"{key.replace('_', ' ')}: {text}",
+                            "",
+                        ]
+                    )
+    for key, value in report.items():
+        if key not in ("summary", "checks"):
+            lines.extend(
+                [f"## {key}", "", json.dumps(value, ensure_ascii=False, indent=2), ""]
+            )
+    return scrub("\n".join(lines))
+
+
+async def retain_analysis_markdown(
+    session: AsyncSession, analysis: TrialAnalysis, storage: ObjectStorage
+) -> str:
+    """Publish once, including historical reports, then retain their CAS reference."""
+    if analysis.report_digest is None:
+        stored = await storage.put_bytes(
+            analysis_markdown(analysis).encode(), content_type="text/markdown"
+        )
+        analysis.report_digest = stored.digest
+        await session.flush()
+    return analysis.report_digest

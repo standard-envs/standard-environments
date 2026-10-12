@@ -18,6 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/harbor-analyze-history"
+    at: "2026-10-12T13:49:51.873267+00:00"
+    status: unknown
+    method: "Dependency-only: searched analysis, trial_analyze, wrapper and local-lane passages. Harbor analysis keeps the existing job workflow and terminal bookkeeping; the remainder was not re-read."
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:40Z"
     details: "Attestation only (target reads, 2026-10-12): run-submission.md, which this note depends on, gained a sentence on how a target read releases its session row before signing and takes a target-read slot; this note describes no upload."

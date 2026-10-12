@@ -3606,13 +3606,15 @@ class JobService:
                     cause=exc,
                 )
 
-        if job.kind == TRIAL_ANALYZE_KIND and current.status is not RunStatus.CANCELLED:
+        if job.kind == TRIAL_ANALYZE_KIND:
             try:
                 await record_trial_analysis(
                     session,
                     job.job_id,
                     run_status=current.status,
                     run_error=current.error,
+                    storage=self._services.storage,
+                    lane_output_storage=self._lane_output_storage,
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):

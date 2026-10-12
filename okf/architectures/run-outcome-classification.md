@@ -545,8 +545,18 @@ admissions recheck purged state before accepting dependent work. See
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
 row with its credentials and gateway route in a single awaited query, so an expired
-identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-routed
-source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
+identity-map instance never lazy-refreshes under asyncpg (PR 238). Harbor Analyze admits gateway-backed sources through a fresh job route, preserving
+platform model identity and re-admitting BYOK credentials. It keeps the agent route
+without inheriting judge access. A missing retained model still requires an explicit model.
+
+The shared trial and task-inspector control launches with server defaults and opens
+progress, errors, and history inline. A default request returns an active attempt;
+terminal attempts permit a new analysis. Explicit conflicting targets keep the API's
+existing conflict response. The default target is the last analysis, then the source trial.
+History lists attempts newest first and links each original timestamp to its saved
+Markdown report. The source trial's visibility applies to listing, detail, and download.
+Historical JSON reports gain Markdown on first report read; CLI replay invalidates the
+Markdown reference if its public report changes. Harbor Analyze remains separate from GE Analyze.
 
 Batch result ingestion strips reserved fields, scrubs, and deduplicates its agent
 and model identities, then takes transaction-scoped advisory locks from a fixed

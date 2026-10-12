@@ -11762,6 +11762,37 @@
         "title": "Page[TaskRead]",
         "type": "object"
       },
+      "Page_TrialAnalysisRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrialAnalysisRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[TrialAnalysisRead]",
+        "type": "object"
+      },
       "Page_TrialRead_": {
         "properties": {
           "items": {
@@ -19506,6 +19537,11 @@
             "title": "Agent",
             "type": "string"
           },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
           "error": {
             "anyOf": [
               {
@@ -19538,6 +19574,23 @@
             ],
             "title": "Report"
           },
+          "report_available": {
+            "default": false,
+            "title": "Report Available",
+            "type": "boolean"
+          },
+          "result_recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Recorded At"
+          },
           "source_trial_id": {
             "format": "uuid",
             "title": "Source Trial Id",
@@ -19553,7 +19606,8 @@
           "source_trial_id",
           "status",
           "agent",
-          "model"
+          "model",
+          "created_at"
         ],
         "title": "TrialAnalysisRead",
         "type": "object"
@@ -19629,7 +19683,6 @@
                 "type": "null"
               }
             ],
-            "default": "completed-trial Analyze does not yet route through the platform gateway; choose a direct credential for this agent instead",
             "title": "Platform Gateway Reason"
           },
           "preselected_credential_id": {
@@ -19663,10 +19716,17 @@
         "additionalProperties": false,
         "properties": {
           "agent": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Agent",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
           },
           "credential_id": {
             "anyOf": [
@@ -19681,16 +19741,19 @@
             "title": "Credential Id"
           },
           "model": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
-        "required": [
-          "agent",
-          "model"
-        ],
         "title": "TrialAnalyzeRequest",
         "type": "object"
       },
@@ -34340,6 +34403,179 @@
           }
         },
         "summary": "Trial detail",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/analyses": {
+      "get": {
+        "description": "List every retained attempt in stable newest-first order.",
+        "operationId": "listTrialAnalyses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TrialAnalysisRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trial Analyses",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/analyses/{analysis_id}": {
+      "get": {
+        "description": "Read a specific historical attempt without selecting the latest run.",
+        "operationId": "getTrialAnalysisAttempt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialAnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trial Analysis Attempt",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/analyses/{analysis_id}/report": {
+      "get": {
+        "description": "Serve saved Markdown, retaining historical JSON reports on first read.",
+        "operationId": "getTrialAnalysisReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trial Analysis Report",
         "tags": [
           "trials"
         ]

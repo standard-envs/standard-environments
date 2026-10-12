@@ -1,333 +1,282 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
+import { Markdown } from "@/components/ui/markdown";
 import {
   fetchTrialAnalysis,
   fetchTrialAnalysisReadiness,
   startTrialAnalysis,
+  fetchTrialAnalysisHistory,
+  fetchTrialAnalysisAttempt,
+  fetchTrialAnalysisReport,
+  trialAnalysisReportUrl,
   type TrialAnalysis,
-  type TrialAnalysisReadiness,
 } from "@/data/trial-stream";
 
-/** Repair copy per blocked reason (ticket 170): each names a different fix,
- *  never one generic "cannot analyze" message. */
-const REPAIR_COPY: Record<string, string> = {
-  no_credential: "Register a credential for this agent, then recheck.",
-  credential_expired: "That credential is no longer usable. Re-register it, then recheck.",
-  unsupported_route: "This route is not wired up yet. Choose a different credential, or wait for it to ship.",
-  artifact_unavailable: "The retained trajectory is unavailable, so there is nothing to analyze.",
-};
-
+/** One-click Harbor analysis with an inline, persistent attempt history. */
 export function TrialAnalysisControl({
   trialId,
   devUserId,
   agent,
-  model,
   title,
+  panelTargetId,
 }: {
   trialId: string;
   devUserId: string;
   agent: string;
   model: string | null;
   title?: string;
+  panelTargetId?: string;
 }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  // `null` means "no explicit pick yet" -- readiness's own preselection is
-  // used until the user overrides it, with no effect needed to sync the two.
-  const [pickedCredentialId, setPickedCredentialId] = useState<string | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  const analysis = useQuery({
-    queryKey: ["trial", trialId, "analysis", devUserId],
+  const cache = useQueryClient();
+  const search = useSyncExternalStore(
+    subscribeLocation,
+    readLocation,
+    emptyLocation,
+  );
+  const params = new URLSearchParams(search);
+  const restoredId =
+    params.get("analysisTrial") === trialId ? params.get("analysis") : null;
+  const [expanded, setOpen] = useState<boolean | null>(null);
+  const open = expanded ?? Boolean(restoredId);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pickedId, setSelectedId] = useState<string | null | undefined>(
+    undefined,
+  );
+  const selectedId = pickedId === undefined ? restoredId : pickedId;
+  const [offset, setOffset] = useState(0);
+  const [credentialId, setCredentialId] = useState("");
+  const [analysisModel, setAnalysisModel] = useState("");
+  const panelTarget = useSyncExternalStore(
+    subscribeLocation,
+    () => (panelTargetId ? document.getElementById(panelTargetId) : null),
+    () => null,
+  );
+  const key = ["trial", trialId, "analysis", devUserId];
+  const latest = useQuery({
+    queryKey: key,
     queryFn: () => fetchTrialAnalysis(trialId),
-    refetchInterval: (query) => {
-      const value = query.state.data as TrialAnalysis | null | undefined;
-      return value?.status === "pending" || value?.status === "running" ? 1500 : false;
-    },
+    refetchInterval: (q) => (active(q.state.data) ? 1500 : false),
   });
-  const value = analysis.data;
-
+  const selected = useQuery({
+    queryKey: [...key, selectedId],
+    queryFn: () => fetchTrialAnalysisAttempt(trialId, selectedId!),
+    enabled: Boolean(selectedId),
+    refetchInterval: (q) => (active(q.state.data) ? 1500 : false),
+  });
+  const value = selectedId ? selected.data : latest.data;
+  const history = useQuery({
+    queryKey: [...key, "history", offset],
+    queryFn: () => fetchTrialAnalysisHistory(trialId, offset),
+    enabled: historyOpen,
+    refetchInterval: active(latest.data) ? 1500 : false,
+  });
+  const report = useQuery({
+    queryKey: [...key, "report", value?.jobId],
+    queryFn: () => fetchTrialAnalysisReport(trialId, value!.jobId),
+    enabled: open && Boolean(value?.reportAvailable || value?.report),
+  });
   const readiness = useQuery({
-    queryKey: ["trial", trialId, "analysis-readiness", devUserId],
+    queryKey: [...key, "readiness"],
     queryFn: () => fetchTrialAnalysisReadiness(trialId),
-    enabled: open && !value,
+    enabled: false,
   });
-  // A pick absent from the refreshed options is stale, not a selection: a
-  // revoked or removed credential must not stay chosen after a recheck.
-  const pickedIsCurrent =
-    pickedCredentialId !== null &&
-    (readiness.data?.credentialOptions ?? []).some(
-      (credential) => credential.id === pickedCredentialId,
-    );
-  const credentialId =
-    (pickedIsCurrent ? pickedCredentialId : null) ??
-    readiness.data?.preselectedCredentialId ??
-    "";
-
   const launch = useMutation({
-    mutationFn: () => {
-      const target = readiness.data;
-      if (!target) throw new Error("Analysis readiness has not loaded yet.");
-      return startTrialAnalysis(trialId, {
-        agent: target.agent,
-        model: target.model,
-        credentialId: credentialId || undefined,
-      });
+    mutationFn: () =>
+      startTrialAnalysis(trialId, { ...(credentialId ? { credentialId } : {}), ...(analysisModel ? { model: analysisModel } : {}) }),
+    onSuccess: (result) => {
+      cache.setQueryData(key, result);
+      cache.invalidateQueries({ queryKey: [...key, "history"] });
+      select(result.jobId);
     },
-    onSuccess: (launched) => {
-      queryClient.setQueryData(["trial", trialId, "analysis", devUserId], launched);
+    onError: () => {
+      readiness.refetch();
     },
   });
 
-  const busy = launch.isPending || value?.status === "pending" || value?.status === "running";
-
-  const openDialog = () => {
-    launch.reset();
-    setPickedCredentialId(null);
-    setOpen(true);
-  };
-  const recheckReadiness = () => {
-    setPickedCredentialId(null);
-    readiness.refetch();
-  };
-  const closeDialog = () => {
-    setOpen(false);
-    launch.reset();
-    triggerRef.current?.focus();
-  };
-
+  /** Keep terminal history current after the latest job finishes. */
   useEffect(() => {
-    if (open) dialogRef.current?.focus();
-  }, [open]);
+    if (latest.data && !active(latest.data))
+      cache.invalidateQueries({
+        queryKey: ["trial", trialId, "analysis", devUserId, "history"],
+      });
+  }, [latest.data, cache, trialId, devUserId]);
 
-  if (!model && !value) return null;
-
-  return (
-    <>
-      <Button
-        ref={triggerRef}
-        variant="ghost"
-        disabled={busy}
-        title={title}
-        data-agent={agent}
-        onClick={openDialog}
-      >
-        {busy ? "Analyzing…" : value ? "View analysis" : "Analyze"}
-      </Button>
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="Trial analysis"
-          aria-modal="true"
-          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              closeDialog();
-            }
-          }}
-        >
-          <section
-            ref={dialogRef}
-            tabIndex={-1}
-            className="max-h-[80vh] w-full max-w-2xl overflow-auto border border-border bg-panel p-5 shadow-xl outline-none"
-          >
-            <div className="mb-4 flex items-center gap-3">
-              <h2 className="text-[15px] font-semibold">Trial analysis</h2>
-              {value ? <Chip>{value.status}</Chip> : null}
-              <div className="flex-1" />
-              <Button variant="ghost" onClick={closeDialog}>
-                Close
-              </Button>
-            </div>
-            {value ? (
-              <AnalysisResult value={value} />
-            ) : (
-              <AnalysisSetup
-                readiness={readiness.data}
-                loading={readiness.isLoading}
-                loadError={readiness.isError ? readiness.error : null}
-                onRetryReadiness={recheckReadiness}
-                credentialId={credentialId}
-                onPickCredential={setPickedCredentialId}
-                onLaunch={() => launch.mutate()}
-                launching={launch.isPending}
-                launchError={launch.error}
-              />
-            )}
-          </section>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function AnalysisResult({ value }: { value: TrialAnalysis }) {
-  return (
-    <>
-      {value.error ? (
-        <p role="alert" className="whitespace-pre-wrap text-err">
-          {value.error}
-        </p>
-      ) : null}
-      {value.report ? (
-        <AnalysisReport report={value.report} />
-      ) : value.error ? null : (
-        <p className="font-mono text-[12px] text-muted">
-          Harbor is evaluating this retained trajectory against the analysis rubric.
-        </p>
-      )}
-    </>
-  );
-}
-
-function AnalysisSetup({
-  readiness,
-  loading,
-  loadError,
-  onRetryReadiness,
-  credentialId,
-  onPickCredential,
-  onLaunch,
-  launching,
-  launchError,
-}: {
-  readiness: TrialAnalysisReadiness | undefined;
-  loading: boolean;
-  loadError: Error | null;
-  onRetryReadiness: () => void;
-  credentialId: string;
-  onPickCredential: (id: string) => void;
-  onLaunch: () => void;
-  launching: boolean;
-  launchError: Error | null;
-}) {
-  if (loading) {
-    return <p className="font-mono text-[12px] text-muted">Checking analysis readiness…</p>;
+  /** Select one retained attempt and give it a reloadable URL. */
+  function select(id: string) {
+    setSelectedId(id);
+    setOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.set("analysisTrial", trialId);
+    url.searchParams.set("analysis", id);
+    window.history.replaceState(null, "", url);
   }
-  if (loadError || !readiness) {
-    return (
-      <div className="space-y-3">
-        <p role="alert" className="whitespace-pre-wrap text-err">
-          {loadError?.message ?? "Analysis readiness could not be read."}
-        </p>
-        <Button variant="default" onClick={onRetryReadiness}>
-          Recheck
+
+  /** Reuse active work; every terminal attempt permits a new launch. */
+  function analyze() {
+    setOpen(true);
+    if (active(latest.data)) {
+      select(latest.data!.jobId);
+      return;
+    }
+    setSelectedId(null);
+    launch.mutate();
+  }
+
+  const panel = open ? (
+    <section
+      aria-label="Harbor analysis"
+      className="w-full min-w-0 border-y border-border bg-panel p-4 text-left text-[13px]"
+    >
+      <div className="flex items-center gap-3">
+        <strong>Harbor analysis</strong>
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Close
         </Button>
       </div>
-    );
-  }
-  if (!readiness.runnable) {
-    return (
-      <div className="space-y-3">
-        <p role="alert" className="whitespace-pre-wrap text-err">
-          {readiness.blockedReason}
-        </p>
-        <p className="text-[12.5px] text-muted">
-          {(readiness.blockedCode && REPAIR_COPY[readiness.blockedCode]) ??
-            "Resolve the blocker above, then recheck."}
-        </p>
-        <div className="flex gap-2">
-          {readiness.blockedCode === "no_credential" ||
-          readiness.blockedCode === "credential_expired" ? (
-            <Link href="/settings">
-              <Button variant="default">Manage credentials</Button>
-            </Link>
+      {launch.isPending ? <p role="status">Starting analysis…</p> : null}
+      {launch.error ? (
+        <div className="space-y-2">
+          <p role="alert">{launch.error.message}</p>
+          {readiness.data?.credentialOptions.length ? (
+            <label>
+              Credential
+              <select
+                className="input"
+                aria-label="Credential"
+                value={credentialId}
+                onChange={(event) => setCredentialId(event.target.value)}
+              >
+                <option value="">Choose a credential</option>
+                {readiness.data.credentialOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : null}
-          <Button variant="ghost" onClick={onRetryReadiness}>
-            Recheck
+          {readiness.data?.blockedCode === "model_unknown" ? <label>Model<input className="input" value={analysisModel} onChange={(event) => setAnalysisModel(event.target.value)} /></label> : null}
+        <Link href="/settings">Manage credentials</Link>
+          <Button onClick={analyze} disabled={launch.isPending}>
+            Retry analysis
           </Button>
         </div>
-      </div>
-    );
-  }
-
-  const needsCredential = readiness.credentialOptions.length > 0;
-  const canLaunch = launching ? false : !needsCredential || Boolean(credentialId);
-
-  return (
-    <div className="space-y-4">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[12px] text-muted">
-        <dt>agent</dt>
-        <dd>{readiness.agent}</dd>
-        <dt>model</dt>
-        <dd>{readiness.model}</dd>
-      </dl>
-      {needsCredential ? (
-        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-          credential
-          <select
-            className="input"
-            value={credentialId}
-            onChange={(event) => onPickCredential(event.target.value)}
-          >
-            {credentialId ? null : <option value="">choose a credential…</option>}
-            {readiness.credentialOptions.map((credential) => (
-              <option key={credential.id} value={credential.id}>
-                {credential.label} ({credential.provider}
-                {credential.isDefault ? ", default" : ""})
-              </option>
+      ) : null}
+      {value && !launch.isPending ? (
+        <div className="space-y-3">
+          <p>
+            {value.status} ·{" "}
+            {value.createdAt
+              ? new Date(value.createdAt).toLocaleString()
+              : "Time unavailable"}{" "}
+            · {value.agent} · {value.model}
+          </p>
+          {active(value) ? (
+            <p role="status">Harbor is analyzing the retained trajectory…</p>
+          ) : null}
+          {value.error ? (
+            <p role="alert" className="whitespace-pre-wrap">
+              {value.error}
+            </p>
+          ) : null}
+          {report.data ? (
+            <>
+              <a href={trialAnalysisReportUrl(trialId, value.jobId)} download>
+                Download Markdown
+              </a>
+              <Markdown images={false}>{report.data}</Markdown>
+            </>
+          ) : null}
+          {report.error ? <p role="alert">{report.error.message}</p> : null}
+        </div>
+      ) : null}
+      {latest.error || selected.error ? (
+        <p role="alert">{(latest.error || selected.error)?.message}</p>
+      ) : null}
+      {historyOpen ? (
+        <div className="mt-4 border-t border-border pt-3">
+          <h3>Analysis history</h3>
+          {history.isLoading ? <p>Loading history…</p> : null}
+          {history.error ? <p role="alert">{history.error.message}</p> : null}
+          {history.data?.items.length === 0 ? (
+            <p>No analysis runs yet.</p>
+          ) : null}
+          <ul>
+            {history.data?.items.map((item) => (
+              <li key={item.jobId}>
+                <button
+                  className="py-2 text-left underline"
+                  onClick={() => select(item.jobId)}
+                >
+                  {item.createdAt
+                    ? new Date(item.createdAt).toLocaleString()
+                    : "Time unavailable"}{" "}
+                  · {item.status} · {item.agent} · {item.model}
+                </button>
+              </li>
             ))}
-          </select>
-        </label>
-      ) : (
-        <p className="text-[12px] text-muted">This agent needs no credential to analyze.</p>
-      )}
-      {!readiness.platformGatewayAvailable ? (
-        <p className="text-[11px] text-faint">
-          Platform gateway route: unavailable — {readiness.platformGatewayReason}
-        </p>
+          </ul>
+          {offset > 0 ? (
+            <Button onClick={() => setOffset(Math.max(0, offset - 20))}>
+              Newer
+            </Button>
+          ) : null}
+          {history.data &&
+          offset + history.data.items.length < history.data.total ? (
+            <Button onClick={() => setOffset(offset + 20)}>Older</Button>
+          ) : null}
+        </div>
       ) : null}
-      {launchError ? (
-        <p role="alert" className="whitespace-pre-wrap text-err">
-          {launchError.message}
-        </p>
-      ) : null}
-      <div className="flex gap-2">
-        <Button variant="primary" disabled={!canLaunch} onClick={onLaunch}>
-          {launching ? "Launching…" : "Launch analysis"}
+    </section>
+  ) : null;
+  return (
+    <>
+      <div className="flex flex-col items-center">
+        <Button
+          variant="ghost"
+          title={title}
+          data-agent={agent}
+          disabled={launch.isPending}
+          onClick={analyze}
+        >
+          {active(latest.data) ? "Analyzing…" : "Analyze"}
         </Button>
-        <Button variant="ghost" onClick={onRetryReadiness}>
-          Recheck
-        </Button>
+        <button
+          className="text-[11px] text-muted underline"
+          onClick={() => {
+            setOpen(true);
+            setHistoryOpen(true);
+          }}
+        >
+          History{history.data ? ` (${history.data.total})` : ""}
+        </button>
       </div>
-    </div>
+      {panelTarget ? createPortal(panel, panelTarget) : panel}
+    </>
   );
 }
 
-function AnalysisReport({ report }: { report: Record<string, unknown> }) {
-  const summary = typeof report.summary === "string" ? report.summary : null;
-  const checks =
-    typeof report.checks === "object" && report.checks !== null
-      ? Object.entries(report.checks as Record<string, unknown>)
-      : [];
-  return (
-    <div className="space-y-4 text-[13px]">
-      {summary ? <p className="leading-6">{summary}</p> : null}
-      {checks.map(([name, raw]) => {
-        const check =
-          typeof raw === "object" && raw !== null
-            ? (raw as Record<string, unknown>)
-            : {};
-        return (
-          <div key={name} className="border-t border-border-soft pt-3">
-            <div className="flex gap-2 font-mono text-[12px]">
-              <strong>{name.replaceAll("_", " ")}</strong>
-              {typeof check.outcome === "string" ? <Chip>{check.outcome}</Chip> : null}
-            </div>
-            {typeof check.explanation === "string" ? (
-              <p className="mt-2 leading-5 text-muted">{check.explanation}</p>
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
-  );
+/** Pending and running jobs remain one active operation. */
+function active(value: TrialAnalysis | null | undefined): boolean {
+  return value?.status === "pending" || value?.status === "running";
+}
+
+/** Observe navigation for report links restored without a full page load. */
+function subscribeLocation(listener: () => void) {
+  window.addEventListener("popstate", listener);
+  return () => window.removeEventListener("popstate", listener);
+}
+/** Read the browser query for a selected report. */
+function readLocation() {
+  return window.location.search;
+}
+/** Keep server rendering independent of browser state. */
+function emptyLocation() {
+  return "";
 }

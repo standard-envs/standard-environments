@@ -23,7 +23,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 from watchfiles import awatch
@@ -44,9 +44,11 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    HarnessRegistry,
     ImageLivenessDep,
     LaneOutputs,
     LiveRelays,
+    ModelCatalogs,
     OriginalArtifactStorage,
 )
 from ge_api.schemas import (
@@ -97,6 +99,7 @@ from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
+    retain_analysis_markdown,
     trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
@@ -167,6 +170,9 @@ async def _analysis_read(
         status=str(job.status),
         agent=analysis.agent,
         model=analysis.model,
+        created_at=analysis.created_at,
+        result_recorded_at=analysis.result_recorded_at,
+        report_available=analysis.report is not None,
         report=analysis.report,
         error=analysis.error or job.last_error,
     )
@@ -989,6 +995,7 @@ async def get_trial_analysis_readiness(
         blocked_reason=lane_refusal or readiness.blocked_reason,
         credential_options=options,
         preselected_credential_id=readiness.preselected_credential_id,
+        platform_gateway_available=services.gateway_route_lifecycle is not None,
     )
 
 
@@ -1002,6 +1009,8 @@ async def analyze_trial(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    registry: HarnessRegistry,
+    catalogs: ModelCatalogs,
     trial_id: UUID,
     body: TrialAnalyzeRequest,
 ) -> TrialAnalysisRead:
@@ -1023,7 +1032,14 @@ async def analyze_trial(
             credential_id=body.credential_id,
             submitted_by=principal.user_id,
             environment=lane,
+            meter=services.meter,
+            gateway_lifecycle=services.gateway_route_lifecycle,
+            registry=registry,
+            catalogs=catalogs,
+            may_spend_platform=may_spend_platform(principal, services.settings),
         )
+    except SpendRefused as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
     except TrialAnalysisRefused as exc:
         raise HTTPException(status_code=409, detail=_refusal_detail(exc)) from exc
     return await _analysis_read(session, analysis)
@@ -1047,6 +1063,89 @@ async def get_trial_analysis(
     if analysis is None:
         raise HTTPException(status_code=404, detail=f"no analysis for trial {trial_id}")
     return await _analysis_read(session, analysis)
+
+
+@router.get("/{trial_id}/analyses", response_model=Page[TrialAnalysisRead])
+async def list_trial_analyses(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> Page[TrialAnalysisRead]:
+    """List every retained attempt in stable newest-first order."""
+    await _get_visible_trial(session, principal, trial_id)
+    condition = TrialAnalysis.source_trial_id == trial_id
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(TrialAnalysis).where(condition)
+    )
+    rows = await session.scalars(
+        sa.select(TrialAnalysis)
+        .where(condition)
+        .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[await _analysis_read(session, row) for row in rows],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def _visible_analysis(
+    principal: CurrentUser, session: DbSession, trial_id: UUID, analysis_id: UUID
+) -> TrialAnalysis:
+    """Bind report visibility to its original source trial."""
+    await _get_visible_trial(session, principal, trial_id)
+    analysis = await session.get(TrialAnalysis, analysis_id)
+    if analysis is None or analysis.source_trial_id != trial_id:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    return analysis
+
+
+@router.get("/{trial_id}/analyses/{analysis_id}", response_model=TrialAnalysisRead)
+async def get_trial_analysis_attempt(
+    principal: CurrentUser, session: DbSession, trial_id: UUID, analysis_id: UUID
+) -> TrialAnalysisRead:
+    """Read a specific historical attempt without selecting the latest run."""
+    return await _analysis_read(
+        session, await _visible_analysis(principal, session, trial_id, analysis_id)
+    )
+
+
+@router.get("/{trial_id}/analyses/{analysis_id}/report")
+async def get_trial_analysis_report(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
+    analysis_id: UUID,
+) -> Response:
+    """Serve saved Markdown, retaining historical JSON reports on first read."""
+    analysis = await _visible_analysis(principal, session, trial_id, analysis_id)
+    if analysis.report is None:
+        raise HTTPException(status_code=404, detail="Analysis report is not available")
+    digest = await retain_analysis_markdown(session, analysis, services.storage)
+    size = await services.storage.stat(digest)
+
+    def read() -> bytes:
+        """Verify the document digest while reading its exact bytes."""
+        with services.storage.open_reader(digest, expected_size=size) as stream:
+            return stream.read()
+
+    content = await asyncio.to_thread(read)
+    timestamp = analysis.created_at.strftime("%Y%m%dT%H%M%SZ")
+    filename = f"analysis-{timestamp}-{analysis_id}.md"
+    return Response(
+        content,
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get(
