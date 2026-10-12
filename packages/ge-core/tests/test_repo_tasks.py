@@ -307,6 +307,37 @@ async def test_a_pack_cancelled_as_a_read_opens_closes_it_at_once() -> None:
     assert closed == started == {"f0"}
 
 
+async def test_a_github_error_opening_a_file_ahead_reaches_the_import_unchanged() -> (
+    None
+):
+    """A read that GitHub refuses before its first chunk raises its own error, which the
+    import retries or reports, and every other read opened ahead is closed."""
+    started: set[str] = set()
+    closed: set[str] = set()
+    refused = httpx.HTTPStatusError(
+        "503",
+        request=httpx.Request("GET", "https://api.github.com"),
+        response=httpx.Response(503),
+    )
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte, but GitHub answers 503 for f3."""
+        started.add(file.path)
+        try:
+            await asyncio.sleep(0.01)
+            if file.path == "f3":
+                raise refused
+            yield b"x"
+        finally:
+            closed.add(file.path)
+
+    files = [entry(f"f{i}") for i in range(FILES_IN_FLIGHT + 4)]
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await _collect(packed(files, read))
+    assert raised.value is refused
+    assert "f3" in started and closed == started
+
+
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
     """Ten times the folders costs about ten times the time; the old scan cost 100."""
     import time
