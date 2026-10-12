@@ -30,11 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
-  - by: "claude/benchmark-create-with-tasks"
-    at: "2026-10-12T00:14:40Z"
-    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
-    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
-    status: pass
+  - by: "claude/test-session-autoflush"
+    at: "2026-10-12T01:33:52Z"
+    details: "Dependency only (test session autoflush, 2026-10-12): test_run_groups_api.py and test_durability.py, which this note lists as sources, changed in test setup only (a flushing import and one flush). No sentence here is changed."
+    method: "Dependency-only: Checked that the note names the two files only in its source lists; the note was not re-read."
+    status: unknown
   - by: "claude/main-suite-red"
     at: "2026-10-12T11:00:31Z"
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."
