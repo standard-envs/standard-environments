@@ -925,6 +925,9 @@ export function useForkComparison(
  * place modules requiring them. The host makes that mismatch visible instead
  * of silently rendering an empty panel.
  */
+/** How often a queued trial's transcript is re-read until the trial starts. */
+const TRANSCRIPT_QUEUED_POLL_MS = 5_000;
+
 export function useWorkspace(
   taskId: string | undefined,
   trialId: string | undefined,
@@ -1026,6 +1029,8 @@ export function useWorkspace(
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
     queryFn: async () => {
       const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
+      // A queued trial has no transcript yet; that is absence, not an error.
+      if (recorded === null) return null;
       // `fetchTranscript` returns authoritative run metadata with an empty
       // timeline: the trials API promotes rewards, never ATIF steps. The
       // recorded trajectory does exist — sealed in the trial directory — so an
@@ -1057,6 +1062,8 @@ export function useWorkspace(
       };
     },
     enabled: Boolean(recordedTrialId),
+    // A queued trial is polled until it starts, so the page leaves "queued" by itself.
+    refetchInterval: (query) => (query.state.data === null ? TRANSCRIPT_QUEUED_POLL_MS : false),
   });
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
@@ -1193,11 +1200,12 @@ export function useWorkspace(
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: withTranscriptContext(
-          withRecordedVersion(liveTranscript.transcript, transcript.data) ??
-            transcript.data,
+          withRecordedVersion(liveTranscript.transcript, transcript.data ?? undefined) ??
+            transcript.data ??
+            undefined,
           context,
         ),
-        grade: grade.data,
+        grade: grade.data ?? undefined,
       };
     },
     [
@@ -1294,7 +1302,8 @@ export function useWorkspace(
      query); every other resource renders its own absence. */
   const gatingQueries = queries.filter(
     // A live reference's stream gates loading; its recorded lookup only adds versions.
-    (q) => q !== trials && !(liveReference && q === transcript),
+    // The grade is optional per-panel data: a failed trial has none, and a grade error must not blank the page.
+    (q) => q !== trials && q !== grade && !(liveReference && q === transcript),
   );
   return {
     /* Runs column is auxiliary for loading too — a slow fetch must not
