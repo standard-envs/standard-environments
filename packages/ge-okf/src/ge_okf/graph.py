@@ -205,11 +205,7 @@ class KnowledgeGraphBuilder:
         trust_tier = TrustTier.UNVERIFIED
         if fm.status in ("deprecated", "superseded", "archived"):
             trust_tier = TrustTier.DEPRECATED
-        elif verified_list := [
-            v
-            for v in (fm.verified if isinstance(fm.verified, list) else [fm.verified])
-            if v and _claims_a_check(v)
-        ]:
+        elif verified_list := [v for v in (fm.verified or []) if _claims_a_check(v)]:
             has_human = any(
                 str(
                     v.by
