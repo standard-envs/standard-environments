@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:07:32Z"
     details: "Task storage unreachable (2026-10-12): the receipt-gated execution paragraph says a store outage while a launch reads the creation receipt (skill2env.runnable_generated_tasks, under task_storage_reachable) answers 503 with a retry message."
