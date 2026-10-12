@@ -71,6 +71,8 @@ An object keyed by reward name. A value is one detail object, or a list of them 
 }
 ```
 
+Ingest (`parse_reward_details`) keys each criterion by its `id`. Harbor's RewardKit 0.1.8 writes `id` only when a criterion sets one and always writes `name`, so a criterion without an `id` is stored under its `name` and one with neither is skipped.
+
 A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.
 
 ```json
