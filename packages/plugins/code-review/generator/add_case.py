@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,8 @@ MAPPING = Path("private/key/cases.private.toml")
 PR_CASES = Path("private/pr-cases")
 INTENTS = Path("private/intents")
 EVAL_FOLDERS = ("evals/tasks", "evals/team-tasks")
+# A slug names folders and TOML rows, so it is a plain name: no dots, separators or quotes.
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 Run = Callable[[list[str], Path], None]
 
@@ -65,6 +68,13 @@ def source_row(repo: str, sources: Path = SOURCES) -> dict:
     return rows[repo]
 
 
+def check_slug(slug: str) -> str:
+    """Return slug when it is a plain lower-case name; anything else is refused."""
+    if not SLUG.fullmatch(slug or ""):
+        raise CaseError(f"slug {slug!r} must be lower-case letters, digits and dashes")
+    return slug
+
+
 def default_slug(repo: str, pr: int, row: dict) -> str:
     """`<key>-x<pr>`, as ge-x540 and the other mined cases are named."""
     return f"{row['key']}-x{pr}"
@@ -91,38 +101,29 @@ def _clone(private: Path, key: str) -> Path:
 def mine(pr: int, repo: str, slug: str, private: Path, run: Run = run_command) -> dict:
     """Fetch, draft, list the first review and keep the accepted findings; returns golden.json.
 
-    A stage whose output is already in the case folder is skipped, so a refused run resumes.
+    Every stage runs each time, so a new reply on the PR or a fix to pr_rules.toml is picked up.
     """
     row = source_row(repo)
     folder = private / PR_CASES / f"pr-{pr}"
+    if (folder / "case.json").is_file():
+        mined = json.loads((folder / "case.json").read_text(encoding="utf-8")).get("slug")
+        if mined != slug:
+            raise CaseError(f"pull request {pr} is already case {mined}: pass --slug {mined}")
     clone = _clone(private, row["key"])
     main_ref = f"refs/remotes/add-case/{row['main']}"
     run(["git", "-C", str(clone), "fetch", "-q", f"https://github.com/{repo}.git",
          f"+refs/heads/{row['main']}:{main_ref}",
          f"+refs/pull/{pr}/head:refs/remotes/add-case/pull/{pr}"], private)  # fmt: skip
     cmd = miner(private)
+    draft = ["draft", "--slug", slug, "--dir", str(folder), "--git-dir", str(clone)]
     stages = (
-        ("pr.json", ["fetch", "--repo", repo, "--pr", str(pr), "--out", str(folder)]),
-        (
-            "case.json",
-            [
-                "draft",
-                "--slug",
-                slug,
-                "--dir",
-                str(folder),
-                "--git-dir",
-                str(clone),
-                "--main",
-                main_ref,
-            ],
-        ),  # fmt: skip
-        ("first-review.json", ["first-review", "--dir", str(folder)]),
-        ("golden.json", ["golden", "--dir", str(folder)]),
+        ["fetch", "--repo", repo, "--pr", str(pr), "--out", str(folder)],
+        [*draft, "--main", main_ref],
+        ["first-review", "--dir", str(folder)],
+        ["golden", "--dir", str(folder)],
     )
-    for output, args in stages:
-        if not (folder / output).is_file():
-            run([*cmd, *args], private)
+    for args in stages:
+        run([*cmd, *args], private)
     case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     if case.get("slug") != slug:
         raise CaseError(f"pr-{pr} was drafted as {case.get('slug')!r}, not {slug!r}")
@@ -185,11 +186,29 @@ def write(pr: int, repo: str, slug: str, private: Path, ge: Path | None,
     return done
 
 
-def publish(repo: str, slug: str, private: Path, public: Path,
-            is_private: Callable[[str], bool] = is_private_repo) -> list[str]:  # fmt: skip
-    """Copy the private repository's regenerated tasks for slug into the public repository."""
+def publish(
+    repo: str,
+    slug: str,
+    private: Path,
+    public: Path,
+    is_private: Callable[[str], bool] = is_private_repo,
+    sources: Path = SOURCES,
+) -> list[str]:
+    """Copy the private repository's regenerated tasks for slug into the public repository.
+
+    The slug's registry row decides where it came from, not the --repo the caller typed.
+    """
     if repo == GE_REPO or is_private(repo):
         raise CaseError(f"{repo} is private: its cases are never published")
+    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
+    row = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
+    if row is None:
+        raise CaseError(f"{slug} is not registered in {REGISTRY}")
+    key = source_row(repo, sources)["key"]
+    if row.get("repo") != key:
+        raise CaseError(f"{slug} was mined from {row.get('repo') or 'voiceover'}, not {repo}")
+    if registry.get("repos", {}).get(key, {}).get("private", True):
+        raise CaseError(f"{key} is marked private in {REGISTRY}: its cases are never published")
     copied = []
     for evals in EVAL_FOLDERS:
         source = private / evals / slug
@@ -215,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--public", type=Path)
     args = p.parse_args(argv)
     try:
-        slug = args.slug or default_slug(args.repo, args.pr, source_row(args.repo))
+        slug = check_slug(args.slug or default_slug(args.repo, args.pr, source_row(args.repo)))
         if args.step == "mine":
             golden = mine(args.pr, args.repo, slug, args.private)
             print(f"{slug}: {len(golden['comments'])} accepted findings on pull request {args.pr}")

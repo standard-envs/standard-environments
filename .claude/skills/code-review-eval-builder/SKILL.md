@@ -34,14 +34,14 @@ the general-environments worktree.
 
 1. **Worktrees.** Create a branch `evals/case-<slug>` off `origin/main` in `code_review_private`
    and in general-environments.
-2. **Mine.** Run `python3 $ADD mine --pr N [--repo owner/repo] --private P`. It fetches the PR,
-   drafts the case, lists the first review and keeps the accepted findings. A stage that already
-   has its output is skipped, so a refused run can resume. If it reports the clone in
+2. **Mine.** Run `python3 $ADD mine --pr N [--repo owner/repo] [--slug S] --private P`. It fetches the PR,
+   drafts the case, lists the first review and keeps the accepted findings. Every run rereads the
+   PR, so it picks up a new reply or a rules fix. If it reports the clone in
    `private/key/cases.private.toml` is missing, fix that path in the private branch.
 3. **Ask the owner.** Show the printed golden list (id, severity, title) and wait for an explicit
    yes. If they drop an entry, the miner's verdict rules (`pr_rules.toml`) are wrong for it: fix
    the rule, not the output, and mine again. A PR with no accepted finding is refused.
-4. **Write.** Run `python3 $ADD write --pr N [--repo owner/repo] --private P --ge G`. It registers
+4. **Write.** Run `python3 $ADD write --pr N [--repo owner/repo] [--slug S] --private P --ge G`. It registers
    the case in the private repo (`cases.toml`, the mapping, `intents/<slug>.md`), adds its
    rubric-bundle row, and for a `ge = true` source writes `generator/cases/<slug>/` in G.
 5. **Regenerate and check, private.** In P, run `uv run python scripts/regenerate_evals.py` and
@@ -60,7 +60,7 @@ the general-environments worktree.
    - **General-environments:** follow `CLAUDE.md`'s Git rules (one headless review, the gate,
      push, PR). The owner merges.
    - **Public** (public sources only): in a `code_review` worktree, run
-     `python3 $ADD publish --pr N --repo owner/repo --private P --public <worktree>`, then
+     `python3 $ADD publish --pr N --repo owner/repo [--slug S] --private P --public <worktree>`, then
      `python3 <P>/scripts/sync_repo.py --check`. Commit, PR, and merge once green. Keep the merged
      branch on GitHub.
 9. **Report.** Give the slug, the number of golden issues, the oracle and nop scores, and each PR.
