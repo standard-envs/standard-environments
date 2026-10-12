@@ -328,7 +328,10 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
                     <td className="px-2 py-2">{contributorsText(row.contributors)}</td>
                     <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
-                    <td className="px-2 py-2">{row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}</td>
+                    <td className="px-2 py-2">
+                      {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
+                      {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
+                    </td>
                     <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
                       {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
                     </td>
@@ -844,6 +847,7 @@ function IncompleteRoundProgress({
       </h3>
       <p>
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
+        {progress.olderVersionTaskCount > 0 ? ` · ${progress.olderVersionTaskCount} counted from an older task version` : ""}
       </p>
       <CompleteRoundAction
         key={`${configuration.digest}:${incompleteRoundOffset}`}
@@ -883,6 +887,7 @@ function IncompleteRoundProgress({
               <Link className="underline" href={`/tasks/${task.taskId}`}>
                 {task.name}
               </Link>
+              {` v${task.taskVersion}`}
             </li>
           ))}
         </ul>

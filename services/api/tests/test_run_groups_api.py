@@ -24,6 +24,8 @@ from run_groups_api_support import (
     _retry_policy,
     _retry_state,
     _stub_lane_reasons,
+    create_run_group_attempt_replacement,
+    schedule_automatic_run_group_retries,
 )
 
 from ge_api.db.tables import (
@@ -47,8 +49,6 @@ from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
-    create_run_group_attempt_replacement,
-    schedule_automatic_run_group_retries,
 )
 from ge_api.services.run_groups import (
     RunGroupRefused,

@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-12T09:31:16Z"
+timestamp: "2026-10-12T12:58:57.724413+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:41Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:31:16Z"
     details: "Task storage unreachable (2026-10-12): the evidence-read sentence says the batch aborts on OSError, TimeoutError or what the store's ObjectStorage.is_transient calls transient."
@@ -447,7 +452,11 @@ are a dated development-database snapshot, not fixed acceptance totals.
 
 Each benchmark card can open a read-only community leaderboard for that exact
 publication. The endpoint keeps the publication's pinned task set and visibility
-rules: only public, complete rounds spanning every required task are ranked,
+rules, and counts a run of any public version of a pinned task up to the pinned one
+(2026-10-12), so republishing a task with changed bytes never drops earlier scores: a
+round row says how many of its tasks ran on an older version, the incomplete-round panel
+shows the version each missing task needs, and a rerun on the newer version replaces the
+older run in that round. A run attached by name whose bytes no task row names stays off. The rules: only public, complete rounds spanning every required task are ranked,
 and each score is the mean of one primary score per task. Rounds are communal:
 anyone's comparable runs fill the same round, and each round lists its
 contributors with their task counts. For every viewer, visitors included, the

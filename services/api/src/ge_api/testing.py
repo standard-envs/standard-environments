@@ -414,11 +414,16 @@ async def session(engine) -> AsyncIterator[AsyncSession]:
     outer transaction. Without it, the first commit in a handler would make the
     test's writes permanent and the next test would inherit them.
     """
+    from ge_api.db.session import SESSION_AUTOFLUSH
+
     async with engine.connect() as connection:
         transaction = await connection.begin()
+        # Production's own setting: nothing is flushed before a query, so a route
+        # that reads back what it has not flushed fails here as it would on the site.
         factory = async_sessionmaker(
             bind=connection,
             expire_on_commit=False,
+            autoflush=SESSION_AUTOFLUSH,
             join_transaction_mode="create_savepoint",
         )
         async with factory() as session:
@@ -724,7 +729,12 @@ def api_app(
             return None
 
     async def _session_override() -> AsyncIterator[AsyncSession]:
+        # A request begins on a fresh session in production, with earlier work
+        # committed: what the test set up is written before the route runs.
+        await session.flush()
         yield _SuiteSession()  # type: ignore[misc]
+        # Production commits when the route succeeds, so its edits are written.
+        await session.flush()
 
     app.dependency_overrides[get_session] = _session_override
 

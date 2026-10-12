@@ -844,6 +844,7 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
             granted_by="dev-contributor",
         )
     )
+    await session.flush()
     draft = await create_or_resume_draft(
         session, bundle_storage, CONTRIBUTOR, task.task_id
     )

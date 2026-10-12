@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
-  appendOwnedTasks,
+  createCustomBenchmark,
   CustomBenchmarkRequestError,
   deleteTask,
   ForkChunkError,
@@ -377,28 +377,33 @@ it("asks the server for the live benchmark holding exactly the selection", async
   expect(await findExactBenchmark(selection)).toBeNull();
 });
 
-it("appends exact owned versions in order", async () => {
+it("creates a benchmark with its exact owned versions in order, in one request", async () => {
   const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
-    async () => json(200, benchmarkWire(2)),
+    async () => json(201, benchmarkWire(2)),
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  await appendOwnedTasks(BENCHMARK_ID, [
+  const created = await createCustomBenchmark(NEW_FIELDS, undefined, [
     { taskId: taskId(2), digest: DIGEST },
     { taskId: taskId(1), digest: DIGEST },
   ]);
+  await createCustomBenchmark(NEW_FIELDS);
 
-  expect(fetchMock.mock.calls[0]![0]).toBe(
-    apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks/append`),
-  );
-  expect(sentBodies(fetchMock)).toEqual([
-    {
-      tasks: [
-        { task_id: taskId(2), digest: DIGEST },
-        { task_id: taskId(1), digest: DIGEST },
-      ],
-    },
+  expect(created.taskCount).toBe(2);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    apiUrl("/custom-benchmarks"),
+    apiUrl("/custom-benchmarks"),
   ]);
+  const [filled, empty] = sentBodies(fetchMock);
+  expect(filled).toMatchObject({
+    name: "Tuning set",
+    tasks: [
+      { task_id: taskId(2), digest: DIGEST },
+      { task_id: taskId(1), digest: DIGEST },
+    ],
+  });
+  // An empty benchmark sends no tasks key, as before.
+  expect(empty).not.toHaveProperty("tasks");
 });
 
 

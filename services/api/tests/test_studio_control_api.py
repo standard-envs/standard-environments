@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import EndpointModel
 from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import as_user
@@ -238,6 +239,7 @@ async def relay_services(api_app, tmp_path, session: AsyncSession):
     api_app.state.sessionmaker = async_sessionmaker(
         bind=await session.connection(),
         expire_on_commit=False,
+        autoflush=SESSION_AUTOFLUSH,
         join_transaction_mode="create_savepoint",
     )
     yield
