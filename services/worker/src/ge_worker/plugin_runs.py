@@ -323,10 +323,11 @@ class PluginRunActivities:
                 analysis = await session.get(
                     Analysis, UUID(analysis_id), with_for_update=True
                 )
-                if analysis is None or analysis.status != AnalysisStatus.QUEUED:
-                    # Cancelled while it started: stop it; finish deletes the secret.
+                if analysis is None:
                     await deps.jobs.cancel(execution)
                     return Launched(execution="", secret_version="", secret_ref="")
+                # Recorded even when cancelled meanwhile (a revoke, say): the workflow
+                # then follows it, and the poll's retried cancel stops it.
                 analysis.execution = execution
                 analysis.started_at = datetime.now(UTC)
         except BaseException:

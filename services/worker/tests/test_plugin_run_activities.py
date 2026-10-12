@@ -734,3 +734,45 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
 
     assert idle == [0]
     assert launched.execution == EXECUTION
+
+
+async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_poll(
+    sessions, store, tmp_path
+) -> None:
+    """Security review (PR 827): a cancel (a revoke, say) landing while Cloud Run
+    starts the execution does not lose it; the poll's retried cancel stops it."""
+    import sqlalchemy as sa
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    started = jobs.run
+
+    async def run_then_cancel(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+        """Start the execution, then cancel the analysis as a revoke would."""
+        name = await started(env, timeout_seconds=timeout_seconds)
+        async with sessions() as other, other.begin():
+            await other.execute(
+                sa.update(Analysis)
+                .where(Analysis.analysis_id == analysis_id)
+                .values(status=AnalysisStatus.CANCELLED)
+            )
+        return name
+
+    async def refused(name: str) -> None:
+        """Cloud Run refusing the one-shot cancel."""
+        raise RuntimeError("503 Service Unavailable")
+
+    jobs.run = run_then_cancel  # type: ignore[method-assign]
+    cancel = jobs.cancel
+    jobs.cancel = refused  # type: ignore[method-assign]
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    jobs.cancel = cancel  # type: ignore[method-assign]
+    await activities.poll(str(analysis_id), launched.execution)
+
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+    assert launched.execution == EXECUTION
+    assert analysis is not None and analysis.execution == EXECUTION
+    assert jobs.cancelled == [EXECUTION]
