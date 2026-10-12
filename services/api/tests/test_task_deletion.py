@@ -8,6 +8,7 @@ group pinning it (`run_group_tasks`), and a harbor job with a scored trial.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -34,6 +35,14 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
+from ge_api.db.tables.run_groups import (
+    RunGroupAttemptExecution,
+    RunGroupAttemptRetryRequest,
+    RunGroupAttemptSlot,
+    RunGroupOperatorRetryRequest,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+)
 from ge_api.services import owned_run_deletion, task_deletion
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.task_deletion import (
@@ -47,6 +56,7 @@ from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import SystemErrorKind
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -1060,3 +1070,106 @@ async def test_a_version_deleted_during_admission_is_not_found(
     )
 
     assert response.status_code == 404, response.text
+
+
+async def _retry_request(session, task: Task, table: str) -> None:
+    """Another person's retry request on the version's sole-member group, as the
+    operator retry and the per-slot retry write them."""
+    group_id = await session.scalar(
+        sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task.task_id)
+    )
+    if table == "run_group_operator_retry_requests":
+        session.add(
+            RunGroupOperatorRetryRequest(
+                group_id=group_id,
+                submitted_by=STRANGER,
+                idempotency_key=uuid4().hex,
+                request_digest=_digest("operator-retry"),
+                max_replacements=1,
+                affected_count=0,
+                created_count=0,
+                skipped_count=0,
+            )
+        )
+        await session.commit()
+        return
+    source, replacement = await _run(session, task), await _run(session, task)
+    session.add_all(
+        [
+            RunGroupTarget(group_id=group_id, ordinal=0, harness="claude-code"),
+            RunGroupSampleOrdinal(group_id=group_id, sample_ordinal=0, n_attempts=1),
+        ]
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        group_id=group_id, task_id=task.task_id, target_ordinal=0, sample_ordinal=0
+    )
+    session.add(slot)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group_id,
+            task_id=task.task_id,
+            job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=1,
+            group_id=group_id,
+            task_id=task.task_id,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptRetryRequest(
+            slot_id=slot.slot_id,
+            group_id=group_id,
+            task_id=task.task_id,
+            submitted_by=STRANGER,
+            idempotency_key=uuid4().hex,
+            request_digest=_digest("attempt-retry"),
+            source_attempt_number=0,
+            source_job_id=source.job_id,
+            reason_code=SystemErrorKind.RATE_LIMIT,
+            next_attempt_at=datetime.now(UTC),
+            max_retries=1,
+            replacement_attempt_number=1,
+            replacement_job_id=replacement.job_id,
+        )
+    )
+    await session.commit()
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["run_group_attempt_retry_requests", "run_group_operator_retry_requests"],
+)
+async def test_another_persons_retry_request_refuses_the_delete(
+    client, session, users, table
+) -> None:
+    """Review (PR 844): another person's retry request on the version, or on the
+    group the delete removes, refuses it and both rows stay."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await _retry_request(session, task, table)
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert f"1 of other people's {table}" in response.json()["detail"]
+    session.expire_all()
+    assert await session.get(Task, task_id) is not None
+    rows = await session.scalar(
+        sa.select(sa.func.count()).select_from(Base.metadata.tables[table])
+    )
+    assert rows == 1
