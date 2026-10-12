@@ -26,7 +26,7 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:13:59Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): the gcpbatch admission now answers 503 when the store cannot be reached; run-submission.md states it, and this note's Submit reads admission files only section still holds."
     method: "Read the Submit reads admission files only section against resolve_run_group_sandboxes and _group_facts; it says nothing about outages."
     status: pass

@@ -8,7 +8,7 @@ tags:
   - taxonomy
   - backfill
   - beast
-timestamp: "2026-10-03T18:32:42Z"
+timestamp: "2026-10-12T04:34:56Z"
 status: stable
 sources:
   - "services/api/src/ge_api/cli.py"
@@ -17,7 +17,7 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
 verified:
   by: "claude/storage-unreachable-503"
-  at: "2026-10-12T04:13:59Z"
+  at: "2026-10-12T04:34:30Z"
   method: "Searched the body for retryable, evidence-storage and transient; the sentence on an evidence-storage failure still holds. Earlier: Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
   details: "Attestation only (task storage unreachable, 2026-10-12): controlled_taxonomy_backfill reads the GCS adapter's TRANSIENT_ERRORS instead of its own copy of the list; an evidence-storage failure still aborts the batch as retryable. Earlier: Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
   status: pass

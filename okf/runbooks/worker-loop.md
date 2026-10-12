@@ -18,7 +18,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:13:59Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission; the worker's held-job remap through admission_view is unchanged."
     method: "Read the held-job remap sentence (admission_view); the worker does not call _admission or _enter_view."
     status: pass

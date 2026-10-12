@@ -36,7 +36,7 @@ sources:
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:13:36Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Shared transient errors (2026-10-12): the evidence-read sentence says the batch aborts on the GCS adapter's TRANSIENT_ERRORS, which now include a token refresh's TransportError."
     method: "Read that sentence against controlled_taxonomy_backfill (its except clause now reads gcs_storage.TRANSIENT_ERRORS) and the taxonomy backfill suites (green). The rest of the note was not re-read."
     status: pass

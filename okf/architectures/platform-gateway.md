@@ -36,7 +36,7 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:13:59Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission's view entry; the submit-time gateway refusal row is unchanged."
     method: "Read the Submit row (resolve_sandbox, resolve_run_group_sandboxes, gcpbatch with an unreachable host): it refuses before storage is read, unchanged."
     status: pass

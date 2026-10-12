@@ -18,7 +18,7 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:27:38Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): owner_trust.trust_task opens its admission view under task_storage_reachable, so an unreachable store answers 503; what the trust receipt records and requires is unchanged."
     method: "Read the trust-receipt sentence (POST /tasks/{task_id}/trust records the local gate's scores) against owner_trust.trust_task; test_trust_answers_503_when_task_storage_cannot_be_reached red then green."
     status: pass

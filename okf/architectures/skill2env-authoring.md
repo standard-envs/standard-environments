@@ -31,7 +31,7 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:13:59Z"
+    at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): main.py and sandbox.py add the admission 503; nothing this note describes changes."
     method: "Searched the body for admission_view, 503 and TransportError; the one 503 hit is Skill2Env's own upstream limit, unrelated."
     status: pass
