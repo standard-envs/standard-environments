@@ -431,7 +431,7 @@ function TaskDeleteConfirm({
         <span>
           Delete {preview.name} v{preview.version} with {preview.runCount}{" "}
           {preview.runCount === 1 ? "run" : "runs"} and {preview.trialCount}{" "}
-          {preview.trialCount === 1 ? "trial" : "trials"} (scores included)? It leaves{" "}
+          {preview.trialCount === 1 ? "trial" : "trials"} (scores included)? It comes out of{" "}
           {preview.benchmarkCount} {preview.benchmarkCount === 1 ? "benchmark" : "benchmarks"} and{" "}
           {preview.runGroupCount} run {preview.runGroupCount === 1 ? "group" : "groups"} (a group
           with only this task is deleted); a repository import brings it back while the folder is

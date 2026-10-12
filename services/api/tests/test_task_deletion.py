@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -157,9 +157,13 @@ async def _imported_task(session, *, visibility=TaskVisibility.PRIVATE) -> Task:
     return task
 
 
-async def _run(session, task: Task, *, status=RunStatus.SUCCEEDED) -> JobSubmission:
-    """A harbor job on `task` with one scored trial, as a finished run leaves it."""
+async def _run(
+    session, task: Task, *, status=RunStatus.SUCCEEDED, job_id: UUID | None = None
+) -> JobSubmission:
+    """A harbor job on `task` with one scored trial, as a finished run leaves it;
+    `job_id` pins the id where a test depends on the order ids sort in."""
     job = JobSubmission(
+        job_id=job_id or uuid4(),
         submitted_by=OWNER,
         kind="harbor_run",
         status=status,
@@ -898,6 +902,11 @@ async def test_a_benchmark_that_loses_the_member_records_the_change(
     assert after > before
 
 
+#: Job ids where a regrade's source sorts first, so only child-first ordering frees it.
+SOURCE_FIRST = UUID(int=1)
+REGRADE_LAST = UUID(int=2**128 - 1)
+
+
 async def test_a_run_and_its_retained_regrade_delete_together(
     client, session, users
 ) -> None:
@@ -905,8 +914,8 @@ async def test_a_run_and_its_retained_regrade_delete_together(
     in the task's deletion, so a regraded task could never be deleted."""
     task = await _imported_task(session)
     task_id = task.task_id
-    original = await _run(session, task)
-    regrade = await _run(session, task)
+    original = await _run(session, task, job_id=SOURCE_FIRST)
+    regrade = await _run(session, task, job_id=REGRADE_LAST)
     regrade.source_agent_job_id = original.job_id
     original_id, regrade_id = original.job_id, regrade.job_id
     await session.commit()
@@ -986,8 +995,8 @@ async def test_a_regrade_linked_by_its_retried_trial_deletes_with_its_source(
     retried; the purge still orders it first so both go in one confirmation."""
     task = await _imported_task(session)
     task_id = task.task_id
-    original = await _run(session, task)
-    regrade = await _run(session, task)
+    original = await _run(session, task, job_id=SOURCE_FIRST)
+    regrade = await _run(session, task, job_id=REGRADE_LAST)
     source_trial = await session.scalar(
         sa.select(Trial.trial_id).where(Trial.job_id == original.job_id)
     )

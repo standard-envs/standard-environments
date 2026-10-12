@@ -146,6 +146,8 @@ it("deletes a task version only after a preview that counts what goes", async ()
 
   expect(preview).toHaveBeenCalledWith(member(1).task.id);
   expect(await screen.findByText(/with 2 runs and 2 trials \(scores included\)/)).toBeInTheDocument();
+  // Review (PR 844): "It leaves 1 run group" read as the group staying, though a sole-member one goes.
+  expect(screen.getByText(/comes out of 1 benchmark and 1 run group/)).toBeInTheDocument();
   expect(remove).not.toHaveBeenCalled();
   serve([member(2)]);
   await user.click(screen.getByRole("button", { name: "Delete task" }));
