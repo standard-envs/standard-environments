@@ -29,6 +29,15 @@ const criteria: CriteriaSet = {
 };
 
 describe("CriteriaList", () => {
+  it("does not present placeholder weights as native scoring policy", () => {
+    render(<CriteriaList instanceId="native" config={criteriaListConfigSchema.parse({ defaultExpanded: true, groupByDimension: true })}
+      data={{ criteria: { ...criteria, aggregation: "reported" } }}
+      actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+    expect(screen.getByText(/verifier-defined scoring/)).toBeVisible();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/weight|1w|w 1/i);
+  });
+
   it("does not infer invalid grading from an absent structured rubric", () => {
     render(<CriteriaList instanceId="criteria" config={criteriaListConfigSchema.parse({})}
       data={{ criteria: { aggregation: "weighted_mean", criteria: [] } }}
@@ -173,4 +182,20 @@ describe("CriteriaList", () => {
       "Draft changed in another tab",
     );
   });
+});
+
+it("shows an unstructured source rubric instead of an empty criteria message", () => {
+  render(<CriteriaList instanceId="source" config={criteriaListConfigSchema.parse({})}
+    data={{ criteria: { aggregation: "reported", criteria: [], rubricDocuments: [{ path: "tests/rubric.md", content: "# Quality\nExplain the calculation." }] } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+  expect(screen.getByText("Explain the calculation.")).toBeVisible();
+  expect(screen.queryByText(/No structured criteria/)).toBeNull();
+});
+
+it("keeps native criteria read-only for a writer", () => {
+  render(<CriteriaList instanceId="native" config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+    data={{ criteria: { ...criteria, criteria: criteria.criteria.map((item) => ({ ...item, editable: false })) } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+  expect(screen.queryByRole("button", { name: "remove" })).toBeNull();
+  expect(screen.getByRole("spinbutton")).toBeDisabled();
 });

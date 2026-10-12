@@ -25,8 +25,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -38,9 +37,6 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-
-if TYPE_CHECKING:
-    from alembic.script import ScriptDirectory
 
 from ge_api.db.tables import (
     Base,
@@ -2301,7 +2297,7 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     fixtures; the mechanics are here.
 
     Kept between runs, since dropping one erases the evidence a suite just
-    committed; only one stamped outside this checkout is rebuilt. It is named from the
+    committed; only one another checkout migrated is rebuilt. It is named from the
     run's own database name, so a fresh run gets a fresh sibling and a
     repeated run against the same name appends -- harmless, because every
     identity written into either carries a UUID no other run will claim.
@@ -2335,22 +2331,11 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     missing grant. Hence the skip, deliberately narrow: only SQLSTATE 42501
     becomes one, and every other failure still raises.
     """
-    from alembic import command
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    from ge_api.testing import API_ROOT
+    from ge_api.testing import migrate_test_database
 
     sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
     assert sync.database is not None
     sibling = sync.set(database=f"{sync.database}_{suffix}")
-    url = sibling.set(drivername="postgresql+asyncpg").render_as_string(
-        hide_password=False
-    )
-    config = Config(
-        str(API_ROOT / "alembic.ini"), cmd_opts=SimpleNamespace(x=[f"url={url}"])
-    )
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
     admin = sa.create_engine(
         sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
     )
@@ -2360,11 +2345,6 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
                 sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
                 {"name": sibling.database},
             )
-            # A sibling is reused across branches; one another branch migrated past
-            # this checkout's history cannot be upgraded here, so it starts over.
-            if present and _foreign_head(sibling, ScriptDirectory.from_config(config)):
-                connection.execute(sa.text(f'DROP DATABASE "{sibling.database}"'))
-                present = None
             if not present:
                 connection.execute(sa.text(f'CREATE DATABASE "{sibling.database}"'))
     except sa.exc.DBAPIError as exc:
@@ -2377,24 +2357,12 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
         )
     finally:
         admin.dispose()
-    command.upgrade(config, "head")
-    return url
-
-
-def _foreign_head(database: sa.URL, script: ScriptDirectory) -> bool:
-    """Whether *database* is stamped at a revision *script*'s graph does not hold."""
-    engine = sa.create_engine(database)
-    try:
-        with engine.connect() as connection:
-            stamped = connection.scalars(
-                sa.text("SELECT version_num FROM alembic_version")
-            ).all()
-    except sa.exc.ProgrammingError:
-        return False  # never migrated: the upgrade below builds it
-    finally:
-        engine.dispose()
-    known = {revision.revision for revision in script.walk_revisions()}
-    return any(revision not in known for revision in stamped)
+    # A sibling is reused across branches; one another branch migrated differently
+    # cannot be upgraded here, so `migrate_test_database` starts it over.
+    migrate_test_database(sibling)
+    return sibling.set(drivername="postgresql+asyncpg").render_as_string(
+        hide_password=False
+    )
 
 
 @pytest.fixture(scope="session")

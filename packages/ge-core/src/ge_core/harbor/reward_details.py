@@ -61,7 +61,9 @@ def _storable(text: str) -> bool:
     return "\x00" not in text
 
 
-def _bounded(value: object, scrub: Callable[[str], str]) -> str | None:
+def bounded_reward_text(
+    value: object, scrub: Callable[[str], str] = shape_scrub
+) -> str | None:
     """*value* as scrubbed text of at most `MAX_TEXT_BYTES`; text no column can hold
     is refused, never rewritten, which could change its meaning or undo the scrub."""
     if value is None:
@@ -122,12 +124,16 @@ def parse_reward_details(
                 continue
             if not isinstance(criteria, list):
                 raise InvalidRewardDetails("reward criteria must be an array")
-            kind = _bounded(_optional_string(detail.get("kind")), scrub)
+            kind = bounded_reward_text(_optional_string(detail.get("kind")), scrub)
             judge = detail.get("judge")
             if not isinstance(judge, Mapping):
                 judge = {}
-            judge_agent = _bounded(_optional_string(judge.get("agent")), scrub)
-            judge_model = _bounded(_optional_string(judge.get("model")), scrub)
+            judge_agent = bounded_reward_text(
+                _optional_string(judge.get("agent")), scrub
+            )
+            judge_model = bounded_reward_text(
+                _optional_string(judge.get("model")), scrub
+            )
             detail_attempts = detail.get("attempts")
             if detail_attempts is not None and (
                 isinstance(detail_attempts, bool)
@@ -177,7 +183,7 @@ def parse_reward_details(
                     )
                 identities.add(identity)
 
-                error = _bounded(criterion.get("error"), scrub)
+                error = bounded_reward_text(criterion.get("error"), scrub)
                 if error is not None and not error.strip():
                     error = None
                 weight_value = criterion.get("weight")
@@ -204,13 +210,19 @@ def parse_reward_details(
                     CriterionResult(
                         dimension=dimension,
                         criterion_id=criterion_id,
-                        criterion_name=_bounded(criterion.get("name"), scrub),
+                        criterion_name=bounded_reward_text(
+                            criterion.get("name"), scrub
+                        ),
                         score=score,
                         weight=weight,
                         passed=passed,
-                        raw=_bounded(criterion.get("raw"), scrub),
-                        reasoning=_bounded(criterion.get("reasoning"), scrub),
-                        description=_bounded(criterion.get("description"), scrub),
+                        raw=bounded_reward_text(criterion.get("raw"), scrub),
+                        reasoning=bounded_reward_text(
+                            criterion.get("reasoning"), scrub
+                        ),
+                        description=bounded_reward_text(
+                            criterion.get("description"), scrub
+                        ),
                         status=status,
                         error=error,
                         attempts=attempts,
@@ -226,6 +238,7 @@ __all__ = [
     "CriterionResult",
     "InvalidRewardDetails",
     "parse_reward_details",
+    "bounded_reward_text",
     "merge_reward_detail_document",
 ]
 

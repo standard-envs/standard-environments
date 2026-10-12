@@ -70,6 +70,7 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
+from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
 from ge_core.live_trajectory import (
@@ -653,15 +654,36 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             filename="harbor.log",
             tree=resolved.tree,
         ),
+    ]
+    directories = {"verifier"}
+    if resolved.tree is not None:
+        prefix = f"{resolved.trial_dir.as_posix()}/steps/"
+        for path in resolved.tree.entries:
+            if path.startswith(prefix):
+                parts = path[len(prefix) :].split("/")
+                if len(parts) == 3 and parts[1] == "verifier":
+                    directories.add(f"steps/{parts[0]}/verifier")
+    else:
+        steps = Path(resolved.trial_dir) / "steps"
+        try:
+            if steps.is_dir() and not steps.is_symlink():
+                for step in steps.iterdir():
+                    if step.is_dir() and not step.is_symlink():
+                        directories.add(f"steps/{step.name}/verifier")
+        except OSError:
+            pass
+    entries.extend(
         _Entry(
-            name="verifier/reward-details.json",
+            name=f"{directory}/{row.filename}",
             kind="reward-details",
             root=resolved.trial_dir,
-            segments=("verifier",),
-            filename="reward-details.json",
+            segments=tuple(directory.split("/")),
+            filename=row.filename,
             tree=resolved.tree,
-        ),
-    ]
+        )
+        for directory in sorted(directories)
+        for row in VERIFIER_DETAIL_FORMATS
+    )
     entries.extend(
         [
             _Entry(
@@ -1045,6 +1067,15 @@ def open_output_member_download(
     )
 
 
+def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
+    """List registered grading reports without inspecting unrelated output archives."""
+    return {
+        entry.name: found[0]
+        for entry in _catalog(resolved)
+        if entry.kind == "reward-details" and (found := _stat_entry(entry)) is not None
+    }
+
+
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
@@ -1060,7 +1091,12 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
                 media_type=_media_type(entry.name, entry.kind),
                 size_bytes=size,
                 modified_at=modified_at,
-                truncated=size > MAX_ARTIFACT_BYTES,
+                truncated=size
+                > (
+                    MAX_DETAILS_BYTES
+                    if entry.kind == "reward-details"
+                    else MAX_ARTIFACT_BYTES
+                ),
             )
         )
     for entry in _output_catalog(resolved):
@@ -1091,7 +1127,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
 
 
 def read_artifact(
-    resolved: ResolvedTrialArtifacts, name: str
+    resolved: ResolvedTrialArtifacts, name: str, *, max_bytes: int | None = None
 ) -> TrialArtifactContent | None:
     """One named artifact, bounded and scrubbed. Blocking.
 
@@ -1106,10 +1142,18 @@ def read_artifact(
     if opened is None:
         return None
     with opened:
+        if max_bytes is not None and opened.size > max_bytes:
+            return None
         if entry.kind == "output-file" and opened.size > MAX_OUTPUT_MEMBER_BYTES:
             return None
         try:
-            if entry.kind == "output-file":
+            if entry.kind == "reward-details":
+                if opened.size > MAX_DETAILS_BYTES:
+                    payload, truncated = opened.read_tail()
+                else:
+                    payload = opened.read_exact()
+                    truncated = False
+            elif entry.kind == "output-file":
                 payload = opened.read_exact()
                 truncated = opened.size > MAX_ARTIFACT_BYTES
             else:

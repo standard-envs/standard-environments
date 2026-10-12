@@ -1,4 +1,4 @@
-import type { Criterion, GradeEntry } from "@/contracts";
+import type { Aggregation, Criterion, GradeEntry } from "@/contracts";
 
 const STEP_TESTS = /^steps\/([^/]+)\/tests\//;
 
@@ -17,4 +17,9 @@ export function criterionForGrade<C extends Pick<Criterion, "id" | "dimension">>
 ): C | undefined {
   const matches = criteria.filter((criterion) => criterion.id === entry.criterionId);
   return matches.find((criterion) => criterion.dimension === entry.dimension) ?? matches[0];
+}
+
+/** Name the native scoring policy consistently across task views. */
+export function aggregationLabel(aggregation: Aggregation): string {
+  return aggregation === "reported" ? "verifier-defined scoring" : aggregation;
 }

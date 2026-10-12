@@ -160,7 +160,7 @@ async def read_manifest(
     return await asyncio.to_thread(_decode_entries, raw, digest, subject)
 
 
-async def _read_visible_manifest(
+async def read_visible_task_manifest(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -185,7 +185,7 @@ async def read_task_tree(
 ) -> tuple[TaskTreeEntry, ...]:
     """Every manifest entry for one visible task, sorted by path."""
     return project_entries(
-        await _read_visible_manifest(session, storage, principal, task_id)
+        await read_visible_task_manifest(session, storage, principal, task_id)
     )
 
 
@@ -213,7 +213,7 @@ async def read_task_file(
 ) -> TaskFile:
     """Read one bounded text blob after authorizing through its task manifest."""
     path = _requested_path(raw_path, "task")
-    entries = await _read_visible_manifest(session, storage, principal, task_id)
+    entries = await read_visible_task_manifest(session, storage, principal, task_id)
     return await read_manifest_file(storage, entries, path)
 
 

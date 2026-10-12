@@ -104,17 +104,12 @@ def _grade_details(
     final = scoring.get("final_score") if isinstance(scoring, Mapping) else None
     if isinstance(final, bool) or not isinstance(final, (int, float)):
         raise InvalidVerifierDetails("scoring_results.final_score must be numeric")
-    settings = companion.get("grading_settings") if companion else None
-    model = (
-        _text(settings.get("llm_judge_model"))
-        if isinstance(settings, Mapping)
-        else None
-    )
+    # Task defaults do not establish which model judged a retained attempt.
     return {
         "reward": {
             "score": float(final),
             "kind": "llm",
-            "judge": {"model": model},
+            "judge": {"model": None},
             "criteria": criteria,
         }
     }
@@ -325,6 +320,20 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
 TASK_COMPANION_FILES: tuple[str, ...] = tuple(
     row.companion for row in VERIFIER_DETAIL_FORMATS if row.companion is not None
 )
+
+
+def companion_path(relative: str, step: str | None = None) -> str:
+    """Locate a verifier companion within its own task or step."""
+    return f"steps/{step}/{relative}" if step else relative
+
+
+def companion_patterns() -> list[str]:
+    """Manifest selections for every registered root and step companion."""
+    return [
+        companion_path(path, step)
+        for path in TASK_COMPANION_FILES
+        for step in (None, "*")
+    ]
 
 
 def _inside(task_dir: TaskPath, relative: str) -> TaskPath | None:

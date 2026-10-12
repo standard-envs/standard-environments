@@ -1146,3 +1146,74 @@ def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
 
     with pytest.raises(AuthoringValidationError, match="more than one step"):
         _one_criterion(projection.criteria, "g01")
+
+
+@pytest.mark.parametrize("action", ["update", "remove"])
+async def test_native_criteria_refuse_structured_edits(
+    session, bundle_storage, users, action
+):
+    """Native rubric statements cannot be rewritten through RewardKit editors."""
+    from ge_api.services.authoring_criteria import (
+        remove_draft_criterion,
+        update_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="native-readonly"
+    )
+    written = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/grading_config.json",
+        '{"verifiers":[{"verifier_id":"v","verifier_values":{"criteria":"Expected"}}]}',
+        expected_revision=draft.current_revision_id,
+    )
+    operation = update_draft_criterion if action == "update" else remove_draft_criterion
+    kwargs = {"statement": "Changed"} if action == "update" else {}
+    with pytest.raises(AuthoringValidationError, match="read-only"):
+        await operation(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "v",
+            expected_revision=written.current_revision_id,
+            **kwargs,
+        )
+
+
+async def test_draft_preserves_non_utf8_source_rubric_as_diagnostic(
+    session, users, bundle_storage, tmp_path
+):
+    """An imported binary rubric stays visible without blocking draft criteria."""
+    from ge_api.db.tables import Task
+    from ge_api.services.authoring import create_or_resume_draft
+    from ge_api.services.authoring_criteria import read_draft_criteria
+    from ge_api.services.bundles import harbor_content_digest
+
+    source = tmp_path / "imported"
+    (source / "tests").mkdir(parents=True)
+    (source / "tests/rubric.json").write_bytes(b"\xff")
+    bundle = await bundle_storage.put_dir_layered(source)
+    task = Task(
+        org="acme",
+        name="binary-rubric",
+        version=1,
+        digest=harbor_content_digest(source),
+        archive_digest=bundle.digest,
+        contributor_id=OWNER.user_id,
+        title="Binary rubric",
+        domain="office",
+        difficulty="medium",
+    )
+    session.add(task)
+    await session.flush()
+    draft = await create_or_resume_draft(session, bundle_storage, OWNER, task.task_id)
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+    assert projection.criteria == ()
+    assert projection.rubric_documents[0].path == "tests/rubric.json"
+    assert "not UTF-8" in projection.rubric_documents[0].content

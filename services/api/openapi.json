@@ -871,6 +871,17 @@
         "title": "AgentRosterRead",
         "type": "object"
       },
+      "Aggregation": {
+        "enum": [
+          "weighted_mean",
+          "all_pass",
+          "any_pass",
+          "threshold",
+          "required_pass",
+          "reported"
+        ],
+        "type": "string"
+      },
       "AgyJobEnvSelectors": {
         "additionalProperties": false,
         "description": "`agy`, registered by the pinned RewardKit fork alongside the other two.",
@@ -6636,15 +6647,7 @@
       "DraftCriteriaRead": {
         "properties": {
           "aggregation": {
-            "enum": [
-              "weighted_mean",
-              "all_pass",
-              "any_pass",
-              "threshold",
-              "required_pass"
-            ],
-            "title": "Aggregation",
-            "type": "string"
+            "$ref": "#/components/schemas/Aggregation"
           },
           "criteria": {
             "items": {
@@ -6657,6 +6660,13 @@
             "format": "uuid",
             "title": "Revision Id",
             "type": "string"
+          },
+          "rubric_documents": {
+            "items": {
+              "$ref": "#/components/schemas/RubricDocumentRead"
+            },
+            "title": "Rubric Documents",
+            "type": "array"
           }
         },
         "required": [
@@ -6668,6 +6678,7 @@
         "type": "object"
       },
       "DraftCriterionRead": {
+        "description": "One criterion with its source and supported editing capabilities.",
         "properties": {
           "config": {
             "additionalProperties": {
@@ -6679,6 +6690,11 @@
           "dimension": {
             "title": "Dimension",
             "type": "string"
+          },
+          "editable": {
+            "default": true,
+            "title": "Editable",
+            "type": "boolean"
           },
           "function": {
             "title": "Function",
@@ -13690,6 +13706,56 @@
         "title": "RepoSourceRead",
         "type": "object"
       },
+      "RetainedGradingRead": {
+        "description": "Recorded report content and read failures, without changing grade authority.",
+        "properties": {
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "evidence_invalid": {
+            "default": false,
+            "title": "Evidence Invalid",
+            "type": "boolean"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "default": "not_recorded",
+            "enum": [
+              "available",
+              "not_recorded",
+              "incomplete"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "RetainedGradingRead",
+        "type": "object"
+      },
       "ReviewCommentIn": {
         "description": "Feedback anchored where the problem is.\n\n`anchor` is a path inside the bundle (`tests/reward.toml`) or a criterion\nid, so the workbench can render the comment next to the thing it is about.",
         "properties": {
@@ -13906,6 +13972,25 @@
           "trial_id"
         ],
         "title": "RoundRegradeRead",
+        "type": "object"
+      },
+      "RubricDocumentRead": {
+        "description": "One immutable rubric in its source format.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "title": "RubricDocumentRead",
         "type": "object"
       },
       "RunAdmission": {
@@ -18416,23 +18501,23 @@
         "type": "string"
       },
       "TaskCriteriaRead": {
+        "description": "Structured criteria and preserved native rubric documents.",
         "properties": {
           "aggregation": {
-            "enum": [
-              "weighted_mean",
-              "all_pass",
-              "any_pass",
-              "threshold",
-              "required_pass"
-            ],
-            "title": "Aggregation",
-            "type": "string"
+            "$ref": "#/components/schemas/Aggregation"
           },
           "criteria": {
             "items": {
               "$ref": "#/components/schemas/DraftCriterionRead"
             },
             "title": "Criteria",
+            "type": "array"
+          },
+          "rubric_documents": {
+            "items": {
+              "$ref": "#/components/schemas/RubricDocumentRead"
+            },
+            "title": "Rubric Documents",
             "type": "array"
           }
         },
@@ -34525,7 +34610,7 @@
     },
     "/trials/{trial_id}/analyses": {
       "get": {
-        "description": "List every retained attempt in stable newest-first order.",
+        "description": "List attempt summaries in stable newest-first order without report bodies.",
         "operationId": "listTrialAnalyses",
         "parameters": [
           {
@@ -35221,6 +35306,50 @@
           }
         },
         "summary": "One file of the run folder, whole and scrubbed (451)",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/grading-details": {
+      "get": {
+        "description": "Read retained reports under artifact visibility without certifying scores.",
+        "operationId": "getTrialGradingDetails",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetainedGradingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trial Grading Details",
         "tags": [
           "trials"
         ]

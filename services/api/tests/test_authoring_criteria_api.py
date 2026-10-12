@@ -51,6 +51,7 @@ async def test_owner_and_admin_read_exact_current_criteria_projection(
     assert owner.json() == admin.json()
     assert owner.json()["revision_id"] == str(draft.current_revision_id)
     assert owner.json()["aggregation"] == "weighted_mean"
+    assert owner.json()["rubric_documents"] == []
     criteria = {item["id"]: item for item in owner.json()["criteria"]}
     assert criteria["quality"] == {
         "id": "quality",
@@ -74,6 +75,7 @@ async def test_owner_and_admin_read_exact_current_criteria_projection(
             "optional": False,
         },
         "shared": False,
+        "editable": True,
     }
     assert hidden.status_code == 404
     assert hidden.json()["code"] == "authoring_not_found"

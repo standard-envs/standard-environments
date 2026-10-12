@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
-import { criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
@@ -178,7 +178,7 @@ export function TaskInspectorView({
 
           <PaneHeader
             label="Criteria"
-            trailing={`${task.criteria.criteria.length} · ${task.criteria.aggregation}`}
+            trailing={`${task.criteria.criteria.length} · ${aggregationLabel(task.criteria.aggregation)}`}
           />
           <Criteria task={task} />
 
@@ -332,9 +332,9 @@ function Criteria({ task }: { task: TaskInspection }) {
             <Chip tone={criterion.kind === "judge" ? "accent" : "neutral"}>
               {criterion.kind}
             </Chip>
-            <span className="font-mono text-[11px] text-faint">
+            {task.criteria.aggregation !== "reported" ? <span className="font-mono text-[11px] text-faint">
               weight {criterion.weight}
-            </span>
+            </span> : null}
             {criterion.dimension ? (
               <span className="font-mono text-[11px] text-faint">
                 {criterion.dimension}

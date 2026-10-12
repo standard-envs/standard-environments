@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import (
     Job,
     JobSubmission,
+    Task,
     Trial,
     TrialCriterionResult,
     TrialReward,
@@ -438,3 +439,122 @@ async def test_a_rollback_that_itself_fails_stops_the_run_where_it_can_resume(
     assert trial_id in report.failed_trial_ids
     assert later not in report.failed_trial_ids + report.backfilled_trial_ids
     assert report.last_trial_id == trial_id and report.page_exhausted is False
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+@pytest.mark.parametrize("stored", [False, True])
+async def test_backfill_hydrates_immutable_rubric_and_repairs_missing_text(
+    session, users, tmp_path, attested, migrated, stored
+):
+    """Companion text comes from CAS even after the local task directory is gone."""
+    import shutil
+
+    trial = await _stored_trial(session)
+    resolve = _resolver(tmp_path, trial, stored=stored)
+    storage = LocalFileStorage(tmp_path / "cas")
+    bundle = await storage.put_dir_layered(tmp_path / "bundles" / BUNDLE)
+    task = Task(
+        org="acme",
+        name="immutable-rubric",
+        version=1,
+        digest=bundle.digest,
+        archive_digest=bundle.digest,
+        contributor_id="dev-admin",
+        title="Immutable rubric",
+        domain="office",
+        difficulty="medium",
+    )
+    session.add(task)
+    await session.flush()
+    trial.task_id = task.task_id
+    submission = await session.get(JobSubmission, trial.job_id)
+    recorded_digest = "sha256:" + "d" * 64 if migrated else bundle.digest
+    submission.harbor_job_config = {"tasks": [{"path": f"cas:{recorded_digest}"}]}
+    trial_dir = tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234"
+    (trial_dir / "config.json").write_text(
+        json.dumps({"task": {"path": f"cas:{recorded_digest}"}})
+    )
+    shutil.rmtree(tmp_path / "bundles")
+    await session.flush()
+    report = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    (row,) = await _criteria(session, trial)
+    assert row.description == "States the impact is $7.1M"
+    assert row.reasoning == "## Evidence\nA different figure."
+    row.description = None
+    await session.commit()
+    repaired = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert repaired.backfilled_trial_ids == [trial.trial_id]
+    (row,) = await _criteria(session, trial)
+    assert row.description == "States the impact is $7.1M"
+    assert row.score == 0.0
+    again = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert again.backfilled_trial_ids == []
+
+
+async def test_programmatic_null_reasoning_does_not_reopen_recovery(
+    session, users, tmp_path, attested
+):
+    """Programmatic checks with complete wording require no judge explanation."""
+    trial = await _stored_trial(session)
+    resolve = _resolver(tmp_path, trial)
+    await backfill_verifier_details(
+        session, resolve, task_bundle_root=tmp_path / "bundles"
+    )
+    (row,) = await _criteria(session, trial)
+    row.kind, row.reasoning = "programmatic", None
+    await session.commit()
+
+    async def forbidden(trial_id):
+        """A complete programmatic row must not trigger artifact I/O."""
+        raise AssertionError("unnecessary retained read")
+
+    report = await backfill_verifier_details(
+        session, forbidden, task_bundle_root=None, job_id=trial.job_id
+    )
+    assert report.considered == 0
+
+
+@pytest.mark.parametrize("dry_run,mismatch", [(True, False), (False, True)])
+async def test_partial_repair_preserves_dry_run_and_mismatched_scores(
+    session, users, tmp_path, attested, dry_run, mismatch
+):
+    """Text repair cannot mutate a dry run or overwrite a different indexed score."""
+    trial = await _stored_trial(session)
+    resolve = _resolver(tmp_path, trial)
+    await backfill_verifier_details(
+        session, resolve, task_bundle_root=tmp_path / "bundles"
+    )
+    (row,) = await _criteria(session, trial)
+    row.description = None
+    if mismatch:
+        row.score = 0.5
+    await session.commit()
+    await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=tmp_path / "bundles",
+        job_id=trial.job_id,
+        dry_run=dry_run,
+    )
+    await session.refresh(row)
+    assert row.description is None
+    assert row.score == (0.5 if mismatch else 0.0)

@@ -12,6 +12,11 @@ verified:
     details: "Harbor Analyze storage review: the storage map now states remote wrapper and snapshot staging is transient and removed on success or failure, while retries use retained CAS."
     method: "Scoped to prepare_trial_analysis and its worker caller; local/remote scrubbed-wrapper and retry tests cover publication failure cleanup and success cleanup. No hosted run or full-note verification."
     status: pass
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."

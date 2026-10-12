@@ -2577,6 +2577,19 @@ def _frozen_harness_versions(config: Mapping[str, Any]) -> dict[str, str]:
     return frozen
 
 
+def _sandbox_matches(active: JobSubmission, requested: dict[str, Any]) -> bool:
+    """Whether a replay's sandbox is the active job's; while it waits on a publish, the
+    replay may add image references the job lacks but not change one it froze."""
+    stored = dict(active.environment_kwargs or {})
+    wanted = dict(requested)
+    if active.wait_reason == "image_publish":
+        frozen = stored.pop("images", {})
+        added = wanted.pop("images", {})
+        if any(added.get(ref) != digest for ref, digest in frozen.items()):
+            return False
+    return stored == wanted
+
+
 def _incompatible_active_fields(
     active: JobSubmission,
     *,
@@ -2593,6 +2606,7 @@ def _incompatible_active_fields(
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
+    """The intent fields on which a replay differs from *active*; empty when none."""
     fields: list[str] = []
     active_gateway_fanout = (
         (active.gateway_route.model, active.gateway_route.upstream_model)
@@ -2612,8 +2626,9 @@ def _incompatible_active_fields(
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
-    if (active.environment_kwargs or {}) != stored_sandbox_kwargs(
-        environment, environment_kwargs
+    if not _sandbox_matches(
+        active,
+        stored_sandbox_kwargs(environment, environment_kwargs),
     ):
         fields.append("sandbox")
     if active.estimated_usd != estimated_usd and (
