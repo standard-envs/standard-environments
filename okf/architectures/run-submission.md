@@ -17,6 +17,11 @@ verified:
     details: "Credential values in plugin output (2026-10-12): the plugin section adds that the entrypoint matches the run's own credential values literally, withholding an error tail and refusing a report that holds one."
     method: "Read the added sentences against plugin_exec.credential_material, _holds_credential, _holds_material, _report_files and run_plugin; test_a_failure_naming_the_runs_own_token_is_withheld and test_a_report_holding_the_runs_credential_is_not_filed fail on the prior source. The rest of the note was not re-read."
     status: pass
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
+    method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T02:10:00Z"
     details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."

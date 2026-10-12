@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
+    method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T02:40:00Z"
     details: "Attestation only (in-app plugins, 2026-10-11): harness_releases.py adds helper members to codex's release row; the stores-nothing allowlist gains the plugin entrypoint; test_migrations lists plugin_settings.agent_options; pyproject's comment names run-analysis. Nothing this note describes changed."

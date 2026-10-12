@@ -1703,6 +1703,40 @@ async def test_a_launch_mixes_one_phase_and_two_phase_gcpbatch_tasks(
     assert in_place == {tasks[0].task_id: True, tasks[1].task_id: False}
 
 
+async def test_a_launch_mixes_gpu_and_cpu_gcpbatch_tasks(
+    client, session, users, monkeypatch
+) -> None:
+    """Each gcpbatch child boots its own VM, so a benchmark mixing a GPU task with a
+    CPU one launches with per-task GPU rows instead of reading as two plans."""
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    agent = BatchPhase.AGENT.value
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        """The first task declares one L4 for its agent, as `_task_gpus` writes it."""
+        gpus = {agent: {"count": 1, "types": ["nvidia-l4"]}}
+        return [("gcpbatch", {"gpus": gpus}), ("gcpbatch", {})]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-mixed-gpus")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    gpus = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        await session.refresh(job, ["sandbox_gpus"])
+        gpus[job.task_id] = [(row.phase, row.count) for row in job.sandbox_gpus]
+    assert gpus == {tasks[0].task_id: [(agent, 1)], tasks[1].task_id: []}
+
+
 async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(
     client, session, users, api_app, monkeypatch, tmp_path
 ) -> None:
