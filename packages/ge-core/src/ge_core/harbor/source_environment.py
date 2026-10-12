@@ -15,6 +15,15 @@ from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import inspect_image_sources
 
 
+def task_build_role(environment_dir: Path) -> tuple[Path, str]:
+    """The task folder and build role of a directory Harbor starts: `environment`,
+    `tests`, or a step's own verifier folder `steps/<name>/tests`."""
+    if environment_dir.parent.parent.name == "steps":
+        root = environment_dir.parent.parent.parent
+        return root, environment_dir.relative_to(root).as_posix()
+    return environment_dir.parent, environment_dir.name
+
+
 class SourceDockerEnvironment(DockerEnvironment):
     task_env_config: EnvironmentConfig
     _source_builder: TaskImageBuilder | None = None
@@ -56,12 +65,11 @@ class SourceDockerEnvironment(DockerEnvironment):
             validate_compose_networks(
                 path, egress_controlled=self._enable_egress_control and path in loaded
             )
-        root = self.environment_dir.parent
+        root, role = task_build_role(self.environment_dir)
         if not (root / "task.toml").is_file():
             await super().start(force_build)
             return
         sources = inspect_image_sources(root)
-        role = self.environment_dir.name
         if sources is None or (
             not sources.ordered(role)
             and not any(key.startswith(role + "/") for key in sources.image_services)
@@ -71,7 +79,7 @@ class SourceDockerEnvironment(DockerEnvironment):
         self._source_builder = builder = TaskImageBuilder(
             sources,
             role,
-            self.trial_paths.trial_dir / f"image-build-{role}.jsonl",
+            self.trial_paths.trial_dir / f"image-build-{role.replace('/', '-')}.jsonl",
             state=self._source_state,
             registry_images=self._source_images,
             cpus=self._effective_cpus,

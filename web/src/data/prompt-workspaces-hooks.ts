@@ -22,6 +22,8 @@ export function usePromptListing(devUserId: string, benchmarkId: string) {
     queryFn: ({ signal }) => fetchPromptListing(benchmarkId, signal),
     // Edits made in another tab show on return, so built arms are checked against them.
     refetchOnWindowFocus: true,
+    // The workspace prunes remembered files against a listing fetched on this visit.
+    refetchOnMount: "always",
   });
 }
 

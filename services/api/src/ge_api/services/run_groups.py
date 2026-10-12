@@ -84,6 +84,7 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
+from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import counted_evidence
 from ge_api.services.visibility import visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
@@ -761,10 +762,10 @@ async def with_task_drafts(
             )
         if task.archive_digest is None:
             raise RunGroupRefused(f"task {task_id} has no stored bundle to edit")
-        if changed := _admission_changes(
-            await bundle_entries(storage, task.archive_digest),
-            await bundle_entries(storage, revision.manifest_digest),
-        ):
+        with task_storage_reachable(storage):
+            task_entries = await bundle_entries(storage, task.archive_digest)
+            draft_entries = await bundle_entries(storage, revision.manifest_digest)
+        if changed := _admission_changes(task_entries, draft_entries):
             raise RunGroupRefused(
                 f"draft of task {task_id} changes {', '.join(changed[:5])}, which "
                 "decide the images it runs, so the task's admission does not cover "

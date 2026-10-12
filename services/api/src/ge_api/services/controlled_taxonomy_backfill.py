@@ -13,14 +13,6 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from google.api_core.exceptions import (
-    BadGateway,
-    DeadlineExceeded,
-    GatewayTimeout,
-    InternalServerError,
-    ServiceUnavailable,
-    TooManyRequests,
-)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,15 +69,6 @@ from ge_core.taxonomy_evidence import (
     TaxonomyEvidenceError,
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
-)
-
-_TRANSIENT_STORAGE_ERRORS = (
-    BadGateway,
-    DeadlineExceeded,
-    GatewayTimeout,
-    InternalServerError,
-    ServiceUnavailable,
-    TooManyRequests,
 )
 
 
@@ -728,17 +711,16 @@ async def backfill_controlled_taxonomy(
     ]
     try:
         candidates = list(await asyncio.gather(*evidence_tasks))
-    except (OSError, TimeoutError, *_TRANSIENT_STORAGE_ERRORS) as exc:
+    except BaseException as exc:
         for evidence_task in evidence_tasks:
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
-        raise ControlledBackfillRetryableError(
-            "taxonomy evidence storage is unavailable"
-        ) from exc
-    except BaseException:
-        for evidence_task in evidence_tasks:
-            evidence_task.cancel()
-        await asyncio.gather(*evidence_tasks, return_exceptions=True)
+        if isinstance(exc, (OSError, TimeoutError)) or (
+            isinstance(exc, Exception) and storage.is_transient(exc)
+        ):
+            raise ControlledBackfillRetryableError(
+                "taxonomy evidence storage is unavailable"
+            ) from exc
         raise
     semaphore = asyncio.Semaphore(concurrency)
     pending: dict[

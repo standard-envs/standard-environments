@@ -13,7 +13,7 @@ is checkable by reading the imports below rather than by argument.
 
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
-from ge_api.db.tables.analyses import Analysis, AnalysisJob
+from ge_api.db.tables.analyses import Analysis, AnalysisJob, PluginSettings
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftQualityCheckRun,
@@ -295,8 +295,11 @@ __all__ = [
     "RfqSubmission",
     "Submission",
     "SkillOverlay",
+    "PluginSettings",
     "Org",
     "OrgMember",
+    "UploadSession",
+    "UploadSessionFile",
     "GithubInstallationGrant",
     "PromptWorkspace",
     "PromptWorkspaceDraft",
@@ -354,3 +357,4 @@ from ge_api.db.tables.skill2env import (
     Skill2EnvTaskOrigin,
 )
 from ge_api.db.tables.skill_overlays import SkillOverlay
+from ge_api.db.tables.uploads import UploadSession, UploadSessionFile

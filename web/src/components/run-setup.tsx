@@ -568,6 +568,58 @@ export function useDelistedTargetConfirmation(
   return confirmedDelisted;
 }
 
+/** The picker's roster, its one resolved target and why that pick cannot run, as the
+ *  run form reads them; the plugin settings page reads the same. */
+export function useTargetPick(
+  devUserId: string,
+  chosenTargets: readonly RunTargetSelection[] | null,
+  credentialListings: ReadonlyMap<string, CredentialModelListing>,
+  vaultCredentials: readonly Credential[] | undefined,
+) {
+  const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS);
+  // The picker's live listings ride the roster (424, Codex r6), so route
+  // recognition, target validation and defaults all see the same catalog.
+  const roster = useMemo(
+    () => rosterWithListings([...agents.rows.values()], credentialListings),
+    [agents.rows, credentialListings],
+  );
+  const picker = useMemo<PickerView>(
+    () => ({
+      agents: agents.verdicts,
+      rows: new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
+      rowErrors: agents.rowErrors,
+      unreadable: agents.unreadable,
+    }),
+    [agents.verdicts, agents.rowErrors, agents.unreadable, roster],
+  );
+  const confirmedDelisted = useDelistedTargetConfirmation(
+    devUserId,
+    roster,
+    chosenTargets ?? NO_CHOSEN_TARGETS,
+  );
+  const selectedTargets = useMemo(
+    () => resolveRunTargets(roster, chosenTargets, confirmedDelisted, vaultCredentials),
+    [chosenTargets, roster, confirmedDelisted, vaultCredentials],
+  );
+  const pickRefusal = useMemo(
+    () =>
+      pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
+      resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted, vaultCredentials) ??
+      credentialListingRefusal(roster, selectedTargets, credentialListings),
+    [
+      agents.rowErrors,
+      agents.rows,
+      chosenTargets,
+      confirmedDelisted,
+      credentialListings,
+      vaultCredentials,
+      roster,
+      selectedTargets,
+    ],
+  );
+  return { agents, roster, picker, selectedTargets, pickRefusal };
+}
+
 export function useRunSetupController(
   subject: PlatformRunSubject,
   devUserId: string,
@@ -604,47 +656,15 @@ export function useRunSetupController(
   // answered is no snapshot (Codex, PR 346).
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
-  const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS);
-  // The picker's live listings ride the roster (424, Codex r6), so route
-  // recognition, target validation and defaults all see the same catalog.
-  const roster = useMemo(
-    () => rosterWithListings([...agents.rows.values()], credentialListings),
-    [agents.rows, credentialListings],
-  );
-  const picker = useMemo<PickerView>(
-    () => ({
-      agents: agents.verdicts,
-      rows: new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
-      rowErrors: agents.rowErrors,
-      unreadable: agents.unreadable,
-    }),
-    [agents.verdicts, agents.rowErrors, agents.unreadable, roster],
-  );
-  const confirmedDelisted = useDelistedTargetConfirmation(
+  const { agents, roster, picker, selectedTargets, pickRefusal } = useTargetPick(
     devUserId,
-    roster,
-    chosenTargets ?? NO_CHOSEN_TARGETS,
-  );
-  const selectedTargets = useMemo(
-    () =>
-      resolveRunTargets(
-        roster,
-        chosenTargets,
-        confirmedDelisted,
-        credentialSnapshot,
-      ),
-    [chosenTargets, roster, confirmedDelisted, credentialSnapshot],
+    chosenTargets,
+    credentialListings,
+    credentialSnapshot,
   );
   const targetRefusal = useMemo(
     () =>
-      pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
-      resolveRunTargetRefusal(
-        roster,
-        chosenTargets,
-        confirmedDelisted,
-        credentialSnapshot,
-      ) ??
-      credentialListingRefusal(roster, selectedTargets, credentialListings) ??
+      pickRefusal ??
       studioLoadRefusal(roster, selectedTargets, endpoints, undefined, endpointsError) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
@@ -656,12 +676,7 @@ export function useRunSetupController(
       ) ??
       judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets),
     [
-      agents.rowErrors,
-      agents.rows,
-      chosenTargets,
-      confirmedDelisted,
-      credentialListings,
-      credentialSnapshot,
+      pickRefusal,
       endpoints,
       endpointsError,
       selectedTargets,

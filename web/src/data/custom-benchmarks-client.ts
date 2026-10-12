@@ -300,6 +300,51 @@ export async function fetchCustomBenchmarkMembers(
   };
 }
 
+/** What deleting one task version removes; the token binds its runs to the delete. */
+export interface TaskDeletionPreview {
+  readonly name: string;
+  readonly version: number;
+  readonly runCount: number;
+  readonly trialCount: number;
+  readonly benchmarkCount: number;
+  readonly runGroupCount: number;
+  readonly previewToken: string | null;
+}
+
+const taskDeletionPreviewWireSchema = z.object({
+  name: z.string(),
+  version: z.number().int(),
+  run_count: z.number().int().nonnegative(),
+  trial_count: z.number().int().nonnegative(),
+  benchmark_count: z.number().int().nonnegative(),
+  run_group_count: z.number().int().nonnegative(),
+  preview_token: z.string().nullable(),
+});
+
+/** Counts what deleting the version removes, changing nothing; refusals throw. */
+export async function previewTaskDeletion(taskId: string): Promise<TaskDeletionPreview> {
+  const wire = taskDeletionPreviewWireSchema.parse(
+    await fetchCustomBenchmarkJson(`/tasks/${taskId}/delete/preview`, { method: "POST" }),
+  );
+  return {
+    name: wire.name,
+    version: wire.version,
+    runCount: wire.run_count,
+    trialCount: wire.trial_count,
+    benchmarkCount: wire.benchmark_count,
+    runGroupCount: wire.run_group_count,
+    previewToken: wire.preview_token,
+  };
+}
+
+/** Deletes the previewed runs, then the version itself. */
+export async function deleteTask(taskId: string, previewToken: string | null): Promise<void> {
+  await fetchCustomBenchmarkJson(`/tasks/${taskId}/delete`, {
+    method: "POST",
+    body: JSON.stringify({ preview_token: previewToken }),
+  });
+}
+
 /**
  * Posts the whole list in its new order; a member left out is removed. The
  * server refuses (409) when its members are no longer `expectedTaskIds`.

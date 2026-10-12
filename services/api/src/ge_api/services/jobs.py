@@ -127,7 +127,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import retired_lane_refusal
-from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -1317,7 +1317,7 @@ async def retry_agent_job(
             )
         except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
             raise JobSubmissionRefused(str(exc)) from exc
-        await _validate_models_for_selected_credential(
+        await validate_models_for_selected_credential(
             session,
             models=models,
             selected=selected_credentials,
@@ -1501,6 +1501,7 @@ async def retry_agent_job(
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
         sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
+        sandbox_graded_in_place=source.sandbox_graded_in_place,
         harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
         estimated_usd=(
             float(prepared_route.total_estimated_usd)
@@ -2235,7 +2236,7 @@ def _model_route_row(route: ModelRoute) -> JobModelRoute:
     )
 
 
-async def _validate_models_for_selected_credential(
+async def validate_models_for_selected_credential(
     session: AsyncSession,
     *,
     models: Sequence[str] | None,
@@ -2863,6 +2864,7 @@ def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]
             for reference, registry in sorted((kwargs.get("images") or {}).items())
         ],
         "sandbox_gpus": JobSandboxGpu.rows(kwargs.get("gpus")),
+        "sandbox_graded_in_place": bool(kwargs.get(GRADED_IN_PLACE)),
     }
 
 
@@ -3180,7 +3182,7 @@ async def submit_task_job(
             await credential_preflight(list(bindings.values()))
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
-        served_by_provider = await _validate_models_for_selected_credential(
+        served_by_provider = await validate_models_for_selected_credential(
             session,
             models=models,
             selected=selected,

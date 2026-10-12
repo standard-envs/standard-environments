@@ -548,3 +548,72 @@ def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
     before_check, found, _ = resolve["run"].partition("deploy_decide.py check-head")
     assert found
     assert "exit 0" not in before_check
+
+
+def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str]:
+    """Run deploy.yml's plugin-job step on *payload* with a recording `gcloud`; its exit
+    status and the gcloud arguments it passed (empty when it never called gcloud)."""
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
+        if s.get("name") == "Point the plugin-run job at the release"
+    ]
+    (tmp_path / "payload.json").write_text(json.dumps(payload))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "gcloud.args"
+    (bin_dir / "gcloud").write_text(f'#!/bin/bash\necho "$*" >> {calls}\n')
+    (bin_dir / "gcloud").chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+    )
+    return done.returncode, calls.read_text() if calls.exists() else ""
+
+
+REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+DIGEST = "sha256:" + "a" * 64
+
+
+def test_the_plugin_job_takes_only_an_image_from_the_releases_own_registry(
+    tmp_path: Path,
+) -> None:
+    """As ge-release.sh pins each image to the VM's registry, the job's image must sit
+    beside the control-plane image the VM accepted, never in another project."""
+    elsewhere = "us-east1-docker.pkg.dev/someone-else/ge/plugin-run@" + DIGEST
+    status, calls = _point_plugin_job(
+        tmp_path,
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "plugin_run": elsewhere,
+        },
+    )
+
+    assert status != 0 and calls == ""
+
+
+def test_the_plugin_job_is_released_with_the_sandbox_launcher(tmp_path: Path) -> None:
+    """The release's own plugin-run digest is set together with the launcher flag."""
+    image = f"{REGISTRY}/plugin-run@{DIGEST}"
+    status, calls = _point_plugin_job(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "plugin_run": image},
+    )
+
+    assert status == 0
+    assert f"--image {image} --sandbox-launcher" in calls
+
+
+def test_a_rollback_without_a_plugin_image_leaves_the_job(tmp_path: Path) -> None:
+    """A release recorded before plugin-run existed changes nothing on the job."""
+    status, calls = _point_plugin_job(
+        tmp_path, {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}"}
+    )
+
+    assert status == 0 and calls == ""

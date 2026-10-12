@@ -53,6 +53,7 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
+    GRADED_IN_PLACE,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -63,7 +64,7 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     manifest_object,
 )
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.placement import (
     GLOBAL_CPUS_METRIC,
 )
@@ -720,6 +721,42 @@ async def test_state_machine_agent_then_grader_then_a_terminal_read_from_the_buc
     assert phases["phases"]["agent"]["running_at"] is not None
     # Batch jobs are kept for evidence; nothing was deleted on the happy path.
     assert h.batch.deleted == []
+
+
+async def test_a_task_harbor_cannot_regrade_runs_and_grades_in_one_phase(
+    tmp_path: Path,
+) -> None:
+    """A multi-step or shared-verifier task grades in place, as `harbor run` does: one
+    agent job with its verifier on, no grader manifest, and the agent tree as output."""
+    h = Harness(tmp_path)
+    spec = h.spec(**{GRADED_IN_PLACE: True})
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    assert typed.graded_in_place
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
+        spec.job_id
+    )
+    agent = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+    )
+    assert agent.harbor_job_config["verifier"] == {"env": {"REWARDKIT_JUDGE": "codex"}}
+    assert agent.harbor_job_config["agents"] == [{"name": "oracle"}]
+    with pytest.raises(NamedObjectMissing):
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+
+    agent_name = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent_name, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert _typed(handle).grader is None
+    assert len(h.batch.requests) == 1
+    assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
+    assert (await h.runner.collect(handle))["phase"] == "agent"
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
+        spec.job_id
+    )
 
 
 async def test_a_restarted_worker_resumes_from_the_persisted_handle(
@@ -5641,7 +5678,7 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
         job_id=spec.job_id,
         status=RunStatus.RUNNING,
         external_ref=handle.external_ref,
-        output_dir=replica._output_dir(spec.job_id),
+        output_dir=replica._output_dir(_typed(handle)),
     )
 
     result = await replica.collect(claimed)

@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   CustomBenchmarkForm,
@@ -49,6 +49,7 @@ export function SelectionRun({
   onBusyChange,
   canCreate,
   locked,
+  actions,
 }: {
   devUserId: string;
   tasks: readonly CorpusTask[];
@@ -60,6 +61,8 @@ export function SelectionRun({
   /** True while another create on the page is in flight: no find or create starts
    * until it ends. */
   locked: boolean;
+  /** Other things to do with the selection, shown beside Clear (Analyze). */
+  actions?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -156,6 +159,7 @@ export function SelectionRun({
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>
           Clear selection
         </Button>
+        {actions}
       </div>
       {over > 0 ? (
         <p role="alert" className="font-mono text-[11.5px] text-danger">

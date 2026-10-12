@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T00:14:40.658320+00:00"
+timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
   - by: "claude/benchmark-create-with-tasks"
@@ -12,15 +12,153 @@ verified:
     details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
     method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
     status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-12T00:29:36Z"
+    details: "Upload sessions PR round 3 (2026-10-12): the session passage says the pack writes a second hard link as a regular file, the list refuses a member that is not a regular file, and a repeated finalize answers with the archive digest of the session's own file list."
+    method: "Read against cli _push (_member, pack, pack_skills, bundle_files) and services/upload_sessions._indexed; test_a_file_hard_linked_twice_is_packed_and_listed_as_two_files, test_a_bundle_member_that_is_no_regular_file_is_refused_not_left_out and test_a_repeated_finalize_answers_with_the_archive_this_session_sent cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:58:03Z"
+    details: "Upload sessions PR round 2 (2026-10-11): the session passage says the file list is held to 1 MiB for every caller, allow globs are bounded by the request model, an open takes an upload slot, a user opens at most 1,000 sessions with a file to send in an hour, finalized sessions older than ten minutes go on the owner's next open, a session cancelled, refused or replaced has its staged files deleted at once, and the CLI re-sends on a 408 or 429 from storage."
+    method: "Read against services/upload_sessions (open_session, _count_open, _clear_staged, finalize, close_session), routers/uploads.create_upload and cancel_upload, schemas.UploadSessionCreate, web api-transport uploadBodyLimit and cli _push._send; test_upload_session_limits, api-transport.test and cli test_push cover each. The staged-file delete has run against the fake bucket and a local store only. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:23:13Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a target is a signed storage PUT of the exact size, why no resumable session is signed, and that the CLI re-sends a dropped file whole."
+    method: "Read against gcs_storage.upload_url, services/upload_sessions.upload_targets and cli _push (_send_file, _send); test_gcs_storage and cli test_push cover each. That storage honours the size header on a PUT only is Google's XML API header reference, not something run here. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:19:05Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a file arriving through the API refreshes its session's activity, the bridge allows it 2 GiB, and a finalized session signs no targets."
+    method: "Read against services/upload_sessions.keeping_active and upload_targets, routers/uploads.put_upload_file and web api-transport uploadBodyLimit; test_upload_sessions and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:11:35Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says the CLI's file list is read from the bundle it scanned and gated, and the packed route sends that bundle."
+    method: "Read against cli _push.bundle_files, upload and _upload_packed and main._push_one; test_the_upload_is_bound_to_the_bundle_that_was_checked covers both routes. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T22:43:00Z"
+    details: "Upload sessions third review (2026-10-11): the session passage says how finalize groups its read-back, that every refusal ends the session, that a NUL in a path is refused, and that the CLI asks the session again after a dropped request."
+    method: "Read each sentence against services/upload_sessions (_finalize, _batches, _fetch, _check, _publish, finalize), bundle_stream.unsafe_path and cli _push._resumable; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:14Z"
+    details: "Upload sessions review (2026-10-11): the session passage says finalize publishes only the staged version it read back, staged copies stay until the task is indexed, a missing skipped file is refused by name, the CLI keeps a session active and re-reads an old target, sends only files from its own list, and packs a task whose list is over the bridge cap."
+    method: "Read each sentence against services/upload_sessions (_finalize, _read_back, _drop_staged, upload_targets limit), routers/uploads, cli _push (upload, _Session, _own_file, _upload_packed, _resumable) and web api-transport; test_upload_sessions, cli test_push and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T20:14:31Z"
+    details: "Upload sessions cap (2026-10-11): the session paragraph says an open at the cap replaces only a session idle for ten minutes and is otherwise refused (429), what counts as activity, that DELETE /uploads/{id} and a refused finalize end a session, and that ge push cancels on failure."
+    method: "Read the sentences against services/upload_sessions.open_session (IDLE_AFTER, UploadSessionLimit), upload_targets, needed_file, finalize and close_session, routers/uploads.cancel_upload and cli _push.upload; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T18:07:50Z"
+    details: "Upload sessions review (2026-10-11): the open-session cap sentence now says a further open replaces the oldest and that one caller's opens are serialized on the user row; the finalize sentence says a repeat answers with the same task and size."
+    method: "Read both sentences against services/upload_sessions.open_session and _indexed; test_upload_sessions covers the replaced session (404), the concurrent open staying at the cap, the out-of-range ordinal and start (422) and the repeat's size_bytes. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Upload sessions rebuilt on main (2026-10-11): the upload-session passage read again after #810 merged; finalize runs the same credential check, with each file's size and the allow limits, and a session re-push repoints the pusher's benchmarks."
+    method: "Read the passage against services/upload_sessions.finalize (member_scan, check_upload_secrets, follow_pushed_version) and routers/uploads.py; test_upload_sessions passes, with the re-push test failing without the follow."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T12:25:09Z"
+    details: "Upload sessions (2026-10-11): a section says how ge push uploads through POST /uploads, signed staging targets and finalize; schema head 9b4d2f6a8c15."
+    method: "Read the new section against routers/uploads.py, services/upload_sessions.py, bundle_stream.staged_upload, the migration and cli/_push.upload/_send/_resumable; test_upload_sessions.py and the new cli push tests pass. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T23:14:12Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a landing clears only the key it was sent under."
+    method: "Read against web runs/use-run-again.ts; its test covers a late landing. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:40:00Z"
+    details: "Check skill layout (2026-10-12): the final check's skill copy now holds SKILL.md and VERSION beside the folders, laid out by run_plugins.copy_skill as publish_skill stores it."
+    method: "Read the changed sentence against run_plugins.copy_skill, publish_skill and plugin_exec.final_check; test_the_check_sees_the_skills_entry_and_version_as_the_agent_did fails before the change and passes after."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:20:00Z"
+    details: "Final check review fixes (2026-10-12): the check copies only the skill's folders from the image, the agent stops at its own timeout, and the execution's timeout adds a reserve for the check and upload."
+    method: "Read the changed sentences against plugin_exec.final_check, execution_timeout and run_plugin and ge_worker.plugin_runs.launch; test_the_check_runs_the_skill_folders_without_the_staged_inputs, test_an_agent_past_its_timeout_is_stopped_and_files_no_report and the worker timeout assertion fail on the prior source. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T09:50:00Z"
+    details: "Final check (2026-10-12): the plugin section adds that the entrypoint reruns the plugin's declared check, offline in the sandbox from a fresh skill copy, and fails the run when it refuses."
+    method: "Read the added sentences against plugin_exec.final_check, sandboxed(egress=False), run_plugin and run-analysis plugin.toml; test_the_plugins_own_check_refuses_an_incomplete_report fails with the gate removed. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:31:30Z"
+    details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens, a token refresh that loses the network included whether as TransportError or a VM's wrapped RefreshError, raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
+    method: "Read that sentence against sandbox._enter_view and _admission, main._task_storage_unreachable and gcs_storage._transient; test_a_launch_that_cannot_reach_task_storage_answers_503 and test_a_metadata_refresh_failure_on_gce_is_retried_and_transient pass. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T07:05:00Z"
+    details: "Report names (2026-10-12): the credential-values sentence now says a report file's name, not only its bytes, is matched."
+    method: "Read the changed clause against plugin_exec._report_files; the file-name case of test_a_report_holding_the_runs_credential_is_not_filed fails on the prior source. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T05:58:00Z"
+    details: "Credential values in plugin output (2026-10-12): the plugin section adds that the entrypoint matches the run's own credential values literally, withholding an error tail and refusing a report that holds one."
+    method: "Read the added sentences against plugin_exec.credential_material, _holds_credential, _holds_material, _report_files and run_plugin; test_a_failure_naming_the_runs_own_token_is_withheld and test_a_report_holding_the_runs_credential_is_not_filed fail on the prior source. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T06:11:22Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section's lock sentence now says identity, then benchmarks by id, then the task row and groups, and why that meets both a version save and a launch."
+    method: "Read the sentence against task_deletion.delete_task, private_versions.save_private_version (identity, task NO KEY UPDATE, benchmarks by id) and run_groups._select_custom_tasks (benchmark FOR SHARE); test_a_delete_locks_identity_then_benchmarks_then_the_task fails on the previous order and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T05:47:05Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section says the confirm locks the version's custom benchmarks before the identity lock and the task row, the order launches, forks and imports use."
+    method: "Read the sentence against task_deletion.delete_task, run_groups._select_custom_tasks (benchmark FOR SHARE) and forks.fork_for_user (benchmark FOR UPDATE, then identity locks); test_a_delete_locks_its_benchmarks_before_the_task_like_a_launch fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T04:55:51Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section now says an archived benchmark loses the member too, a predecessor is pointed at the deleted version's successor, and a version deleted mid-admission answers 404."
+    method: "Read those sentences against task_deletion.delete_task (the superseded_by_task_id update and the archived-membership note) and _blockers (one_or_none to TaskDeletionNotFound); test_deleting_a_middle_version_keeps_one_current_version and test_a_version_deleted_during_admission_is_not_found fail before the change and pass after. The rest of the note was not re-read."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
+    method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T02:10:00Z"
+    details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
+    method: "Read the new paragraph against images/plugin-run/Dockerfile, infra/control-plane/dev/plugin_run.tf, infra/gcpbatch/main.tf (ge-plugin- condition) and deploy.yml. Earlier: Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
+    method: "Read the added sentence against sandbox_columns and JobSubmission.environment_kwargs, the agent retry in jobs.py and the frozen replacement in run_group_retries.py (both copy the column), and the grading-retry builders, which stay behind stored_task_regrade_reasons; test_the_job_row_hands_grading_in_place_back_to_the_runner fails on the prior source."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T21:23:41Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
     method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
     status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T21:19:24Z"
+    details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
+    method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
     method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T19:05:00Z"
+    details: "PR 827 review (2026-10-11): the 'In-app plugin runs' section adds per-plugin de-dup skipping cancelled runs, the launch's credential-fit, catalog and ceiling checks with the stored estimate, the round revision and plugin version taken at recording, jobs_not_run, and the filed report's credential check."
+    method: "Read the changed sentences against plugin_runs.launch_plugin_run/_active_launch, plugin_inputs.prepare_plugin_run/bind_recorded_round, ra_fetch.build_index and plugin_results.file_plugin_run/_copied, with each fix's test in test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job and test_fetch. Not re-read otherwise."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
+    method: "Read the new section against run_plugins.py, plugin_runs.launch_plugin_run, plugin_inputs.prepare_plugin_run/record_inputs, plugin_results.file_plugin_run/end_unfiled and their tests (test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job); the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
@@ -912,9 +1050,12 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 ## Owner-selected run deletion
 
 `POST /runs/delete/preview` and `POST /runs/delete` operate on an owner's exact
-selected terminal Harbor runs, including successful runs. The durable preview is
+selected terminal Harbor runs, including successful runs, at most 200 per confirmation
+(`MAX_SELECTED_RUNS`). The durable preview is
 owner-bound and consumed once. Pending sharing requests, active regrades, retained replacement trials and
-pending or running trial analyses keep their source runs ineligible. Public
+pending or running trial analyses keep their source runs ineligible; a retained regrade
+selected in the same deletion does not, and confirmation purges each regrade before
+the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
 canonical graded runs and recoverable group results are also excluded. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
 
@@ -929,6 +1070,46 @@ CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
 [Skill2Env portfolio API](skill2env-authoring.md).
 
+## Deleting a task version with its runs (2026-10-12)
+
+`POST /tasks/{id}/delete/preview` and `POST /tasks/{id}/delete`
+(`services/task_deletion.py`) let the owner delete one private version (a shared one
+may hold other people's runs, so it refuses).
+The preview counts its runs, trials, benchmarks and run groups. Its runs go through
+`preview_owned_deletion` and `delete_owned_runs` above (same files, same tombstones),
+and the delete accepts only a token that previewed exactly this version's runs. Then
+it removes the version's `custom_benchmark_tasks`, `run_group_tasks` (cascading to
+slots and executions) and `repo_import_tasks` rows, and the `tasks` row; jobs and
+trials keep their tombstones with `task_id` nulled. Any other reference that would
+block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
+it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
+queued or running run, and any job, trial, benchmark, run group, import or MCP intake
+of another person (`_others`). Rows a cascade would take are read from
+`CASCADE_OWNERS` (table to the column naming whose row it is and its scope column:
+`mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
+`run_group_operator_retry_requests` by a group the delete removes), and another
+person's row there refuses too; a row whose author was deleted (NULL) counts as
+another person's. A version with more runs than one confirmation takes
+(`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
+completed validity gate run's row goes with the version; the gate job's own row, with
+its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
+its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
+the member has its `updated_at` touched, as the other membership paths do; an archived benchmark loses the member too, since no route unarchives one and a refusal would keep the version for good. A predecessor whose `superseded_by_task_id` named the version is pointed at the version's own successor, so deleting v2 of v1, v2, v3 leaves v3 the one current version. A version deleted by another confirmation mid-admission answers 404. The owner's own `task_shares` grants and
+`task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
+from `tasks` and `run_groups` at any depth and fails on a table naming a person that
+is in neither. A job that also ran another task's trial refuses too, since run
+deletion purges whole jobs. Each owned run group pinning the version drops it from
+`selected_task_count` and `planned_trial_count`; a group whose only member it was is
+deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
+save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
+before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
+reference that still lands answers 409 "preview again". An unknown task, or another
+person's, answers 404 as the other task routes do. A failed run purge keeps the task
+and asks for a fresh preview, which the page fetches itself. Removing the import row
+means the next import reads the folder again and makes a fresh version. Tests:
+`services/api/tests/test_task_deletion.py`.
+
 ## Admission reads the small files, never the bundle (2026-09-29)
 
 A 40-task apex-agents run group once made the API copy every task's whole bundle
@@ -936,7 +1117,8 @@ into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submi
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and compose files) plus, for an `on_demand` task, the
-Dockerfiles its compose names (`declared_build_files`, matched by exact path),
+Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
+each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
@@ -947,7 +1129,20 @@ same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
-docker lane already did. Ingest now stores layered by default, uploads included,
+docker lane already did. When the store cannot be reached as a view opens (the GCS
+adapter's transient failures after its retries, a token refresh that loses the network
+included, whether as `TransportError` or the `RefreshError` a VM's credentials wrap it in), the read raises `TaskStorageUnreachable` (`services/task_storage.py`, which
+asks the store's own `ObjectStorage.is_transient`, so no service names a backend's
+exceptions), and
+the API answers 503 "Can't reach task storage right now; retry in a moment." instead
+of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
+lane's admission view (`sandbox._enter_view`), a launch's draft manifest comparison
+(`run_groups.with_task_drafts`), the continuation `task.toml` read
+(`continuation.read_task_continuation`), a Skill2Env creation's receipt
+(`skill2env.runnable_generated_tasks`), a regrade's `task.toml`
+(`regrade.stored_task_regrade_reasons`, for `retry-grading` and a run group's Regrade)
+and `POST /tasks/{id}/trust`'s view. The trial page reads the same regrade policy and
+still renders, marking eligibility temporarily unavailable. Ingest now stores layered by default, uploads included,
 and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
 upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
 multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz
@@ -957,10 +1152,83 @@ special file is refused by name, and so is a bundle that unpacks past
 (100,000) members, each one counted, the archive root and repeated paths included. Since
 2026-10-08 it also refuses tar extended headers (PAX or GNU long name) past 1 MiB before
 tarfile reads them: global PAX headers summed over the upload, a member's own summed and at
-most 8, a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, and a tree that lists more than the reader's
+most 8, a regular file at the archive root, a member name that is not UTF-8 or holds a NUL, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
+`ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
+crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
+(several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
+executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
+path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
+open per user. At the cap a further open replaces a session with no activity for ten
+minutes, longest idle first, so an interrupted push never locks its owner out; activity is
+the client reading targets or sending a file through the API (`last_active_at`). Bytes
+sent to a signed URL never reach the API, so between the chunks it reads `ge push` reads one target
+(`limit=1`) once four minutes have passed without a request; a client that does not would
+count as idle after ten minutes on one file.
+A session whose row a request holds locked, as a finalize does while it reads files back,
+counts as in use whatever its last activity, and the open does not wait for it.
+With none idle the open is refused (429), so a push still going is never cut off. One
+caller's opens are serialized on their user row (a no-key lock) so the cap holds across API
+processes; the caller's expired sessions, and those finalized more than ten minutes ago
+with their file lists, are deleted on their next open).
+The bridge holds the list to 1 MiB for every caller, a key or a browser session; the
+request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
+caller's two upload slots (`deps.upload_slot`), as a finalize does.
+A user opens at most 1,000 sessions with a file to send in an hour, counted from their
+first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `ge push` opens
+one session for each task, so a folder of tasks counts each; an open that needs no file
+signs nothing and is not counted. The count is held in the API process, as the upload
+slots are, so a restart forgets it.
+`DELETE /uploads/{id}` ends the caller's open session, which `ge push` calls when a push
+fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
+session with the refusal. A session cancelled, refused or replaced as idle has its staged
+files deleted at once (`clear_staged` on the names that start with the session's id). What
+waits for the staging sweep: a file that arrives afterwards through a signed URL still
+inside its 15 minutes, the files of a session that expired, and any the store refused to
+list or delete (logged). Nothing caps the bytes signed for or staged by one user.
+A file is skipped only when it is in one of the caller's own five newest versions of that
+`org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
+pages up to 100 needed files with a signed storage PUT URL each (`signed-put`), bound to
+the file's exact size by `x-goog-content-length-range`. Storage honours that header on a
+PUT and ignores it on the POST that starts a resumable session, whose URL would also be a
+week-long bearer for the object, so no resumable session is signed; a
+store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
+body to staging and is refused where the store signs (the bridge streams that PUT as an
+upload route, under the same slots, up to the 2 GiB a task may unpack to). While such a
+file arrives its session's activity is refreshed every two minutes, so a long one is never
+taken for an idle upload. A finalized session signs no more targets (404). The CLI sends
+each file in one PUT, read 8 MiB at a time, and sends a file again whole after a dropped
+upload or a 408, 429 or 5xx answer from storage, four times at most; the platform key never goes
+to storage. A signed URL lasts 15 minutes, so a file reached more than ten minutes
+after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
+sends the file its own list holds at the target's ordinal and refuses a target naming
+another path or size, so the platform never chooses which local file is sent. That list is
+read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
+so a file edited since fails finalize's digest check, and the packed route sends that same
+bundle. The pack writes a path that is a second hard link to a file already packed as the
+regular file it is, and the list refuses a member that is not a regular file, so no path
+the task holds is left out of an upload.
+`POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
+staged ones from staging and skipped ones from their content address, refusing any whose
+sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
+same pass, publishes the staged files, writes the layer manifest and then runs the same
+credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
+as it does (201, or 200 when already indexed; a repeated finalize answers with the same
+task, size and archive digest, the digest being that of the session's own file list, which
+differs from the task's when the task was stored earlier with other file modes). The client can still write a staged file while finalize runs, so finalize
+publishes the version it read back and no other (`publish_staged(version=...)`): a file
+written again in between is refused (422) and its digest key is never written. Staged
+copies stay until the task is indexed and are then deleted, so a finalize that failed
+partway on a storage error runs again over the same files. A skipped file whose stored
+copy is missing is refused by name (422), also on a store that finds that only on read.
+The read-back takes files in order: those of at most 1 MiB are fetched from storage eight
+at a time and then hashed and scanned one at a time (the scan has one time budget), a larger
+file streams by itself, and a group's publishes run together, so a task of many small files
+does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
+for the task's org or an open draft included: a session is one push.
+
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
@@ -1037,7 +1305,10 @@ were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 (fixture `data/frontier-swe-v2-flash-fs`). Admission reads the bundle, but a
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
-`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`.
+`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`. Since
+2026-10-12 a step whose verifier runs separately is a role too, keyed
+`steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
+table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
@@ -1103,6 +1374,16 @@ reasoning effort and judge identity come from retained evidence rather than a
 new launch default. When that strict identity is unresolved, the table still shows
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
+
+A task row tracks its task across versions (2026-10-12): the graded-run count
+(`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
+read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
+version still shows the earlier versions' scores. Each run is still filtered by
+`job_visible_to` against its own version, so another user's private version contributes
+nothing, and an asked id resolves to its family only when the caller can see that task
+(`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
+runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
+(`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 
 ## Custom benchmark runs
 
@@ -1451,8 +1732,12 @@ The import records that store's scope beside its private snapshot digest; the co
   `clients.tree_cas`, since U9 in #620), the run folders local lanes ship
   (`run_outputs.ship_run_folder`, into the app's storage), and uploaded skill
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
-  bundles. New code writes these through the CAS client,
-  never through `batch_cas`.
+  bundles. A plugin run's skill folder lands here too, with its staged inputs inside
+  (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
+  responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
+  layer; its result document is the bucket's one named object,
+  `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
+  these through the CAS client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -1660,7 +1945,7 @@ Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_ver
 
 `task_job_config` writes the frozen release into each matching `agents[]` entry under the row's Harbor kwarg (`version` today); for a row with a `digests_kwarg` (antigravity-cli) it also writes the release's recorded digests (`release_digests`), and a release recorded without them is refused at submit as `JobSubmissionRefused`. `execution_snapshot` lifts those kwargs out before comparing the shared kwargs and records it in `ExecutionSnapshot.harness_versions`; the harness identity digest includes it only when non-empty, so unpinned and older groups keep their fingerprints and replay digests (the intent digest also drops an empty `harness_versions`); both `execution_snapshot` and the `/jobs` replay read a stored pin through `pinned_version`, so a pin the release row does not admit is refused or ignored. `run_group_targets.harness_version` persists it and `RunGroupTargetRead` returns it; retries copy the frozen `agents[]` entry verbatim, so a retry runs the launch's release even after a newer one is cataloged.
 
-Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
+Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands, a landing clearing only the key it was sent under; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
 
 Two versions of the same harness are compared as sibling run groups over the same task selection, linked by a `comparison_id` (persisted on `run_groups`, returned on `RunGroupRead`). One group never holds two versions of one harness: routing dedup, cost reconciliation and per-target attribution all key on harness and model.
 
@@ -1885,7 +2170,7 @@ length is outside it; the server applies nothing there either, on both lanes. A
 
 ## Declared GPUs (2026-10-02)
 
-A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.
+A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A task Harbor cannot regrade (`[[steps]]` or a shared verifier) is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it, and a grading retry never meets it, since such a task cannot be regraded.
 
 Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
 
@@ -1915,3 +2200,60 @@ in one statement. Retained metric reads select only
 `harbor_payload.stats.evals`, rather than each job's full Harbor document.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
+
+## In-app plugin runs (2026-10-11)
+
+A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
+loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,
+report folder and files, instruction template and agent time. The control-plane image
+ships the folder at `/app/packages/plugins`. A second plugin is a second folder. A plugin
+run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
+
+An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
+row carries run instructions (`pinned_clis.toml` `[cli.run]`, codex today) are offered, on
+the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
+are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
+health, a live probe and the model against its catalog, then queues an analysis (status
+`queued`, no execution). A second launch of the same plugin on the same target while one is
+queued returns it. Cancel marks the analysis `cancelled`.
+
+The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
+(`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
+(`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
+download, scrubbed, inside the published skill folder. It writes the admin's credential to a
+per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
+and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
+when the analysis was cancelled, then files the result and deletes the secret whatever
+happened.
+
+In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
+the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
+environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
+entrypoint reads back only link-free regular files: it stores the report files the manifest
+records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
+the same account, as model listing decides) as a new secret version, and writes
+`plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+Before keeping either, it matches the run's own credential values literally (an API key
+whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
+token fits no credential shape. An error tail holding one is replaced by a fixed message,
+and a report file whose name or bytes hold one stores no report and fails the run, for every plugin and
+target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
+When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
+`plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
+this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VERSION` included
+(`run_plugins.copy_skill`; never the staged inputs, nor the copy the agent ran).
+A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
+problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
+`agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
+(`plugin_exec.execution_timeout`).
+`plugin_results.file_plugin_result` files that under the upload's limits and credential
+check, records the token counts, and ends the analysis ready, failed or cancelled; the
+analysis page shows the counts.
+
+The job runs the `plugin-run` image, this release's control-plane image as root, since
+`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
+creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
+`staging/`, no secret role of its own) and the worker's run, read and cancel rights;
+each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).

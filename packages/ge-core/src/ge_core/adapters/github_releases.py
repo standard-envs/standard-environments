@@ -97,7 +97,7 @@ def _artifact(
     return {
         "url": url,
         "digest": digests[LISTING_PLATFORM],
-        "member": recipe.member,
+        **recipe.members(),
         "platform_digests": digests,
     }
 

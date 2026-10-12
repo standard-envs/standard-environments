@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-12T00:14:41.069335+00:00"
+timestamp: "2026-10-12T09:31:16Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -40,6 +40,11 @@ verified:
     details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
     method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
     status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:31:16Z"
+    details: "Task storage unreachable (2026-10-12): the evidence-read sentence says the batch aborts on OSError, TimeoutError or what the store's ObjectStorage.is_transient calls transient."
+    method: "Read that sentence against controlled_taxonomy_backfill's except clause at this head (OSError, TimeoutError, storage.is_transient) and test_task_taxonomy_backfill.py's evidence-storage case. The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence mapping run_readiness into CorpusTask.runReadiness still holds."
@@ -49,6 +54,10 @@ verified:
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
     method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new section on the benchmark card's round Analyze."
+    method: "Read it against CompleteSnapshotLeaderboard in benchmarks-index.tsx (canWrite gate, AnalyzeButton hidden by the launch switch) and benchmarks-index.test.tsx; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:49:50Z"
@@ -280,8 +289,8 @@ extractor takes a `TaskPath`: for a stored task it reads the manifest tree's fil
 each fetched under its cap and held in memory, with the same leading-bytes limit
 (`taxonomy_evidence._regular_prefix`), instead of a materialised copy. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
-metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry. A rate limit from either classifier route aborts the batch
+metadata alone; transient storage and filesystem failures (`OSError`, `TimeoutError`, or
+whatever the store's `ObjectStorage.is_transient` calls transient) abort the batch so the operator can retry. A rate limit from either classifier route aborts the batch
 without recording a task-level unresolved result and returns temporary-failure
 exit status 75. A transport failure with unknown provider cost records an
 accounting error and blocks new scheduling until the named batch is reconciled.
@@ -542,7 +551,8 @@ confirm opens with the model locked, that reason shown and "Choose another judge
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups
-completed graded runs back under those tasks and exposes whether an individual
+completed graded runs of every version of each task (same `org/name`, each run
+marked with its version) back under those tasks and exposes whether an individual
 task has another page. It does not widen task visibility, change publication
 membership, or treat the displayed page as the benchmark's full task set.
 
@@ -628,3 +638,9 @@ they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 The one-per-principal and four-per-process admission limits still apply; their
 wait time is now recorded separately from SQL execution.
+
+## Round analyses on the benchmark page (2026-10-11)
+
+A benchmark card's community round links its newest analysis and, for a contributor or
+admin, offers Analyze, which launches an in-app analysis of that round unless an admin has
+switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).

@@ -201,6 +201,42 @@ def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
     assert (tmp_path / "b" / "fakecli").read_bytes() == b"#!/bin/sh\n"
 
 
+def test_a_rows_helpers_install_beside_its_binary(tmp_path: Path) -> None:
+    """codex 0.162 runs its shell tool through `codex-code-mode-host`, which it finds
+    next to itself; a row's helpers come from the same archive and land beside it."""
+    vendor = "package/vendor/x86_64-unknown-linux-musl/bin"
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, body in (
+            ("codex", b"#!/bin/sh\n"),
+            ("codex-code-mode-host", b"host"),
+        ):
+            info = tarfile.TarInfo(f"{vendor}/{name}")
+            info.size, info.mode = len(body), 0o755
+            tar.addfile(info, io.BytesIO(body))
+    blob = buffer.getvalue()
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        f'[[cli]]\nname = "codex"\nversion = "1.0.0"\n[cli.artifacts.{TARGET}]\n'
+        'url = "https://example.invalid/codex.tar.gz"\n'
+        f'digest = "sha256:{hashlib.sha256(blob).hexdigest()}"\n'
+        f'member = "{vendor}/codex"\nhelpers = ["{vendor}/codex-code-mode-host"]\n'
+    )
+    dest = tmp_path / "bin"
+
+    install(
+        load_rows(path),
+        dest,
+        cache=tmp_path / "cache",
+        target=TARGET,
+        fetch=_fetcher({"codex": blob}, []),
+    )
+
+    helper = dest / "codex-code-mode-host"
+    assert helper.read_bytes() == b"host"
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o755
+
+
 def test_a_new_row_installs_with_no_other_edit(tmp_path: Path) -> None:
     """Adding a CLI is a row: three rows install three binaries through one call."""
     archives = {
@@ -322,3 +358,74 @@ def test_mise_dev_installs_no_vendor_cli() -> None:
     assert "clis" not in tasks
     assert "clis" not in tasks["dev"].get("depends", [])
     assert "tools/clis" not in tasks["dev"]["run"]
+
+
+def _row_with_run(tmp_path: Path, run: str) -> Path:
+    """A one-row file whose `run` table is *run*."""
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        '[[cli]]\nname = "x"\nversion = "1"\n'
+        f'[cli.artifacts.{TARGET}]\nurl = "https://example.invalid/x"\n'
+        f'digest = "sha256:{"0" * 64}"\nmember = "x"\n[cli.run]\n{run}'
+    )
+    return path
+
+
+def test_a_run_row_that_escapes_home_or_takes_no_prompt_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Skills land inside HOME, and a one-shot run must carry the prompt."""
+    with pytest.raises(ValueError, match="inside HOME"):
+        load_rows(_row_with_run(tmp_path, 'skills_dir = "../x"\nargv = ["{prompt}"]\n'))
+    with pytest.raises(ValueError, match="prompt"):
+        load_rows(_row_with_run(tmp_path, 'skills_dir = "s"\nargv = ["run"]\n'))
+
+
+def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
+    """Codex's row renders the one-shot argv the plugin container runs."""
+    codex = pinned_clis.pinned_cli("codex")
+    assert codex is not None and codex.run is not None
+
+    argv = codex.run.argv_for(prompt="Analyze.", model="gpt-6-luna", effort="high")
+
+    assert argv == [
+        "exec",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--skip-git-repo-check",
+        "--json",
+        "--model",
+        "gpt-6-luna",
+        "-c",
+        "model_reasoning_effort=high",
+        "--",
+        "Analyze.",
+    ]
+    assert codex.run.argv_for(prompt="Analyze.", model="gpt-6-luna", effort=None)[
+        -4:
+    ] == ["--model", "gpt-6-luna", "--", "Analyze."]
+    assert (codex.run.skills_dir, codex.run.api_key_env) == (
+        ".agents/skills",
+        "OPENAI_API_KEY",
+    )
+
+
+def test_only_rows_with_run_instructions_run_plugins() -> None:
+    """Codex ships first; a CLI without a `run` table cannot run a plugin."""
+    assert [row.name for row in PINNED_CLIS if row.run is not None] == ["codex"]
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"),
+    [
+        ("--config=x", None),
+        ("gpt-6 luna", None),
+        ("gpt-6-luna", 'high"\nsandbox_mode="danger-full-access'),
+        ("gpt-6-luna", "-c"),
+    ],
+)
+def test_a_model_or_effort_that_could_carry_a_flag_is_refused(model, effort):
+    """A model or effort shaped like a CLI flag is refused before it reaches argv."""
+    codex = pinned_clis.pinned_cli("codex")
+    assert codex is not None and codex.run is not None
+    with pytest.raises(ValueError, match="not a plain"):
+        codex.run.argv_for(prompt="Analyze.", model=model, effort=effort)

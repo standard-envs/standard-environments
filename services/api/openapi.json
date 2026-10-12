@@ -922,6 +922,17 @@
       "AnalysisDetailRead": {
         "description": "One analysis with its target's benchmark and every file in its tree.",
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "analysis_id": {
             "format": "uuid",
             "title": "Analysis Id",
@@ -931,6 +942,22 @@
             "description": "`contributor_label` of the publisher, never an id",
             "title": "Author",
             "type": "string"
+          },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
           },
           "config_digest": {
             "anyOf": [
@@ -988,10 +1015,28 @@
             "title": "Entry File",
             "type": "string"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
           },
           "files": {
             "items": {
@@ -1011,6 +1056,17 @@
               }
             ],
             "title": "Group Id"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
           },
           "job_ids": {
             "items": {
@@ -1042,6 +1098,17 @@
               }
             ],
             "title": "Model"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
           },
           "producer": {
             "title": "Producer",
@@ -1088,20 +1155,29 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisStatus",
+            "default": "ready"
+          },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpacked Bytes"
           }
         },
         "required": [
           "analysis_id",
           "target_kind",
-          "file_count",
-          "unpacked_bytes",
           "producer",
           "author",
           "created_at",
@@ -1114,6 +1190,17 @@
       "AnalysisRead": {
         "description": "A published analysis of a round, a run group or chosen jobs; a round analysis\nis `stale` once the round has moved past the revision it read.",
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "analysis_id": {
             "format": "uuid",
             "title": "Analysis Id",
@@ -1123,6 +1210,22 @@
             "description": "`contributor_label` of the publisher, never an id",
             "title": "Author",
             "type": "string"
+          },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
           },
           "created_at": {
             "format": "date-time",
@@ -1141,10 +1244,28 @@
             ],
             "title": "Current Revision"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "file_count": {
-            "minimum": 1.0,
-            "title": "File Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
           },
           "group_id": {
             "anyOf": [
@@ -1157,6 +1278,17 @@
               }
             ],
             "title": "Group Id"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
           },
           "job_ids": {
             "items": {
@@ -1188,6 +1320,17 @@
               }
             ],
             "title": "Model"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
           },
           "producer": {
             "title": "Producer",
@@ -1222,26 +1365,46 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisStatus",
+            "default": "ready"
+          },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
           "unpacked_bytes": {
-            "minimum": 0.0,
-            "title": "Unpacked Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpacked Bytes"
           }
         },
         "required": [
           "analysis_id",
           "target_kind",
-          "file_count",
-          "unpacked_bytes",
           "producer",
           "author",
           "created_at"
         ],
         "title": "AnalysisRead",
         "type": "object"
+      },
+      "AnalysisStatus": {
+        "description": "Where an analysis stands: an upload is `ready` at once; a launched one is\n`queued` until its run files the report, fails, or is cancelled.",
+        "enum": [
+          "queued",
+          "ready",
+          "failed",
+          "cancelled"
+        ],
+        "title": "AnalysisStatus",
+        "type": "string"
       },
       "AnalysisTarget": {
         "description": "What an analysis read: one completed round, one run group, or chosen jobs.",
@@ -11869,6 +12032,313 @@
         "title": "PersonRoleUpdate",
         "type": "object"
       },
+      "PluginLaunch": {
+        "description": "Who may launch a plugin from the app (`plugin_settings.launch`).",
+        "enum": [
+          "everyone",
+          "admins",
+          "off"
+        ],
+        "title": "PluginLaunch",
+        "type": "string"
+      },
+      "PluginLaunchOptionsRead": {
+        "description": "Whether the caller may launch a plugin, and on which target kinds.",
+        "properties": {
+          "plugin": {
+            "title": "Plugin",
+            "type": "string"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "off, admins_only or not_set_up; null to launch.",
+            "title": "Refusal"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "version",
+          "targets"
+        ],
+        "title": "PluginLaunchOptionsRead",
+        "type": "object"
+      },
+      "PluginRunLaunch": {
+        "additionalProperties": false,
+        "description": "Run an in-app plugin over exactly one target.",
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "plugin": {
+            "default": "run-analysis",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Plugin",
+            "type": "string"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          }
+        },
+        "title": "PluginRunLaunch",
+        "type": "object"
+      },
+      "PluginSettingsRead": {
+        "description": "One shipped plugin with its admin settings.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clis",
+            "type": "array"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/PluginLaunch",
+            "default": "everyone"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
+          },
+          "plugin": {
+            "title": "Plugin",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "title",
+          "version",
+          "description",
+          "targets",
+          "clis"
+        ],
+        "title": "PluginSettingsRead",
+        "type": "object"
+      },
+      "PluginSettingsWrite": {
+        "additionalProperties": false,
+        "description": "An admin's settings for one plugin: who may launch it, and how it runs.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/PluginLaunch",
+            "default": "everyone"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
+          }
+        },
+        "title": "PluginSettingsWrite",
+        "type": "object"
+      },
       "Principal": {
         "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
         "properties": {
@@ -16249,6 +16719,17 @@
             ],
             "title": "Task Title"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
+          },
           "task_visibility": {
             "anyOf": [
               {
@@ -17896,6 +18377,120 @@
           "criteria"
         ],
         "title": "TaskCriteriaRead",
+        "type": "object"
+      },
+      "TaskDeletionConfirmation": {
+        "description": "The preview's token; absent when the version has no runs.",
+        "properties": {
+          "preview_token": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          }
+        },
+        "title": "TaskDeletionConfirmation",
+        "type": "object"
+      },
+      "TaskDeletionPreviewRead": {
+        "description": "What deleting the version removes; the token binds its runs to the delete.",
+        "properties": {
+          "benchmark_count": {
+            "title": "Benchmark Count",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_group_count": {
+            "title": "Run Group Count",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "name",
+          "version",
+          "run_count",
+          "trial_count",
+          "benchmark_count",
+          "run_group_count",
+          "preview_token",
+          "expires_at"
+        ],
+        "title": "TaskDeletionPreviewRead",
+        "type": "object"
+      },
+      "TaskDeletionRead": {
+        "description": "The deleted version and the runs deleted with it.",
+        "properties": {
+          "deleted_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Job Ids",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "deleted_job_ids"
+        ],
+        "title": "TaskDeletionRead",
         "type": "object"
       },
       "TaskDetail": {
@@ -20657,6 +21252,183 @@
         "title": "TrustRead",
         "type": "object"
       },
+      "UploadFileRef": {
+        "additionalProperties": false,
+        "description": "One file of a task to upload: its path in the task, sha256, size and mode.",
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "executable": {
+            "default": false,
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size"
+        ],
+        "title": "UploadFileRef",
+        "type": "object"
+      },
+      "UploadSessionCreate": {
+        "additionalProperties": false,
+        "description": "A task's file list, sent ahead of its bytes.",
+        "properties": {
+          "allow": {
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Allow",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/UploadFileRef"
+            },
+            "maxItems": 100000,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "UploadSessionCreate",
+        "type": "object"
+      },
+      "UploadSessionRead": {
+        "description": "An open upload: what the client still has to send, and until when.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "needed_bytes": {
+            "title": "Needed Bytes",
+            "type": "integer"
+          },
+          "needed_count": {
+            "title": "Needed Count",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "expires_at",
+          "file_count",
+          "needed_count",
+          "needed_bytes"
+        ],
+        "title": "UploadSessionRead",
+        "type": "object"
+      },
+      "UploadTargetPage": {
+        "description": "A page of upload targets; `next_start` asks for the next one.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UploadTargetRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Start"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "UploadTargetPage",
+        "type": "object"
+      },
+      "UploadTargetRead": {
+        "description": "Where one needed file goes: an API PUT, or a signed storage PUT, which must\ncarry the header `x-goog-content-length-range: <size>,<size>`.",
+        "properties": {
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "signed-put",
+              "put"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "path",
+          "size",
+          "protocol",
+          "url"
+        ],
+        "title": "UploadTargetRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -21690,7 +22462,7 @@
     },
     "/analyses": {
       "get": {
-        "description": "The newest *limit* analyses of one target; for jobs, every analysis that read\nany of them, and only those the caller may read.",
+        "description": "The newest *limit* analyses of one target the caller may read; for jobs, every\nanalysis that read any of them, uncapped since a launch takes any number.",
         "operationId": "listTargetAnalyses",
         "parameters": [
           {
@@ -21947,6 +22719,94 @@
         ]
       }
     },
+    "/analyses/launch": {
+      "post": {
+        "description": "Queue the analysis for a plugin run on the admin's CLI, model and credential;\nthe same target still queued returns that launch.",
+        "operationId": "launchAnalysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginRunLaunch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run an in-app plugin over a round, a run group or chosen jobs",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/launch-options": {
+      "get": {
+        "description": "The plugin's targets and, when the caller may not launch it, why.",
+        "operationId": "readLaunchOptions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "default": "run-analysis",
+              "maxLength": 63,
+              "minLength": 1,
+              "title": "Plugin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLaunchOptionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whether the caller may run a plugin, and on which targets",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/analyses/{analysis_id}": {
       "get": {
         "description": "The analysis, its target's benchmark and every file it holds.",
@@ -21986,6 +22846,50 @@
           }
         },
         "summary": "One analysis with its file tree",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/cancel": {
+      "post": {
+        "description": "Stop the run and its machine; the analysis is filed as cancelled.",
+        "operationId": "cancelAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel the plugin run writing an analysis",
         "tags": [
           "datasets"
         ]
@@ -28263,7 +29167,7 @@
     },
     "/rounds/{round_id}/analyses": {
       "get": {
-        "description": "Every signed-in member reads every round analysis, as the leaderboard.",
+        "description": "Every signed-in member reads every round analysis, as the leaderboard; this route\npredates in-app runs, so it lists published reports only, each with its files.",
         "operationId": "listAnalyses",
         "parameters": [
           {
@@ -29068,6 +29972,18 @@
                 }
               ],
               "title": "Task Id"
+            }
+          },
+          {
+            "description": "With task_id: runs of every version of that task",
+            "in": "query",
+            "name": "all_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "With task_id: runs of every version of that task",
+              "title": "All Versions",
+              "type": "boolean"
             }
           },
           {
@@ -30720,6 +31636,85 @@
         ]
       }
     },
+    "/settings/plugins": {
+      "get": {
+        "description": "Admins only: who may launch each plugin, and its agent, model and credential.",
+        "operationId": "listPluginSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginSettingsRead"
+                  },
+                  "title": "Response Listpluginsettings",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Every in-app plugin with its admin settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/{name}": {
+      "put": {
+        "description": "Admins only; the credential must be the admin's own, as runs are submitted as\nits owner.",
+        "operationId": "putPluginSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set who may launch a plugin and how its runs are made",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/settings/profile": {
       "get": {
         "description": "A database read only: the shell calls this on every page.",
@@ -32196,6 +33191,104 @@
           }
         },
         "summary": "Task detail",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/delete": {
+      "post": {
+        "description": "Delete the previewed runs, then the version.",
+        "operationId": "confirmTaskDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskDeletionConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Task Delete",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/delete/preview": {
+      "post": {
+        "description": "Count what deleting this version removes, changing nothing.",
+        "operationId": "previewTaskDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Task Delete",
         "tags": [
           "tasks"
         ]
@@ -34129,6 +35222,399 @@
         "summary": "Live ATIF trajectory preview",
         "tags": [
           "trials"
+        ]
+      }
+    },
+    "/uploads": {
+      "post": {
+        "description": "Check the list against the bundle caps and record which files must be sent:\nevery one the caller's own versions of the task do not already hold.",
+        "operationId": "createUpload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadSessionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+          }
+        },
+        "summary": "Open a task upload from its file list",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}": {
+      "delete": {
+        "description": "End the caller's open session and delete its staged files, which `ge push`\ndoes when a push fails; a finalized or unknown one reads as not found.",
+        "operationId": "cancelUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No open upload of the caller's has this id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel an open upload, freeing its slot",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/files/{ordinal}": {
+      "put": {
+        "description": "Stream the body to the file's staging object; a store that signs uploads\nrefuses this, so on GCS no file's bytes reach the API.",
+        "operationId": "putUploadFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ordinal",
+            "required": true,
+            "schema": {
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Ordinal",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No open upload of the caller's has this id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+          }
+        },
+        "summary": "Send one file through the API, where the store signs no upload URL",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/finalize": {
+      "post": {
+        "description": "Read each file back against its listed sha256 and size, run the credential\ncheck, publish and index; a repeat answers with the same task (200).",
+        "operationId": "finalizeUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleIngestResponse"
+                }
+              }
+            },
+            "description": "Already finalized: the same task again"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No open upload of the caller's has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The task's org or its open draft refuses the push"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+          }
+        },
+        "summary": "Verify the upload's files and index the task",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/uploads/{session_id}/targets": {
+      "get": {
+        "description": "Signed storage PUT URLs, or API PUT paths on a store that signs nothing.",
+        "operationId": "listTargets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Start",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTargetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No open upload of the caller's has this id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where to send the upload's missing files",
+        "tags": [
+          "bundles"
         ]
       }
     }

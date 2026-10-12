@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { AnalyzeTasks } from "@/components/analyze-control";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import {
   CustomBenchmarkForm,
@@ -509,6 +510,14 @@ function IdentityTasksPage({
           onBusyChange={setSelectionHeld}
           canCreate={capabilities.canWrite}
           locked={isCreating || benchmarkBusy}
+          actions={
+            <AnalyzeTasks
+              tasks={[...picked.values()].map((task) => ({
+                id: task.id,
+                label: `${task.org}/${task.name}`,
+              }))}
+            />
+          }
         />
       ) : null}
 
