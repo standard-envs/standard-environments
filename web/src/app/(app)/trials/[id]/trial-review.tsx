@@ -73,13 +73,20 @@ export function shouldOfferTrialAnalysis(
 }
 
 /** Present trial identity, retained evidence and grading without conflating access. */
+/** GE analyze for the run (job) this trial belongs to, beside Harbor's Analyze, which reads
+ *  the trial alone; it shares the page's cached trial read, so it fetches nothing more. */
+export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUserId: string }) {
+  const links = useTrialAssociation(trialId, devUserId, true);
+  const jobId = links.data?.jobId;
+  return jobId ? <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} /> : null;
+}
+
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
   const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
-  const runJobId = apiTrial ? association.data?.jobId ?? null : null;
 
   const intents = useMemo(
     () => ({
@@ -184,8 +191,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             model={transcript.model}
           />
         ) : null}
-        {/* GE analyze reads this trial's whole run; Harbor's Analyze above reads the trial. */}
-        {runJobId ? <AnalyzeControl target={{ kind: "jobs", jobIds: [runJobId] }} /> : null}
+        {apiTrial ? <TrialRunAnalyze trialId={trialId} devUserId={identity.userId} /> : null}
         {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
           <DownloadTrace
             trialId={trialId}

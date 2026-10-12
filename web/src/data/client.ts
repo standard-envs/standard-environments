@@ -1504,7 +1504,6 @@ export async function fetchGrade(
   };
 }
 
-/** Preserve the authoritative trial-to-task association for navigation. */
 /** The task and the run (job) a trial belongs to; a replay trial has the fixture task. */
 export async function fetchTrialLinks(
   trialId: string,
