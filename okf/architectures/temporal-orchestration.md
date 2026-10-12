@@ -18,10 +18,20 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
+    method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
   - by: "claude/rerun-cleanup"
     at: "2026-10-11T23:41:14Z"
     details: "Rerun cleanup (2026-10-11): attestation only. run-submission.md, which this note depends on, gained one clause on the web's rerun key; searched this note for rerun, Run again and idempotency key handling of a rerun, and nothing it describes changed."
     method: "Searched the note; not otherwise re-read."
+    status: pass
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
@@ -45,15 +55,6 @@ verified:
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."
     method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs and grader phase; its body names none of them; its one sandbox hit is the image-build setup failure kind, unchanged. Not re-read otherwise."
     status: pass
-  - by: "claude/repo-import-owner-trust"
-    at: "2026-10-11T22:00:00Z"
-    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
-    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
-  - by: "claude/in-app-plugins"
-    at: "2026-10-12T03:00:00Z"
-    details: "In-app plugins (2026-10-11): the control-queue paragraph names PluginRunWorkflow and the patched dispatcher pass that starts it; replaces this branch's earlier attestation that plugin_run jobs used JobWorkflow."
-    method: "Read the paragraph against ge_worker.plugin_runs (plugin_run_workflow_id, dispatch_start_plugin_runs), workflows/plugin_run.py, the dispatcher's patched pass and main.py's control worker registration."
-    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun, launch and run group submission; it describes the workflows, which a rerun starts through the same submit path as a launch, so no claim here moves."
@@ -63,6 +64,10 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the control-queue paragraph names PluginRunWorkflow and the patched dispatcher pass that starts it; replaces this branch's earlier attestation that plugin_run jobs used JobWorkflow."
+    method: "Read the paragraph against ge_worker.plugin_runs (plugin_run_workflow_id, dispatch_start_plugin_runs), workflows/plugin_run.py, the dispatcher's patched pass and main.py's control worker registration."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T22:10:00Z"

@@ -124,7 +124,7 @@ export async function forwardAuthenticatedRequest(
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher,
+    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, true, uploadBodyLimit(request, path),
   ));
 }
 
@@ -151,15 +151,36 @@ const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** True when *path* is one of `UPLOAD_ROUTES`; `proxy.ts`'s matcher skips exactly these. */
+/** Routes whose PUT streams one task file of an upload session: only a store that signs
+ *  no upload URL (a local one) names them; on GCS a file never comes this way. */
+const UPLOAD_PUT_ROUTES = [/^uploads\/[^/]+\/files\/\d+$/];
+
+/** True when *path* is an upload route of either method; `proxy.ts`'s matcher skips exactly these. */
 export function isUploadRoute(path: string[]): boolean {
   const route = path.join("/");
-  return UPLOAD_ROUTES.some((upload) => upload.test(route));
+  return [...UPLOAD_ROUTES, ...UPLOAD_PUT_ROUTES].some((upload) => upload.test(route));
 }
 
-/** True when *request* is a POST to one of `UPLOAD_ROUTES`. */
+/** True when *request* is a POST to one of `UPLOAD_ROUTES` or a PUT to one of `UPLOAD_PUT_ROUTES`. */
 function isUpload(request: Request, path: string[]): boolean {
-  return request.method === "POST" && isUploadRoute(path);
+  const route = path.join("/");
+  const routes = { POST: UPLOAD_ROUTES, PUT: UPLOAD_PUT_ROUTES }[request.method] ?? [];
+  return routes.some((upload) => upload.test(route));
+}
+
+// Reviewed: the 15-minute upload limit holds for this PUT as for every upload here; only a
+// store that signs nothing (local development) takes a file this way, never GCS.
+/** Mirrors MAX_BUNDLE_DECOMPRESSED_BYTES in packages/ge-core/src/ge_core/bundle.py: one file's cap. */
+const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
+
+/** Mirrors _LIST_BYTES in cli/src/ge_cli/_push.py: an upload session's file list, which the API parses whole. */
+const MAX_SESSION_LIST_BYTES = 1024 * 1024;
+
+/** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
+function uploadBodyLimit(request: Request, path: string[]): number | undefined {
+  const route = path.join("/");
+  if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
+  return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
@@ -195,7 +216,7 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  const limit = isUpload(request, path) ? undefined : API_KEY_BODY_BYTES;
+  const limit = isUpload(request, path) ? uploadBodyLimit(request, path) : API_KEY_BODY_BYTES;
   return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
     request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false, limit,
   ));
@@ -217,6 +238,6 @@ export async function forwardDevHeaderRequest(
     });
   }
   return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["X-Dev-User", devUserId], fetcher,
+    request, path, configuration, ["X-Dev-User", devUserId], fetcher, true, uploadBodyLimit(request, path),
   ));
 }

@@ -7,11 +7,15 @@ token; it is stored once, mode 0600, and never printed back.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
 import tarfile
-from collections.abc import Sequence
+import time
+import tomllib
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,6 +52,20 @@ CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
+#: Bytes of a file read, hashed or sent at a time.
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+#: Times one file is sent to storage before the push gives up on it.
+_UPLOAD_ATTEMPTS = 4
+#: A signed upload target lasts 15 minutes; one older than this is asked for again.
+_TARGET_FRESH_SECONDS = 600.0
+#: The platform takes an upload with no request for ten minutes as abandoned.
+_QUIET_SECONDS = 240.0
+#: The web bridge takes no larger request from an API key, bar a packed upload.
+_LIST_BYTES = 1024 * 1024
+
+
+class _Dropped(Exception):
+    """One file's upload to storage failed in a way worth trying again."""
 
 
 class PushRefused(ValueError):
@@ -210,17 +228,35 @@ class _CappedSink(io.BytesIO):
         return super().write(data)
 
 
-def pack(task_dir: Path) -> bytes:
-    """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+def publishable_files(root: Path) -> list[Path]:
+    """Harbor's publishable files under *root*, plus its `.gitignore`, in path order."""
     # harbor is a pinned dependency of ge-core, which the CLI depends on, so it is
     # always importable here (review note).
     from harbor.publisher.packager import Packager
 
-    root = task_dir.resolve()
     files = Packager.collect_files(root)
     if (root / ".gitignore").is_file():
         # The server selects files by this policy too, so it travels with them.
         files = sorted([*files, root / ".gitignore"], key=lambda f: f.relative_to(root))
+    return files
+
+
+def _member(archive: tarfile.TarFile, path: Path, name: str) -> tarfile.TarInfo:
+    """*path*'s tar header as *name*, owner and times zeroed. A second hard link to a
+    file already packed is written as the file it is, never as a link member."""
+    info = archive.gettarinfo(path, name)
+    if info.islnk():
+        info.type, info.linkname, info.size = tarfile.REGTYPE, "", path.stat().st_size
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.mtime = 0
+    return info
+
+
+def pack(task_dir: Path) -> bytes:
+    """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+    root = task_dir.resolve()
+    files = publishable_files(root)
     sink = _CappedSink()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (
@@ -234,10 +270,7 @@ def pack(task_dir: Path) -> bytes:
             unpacked += path.stat().st_size
             if unpacked > MAX_BUNDLE_DECOMPRESSED_BYTES:
                 raise PushRefused("the task unpacks past what the server accepts")
-            info = archive.gettarinfo(path, path.relative_to(root).as_posix())
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mtime = 0
+            info = _member(archive, path, path.relative_to(root).as_posix())
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
     return sink.getvalue()
@@ -292,12 +325,8 @@ def pack_skills(skills_dir: Path) -> bytes:
         for folder, paths in files:
             for path in paths:
                 name = f"{folder.name}/{path.relative_to(folder).as_posix()}"
-                info = archive.gettarinfo(path, name)
-                info.uid = info.gid = 0
-                info.uname = info.gname = ""
-                info.mtime = 0
                 with path.open("rb") as handle:
-                    archive.addfile(info, handle)
+                    archive.addfile(_member(archive, path, name), handle)
     return sink.getvalue()
 
 
@@ -324,15 +353,125 @@ def upload_skills(
     return response.json()
 
 
+def bundle_files(bundle: bytes) -> list[dict[str, Any]]:
+    """The files of a packed *bundle* as an upload session lists them: path, sha256,
+    size and whether it is executable, so the list is of the bytes that were checked."""
+    listed = []
+    with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
+        for member in archive:
+            body = archive.extractfile(member) if member.isreg() else None
+            if body is None:
+                # Left out of the list it would be left out of the task, unnoticed.
+                raise PushRefused(
+                    f"{member.name} is not a regular file; nothing uploaded"
+                )
+            digest = hashlib.sha256()
+            while chunk := body.read(UPLOAD_CHUNK_BYTES):
+                digest.update(chunk)
+            listed.append(
+                {
+                    "path": member.name,
+                    "digest": f"sha256:{digest.hexdigest()}",
+                    "size": member.size,
+                    "executable": bool(member.mode & 0o111),
+                }
+            )
+    return listed
+
+
+def _task_name(task_dir: Path) -> str | None:
+    """task.toml's `[task] name`, which lets the server skip files you already sent."""
+    try:
+        name = tomllib.loads((task_dir / "task.toml").read_text())["task"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return name if isinstance(name, str) else None
+
+
+class _Session:
+    """One open upload session, and when this push last spoke to the platform."""
+
+    def __init__(self, login: Login, client: httpx.Client, url: str, task: str):
+        """The session at *url*, opened just now for the task named *task*."""
+        self._login, self._client, self.url, self._task = login, client, url, task
+        self._spoke = time.monotonic()
+
+    def targets(self, start: int, limit: int | None = None) -> dict[str, Any]:
+        """A page of upload targets from ordinal *start*, at most *limit* of them."""
+        params = {"start": start} | ({} if limit is None else {"limit": limit})
+        page = self._client.get(
+            f"{self.url}/targets", params=params, headers=self._login.headers
+        )
+        if page.status_code != 200:
+            raise PushRefused(f"{self._task}: upload refused: {_detail(page)}")
+        self._spoke = time.monotonic()
+        return dict(page.json())
+
+    def alive(self) -> None:
+        """Read one target when the platform has heard nothing for a while, so a
+        long file sent straight to storage does not look like an abandoned push."""
+        if time.monotonic() - self._spoke > _QUIET_SECONDS:
+            self.targets(0, limit=1)
+
+
 def upload(
     login: Login,
     client: httpx.Client,
     task_dir: Path,
-    bundle: bytes,
     allow: list[str] | None = None,
+    bundle: bytes | None = None,
 ) -> dict[str, Any]:
-    """POST the packed *bundle* of *task_dir* to `/bundles`, with the `--allow` globs
-    the server's own credential check applies; returns the response."""
+    """Upload *task_dir* through an upload session: list the files of *bundle*, the pack
+    that was checked, send those the server lacks to storage, then finalize."""
+    # Reviewed: the pack is what the local scan and gate read, so its 256 MiB cap still
+    # bounds a push; a session's 2 GiB is for what those bytes unpack to.
+    bundle = pack(task_dir) if bundle is None else bundle
+    # The list is the checked pack's, so finalize refuses a file changed on disk since.
+    files = bundle_files(bundle)
+    listing = json.dumps(
+        {"task": _task_name(task_dir), "files": files, "allow": allow or []}
+    ).encode()
+    if len(listing) > _LIST_BYTES:
+        # A list the bridge would refuse goes as one packed upload instead.
+        return _upload_packed(login, client, task_dir, allow, bundle)
+    opened = client.post(
+        f"{login.url}/uploads",
+        headers={**login.headers, "Content-Type": "application/json"},
+        content=listing,
+    )
+    if opened.status_code != 201:
+        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(opened)}")
+    url = f"{login.url}/uploads/{opened.json()['session_id']}"
+    session = _Session(login, client, url, task_dir.name)
+    try:
+        start: int | None = 0
+        while start is not None:
+            page = session.targets(start)
+            signed = time.monotonic()
+            for target in page["items"]:
+                _send_file(session, login, client, task_dir, files, target, signed)
+            start = page.get("next_start")
+        done = client.post(f"{url}/finalize", headers=login.headers)
+        if done.status_code not in (200, 201):
+            raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
+        return dict(done.json())
+    except BaseException:
+        # A failed or interrupted push frees its slot at once; a finalized session
+        # answers not found and is left alone, as is a platform that cannot be reached.
+        with suppress(httpx.HTTPError):
+            client.delete(url, headers=login.headers)
+        raise
+
+
+def _upload_packed(
+    login: Login,
+    client: httpx.Client,
+    task_dir: Path,
+    allow: list[str] | None,
+    bundle: bytes,
+) -> dict[str, Any]:
+    """POST the checked *bundle* to `/bundles`, which a task with too many files for
+    a session's list still uses; its bytes pass through the web tier."""
     response = client.post(
         f"{login.url}/bundles",
         headers=login.headers,
@@ -341,7 +480,101 @@ def upload(
     )
     if response.status_code not in (200, 201):
         raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")
-    return response.json()
+    return dict(response.json())
+
+
+def _own_file(files: list[dict[str, Any]], target: dict[str, Any]) -> str:
+    """The path this push listed at the target's ordinal. A target naming any other
+    path or size is refused: the platform never chooses which local file is sent."""
+    ordinal = target.get("ordinal")
+    listed = (
+        files[ordinal]
+        if isinstance(ordinal, int) and 0 <= ordinal < len(files)
+        else None
+    )
+    if (
+        listed is None
+        or target.get("path") != listed["path"]
+        or target.get("size") != listed["size"]
+    ):
+        raise PushRefused("the platform named a file this push did not list")
+    return str(listed["path"])
+
+
+def _send_file(
+    session: _Session,
+    login: Login,
+    client: httpx.Client,
+    task_dir: Path,
+    files: list[dict[str, Any]],
+    target: dict[str, Any],
+    signed: float,
+) -> None:
+    """Send the file *target* names, signed at *signed*: again after a dropped upload,
+    and to a target read afresh once the one in hand is older than a URL stays good."""
+    for attempt in range(_UPLOAD_ATTEMPTS):
+        if time.monotonic() - signed > _TARGET_FRESH_SECONDS:
+            target = session.targets(int(target["ordinal"]), limit=1)["items"][0]
+            signed = time.monotonic()
+        path = task_dir / _own_file(files, target)
+        try:
+            return _send(login, client, path, target, session.alive)
+        except _Dropped:
+            if attempt + 1 == _UPLOAD_ATTEMPTS:
+                raise PushRefused(
+                    f"{path.name}: storage kept failing; push again"
+                ) from None
+
+
+def _send(
+    login: Login,
+    client: httpx.Client,
+    path: Path,
+    target: dict[str, Any],
+    alive: Callable[[], None] = lambda: None,
+) -> None:
+    """Send one file to its target: an API PUT carrying the key, or a signed storage
+    PUT that never sees it and calls *alive* between chunks."""
+    url = str(target["url"])
+    if target["protocol"] == "put":
+        if not url.startswith("/uploads/"):
+            raise PushRefused(f"the platform named an odd upload path: {url}")
+        with path.open("rb") as handle:
+            response = client.put(
+                f"{login.url}{url}", headers=login.headers, content=handle
+            )
+        if response.status_code != 204:
+            raise PushRefused(f"{path.name}: upload refused: {_detail(response)}")
+        return
+    if urlparse(url).scheme != "https":
+        raise PushRefused("the platform named a non-HTTPS upload URL")
+    size = int(target["size"])
+    if path.stat().st_size != size:
+        raise PushRefused(f"{path.name} changed after it was checked; nothing uploaded")
+
+    def chunks() -> Iterator[bytes]:
+        """The file a chunk at a time, keeping the session active in between."""
+        with path.open("rb") as handle:
+            while chunk := handle.read(UPLOAD_CHUNK_BYTES):
+                alive()
+                yield chunk
+
+    # The size header is in the signature: storage takes exactly *size* bytes or none.
+    headers = {
+        "x-goog-content-length-range": f"{size},{size}",
+        "Content-Length": str(size),
+    }
+    try:
+        response = client.put(url, content=chunks(), headers=headers)
+    except httpx.TransportError as exc:
+        raise _Dropped from exc
+    # Storage's own retryable answers: a timed-out request, a rate limit, a 5xx.
+    if response.status_code >= 500 or response.status_code in (408, 429):
+        raise _Dropped
+    if response.status_code not in (200, 201):
+        raise PushRefused(
+            f"{path.name}: storage refused the upload: {_detail(response)}"
+        )
 
 
 def trust(

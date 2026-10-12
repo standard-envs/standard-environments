@@ -255,3 +255,23 @@ def test_the_data_dir_is_the_scratch_folder() -> None:
     template = (COMPOSE.parent / "env.example").read_text().splitlines()
 
     assert [line for line in template if line.startswith("GE_DATA_DIR=")] == []
+
+
+def test_the_worker_is_told_the_plugin_run_job_from_terraform() -> None:
+    """The plugin-run project and account reach the worker from metadata through
+    deploy.env, never from the hand-kept env secret."""
+    worker = _services()["worker"]["environment"]
+    assert worker["GE_WORKER_PLUGIN_RUN_PROJECT"] == "${GE_PLUGIN_RUN_PROJECT:-}"
+    assert worker["GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT"] == (
+        "${GE_PLUGIN_RUN_SERVICE_ACCOUNT:-}"
+    )
+    assert worker["GE_WORKER_PLUGIN_RUN_JOB"] == "${GE_PLUGIN_RUN_JOB:-}"
+    assert worker["GE_WORKER_PLUGIN_RUN_REGION"] == "${GE_PLUGIN_RUN_REGION:-}"
+    startup = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    assert '"GE_PLUGIN_RUN_PROJECT=${project}"' in startup
+    account = "GE_PLUGIN_RUN_SERVICE_ACCOUNT=$(metadata ge-plugin-run-service-account)"
+    assert account in startup
+    assert "GE_PLUGIN_RUN_JOB=$(metadata ge-plugin-run-job)" in startup
+    assert "GE_PLUGIN_RUN_REGION=$(metadata ge-plugin-run-region)" in startup
+    example = (ROOT / "infra" / "main-vm" / "env.example").read_text()
+    assert not re.search(r"^GE_WORKER_PLUGIN_RUN_", example, re.MULTILINE)

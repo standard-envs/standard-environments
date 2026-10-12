@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
@@ -117,6 +117,15 @@ class WorkerSettings(BaseSettings):
     plugin_run_job: str = "ge-plugin-run"
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
+
+    @field_validator("plugin_run_job", "plugin_run_region", mode="before")
+    @classmethod
+    def _empty_keeps_default(cls, value: object, info: ValidationInfo) -> object:
+        """An empty value (compose with no VM metadata) keeps the default."""
+        if value == "" and info.field_name is not None:
+            return cls.model_fields[info.field_name].default
+        return value
+
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
     runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 

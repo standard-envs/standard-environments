@@ -33,6 +33,8 @@ report() {
   put_attribute release-generation "${generation}"
 }
 
+# The lines that name a release; deploy.env's other lines are config from release.conf.
+released() { grep -E '^GE_(RELEASE_COMMIT|CONTROL_PLANE_IMAGE|WEB_IMAGE)=' "$1" || true; }
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
 # `/<container> <restart count> <state>` per service, to compare across the settle window.
@@ -82,12 +84,18 @@ stop() {
 
 apply() {
   local release="$1" commit registry image repository ref sql temporal refs=()
+  local plugin_project plugin_account plugin_job plugin_region
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
   registry="$(conf GE_REGISTRY)"
   sql="$(conf GE_CLOUD_SQL_INSTANCE)"
   temporal="$(conf GE_TEMPORAL_ENDPOINT)"
+  # Optional: unset, the release still applies and plugin runs fail saying so.
+  plugin_project="$(conf GE_PLUGIN_RUN_PROJECT)"
+  plugin_account="$(conf GE_PLUGIN_RUN_SERVICE_ACCOUNT)"
+  plugin_job="$(conf GE_PLUGIN_RUN_JOB)"
+  plugin_region="$(conf GE_PLUGIN_RUN_REGION)"
   if [[ -z "${registry}" || -z "${sql}" || -z "${temporal}" || ! -f "${ROOT}/compose.yaml" ]]; then
     report "${commit} failed:config"
     return 0
@@ -107,11 +115,14 @@ apply() {
     umask 077
     printf '%s\n' "GE_RELEASE_COMMIT=${commit}" "GE_CONTROL_PLANE_IMAGE=${refs[0]}" \
       "GE_WEB_IMAGE=${refs[1]}" "GE_CLOUD_SQL_INSTANCE=${sql}" \
-      "GE_TEMPORAL_ENDPOINT=${temporal}" >"${ROOT}/deploy.env.new"
+      "GE_TEMPORAL_ENDPOINT=${temporal}" "GE_PLUGIN_RUN_PROJECT=${plugin_project}" \
+      "GE_PLUGIN_RUN_SERVICE_ACCOUNT=${plugin_account}" "GE_PLUGIN_RUN_JOB=${plugin_job}" \
+      "GE_PLUGIN_RUN_REGION=${plugin_region}" >"${ROOT}/deploy.env.new"
   )
-  # The previous release stays on disk for a rollback by hand; only a retry of the
-  # identical release (same commit and digests) keeps the older one there.
-  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s "${ROOT}/deploy.env" "${ROOT}/deploy.env.new"; then
+  # The previous release stays on disk for a rollback by hand; a re-apply of the same
+  # commit and digests (a retry, or a boot rerun with new config) keeps the older one.
+  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s <(released "${ROOT}/deploy.env") \
+    <(released "${ROOT}/deploy.env.new"); then
     cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
   fi
   mv "${ROOT}/deploy.env.new" "${ROOT}/deploy.env"

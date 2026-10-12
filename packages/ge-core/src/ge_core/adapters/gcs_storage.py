@@ -4,6 +4,7 @@ import asyncio
 import base64
 import gzip
 import hashlib
+import io
 import logging
 import os
 import shutil
@@ -49,7 +50,11 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     selected_entries,
 )
-from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.ports.storage import (
+    StagedObject,
+    StoredObject,
+    enforce_materialisation_logical_size,
+)
 from ge_core.storage_stream import (
     SMALL_OBJECT_BYTES,
     STREAM_CHUNK_BYTES,
@@ -236,6 +241,36 @@ def _prepare_layer_entry(target: Path, entry: LayerEntry) -> tuple[Path, Path] |
 def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
     os.replace(staged, output)
     output.chmod(mode)
+
+
+class _OneGeneration(io.RawIOBase):
+    """Reads one generation of a staging object a range at a time; once the object is
+    replaced that generation is gone, which a read reports as `FileNotFoundError`."""
+
+    def __init__(self, fetch: Callable[[int, int], bytes], size: int) -> None:
+        """Read *size* bytes through *fetch*, which is bound to the generation."""
+        super().__init__()
+        self._fetch = fetch
+        self._size = size
+        self._offset = 0
+        self._buffer = b""
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the next fetched range; 0 at the end."""
+        if not self._buffer:
+            if self._offset >= self._size:
+                return 0
+            end = min(self._offset + STREAM_CHUNK_BYTES, self._size)
+            self._buffer = self._fetch(self._offset, end - 1)
+            self._offset += len(self._buffer)
+        count = min(len(target), len(self._buffer))
+        target[:count] = self._buffer[:count]
+        self._buffer = self._buffer[count:]
+        return count
 
 
 class GcsStorage:
@@ -849,6 +884,11 @@ class GcsStorage:
     def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
         """One ranged read, retried on transient provider errors (blocking)."""
         blob = self._bucket.blob(key)
+        return self._fetch_blob_range(blob, f"object for {digest}", start, end)
+
+    def _fetch_blob_range(self, blob: Any, what: str, start: int, end: int) -> bytes:
+        """One ranged read of *blob*, at its generation when the handle names one,
+        retried on transient provider errors (blocking)."""
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 return cast(
@@ -860,7 +900,7 @@ class GcsStorage:
             except RequestRangeNotSatisfiable:
                 return b""
             except (NotFound, FileNotFoundError) as exc:
-                raise FileNotFoundError(f"no object for {digest}") from exc
+                raise FileNotFoundError(f"no {what}") from exc
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
@@ -1105,20 +1145,34 @@ class GcsStorage:
         refresh_lock: Any,
         signing_service_account: str,
         expires_seconds: int,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
     ) -> str:
         access_token = GcsStorage._fresh_token(credentials, refresh_lock)
         return str(
             blob.generate_signed_url(
                 version="v4",
                 expiration=timedelta(seconds=expires_seconds),
-                method="GET",
+                method=method,
+                headers=headers,
                 service_account_email=signing_service_account,
                 access_token=access_token,
             )
         )
 
     async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
-        blob = self._bucket.blob(_key_for(digest))
+        return await self._signed_url(
+            self._bucket.blob(_key_for(digest)), expires_seconds
+        )
+
+    async def _signed_url(
+        self,
+        blob: Any,
+        expires_seconds: int,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """A V4 URL for *method* on *blob*, signed through IAM, at most 15 minutes."""
         signing_service_account = self._signing_service_account
         if not (signing_service_account or "").strip():
             raise ValueError("GCS signed URLs require signing_service_account")
@@ -1133,4 +1187,102 @@ class GcsStorage:
             self._credential_refresh,
             signing_service_account,
             ttl,
+            method,
+            headers,
         )
+
+    def _staged_blob(self, name: str, version: str | None = None) -> Any:
+        """Staging object *name* under the swept `staging/` prefix, at generation
+        *version* when one is given."""
+        if not name or not name.replace("-", "").isalnum():
+            raise ValueError(f"staging name must be letters, digits and dashes: {name}")
+        generation = None if version is None else int(version)
+        return self._bucket.blob(f"staging/uploads/{name}", generation=generation)
+
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
+        """A signed PUT of exactly *size* bytes. The size header is honoured on a PUT
+        alone, so no resumable session, whose start ignores it, is signed."""
+        return await self._signed_url(
+            self._staged_blob(name),
+            expires_seconds,
+            "PUT",
+            {"x-goog-content-length-range": f"{size},{size}"},
+        )
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Upload *size* bytes of *reader* to the staging object, any earlier copy
+        deleted first so the write keeps the bucket's create-only rule."""
+        blob = self._staged_blob(name)
+        await self._delete_staging(blob)
+        hashing = HashingReader(reader)
+        async with self._operations:
+            await asyncio.to_thread(
+                blob.upload_from_file,
+                hashing,
+                size=size,
+                if_generation_match=0,
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+        trailing: bytes = await asyncio.to_thread(reader.read, 1)
+        if hashing.size != size or trailing:
+            raise CorruptObject("stream length does not match its declared size")
+
+    def open_staged(self, name: str) -> StagedObject:
+        """The staging object's current generation as a stream, a chunk per request."""
+        blob = self._staged_blob(name)
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                blob.reload(timeout=_TIMEOUT, retry=None)
+                break
+            except (NotFound, FileNotFoundError) as exc:
+                raise FileNotFoundError(f"nothing staged as {name}") from exc
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
+                    raise
+                time.sleep(0.05 * (2**attempt))
+        # The reloaded handle carries its generation, so every range is read from it.
+        what = f"staged upload {name} at the version first read"
+        reader = _OneGeneration(
+            lambda start, end: self._fetch_blob_range(blob, what, start, end),
+            int(blob.size or 0),
+        )
+        return StagedObject(cast("BinaryIO", reader), str(blob.generation))
+
+    async def publish_staged(
+        self, name: str, *, version: str, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Rewrite generation *version* of the staging object to its content address:
+        the client can still write the object, so the one read back is named."""
+        staging = self._staged_blob(name, version)
+        try:
+            await self._publish_staged(staging, digest, size, md5)
+        except (NotFound, FileNotFoundError) as exc:
+            raise CorruptObject("the staged upload changed after it was read") from exc
+        return StoredObject(digest=digest, size_bytes=size)
+
+    async def drop_staged(self, name: str, *, version: str) -> None:
+        """Delete generation *version* of the staging object; a refusal is logged."""
+        await self._delete_staging(self._staged_blob(name, version))
+
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete every generation staged under *prefix*; a refused listing or delete
+        is logged and left for the sweep."""
+        folder = self._staged_blob(prefix).name
+
+        def staged() -> list[Any]:
+            """Every generation of each staging object named from the prefix."""
+            return list(
+                self._client.list_blobs(
+                    self._bucket, prefix=folder, versions=True, timeout=_TIMEOUT
+                )
+            )
+
+        try:
+            blobs = await self._call(staged)
+        except Forbidden as exc:
+            _logger.warning("staged uploads %s* kept: listing refused: %s", folder, exc)
+            return
+        await asyncio.gather(*(self._delete_staging(blob) for blob in blobs))

@@ -35,6 +35,11 @@ verified:
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."
     method: "Searched the note for confirm_task_delete, is_transient, preview expired, purge and sandbox_preflight; the hits are source-list paths and passages about purges that these test edits do not touch. The rest of the note was not re-read."
     status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router and the threat-model row names session finalize among the checked paths; nothing this note describes changed."
+    method: "Read the main.py diff (one router include) and the threat-model row; Skill2Env intake and mint are unchanged."
+    status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
     details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."

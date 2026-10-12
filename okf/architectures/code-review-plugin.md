@@ -10,9 +10,9 @@ sources:
   - resource: ".github/workflows/code-review.yml"
   - resource: ".github/workflows/code-review-base-change.yml"
 verified:
-  by: "claude/okf-code-review-plugin"
-  at: "2026-10-12T04:30:00Z"
-  method: "Covers narrowed to code (2026-10-12, PR 851): the covers list now matches the coverage policy's required code paths, so a .md prompt template maps to no note; test_okf_requires_the_code_review_plugins_code_but_not_its_prompts failed with the wider covers and passes. New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review rounds on PR 847 corrected the validator and reviewer-independence sentences, the reviewer-step check (read against the generator's reviewer check script) and dropped the case count. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
+  by: "claude/okf-code-review-policy-test"
+  at: "2026-10-12T10:51:00Z"
+  method: "Snapshot exclusions (2026-10-12): generator/exclude.txt is covered and required; read against snapshot.build_case_repo, which drops its globs from every new case. Covers narrowed to code (2026-10-12, PR 851): the covers list now matches the coverage policy's required code paths, so a .md prompt template maps to no note; test_okf_requires_the_code_review_plugins_code_but_not_its_prompts failed with the wider covers and passes. New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review rounds on PR 847 corrected the validator and reviewer-independence sentences, the reviewer-step check (read against the generator's reviewer check script) and dropped the case count. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
   status: pass
 stale_after: "2027-04-01"
 related:
@@ -33,6 +33,7 @@ covers:
   - "packages/plugins/code-review/src/review_core/**/*.json"
   - "packages/plugins/code-review/generator/*.py"
   - "packages/plugins/code-review/generator/*.toml"
+  - "packages/plugins/code-review/generator/exclude.txt"
   - "packages/plugins/code-review/generator/rubric/*.py"
   - "packages/plugins/code-review/generator/rubric/*.sh"
   - "packages/plugins/code-review/generator/team/*.py"
