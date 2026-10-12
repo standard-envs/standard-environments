@@ -292,6 +292,9 @@ def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
         ("recall", "k01", 1.0),
         ("recall", "k02", 0.0),
     ]
+    reward = json.loads((tmp_path / "v" / "reward.json").read_text())
+    assert reward == {"reward": 0.5, "recall": 0.5, "precision": 1.0, "f1": 0.6667,
+                      "format": 1.0, "findings": 1}  # fmt: skip
 
 
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
