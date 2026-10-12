@@ -55,6 +55,8 @@ class Seen(list):
         self.opens: list[dict] = []
         self.sent: list[httpx.Request] = []
         self.cancelled: list[httpx.Request] = []
+        self.page_size = 100
+        self.target_starts: list[int] = []
 
 
 def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None:
@@ -75,6 +77,12 @@ def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None
             },
         )
     if path.endswith("/uploads/s1/targets"):
+        start = int(request.url.params.get("start", 0))
+        limit = min(
+            int(request.url.params.get("limit", seen.page_size)), seen.page_size
+        )
+        seen.target_starts.append(start)
+        files = list(enumerate(seen.opens[-1]["files"]))[start:]
         items = [
             {
                 "ordinal": ordinal,
@@ -83,9 +91,15 @@ def _upload_session(seen: Seen, request: httpx.Request) -> httpx.Response | None
                 "protocol": "put",
                 "url": f"/uploads/s1/files/{ordinal}",
             }
-            for ordinal, file in enumerate(seen.opens[-1]["files"])
+            for ordinal, file in files[:limit]
         ]
-        return httpx.Response(200, json={"items": items, "next_start": None})
+        return httpx.Response(
+            200,
+            json={
+                "items": items,
+                "next_start": files[limit][0] if len(files) > limit else None,
+            },
+        )
     if request.method == "PUT" and "/uploads/s1/files/" in path:
         seen.sent.append(request)
         return httpx.Response(204)
@@ -326,6 +340,39 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
     assert len(seen.sent) == 10
     assert "acme/a v1: uploaded, state draft, visibility private" in result.output
     assert "https://ge.test/tasks/id-b" in result.output
+
+
+def test_push_follows_the_next_start_cursor_across_target_pages(tmp_path, monkeypatch):
+    """A task with more files than one target page holds is sent whole: the CLI asks
+    for each later page from the cursor, sends every file once, and finalizes."""
+    task = make_task(tmp_path / "set" / "a", "acme/a")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Accept the finalize."""
+        body = {
+            "task": {
+                "task_id": "id-a",
+                "org": "acme",
+                "name": "a",
+                "version": 1,
+                "state": "draft",
+                "visibility": "private",
+                "contributor_id": "dev-contributor",
+            },
+            "created": True,
+        }
+        return httpx.Response(201, json=body)
+
+    seen = mock_platform(monkeypatch, handler)
+    seen.page_size = 2
+    result = runner.invoke(app, ["push", str(task)])
+
+    assert result.exit_code == 0, result.output
+    assert seen.target_starts == [0, 2, 4]
+    assert sorted(request.url.path for request in seen.sent) == [
+        f"/api/ge/uploads/s1/files/{ordinal}" for ordinal in range(5)
+    ]
+    assert [r.url.path for r in seen] == ["/api/ge/uploads/s1/finalize"]
 
 
 def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
