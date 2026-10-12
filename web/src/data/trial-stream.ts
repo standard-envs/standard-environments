@@ -1272,6 +1272,8 @@ async function fetchRecordedGrading(trialId: string): Promise<{
     return { details, invalid: false,
       error: legacy && !details ? "The grading report could not be read completely." : null };
   } catch {
+    // Upstream connection failures are logged by api-transport on the server.
+    // Keep a user-visible diagnostic here without logging raw report/parse data.
     return { details: null, invalid: false,
       error: "Grading details could not be loaded. Refresh to retry." };
   }

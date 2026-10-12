@@ -15,6 +15,11 @@ sources:
   - "images/verifier/README.md"
   - "services/api/tests/test_reward_details.py"
 verified:
+  - by: "codex/benchmark-step-manifest-review"
+    at: "2026-10-12T15:20:00Z"
+    details: "Extended stored-manifest ingestion coverage to step-local native rubric descriptions and indexed reasoning."
+    method: "Dependency-only: read the output-schema and ingestion paragraphs; the test extends native companion coverage without changing the RewardKit schema."
+    status: unknown
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T14:00:00Z"
     details: "Native report tests no longer infer an actual judge model from a task default; RewardKit output is unchanged."

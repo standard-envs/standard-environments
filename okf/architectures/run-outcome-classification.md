@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "codex/benchmark-step-manifest-review"
+    at: "2026-10-12T15:20:00Z"
+    details: "Documented the existing server-side transport logging boundary beside the retained-grading client fallback."
+    method: "Dependency-only: inspected the retained-grading fallback, its explicit UI diagnostic and api-transport connection logging; outcome classification was not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:44:03Z"
     details: "Historical repair fills absent criterion descriptions and reasoning without replacing scores or admitting invalid evidence."

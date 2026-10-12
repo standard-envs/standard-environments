@@ -1186,8 +1186,9 @@ async def test_a_grade_details_grader_ingests_criteria_and_reasoning(
     assert row.judge_model is None
 
 
+@pytest.mark.parametrize("step", [None, "research"])
 async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised(
-    session, users, tmp_path
+    session, users, tmp_path, step
 ) -> None:
     """SN-U11: details no longer depend on whether a gate happened to cache the
     task here; the job's own task is read from the store. Red before: None."""
@@ -1199,6 +1200,21 @@ async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialise
 
     jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
     payload = _write_apex_trial(jobs, bundles)
+    if step:
+        task_root = bundles / ("sha256-" + "c" * 64)
+        step_tests = task_root / "steps" / step / "tests"
+        step_tests.mkdir(parents=True)
+        (task_root / "tests/grading_config.json").rename(
+            step_tests / "grading_config.json"
+        )
+        trial_root = jobs / str(payload["trial_name"])
+        step_verifier = trial_root / "steps" / step / "verifier"
+        step_verifier.mkdir(parents=True)
+        (trial_root / "verifier/grade_details.json").rename(
+            step_verifier / "grade_details.json"
+        )
+        payload["verifier_result"] = {"rewards": {"reward": 0.0, f"{step}/reward": 0.0}}
+        (trial_root / "result.json").write_text(json.dumps(payload))
     bucket = LocalFileStorage(tmp_path / "cas")
     stored = await bucket.put_dir_layered(bundles / ("sha256-" + "c" * 64))
     shutil.rmtree(bundles)  # never materialised on this host
@@ -1222,9 +1238,21 @@ async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialise
 
     details = candidate.evidence.reward_details
     assert details is not None
+    dimension = f"{step}/reward" if step else "reward"
     assert (
-        details["reward"]["criteria"][0]["description"] == "States the impact is $7.1M"
+        details[dimension]["criteria"][0]["description"] == "States the impact is $7.1M"
     )
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    [row] = list(await session.scalars(sa.select(_criterion_table())))
+    assert row.dimension == dimension
+    assert row.description == "States the impact is $7.1M"
+    assert row.reasoning == "## Evidence\nA different figure."
 
 
 def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:
