@@ -12,7 +12,7 @@ sources:
 verified:
   by: "claude/okf-code-review-plugin"
   at: "2026-10-12T04:30:00Z"
-  method: "New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
+  method: "New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review round on PR 847 corrected the validator and reviewer-independence sentences. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
   status: pass
 stale_after: "2027-04-01"
 related:
@@ -41,9 +41,9 @@ covers:
 Nine skills in `src/plugin/skills/` make up the team:
 
 - An orchestrator starts seven reviewers in parallel: security, tests, correctness, architecture, code quality, compliance and language. Each reviewer writes `findings.<reviewer>.json`.
-- The orchestrator gives every reviewer the same fixed message and adds nothing else, so a reviewer never sees another reviewer's findings. Guidance meant for the reviewers belongs in their skills or in that message, not in the orchestrator's own text.
+- The orchestrator gives every reviewer the same fixed message and adds nothing else, so the message never passes on what another reviewer found. That is a prompt rule, not isolation: the reviewers share the checkout and the findings folder, so one could read a file a peer already wrote. Guidance meant for the reviewers belongs in their skills or in that message, not in the orchestrator's own text.
 - `review_core/aggregator` (`aggregate.py first-pass` and `finalize`) merges, de-duplicates and ranks the findings.
-- The validator skill checks the serious findings before anything is kept.
+- The validator skill checks only P0 and P1 findings (`VALIDATED_SEVERITIES` in `aggregator/validate.py`). `finalize` drops the ones it declines and keeps every other finding. A P0 or P1 left without an upheld verdict (no `validation.json`, a broken one, or a skipped finding) stays in and marks the run partial.
 
 ## How a pull request is reviewed (CI)
 
