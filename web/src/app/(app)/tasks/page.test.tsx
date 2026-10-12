@@ -763,6 +763,31 @@ describe("TasksPage", () => {
     );
   });
 
+  // Review (delete menus): a ticked task deleted from its row still reached the run section.
+  it("drops a task deleted from its row out of the run selection", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-zero",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: "task-token",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    expect(await screen.findByRole("region", { name: "Run selection" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Actions for .*page-zero/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull());
+  });
+
   it("offers no delete menus to a read-only identity", async () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     mockTaskLists(() => taskPage(0, "Mine"));

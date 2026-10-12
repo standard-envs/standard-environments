@@ -1039,6 +1039,26 @@ it("tells an empty benchmark how to fill it and offers no launch", async () => {
   expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });
 
+// Review (delete menus): a failed archive's message hid a later delete failure.
+it("shows the latest header failure, not an older one", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockRejectedValue(new Error("Archive failed: busy"));
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockRejectedValue(
+    new Error("Delete preview failed: busy"),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await chooseHeader(user, "Archive…");
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  expect(await screen.findByText("Archive failed: busy")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  await chooseHeader(user, "Delete…");
+
+  expect(await screen.findByText("Delete preview failed: busy")).toBeInTheDocument();
+  expect(screen.queryByText("Archive failed: busy")).toBeNull();
+});
+
 it("shows an archived benchmark read-only, with its runs", async () => {
   serve([member(1)], true);
   const user = userEvent.setup();
@@ -1047,10 +1067,14 @@ it("shows an archived benchmark read-only, with its runs", async () => {
 
   expect(await screen.findByRole("status")).toHaveTextContent("Archived.");
   await screen.findByRole("table", { name: "Benchmark tasks" });
-  for (const name of [/^Edit$/, /^Archive/, /Move/, /Remove/]) {
+  for (const name of [/Move/, /Remove/]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  // Review (delete menus): Edit and Archive moved into the header menu, so they are checked there.
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete…"]);
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("tab", { name: "Runs" }));
   expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
 });
@@ -1159,13 +1183,13 @@ it("says so when the benchmark is not the caller's", async () => {
   );
 });
 
-/** Opens a member row's `⋯` menu and picks one of its actions. */
 /** Opens the header's ⋯ menu and picks *action*. */
 async function chooseHeader(user: ReturnType<typeof userEvent.setup>, action: string) {
   await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
   await user.click(screen.getByRole("menuitem", { name: action }));
 }
 
+/** Opens a member row's `⋯` menu and picks one of its actions. */
 async function chooseRowAction(user: ReturnType<typeof userEvent.setup>, task: string, action: string) {
   await user.click(await screen.findByRole("button", { name: `Actions for ${task}` }));
   await user.click(screen.getByRole("menuitem", { name: action }));

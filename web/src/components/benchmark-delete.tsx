@@ -103,7 +103,16 @@ export function useBenchmarkDeletion(
     }
   }
 
-  return { preview, note, error, busy, start, confirm, keep: () => setPreview(null) };
+  return {
+    preview,
+    note,
+    error,
+    busy,
+    start,
+    confirm,
+    keep: () => setPreview(null),
+    clearError: () => setError(undefined),
+  };
 }
 
 /** The confirm a preview opens: what goes now and later, then Delete or Keep. */

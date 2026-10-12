@@ -71,8 +71,15 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** A task row's ⋯ menu holding Delete task…; the row shows the preview and confirm in place. */
-export function TaskDeleteMenu({ task }: { task: CorpusTask }) {
+/** A task row's ⋯ menu holding Delete task…; the row shows the preview and confirm in place,
+    and `onDeleted` hears of a version that is gone so the page can drop it from a selection. */
+export function TaskDeleteMenu({
+  task,
+  onDeleted,
+}: {
+  task: CorpusTask;
+  onDeleted?: (taskId: string) => void;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<TaskDeletionPreview>();
@@ -84,7 +91,7 @@ export function TaskDeleteMenu({ task }: { task: CorpusTask }) {
   /** Rereads every list a task delete changes. */
   function reread() {
     return Promise.all(
-      ["tasks", "custom-benchmarks", "runs", "run-groups", "repo-sources"].map((key) =>
+      ["tasks", "custom-benchmarks", "runs", "run-groups", "run-group", "repo-sources"].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] }),
       ),
     );
@@ -105,6 +112,7 @@ export function TaskDeleteMenu({ task }: { task: CorpusTask }) {
       // A 404 after a failed delete means it committed and its answer was lost: the row goes.
       if (failed && failure instanceof CustomBenchmarkRequestError && failure.status === 404) {
         setOpen(false);
+        onDeleted?.(task.id);
         await reread();
         return;
       }
@@ -127,6 +135,7 @@ export function TaskDeleteMenu({ task }: { task: CorpusTask }) {
     }
     setOpen(false);
     setBusy(false);
+    onDeleted?.(task.id);
     await reread();
   }
 

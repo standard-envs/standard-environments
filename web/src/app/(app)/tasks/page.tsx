@@ -118,6 +118,16 @@ function IdentityTasksPage({
   const shownPicks = held?.picks ?? runnablePicks;
 
   /** Checkbox state for one table's page; the cap counts both tables together. */
+  /** Drops a deleted version from the run selection, so it never reaches a launch. */
+  function unpick(taskId: string) {
+    setPicked((current) => {
+      if (!current.has(taskId)) return current;
+      const next = new Map(current);
+      next.delete(taskId);
+      return next;
+    });
+  }
+
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
     const selectable = rows.filter(isSelectable);
     const unpicked = selectable.filter((task) => !picked.has(task.id));
@@ -537,7 +547,7 @@ function IdentityTasksPage({
             actions={({ task }) => (
               <span className="flex items-center gap-1.5">
                 <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} /> : null}
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} /> : null}
               </span>
             )}
             ariaLabel="Forks"
@@ -596,7 +606,7 @@ function IdentityTasksPage({
             actions={({ task }) => (
               <span className="flex items-center gap-1.5">
                 <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} /> : null}
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} /> : null}
               </span>
             )}
             ariaLabel="My tasks"

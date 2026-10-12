@@ -77,6 +77,8 @@ it("drops the row when the re-preview after a failed delete finds the version go
 
   expect(await screen.findByRole("button", { name: "Actions for acme/page-zero" })).toBeInTheDocument();
   expect(reread).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+  // Review (delete menus): a group's own read changes too, as the other delete paths reread it.
+  expect(reread).toHaveBeenCalledWith({ queryKey: ["run-group"] });
 });
 
 it("ignores a preview that lands after Keep", async () => {

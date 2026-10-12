@@ -152,6 +152,7 @@ function CustomBenchmarkDetailView({
   async function saveFields(fields: CustomBenchmarkFields) {
     setBusy(true);
     setActionError(undefined);
+    removal.clearError();
     try {
       await updateCustomBenchmark(benchmarkId, fields);
       await refreshFields();
@@ -167,6 +168,7 @@ function CustomBenchmarkDetailView({
   async function archive() {
     setBusy(true);
     setActionError(undefined);
+    removal.clearError();
     try {
       await archiveCustomBenchmark(benchmarkId);
       // An archive frees its repository; the create form lists it again.
@@ -236,7 +238,14 @@ function CustomBenchmarkDetailView({
                         },
                       ]
                     : []),
-                  { label: "Delete…", tone: "danger" as const, onSelect: () => void removal.start() },
+                  {
+                    label: "Delete…",
+                    tone: "danger" as const,
+                    onSelect: () => {
+                      setActionError(undefined);
+                      void removal.start();
+                    },
+                  },
                 ]}
               />
             )
