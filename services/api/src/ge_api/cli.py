@@ -3881,7 +3881,7 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
 
 
 async def _run_retag_deployment(args: argparse.Namespace) -> int:
-    """Hand a stopped stack's job rows to the stack replacing it."""
+    """Hand a stopped stack's job rows and plugin runs to the stack replacing it."""
     try:
         async with session_scope() as session:
             report = await retag_job_deployment(
@@ -3893,7 +3893,7 @@ async def _run_retag_deployment(args: argparse.Namespace) -> int:
     verb = "would move" if args.dry_run else "moved"
     print(
         f"deployment {args.source} -> {args.target}: {verb} rows={report.rows} "
-        f"active={report.active}"
+        f"analyses={report.analyses} active={report.active}"
     )
     return 0
 

@@ -7,7 +7,7 @@ import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -37,6 +37,7 @@ from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
+from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.plugin_exec import (
@@ -165,13 +166,32 @@ class PluginRunActivities:
         client: Client | None = None,
         task_queue: str | None = None,
         sessions: async_sessionmaker[AsyncSession] | None = None,
+        deployment: str | None = None,
     ) -> None:
-        """*deps* is None when the deployment names no plugin job; queued runs are then
-        failed through *sessions* with the setting that is missing."""
+        """*deps* is None when this stack names no plugin job, and its queued runs fail
+        through *sessions*; only *deployment*'s own analyses are started or failed."""
         self._deps = deps
         self._client = client
         self._task_queue = task_queue
         self._sessions = sessions
+        self._deployment = deployment or get_settings().deployment
+
+    def _owns(self, analysis: Analysis | None) -> TypeGuard[Analysis]:
+        """Whether *analysis* is queued and this stack's to run; an unclaimed row not
+        yet launched becomes this stack's here (the caller holds its row lock)."""
+        if analysis is not None and analysis.deployment is None:
+            if analysis.execution is not None:
+                return False  # launched before the upgrade: its own workflow follows it
+            analysis.deployment = self._deployment
+        return (
+            analysis is not None
+            and analysis.status == AnalysisStatus.QUEUED
+            and analysis.deployment == self._deployment
+        )
+
+    def _unstarted(self) -> tuple[sa.ColumnElement[bool], ...]:
+        """Queued plugin analyses this stack launched and has not started yet."""
+        return (*_UNSTARTED, Analysis.deployment == self._deployment)
 
     def _ready(self) -> PluginRunDeps:
         """The deps, or the reason a run cannot start here."""
@@ -188,11 +208,18 @@ class PluginRunActivities:
             return 0
         if self._client is None:
             return 0
+        async with self._deps.sessions() as session, session.begin():
+            # A row an older API wrote has no owner: the first worker to look claims it.
+            await session.execute(
+                sa.update(Analysis)
+                .where(*_UNSTARTED, Analysis.deployment.is_(None))
+                .values(deployment=self._deployment)
+            )
         async with self._deps.sessions() as session:
             ids = list(
                 await session.scalars(
                     sa.select(Analysis.analysis_id)
-                    .where(*_UNSTARTED)
+                    .where(*self._unstarted())
                     .order_by(Analysis.created_at)
                     .limit(_PASS_LIMIT)
                 )
@@ -221,7 +248,7 @@ class PluginRunActivities:
         async with self._sessions() as session, session.begin():
             await session.execute(
                 sa.update(Analysis)
-                .where(*_UNSTARTED)
+                .where(*self._unstarted())
                 .values(
                     status=AnalysisStatus.FAILED,
                     error=_NO_JOB,
@@ -235,8 +262,10 @@ class PluginRunActivities:
         analysis is no longer queued."""
         deps = self._ready()
         async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
-            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+            analysis = await session.get(
+                Analysis, UUID(analysis_id), with_for_update=True
+            )
+            if not self._owns(analysis):
                 return ""
             found = _plugin(analysis)
             # Staging reads the target as its launcher: the same rules as launch apply.
@@ -250,7 +279,7 @@ class PluginRunActivities:
         )
         async with deps.sessions() as session, session.begin():
             analysis = await session.get(Analysis, UUID(analysis_id))
-            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+            if not self._owns(analysis):
                 return ""
             bind_recorded_round(analysis, recorded)
             if analysis.target_kind == AnalysisTarget.ROUND:
@@ -266,8 +295,10 @@ class PluginRunActivities:
         an empty `Launched` when the analysis was cancelled meanwhile."""
         deps = self._ready()
         async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
-            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+            analysis = await session.get(
+                Analysis, UUID(analysis_id), with_for_update=True
+            )
+            if not self._owns(analysis):
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
             if f"{found.name}@{found.version}" != analysis.producer:
@@ -407,6 +438,17 @@ class PluginRunActivities:
         """File the run from its result document, publish a sign-in the CLI refreshed,
         and delete the run's secret, whatever happened."""
         deps = self._ready()
+        async with deps.sessions() as session:
+            owner = await session.scalar(
+                sa.select(Analysis.deployment).where(
+                    Analysis.analysis_id == UUID(analysis_id)
+                )
+            )
+        if owner is not None and owner != self._deployment:
+            # Another stack owns this run: stop only an execution this workflow started.
+            if launched is not None and launched.execution:
+                await deps.jobs.cancel(launched.execution)
+            return
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:

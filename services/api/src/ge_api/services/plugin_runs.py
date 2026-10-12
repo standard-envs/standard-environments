@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -370,8 +371,14 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            # An unstamped match from an older API is adopted, not launched again.
+            sa.or_(
+                Analysis.deployment == current_deployment(),
+                Analysis.deployment.is_(None),
+            ),
         )
         .order_by(Analysis.created_at.desc())
+        .with_for_update()
     )
     rows = list(candidates)
     if not rows:
@@ -385,7 +392,10 @@ async def _active_launch(
     for analysis_id, job_id in links:
         jobs[analysis_id].add(job_id)
     wanted = set(spec.job_ids)
-    return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    if match is not None and match.deployment is None and match.execution is None:
+        match.deployment = current_deployment()  # this stack's worker now starts it
+    return match
 
 
 async def plugin_settings(

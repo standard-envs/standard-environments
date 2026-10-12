@@ -119,10 +119,22 @@ async def test_launch_options_follow_the_admins_switch(client, session, users) -
     assert states["off"] == ("off", "off")
 
 
-async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) -> None:
-    """The analysis is the launcher's, queued with the admin's CLI and model; nothing
-    is submitted to a run lane."""
+def _stack(monkeypatch, name: str) -> None:  # noqa: ANN001
+    """Make this API stack's deployment name *name*, as `GE_DEPLOYMENT_NAME` would."""
+    from types import SimpleNamespace
+
+    from ge_api.db import base
+
+    monkeypatch.setattr(base, "get_settings", lambda: SimpleNamespace(deployment=name))
+
+
+async def test_a_launch_queues_an_analysis_and_no_job(
+    client, session, users, monkeypatch
+) -> None:
+    """The analysis is the launcher's, queued with the admin's CLI and model and stamped
+    with this stack's deployment; nothing is submitted to a run lane."""
     await _set_up(client)
+    _stack(monkeypatch, "stack-a")
     group_id = (await _custom_run_group(session, OWNER)).group_id
     _, jobs_before = await _counts(session)
 
@@ -139,6 +151,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) ->
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
+    assert row.deployment == "stack-a"  # only this stack's worker starts it
     assert (row.execution, row.started_at) == (None, None)
     assert (await _counts(session))[1] == jobs_before
 
@@ -185,6 +198,67 @@ async def test_a_second_click_returns_the_queued_launch(client, session, users) 
 
     assert first.json()["analysis_id"] == second.json()["analysis_id"]
     assert (await _counts(session))[0] == analyses_before + 1
+
+
+async def test_another_stacks_queued_run_does_not_stand_in_for_a_launch_here(
+    client, session, users, monkeypatch
+) -> None:
+    """Review (PR 884): a queued run the VM launched is never returned to a launch on
+    this laptop, whose worker would never start it; the launch queues its own."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    _stack(monkeypatch, "prod")
+    theirs = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+
+    _stack(monkeypatch, "local-djb")
+    mine = await _launch(client, group_id=group_id)
+
+    assert mine.status_code == 201, mine.text
+    assert mine.json()["analysis_id"] != theirs
+    row = await session.get(Analysis, UUID(mine.json()["analysis_id"]))
+    assert row is not None and row.deployment == "local-djb"
+
+
+async def test_a_relaunch_adopts_the_unstamped_run_an_older_api_queued(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 888): a run the old API queued has no stamp; launching the same target
+    again on the new API returns it, stamped here, instead of queuing a second."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment = None
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment == "local-djb"
+
+
+async def test_a_relaunch_never_restamps_an_unstamped_run_already_executing(
+    client, session, users, monkeypatch
+) -> None:
+    """Security review (PR 888): the dedupe returns an unstamped run that is already
+    executing but leaves it unstamped, so the stack that launched it still files it."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment, row.execution = None, "ge-plugin-run-x1"
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment is None
 
 
 async def test_refused_launches_create_nothing(client, session, users) -> None:
