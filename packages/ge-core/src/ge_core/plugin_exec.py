@@ -459,6 +459,9 @@ async def store_traces(
                 ):
                     raise ValueError("not the file that was checked")
                 # Masked straight into the upload: no second copy in the job's memory.
+                # Review (PR 883), edge case: a stream failing midway leaves its masked
+                # object cut short (logged below); the job's account may only create,
+                # by the principal's choice, so it cannot delete it.
                 with store.open_write(trace_name(analysis_id, name)) as target:
                     _mask_stream(source, target, material)
             kept += 1
