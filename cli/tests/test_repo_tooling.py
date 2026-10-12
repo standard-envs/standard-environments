@@ -3748,3 +3748,103 @@ def test_okf_resolver_stages_only_the_note_it_resolved(
         check=True,
     )
     assert "okf/other.md" not in staged.stdout.split()
+
+
+def test_okf_resolver_refuses_a_null_field_its_hunk_would_drop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A field theirs added as `null` inside the conflict is not mistaken for absent."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ).replace(
+            'timestamp: "2026-10-12T04:00:00Z"\n',
+            'timestamp: "2026-10-12T04:00:00Z"\nreviewed: null\n',
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_chains_a_method_only_one_side_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `method` only ours added to a base without one gains no empty segment."""
+
+    def record(by: str, details: str, method: str | None) -> str:
+        """A mapping, with `method` left out when None."""
+        lines = _single(by, details, method or "-")
+        return lines if method else lines.replace('  method: "-"\n', "")
+
+    note = _conflicted_note(
+        tmp_path,
+        _note(record("claude/first", "First.", None), timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            record("claude/ours", "Ours. Earlier: First.", "Read ours."),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            record("claude/theirs", "Theirs. Earlier: First.", None),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["method"] == "Read ours."
+
+
+def test_okf_resolver_refuses_both_sides_turning_a_list_into_one_mapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list base both sides replaced with a mapping would lose its history."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single("claude/ours", "Ours.", "Read ours."),
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _single("claude/theirs", "Theirs.", "Read theirs."),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_refuses_a_timestamp_one_side_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ours deleted `timestamp:` while theirs bumped it: a person decides."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ).replace('timestamp: "2026-10-12T05:00:00Z"\n', ""),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before

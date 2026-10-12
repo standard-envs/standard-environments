@@ -125,17 +125,17 @@ def _chained(base: Any, mine: Any, other: Any) -> str:
     chain both started from; refuses a side that rewrote that shared chain."""
     shared = str(base).split(_EARLIER) if base else []
 
-    def new(chain: str) -> list[str]:
-        """The segments a side put ahead of the shared chain."""
-        segments = chain.split(_EARLIER)
+    def new(chain: Any) -> list[str]:
+        """The segments a side put ahead of the shared chain; none for a missing one."""
+        segments = str(chain).split(_EARLIER) if chain else []
         if not shared:
             return segments
         if segments[-len(shared) :] != shared:
             raise ValueError("a side rewrote the attestation history both started from")
         return segments[: -len(shared)]
 
-    ours_new = new(str(mine))
-    theirs_new = [segment for segment in new(str(other)) if segment not in ours_new]
+    ours_new = new(mine)
+    theirs_new = [segment for segment in new(other) if segment not in ours_new]
     return _EARLIER.join(ours_new + theirs_new + shared)
 
 
@@ -147,7 +147,7 @@ def _changeover(
     if not isinstance(base, dict) or not listed or _parsed(listed[-1]) != [base]:
         raise ValueError("the sides disagree on the shape of `verified:`")
     for key in ("details", "method"):
-        _chained(base.get(key), record.get(key, ""), base.get(key))
+        _chained(base.get(key), record.get(key), base.get(key))
     lines = [line for key, value in record.items() for line in _field(key, value)]
     entry = ["  - " + lines[0][2:], *("  " + line for line in lines[1:])]
     return [line for item in listed[:-1] for line in item] + entry
@@ -159,6 +159,8 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     mine, other = _meta(ours).get("verified"), _meta(theirs).get("verified")
     if isinstance(mine, dict) and isinstance(other, dict):
         held = _meta(base).get("verified") if base else None
+        if held is not None and not isinstance(held, dict):
+            raise ValueError("the sides disagree on the shape of `verified:`")
         start = held if isinstance(held, dict) else {}
         if start and start in (mine, other):
             # One side left the record as it was: the other side's whole record stands.
@@ -175,9 +177,11 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
             )
         merged = {key: value for key, value in merged.items() if value is not _ABSENT}
         for key in ("details", "method"):
-            merged[key] = _chained(
-                start.get(key), mine.get(key, ""), other.get(key, "")
-            )
+            chain = _chained(start.get(key), mine.get(key), other.get(key))
+            if chain:
+                merged[key] = chain
+            else:
+                merged.pop(key, None)
         return [line for key, value in merged.items() for line in _field(key, value)]
     base_verified = _meta(base).get("verified") if base else None
     if isinstance(mine, list) and isinstance(other, dict):
@@ -242,7 +246,10 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
     for key in set(b) | set(o) | set(t):
         if key in ("verified", "timestamp"):
             continue
-        if got.get(key) != _expected(b.get(key), o.get(key), t.get(key)):
+        wanted = _expected(
+            b.get(key, _ABSENT), o.get(key, _ABSENT), t.get(key, _ABSENT)
+        )
+        if got.get(key, _ABSENT) != wanted:
             raise ValueError(f"field {key!r} did not merge cleanly")
     mine, other = o.get("verified"), t.get("verified")
     if isinstance(mine, list) and isinstance(other, list):
@@ -287,6 +294,8 @@ def resolve(path: str) -> str:
     stamp = _timestamp(ours, theirs)
     end = lines.index("---", 1)
     if stamp is not None:
+        if not any(line.startswith("timestamp:") for line in lines[:end]):
+            raise ValueError("a side deleted `timestamp:` the other changed")
         lines[:end] = [
             stamp if line.startswith("timestamp:") else line for line in lines[:end]
         ]
