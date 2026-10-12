@@ -250,8 +250,7 @@ def test_publish_refuses_a_slug_that_belongs_to_another_pull_request(tmp_path):
     """A right --pr with a mistyped --slug must not publish the other case."""
     root = _private_root(tmp_path)
     sources = _public_source(tmp_path, root)
-    for evals in (ADD.TEAM_TASKS,):
-        (root / evals / "vo-x9").mkdir(parents=True)
+    (root / ADD.TEAM_TASKS / "vo-x9").mkdir(parents=True)
     public = tmp_path / "public"
     with pytest.raises(ADD.CaseError, match="pull request 9, not 10"):
         ADD.publish("owner/voiceover", 10, "vo-x9", root, public, lambda _: False, sources)
@@ -279,13 +278,11 @@ def test_publish_refuses_the_private_checkout_as_the_public_one(tmp_path):
     """--public naming the private checkout would delete each task before copying it."""
     root = _private_root(tmp_path)
     sources = _public_source(tmp_path, root)
-    for evals in (ADD.TEAM_TASKS,):
-        (root / evals / "vo-x9").mkdir(parents=True)
-        (root / evals / "vo-x9" / "task.toml").write_text("x\n")
+    (root / ADD.TEAM_TASKS / "vo-x9").mkdir(parents=True)
+    (root / ADD.TEAM_TASKS / "vo-x9" / "task.toml").write_text("x\n")
     with pytest.raises(ADD.CaseError, match="is the private checkout"):
         ADD.publish("owner/voiceover", 9, "vo-x9", root, root / ".", lambda _: False, sources)
-    for evals in (ADD.TEAM_TASKS,):
-        assert (root / evals / "vo-x9" / "task.toml").read_text() == "x\n"
+    assert (root / ADD.TEAM_TASKS / "vo-x9" / "task.toml").read_text() == "x\n"
 
 
 def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
@@ -442,17 +439,15 @@ def test_republishing_replaces_the_public_tasks_with_no_stale_file_left(tmp_path
     root = _private_root(tmp_path)
     sources = _public_source(tmp_path, root)
     public = tmp_path / "public"
-    for evals in (ADD.TEAM_TASKS,):
-        (root / evals / "vo-x9").mkdir(parents=True)
-        (root / evals / "vo-x9" / "task.toml").write_text("new\n")
-        (public / evals / "vo-x9").mkdir(parents=True)
-        (public / evals / "vo-x9" / "task.toml").write_text("old\n")
-        (public / evals / "vo-x9" / "obsolete.md").write_text("gone\n")
+    (root / ADD.TEAM_TASKS / "vo-x9").mkdir(parents=True)
+    (root / ADD.TEAM_TASKS / "vo-x9" / "task.toml").write_text("new\n")
+    (public / ADD.TEAM_TASKS / "vo-x9").mkdir(parents=True)
+    (public / ADD.TEAM_TASKS / "vo-x9" / "task.toml").write_text("old\n")
+    (public / ADD.TEAM_TASKS / "vo-x9" / "obsolete.md").write_text("gone\n")
     ADD.publish("owner/voiceover", 9, "vo-x9", root, public, lambda _: False, sources)
-    for evals in (ADD.TEAM_TASKS,):
-        names = sorted(p.name for p in (public / evals / "vo-x9").iterdir())
-        assert names == ["task.toml"]
-        assert (public / evals / "vo-x9" / "task.toml").read_text() == "new\n"
+    names = sorted(p.name for p in (public / ADD.TEAM_TASKS / "vo-x9").iterdir())
+    assert names == ["task.toml"]
+    assert (public / ADD.TEAM_TASKS / "vo-x9" / "task.toml").read_text() == "new\n"
 
 
 def test_a_ge_case_that_fails_to_write_leaves_no_folder_and_can_be_retried(tmp_path):
