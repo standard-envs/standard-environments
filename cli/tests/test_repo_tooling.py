@@ -3355,3 +3355,34 @@ def test_okf_resolver_refuses_sides_that_disagree_on_the_attestation_shape(
     assert _run_resolver(tmp_path, monkeypatch) == 1
     assert note.read_text() == before
     assert "disagree on the shape of `verified:`" in capsys.readouterr().err
+
+
+def test_okf_resolver_keeps_a_structured_field_in_a_mapping_attestation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): a nested extension field was written as invalid YAML."""
+
+    def side(by: str, words: str) -> str:
+        """One side's mapping, carrying a nested `source:` the schema allows."""
+        return _single(
+            by, f"{words} Earlier: First.", f"Read {by}. Earlier: Read first."
+        )
+
+    nested = '  source:\n    kind: "test"\n'
+    note = _conflicted_note(
+        tmp_path,
+        _note(
+            _single("claude/first", "First.", "Read first.") + nested,
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(side("claude/ours", "Ours.") + nested, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            side("claude/theirs", "Theirs.") + nested, timestamp="2026-10-11T00:00:00Z"
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["source"] == {"kind": "test"}
+    assert verified["details"] == "Ours. Earlier: Theirs. Earlier: First."

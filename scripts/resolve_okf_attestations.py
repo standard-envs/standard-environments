@@ -64,6 +64,8 @@ def _ours_in_hunks(text: str) -> str:
         ours_end = next(
             (j for j in range(index + 1, middle) if lines[j].startswith(_BASE)), middle
         )
+        # A field only theirs changed inside this hunk is dropped here, and `_check`
+        # then refuses the note: a person merges it, never a guess.
         out.extend(lines[index + 1 : ours_end])
         index = stop + 1
     return "\n".join(out)
@@ -103,6 +105,15 @@ def _quoted(value: str) -> str:
     return yaml.safe_dump(value, default_style='"', width=10**9).strip()
 
 
+def _field(key: str, value: Any) -> list[str]:
+    """One mapping attestation field as indented lines: text double-quoted, `status`
+    and any nested value as YAML writes them."""
+    if isinstance(value, str) and key != "status":
+        return [f"  {key}: {_quoted(value)}"]
+    dumped = yaml.safe_dump({key: value}, sort_keys=False, width=10**9)
+    return [f"  {line}" for line in dumped.rstrip("\n").split("\n")]
+
+
 def _chained(base: Any, mine: Any, other: Any) -> str:
     """One "Earlier:" chain merged three ways: our new segments, theirs, then the
     chain both started from; refuses a side that rewrote that shared chain."""
@@ -136,10 +147,7 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
             merged[key] = _chained(
                 start.get(key), mine.get(key, ""), other.get(key, "")
             )
-        return [
-            f"  {key}: {_quoted(value) if key != 'status' else value}"
-            for key, value in merged.items()
-        ]
+        return [line for key, value in merged.items() for line in _field(key, value)]
     if not (isinstance(mine, list) and isinstance(other, list)):
         raise ValueError("the sides disagree on the shape of `verified:`")
     base_verified = _meta(base).get("verified") if base else None
