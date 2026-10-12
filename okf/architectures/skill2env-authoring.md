@@ -31,9 +31,9 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:34:30Z"
-    details: "Attestation only (task storage unreachable, 2026-10-12): main.py and sandbox.py add the admission 503; nothing this note describes changes."
-    method: "Searched the body for admission_view, 503 and TransportError; the one 503 hit is Skill2Env's own upstream limit, unrelated."
+    at: "2026-10-12T09:07:32Z"
+    details: "Task storage unreachable (2026-10-12): the receipt-gated execution paragraph says a store outage while a launch reads the creation receipt (skill2env.runnable_generated_tasks, under task_storage_reachable) answers 503 with a retry message."
+    method: "Read that sentence against skill2env.runnable_generated_tasks, services/task_storage.py and main._task_storage_unreachable. Searched the rest of the body for admission_view, 503 and TransportError; the one other 503 hit is Skill2Env's own upstream limit, unrelated. The rest of the note was not re-read."
   - by: "claude/task-delete"
     at: "2026-10-12T03:59:31Z"
     details: "Attestation only: main.py mounts one more router (task_deletion). Read the owned-deletion paragraph against services/owned_run_deletion.py: unchanged; the new task delete calls preview_owned_deletion and delete_owned_runs as they stand."
@@ -374,7 +374,9 @@ Local Docker conversions and real solver trials have been exercised; the
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
-on Docker and GCP Batch. The task remains private and draft; execution does not approve
+on Docker and GCP Batch. When the task store cannot be reached as a launch reads the creation
+receipt (`skill2env.runnable_generated_tasks`), the launch answers 503 with a retry message
+instead of a 500 (`services/task_storage.py`). The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation. A generated task's org is
 `skill2env-` plus a hash of its owner, and its first mint claims that org for the
 owner (`task-orgs.md`).
