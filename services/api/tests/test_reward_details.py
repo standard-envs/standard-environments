@@ -1183,7 +1183,7 @@ async def test_a_grade_details_grader_ingests_criteria_and_reasoning(
     assert row.description == "States the impact is $7.1M"
     assert row.reasoning == "## Evidence\nA different figure."
     assert row.passed is False and row.raw == "fail"
-    assert row.judge_model == "vertex_ai/gemini-2.5-flash"
+    assert row.judge_model is None
 
 
 async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised(

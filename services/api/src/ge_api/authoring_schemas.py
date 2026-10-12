@@ -47,6 +47,11 @@ type AuthoringErrorCode = Literal[
 ]
 
 
+type Aggregation = Literal[
+    "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass", "reported"
+]
+
+
 class AuthenticationErrorRead(BaseModel):
     detail: str
 
@@ -262,6 +267,8 @@ class JudgeRubricRead(BaseModel):
 
 
 class DraftCriterionRead(BaseModel):
+    """One criterion with its source and supported editing capabilities."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -286,16 +293,11 @@ class RubricDocumentRead(BaseModel):
 
 
 class TaskCriteriaRead(BaseModel):
+    """Structured criteria and preserved native rubric documents."""
+
     model_config = ConfigDict(from_attributes=True)
 
-    aggregation: Literal[
-        "weighted_mean",
-        "all_pass",
-        "any_pass",
-        "threshold",
-        "required_pass",
-        "reported",
-    ]
+    aggregation: Aggregation
     criteria: list[DraftCriterionRead]
     rubric_documents: list[RubricDocumentRead] = Field(default_factory=list)
 

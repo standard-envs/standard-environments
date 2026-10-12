@@ -944,7 +944,8 @@ def test_a_rootless_multi_step_bundle_projects_its_first_declared_step(
     [
         (
             "tests/grading_config.json",
-            '{"verifiers":[{"verifier_id":"city","verifier_values":{"criteria":"States RMS is 1.00"}}]}',
+            '{"verifiers":[{"verifier_id":"city","verifier_values":'
+            '{"criteria":"States RMS is 1.00"}}]}',
             True,
         ),
         ("tests/rubric.md", "# Rubric\nStates RMS is 1.00", False),

@@ -121,7 +121,7 @@ def test_grade_details_become_criteria_with_the_tasks_own_wording(
     assert row.score == 0.0 and row.passed is False
     assert row.raw == "fail"
     assert row.reasoning is not None and row.reasoning.startswith("## Evidence")
-    assert row.kind == "llm" and row.judge_model == "vertex_ai/gemini-2.5-flash"
+    assert row.kind == "llm" and row.judge_model is None
     assert details["reward"]["score"] == 0.0
 
 

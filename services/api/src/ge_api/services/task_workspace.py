@@ -129,7 +129,12 @@ def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
             continue
         if len(sources) >= MAX_CRITERION_FILES:
             raise AuthoringValidationError("task has too many criterion files")
-        source = _read_text(candidate, label=path)
+        try:
+            source = _read_text(candidate, label=path)
+        except AuthoringValidationError as exc:
+            if candidate.name not in RUBRIC_DOCUMENT_NAMES:
+                raise
+            source = f"Rubric could not be read: {exc}"
         total += len(source.encode("utf-8"))
         if total > MAX_MANIFEST_BYTES:
             raise AuthoringValidationError("task criteria sources exceed 16 MiB")

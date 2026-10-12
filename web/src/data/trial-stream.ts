@@ -1252,17 +1252,7 @@ export async function retryTrialGrading(
   return parsed.data.job_id;
 }
 
-/**
- * The verifier's verdict for one trial: `reward.json`'s numbers from the API,
- * `reward-details.json`'s per-criterion detail from the traces route.
- *
- * The two halves are fetched separately because they live in different places
- * for a real reason — the dimension scores are indexed rows (that is what
- * makes "trials scoring under 0.5" a query), and the per-criterion detail is a
- * file we deliberately did not shred into columns. Neither half is required:
- * a scored trial with no detail file renders as a number with nothing behind
- * it, which is exactly what it is.
- */
+/** Read retained explanations and report failures without discarding scores. */
 async function fetchRecordedGrading(trialId: string): Promise<{
   details: RewardDetails | null; error: string | null; invalid: boolean;
 }> {

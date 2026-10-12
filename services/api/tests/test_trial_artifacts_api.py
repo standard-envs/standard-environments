@@ -3022,13 +3022,33 @@ def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
 
 
 @pytest.mark.parametrize("step", [None, "research"])
+@pytest.mark.parametrize("authority", ["invalid", "absent"])
 async def test_native_grading_report_is_readable_without_changing_authority(
-    client, session, users, tmp_path, step
+    client, session, users, tmp_path, step, authority, bundle_storage
 ):
     """Retained native explanations are readable even when indexing refused evidence."""
     task = await _task(session, name="native-report", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
-    trial.harbor_payload = {"_ge_evidence_authority": "invalid"}
+    trial.harbor_payload = {"_ge_evidence_authority": authority}
+    task_root = tmp_path / "task-rubric"
+    companion = (
+        task_root / (f"steps/{step}/tests" if step else "tests") / "grading_config.json"
+    )
+    companion.parent.mkdir(parents=True)
+    companion.write_text(
+        json.dumps(
+            {
+                "verifiers": [
+                    {
+                        "verifier_id": "ver_city",
+                        "verifier_values": {"criteria": "States RMS is 1.00"},
+                    }
+                ],
+                "grading_settings": {"llm_judge_model": "task-default-not-actual"},
+            }
+        )
+    )
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
     await session.flush()
     root = Path(trial.trial_uri.removeprefix("file://"))
     directory = root / "steps" / step / "verifier" if step else root / "verifier"
@@ -3063,6 +3083,11 @@ async def test_native_grading_report_is_readable_without_changing_authority(
         data["details"][dimension]["criteria"][0]["reasoning"]
         == "The table states 1.00."
     )
+    assert (
+        data["details"][dimension]["criteria"][0]["description"] == "States RMS is 1.00"
+    )
+    assert data["details"][dimension]["judge"]["model"] is None
+    assert data["status"] == "available"
     assert data["evidence_invalid"] is True
     assert data["sources"] == [report.relative_to(root).as_posix()]
     denied = await client.get(
@@ -3076,4 +3101,107 @@ async def test_native_grading_report_is_readable_without_changing_authority(
         item["name"] for item in listing.json()
     ]
     await session.refresh(trial)
-    assert trial.harbor_payload["_ge_evidence_authority"] == "invalid"
+    assert trial.harbor_payload["_ge_evidence_authority"] == authority
+
+
+@pytest.mark.parametrize(
+    "payload", ["not json", "[" * 2000], ids=["malformed", "nested"]
+)
+async def test_invalid_retained_report_is_explicitly_incomplete(
+    client, session, users, tmp_path, payload
+):
+    """Malformed and deeply nested reports return a diagnostic, not an empty score."""
+    task = await _task(
+        session, name="invalid-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    report = root / "verifier" / "grade_details.json"
+    report.write_text(payload)
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert response.json()["details"] is None
+    assert response.json()["errors"]
+
+
+async def test_stored_step_report_is_catalogued_and_normalized(tmp_path):
+    """A shipped manifest exposes step reports with their own rubric companions."""
+    import asyncio
+    from pathlib import PurePosixPath
+
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_api.services.run_outputs import StoredTree
+    from ge_api.services.trial_artifacts import list_artifacts
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+    root = tmp_path / "shipped"
+    path = root / "trial/steps/research/verifier/grade_details.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {"verifier_id": "city", "score": 1, "status": "ok"}
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(root)
+    entries = decode_layer_manifest(await read_layer_manifest(storage, stored.digest))
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=PurePosixPath("trial"),
+        job_dir=PurePosixPath("."),
+        agent_name="agent",
+        tree=StoredTree(storage, {entry.path: entry for entry in entries}),
+    )
+    artifacts = await asyncio.to_thread(list_artifacts, resolved)
+    names = [item.name for item in artifacts if item.kind == "reward-details"]
+    assert names == ["steps/research/verifier/grade_details.json"]
+    result = await asyncio.to_thread(
+        normalize_retained_grading,
+        resolved,
+        names,
+        {
+            "steps/research/tests/grading_config.json": {
+                "verifiers": [
+                    {
+                        "verifier_id": "city",
+                        "verifier_values": {"criteria": "Step wording"},
+                    }
+                ],
+            },
+        },
+    )
+    assert (
+        result.details["research/reward"]["criteria"][0]["description"]
+        == "Step wording"
+    )
+    await resolved.aclose()
+
+
+def test_truncated_grading_report_is_incomplete(tmp_path):
+    """A bounded partial read must never masquerade as absent reasoning."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_bytes(b" " * (MAX_ARTIFACT_BYTES + 1))
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=tmp_path,
+        job_dir=tmp_path,
+        agent_name="agent",
+    )
+    result = normalize_retained_grading(resolved, ["verifier/reward-details.json"], {})
+    assert result.status == "incomplete"
+    assert result.details is None
+    assert result.errors

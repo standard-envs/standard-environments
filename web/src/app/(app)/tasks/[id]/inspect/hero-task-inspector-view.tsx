@@ -34,7 +34,7 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskFile } from "@/data/hooks";
-import { criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { readTaskToml } from "@/lib/task-toml";
 import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
@@ -236,7 +236,7 @@ function EvaluationWorkspace({ task }: { task: TaskInspection }) {
   const gate = task.gate;
   return (
     <div className={styles.workspace}>
-      <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and weighted success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{task.criteria.aggregation.replaceAll("_", " ")}</Chip.Label></Chip></div>
+      <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and weighted success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{aggregationLabel(task.criteria.aggregation).replaceAll("_", " ")}</Chip.Label></Chip></div>
       <div className={styles.evaluationGrid}>
         <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateHero}><span className={styles.gateIconIdle}>{gate ? <ShieldCheck /> : <Gauge />}</span><div><small>VALIDITY EVIDENCE</small><h2>{gate ? "Recorded per check" : "Awaiting first check"}</h2><p>{gate ? "Each result belongs to this exact task revision." : "No verifier run is attached to this task version yet."}</p></div></div><div className={styles.gateFacts}>{gate?.checks.map((check) => <GateFact key={check.id} check={check} task={task} />)}</div></Card.Content></Card>
         <QualityReport check={gate?.checks.find((check) => check.id === "check")} />

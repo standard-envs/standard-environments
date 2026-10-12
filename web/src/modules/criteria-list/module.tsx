@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import type { Criterion, JsonValue } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { Chip, Glyph } from "@/components/ui/chip";
-import { criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -59,7 +59,7 @@ export default function CriteriaList({
         <span className="section-label">Criteria</span>
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
-          {(data.criteria.rubricDocuments?.length ?? 0) > 0 && visible.length === 0 ? "Source rubric" : visible.length} · {data.criteria.aggregation === "reported" ? "verifier-defined scoring" : data.criteria.aggregation}
+          {(data.criteria.rubricDocuments?.length ?? 0) > 0 && visible.length === 0 ? "Source rubric" : visible.length} · {aggregationLabel(data.criteria.aggregation)}
           {config.showWeights && visible.length > 0 ? ` · ${totalWeight} weight` : ""}
         </span>
       </header>

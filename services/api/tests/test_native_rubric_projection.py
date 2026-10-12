@@ -103,3 +103,26 @@ def test_step_report_uses_its_own_task_companion(tmp_path):
         result["research/reward"]["criteria"][0]["description"]
         == "States Waymo RMS is 1.00"
     )
+
+
+def test_wordless_native_verifier_keeps_the_task_readable():
+    """Native programmatic checks need not carry prose criterion wording."""
+    config = native_config()
+    config["verifiers"].append({"verifier_id": "file_check"})
+    projection = project_criteria_sources(
+        [("tests/grading_config.json", json.dumps(config))]
+    )
+    assert [row.id for row in projection.criteria] == ["ver_city"]
+    assert "file_check" in projection.rubric_documents[0].content
+
+
+def test_non_utf8_source_rubric_does_not_hide_the_task(tmp_path):
+    """An unreadable supplemental source is displayed as a diagnostic."""
+    from ge_api.services.task_workspace import _criteria_sources
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "rubric.json").write_bytes(b"\xff")
+    sources = _criteria_sources(tmp_path)
+    assert sources[0][0] == "tests/rubric.json"
+    assert "not UTF-8" in sources[0][1]

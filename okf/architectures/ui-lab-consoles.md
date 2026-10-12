@@ -239,3 +239,8 @@ Status text colors meet the same 4.5:1 contrast threshold as neutral text on the
 The task workspace projects native `tests/grading_config.json` criteria alongside RewardKit Python and TOML criteria, including step-local sources. Native criteria are read-only and retain their declared scoring policy. Standalone `rubric.json`, `rubrics.json`, and Markdown/YAML rubric files remain readable as source documents when no structured adapter applies. An invalid recognized configuration raises a projection error instead of reporting an empty rubric.
 
 Trial artifact discovery uses the verifier-format registry for root and step reports. `GET /trials/{trial_id}/grading-details` reads those reports under the existing artifact visibility rules, joins wording from the trial's immutable task, and returns read errors separately from absent reports. This read does not change scores or evidence authority; an invalid evidence authority remains visible beside the retained report. The verifier panel merges valid indexed criteria with report details, renders judge reasoning as Markdown without remote images, and keeps scores visible when a report read fails.
+
+The retained grading reader applies to local, shipped Batch and imported trial artifacts
+under their existing access rules. It permits inspection of invalid or absent-authority
+reports with a warning, without admitting their scores. Task judge defaults do not establish
+which model judged an attempt and are omitted from normalized native report provenance.

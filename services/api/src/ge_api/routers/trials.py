@@ -146,7 +146,7 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -1093,7 +1093,12 @@ async def get_trial_grading_details(
     """Read retained reports under artifact visibility without certifying scores."""
     trial = await _get_visible_trial(session, principal, trial_id)
     task_id = trial.task_id
-    invalid = (trial.harbor_payload or {}).get("_ge_evidence_authority") == "invalid"
+    # Artifact visibility permits inspection independently of score admission.
+    # Refusing invalid evidence here would hide the retained report being diagnosed.
+    invalid = (trial.harbor_payload or {}).get("_ge_evidence_authority") in {
+        "invalid",
+        "absent",
+    }
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1118,10 +1123,8 @@ async def get_trial_grading_details(
             if row.companion is None or task_id is None:
                 continue
             parts = name.split("/")
-            path = (
-                f"steps/{parts[1]}/{row.companion}"
-                if parts[0] == "steps"
-                else row.companion
+            path = companion_path(
+                row.companion, parts[1] if parts[0] == "steps" else None
             )
             try:
                 file = await read_task_file(session, storage, principal, task_id, path)
@@ -1129,7 +1132,7 @@ async def get_trial_grading_details(
                 if not isinstance(companion, dict):
                     raise ValueError("rubric must be an object")
                 companions[path] = companion
-            except (TaskTreeError, ValueError):
+            except (TaskTreeError, ValueError, RecursionError):
                 errors.append(
                     "The task rubric could not be loaded; "
                     "report text is shown where available."

@@ -17,6 +17,7 @@ from ge_core.harbor.reward_details import (
 from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
+    companion_path,
 )
 
 
@@ -53,19 +54,13 @@ def normalize_retained_grading(
                 continue
             parts = PurePosixPath(directory).parts
             step = parts[1] if len(parts) == 3 and parts[0] == "steps" else None
-            companion_path = f"steps/{step}/{row.companion}" if step else row.companion
+            path = companion_path(row.companion, step) if row.companion else ""
             try:
-                companion = companions.get(companion_path or "")
-                # A task default is not evidence of the model that judged this attempt.
-                if companion is not None:
-                    companion = {
-                        key: value
-                        for key, value in companion.items()
-                        if key != "grading_settings"
-                    }
+                companion = companions.get(path)
                 document = row.convert(json.loads(artifact.text), companion)
                 merge_reward_detail_document(details, document, step)
             except (
+                RecursionError,
                 ValueError,
                 TypeError,
                 InvalidVerifierDetails,

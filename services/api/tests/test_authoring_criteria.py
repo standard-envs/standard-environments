@@ -1146,3 +1146,39 @@ def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
 
     with pytest.raises(AuthoringValidationError, match="more than one step"):
         _one_criterion(projection.criteria, "g01")
+
+
+@pytest.mark.parametrize("action", ["update", "remove"])
+async def test_native_criteria_refuse_structured_edits(
+    session, bundle_storage, users, action
+):
+    """Native rubric statements cannot be rewritten through RewardKit editors."""
+    from ge_api.services.authoring_criteria import (
+        remove_draft_criterion,
+        update_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="native-readonly"
+    )
+    written = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/grading_config.json",
+        '{"verifiers":[{"verifier_id":"v","verifier_values":{"criteria":"Expected"}}]}',
+        expected_revision=draft.current_revision_id,
+    )
+    operation = update_draft_criterion if action == "update" else remove_draft_criterion
+    kwargs = {"statement": "Changed"} if action == "update" else {}
+    with pytest.raises(AuthoringValidationError, match="read-only"):
+        await operation(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "v",
+            expected_revision=written.current_revision_id,
+            **kwargs,
+        )

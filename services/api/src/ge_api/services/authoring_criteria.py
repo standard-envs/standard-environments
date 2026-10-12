@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.authoring_schemas import Aggregation
 from ge_api.services.authoring import (
     AuthoringValidationError,
     delete_draft_file,
@@ -26,9 +27,7 @@ from ge_api.services.rewardkit_calls import JsonValue, project_call, project_lit
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
-type Aggregation = Literal[
-    "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass", "reported"
-]
+# Only RewardKit aggregation policies can be edited through TOML.
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
 
 
@@ -503,8 +502,7 @@ def _is_rubric_document(name: str) -> bool:
 
 
 def is_criteria_source(path: str, dimensions: Mapping[str, Collection[str]]) -> bool:
-    """Whether a file under a tests/ root is one RewardKit reads for criteria: a Python
-    check, reward.toml, or a dimension folder TOML under tests/ or a rubric folder."""
+    """Whether a task or step file declares criteria or a readable source rubric."""
     root = tests_root(path)
     if root is None:
         return False
@@ -546,7 +544,7 @@ def _native_grading_criteria(source: str, path: str) -> tuple[CriterionProjectio
         identifier = item.get("verifier_id")
         statement = values.get("criteria")
         if not isinstance(identifier, str) or not isinstance(statement, str):
-            raise ValueError("native criterion needs an id and wording")
+            continue
         config = dict(values)
         config["scoring_policy"] = scoring.get(
             "scoring_config_name", "Verifier-defined"
@@ -624,6 +622,8 @@ def project_criteria_sources(
             RubricDocument(path, source)
             for path, source in sources
             if _is_rubric_document(PurePosixPath(path).name)
+            or (tests_root(path) or ("", PurePosixPath("")))[1].as_posix()
+            in NATIVE_RUBRIC_READERS
         ),
     )
 

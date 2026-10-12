@@ -51,7 +51,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
@@ -155,9 +155,9 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
-    TASK_COMPANION_FILES,
     InvalidVerifierDetails,
     collect_verifier_details,
+    companion_patterns,
 )
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
@@ -605,11 +605,7 @@ async def _task_trees(
     if job is None or storage is None:
         return {}
     trees: dict[str, TaskPath] = {}
-    patterns = [
-        pattern
-        for path in TASK_COMPANION_FILES
-        for pattern in (path, f"steps/*/{path}")
-    ]
+    patterns = companion_patterns()
     for task in job.harbor_job_config.get("tasks") or []:
         path = task.get("path") if isinstance(task, Mapping) else None
         digest = task_reference_digest(path) if isinstance(path, str) else None
@@ -2103,6 +2099,11 @@ async def storable_criterion_rows(
     return rows
 
 
+def criterion_row_values(trial_id: UUID, row: CriterionResult) -> dict[str, Any]:
+    """Database values for a validated criterion from ingest or historical repair."""
+    return {"trial_id": trial_id, **asdict(row), "status": row.status.value}
+
+
 async def _ingest_criterion_results(
     session: AsyncSession,
     trial_id: UUID,
@@ -2134,27 +2135,7 @@ async def _ingest_criterion_results(
     if rows:
         await session.execute(
             sa.insert(TrialCriterionResult),
-            [
-                {
-                    "trial_id": trial_id,
-                    "dimension": row.dimension,
-                    "criterion_id": row.criterion_id,
-                    "criterion_name": row.criterion_name,
-                    "score": row.score,
-                    "weight": row.weight,
-                    "passed": row.passed,
-                    "raw": row.raw,
-                    "reasoning": row.reasoning,
-                    "description": row.description,
-                    "status": row.status.value,
-                    "error": row.error,
-                    "attempts": row.attempts,
-                    "kind": row.kind,
-                    "judge_agent": row.judge_agent,
-                    "judge_model": row.judge_model,
-                }
-                for row in rows
-            ],
+            [criterion_row_values(trial_id, row) for row in rows],
         )
 
 

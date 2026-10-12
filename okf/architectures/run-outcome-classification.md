@@ -1229,10 +1229,10 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
-The verifier panel still prefers the RewardKit file. When the trial has none, it rebuilds the
-same document from the stored criterion rows the trial read already carries
-(`rewardDetailsFromCriteria`), so ingestion is the single path for every other format. A stored
-criterion that errored was never judged: it becomes the dimension's note, not a failed criterion.
+The verifier panel reads the registered retained report through `grading-details` and merges
+indexed criterion rows beneath it. Errored criteria become dimension notes. Task-declared
+judge defaults are not reported as the model that judged an attempt, across ingest, repair,
+and retained reads.
 
 `ge-ingest verifier-details-backfill [--job-id] [--limit] [--after] [--dry-run]` stores criteria for
 attested, non-failed trials that have none or lack criterion descriptions or reasoning. It loads task companions from immutable object storage, adds missing rows, and fills missing text only when the recorded score and error agree; existing scores and text stay unchanged. A worker-local tree is re-attested before and

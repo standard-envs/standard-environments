@@ -114,15 +114,25 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
   );
 }
 
+/** Identify a recorded criterion error in either representation. */
+function isErrored(error: unknown): boolean {
+  return typeof error === "string";
+}
+
+/** Use the same diagnostic wording for retained and indexed criteria. */
+function erroredNote(name: string, error: unknown): string {
+  return `${name} errored: ${typeof error === "string" && error ? error : "no score"}`;
+}
+
 /** RewardKit's list form (one detail per retry) is one dimension with pooled
  *  criteria, as reward_details.py reads it; its score is the summary's (Codex P2, PR 415 r5). */
 function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimension | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const raw = value as Record<string, unknown>;
     if (Array.isArray(raw.criteria)) {
-      const errors = raw.criteria.filter((item) => item && typeof item === "object" && typeof item.error === "string" && item.error.trim());
+      const errors = raw.criteria.filter((item) => item && typeof item === "object" && (isErrored(item.error) || item.value === null));
       if (errors.length) {
-        const notes = errors.map((item) => `${typeof item.name === "string" ? item.name : "Criterion"} errored: ${item.error}`);
+        const notes = errors.map((item) => erroredNote(typeof item.name === "string" ? item.name : "Criterion", item.error));
         return normalizedDimension({ ...raw,
           criteria: raw.criteria.filter((item) => !errors.includes(item)),
           note: [typeof raw.note === "string" ? raw.note : "", ...notes].filter(Boolean).join("; "),
@@ -236,9 +246,9 @@ export function rewardDetailsFromCriteria(
       criteria: [],
     };
     // An errored criterion was never judged: it is a note, not a failed criterion.
-    if (row.error !== null || row.score === null) {
+    if (row.score === null || isErrored(row.error)) {
       const name = row.criterion_name ?? row.criterion_id;
-      const errored = `${name} errored: ${row.error ?? "no score"}`;
+      const errored = erroredNote(name, row.error);
       details[row.dimension] = {
         ...dimension,
         note: dimension.note ? `${dimension.note}; ${errored}` : errored,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
@@ -21,6 +21,7 @@ from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.results import (
     _collect_reward_details,
     _task_trees,
+    criterion_row_values,
     storable_criterion_rows,
 )
 from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
@@ -28,8 +29,8 @@ from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
     MAX_DETAILS_BYTES,
-    TASK_COMPANION_FILES,
     VERIFIER_DETAIL_FORMATS,
+    companion_patterns,
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub as shape_scrub
@@ -114,11 +115,7 @@ async def _trial_task_trees(
     task = await session.get(Task, trial.task_id) if trial.task_id else None
     if task is None or task.archive_digest is None:
         return await _task_trees(session, trial.job_id, storage)
-    patterns = [
-        pattern
-        for path in TASK_COMPANION_FILES
-        for pattern in (path, f"steps/*/{path}")
-    ]
+    patterns = companion_patterns()
     try:
         tree = await load_manifest_tree(
             storage,
@@ -128,6 +125,7 @@ async def _trial_task_trees(
         )
     except (OSError, ValueError):
         return {}
+    # Task rows are immutable versions; trial.task_id cannot advance on re-upload.
     return {task.archive_digest: tree.root}
 
 
@@ -182,9 +180,9 @@ async def _backfill_one(
         if previous is None:
             changed = True
             if not dry_run:
-                values = asdict(row)
-                values["status"] = row.status.value
-                session.add(TrialCriterionResult(trial_id=trial.trial_id, **values))
+                session.add(
+                    TrialCriterionResult(**criterion_row_values(trial.trial_id, row))
+                )
         elif previous.score == row.score and previous.error == row.error:
             for field_name in ("description", "reasoning", "raw", "criterion_name"):
                 value = getattr(row, field_name)
@@ -223,7 +221,11 @@ async def backfill_verifier_details(
                     TrialCriterionResult.trial_id == Trial.trial_id,
                     sa.or_(
                         TrialCriterionResult.description.is_(None),
-                        TrialCriterionResult.reasoning.is_(None),
+                        sa.and_(
+                            TrialCriterionResult.kind.in_(["judge", "llm", "agent"]),
+                            TrialCriterionResult.error.is_(None),
+                            TrialCriterionResult.reasoning.is_(None),
+                        ),
                     ),
                 ),
             ),
