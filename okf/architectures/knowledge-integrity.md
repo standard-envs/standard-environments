@@ -39,14 +39,27 @@ Use these evidence descriptions in maintained pages:
 format and links, not semantic correctness or successful deployment. Never reset
 timestamps merely to silence a warning. Leave historical observations dated.
 
-A note the impact check names only because something it depends on changed, and
-that was not read against the change, gets its own `verified` list entry with
-`status: unknown` and a `method` starting `Dependency-only:` that says what was
-searched and what was not read. It claims no re-verification: the graph's trust tier
-counts only `pass` and `warning` entries, so a stable note whose every entry is
-`unknown` is `unverified` and draws FRS-004. A note still holding one `verified`
-mapping becomes a list, the mapping its older item with its status and `Earlier:`
-history unchanged (2026-10-12).
+## Attestation files
+
+A PR records its stamps in one file of its own, `okf/attestations/<date>-<branch>-<hash>.yaml` (the hash of the branch name keeps
+branches whose names slug alike in files of their own),
+written with `uv run ge-okf attest` and never in a note's `verified:` block, so two PRs
+never edit the same lines. Each record names a note (`note`), `by`, `at`, a `kind` and a
+`method`. A `reread` record says the note was read against the code and has `status:
+pass` or `warning` and a `method` that never starts `Dependency-only:`. A symlinked attestations folder or file is reported (ATT-001) and not read. A `dependency-only` record is for a note the impact check names only
+because something it depends on changed: `status: unknown`, and a `method` starting
+`Dependency-only:` that says what was searched and what was not read. It claims no
+re-verification.
+
+`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A record for a note since renamed or deleted is harmless history and is not an error.
+`ge-okf impact` counts a note a record the PR adds to an attestation file names as updated,
+as an edit to it would; a record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
+attestation records together, only those with `pass` or `warning`, so a stable note whose
+every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its
+own timestamp or its latest attestation, whichever is later, a dependency-only record
+included; a stricter rule, where only a re-read moves it, is a possible later change.
+Existing `verified:` entries stay as they are and are read with the files; a mapping that
+gets a list entry becomes a list, the mapping its older item unchanged (2026-10-12).
 
 ## Critical-flow impact policy
 
@@ -133,8 +146,9 @@ operational reminder scheduler. Triage and review dates still need attention.
    the paragraph holding the link (`parser.parse_markdown_ast`), so exports are
    regenerated, never hand-edited.
 5. Keep unresolved findings in [freshness triage](../research/okf-freshness-triage.md).
-6. Two pull requests that attest the same note conflict in its frontmatter, since each
-   prepends a `verified:` entry and bumps `timestamp:`. After `git merge origin/main` stops,
+6. Stamps go in attestation files, which never conflict. Two branches that still edit the
+   same note's `verified:` block conflict in its frontmatter, since each prepends an
+   entry and bumps `timestamp:`. After `git merge origin/main` stops,
    `uv run python scripts/resolve_okf_attestations.py` resolves and stages each such note
    from git's three merge stages, taking our side of every frontmatter hunk (in the default,
    diff3 and zdiff3 conflict styles):
