@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/import-fanout"
+    at: "2026-10-12T00:49:44Z"
+    details: "Attestation only: TM-29 in the threat model now says an import reads up to 8 folders at a time on the import queue. Nothing this note describes changes."
+    method: "Attestation only: searched this note for repository imports, the import queue, the control queue and TM-29; its body names no repository import, import queue or TM-29, so no sentence rests on the change. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. main.py mounts the rerun router and test_migrations names the new head 7c2e4b9d1f30; nothing this note states about Skill2Env changes."
