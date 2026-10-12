@@ -709,7 +709,7 @@ async def test_revoking_the_credential_cancels_the_runs_spending_it(
     client, session, users
 ) -> None:
     """Codex security (PR 827): an admin who revokes the credential after a bad launch
-    stops the queued and running analyses that hold it."""
+    cancels the analyses that hold it (the worker suite stops a running one)."""
     credential_id = await _set_up(client)
     job = await _job(session, OWNER)
     launched = await _launch(client, job_ids=[job.job_id])

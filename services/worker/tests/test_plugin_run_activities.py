@@ -677,3 +677,26 @@ async def test_a_cancelled_run_is_stopped_before_its_secret_goes(
 
     assert jobs.cancelled == [EXECUTION]
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_revoking_the_credential_stops_a_run_already_executing(
+    sessions, store, tmp_path
+) -> None:
+    """CI review (PR 827): revoking cancels a running analysis too; the next look
+    sees it and cancels the live execution."""
+    from ge_api.services.credentials import revoke_credential
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None and analysis.credential_id is not None
+        await revoke_credential(
+            session, store, credential_id=analysis.credential_id, user_id=ADMIN
+        )
+
+    await activities.poll(str(analysis_id), launched.execution)
+
+    assert jobs.cancelled == [EXECUTION]

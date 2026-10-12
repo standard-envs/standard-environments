@@ -296,6 +296,7 @@ class FakeDispatch:
 
     @activity.defn(name="dispatch_start_plugin_runs")
     async def plugin_runs(self) -> int:
+        """Record the plugin-run pass."""
         self.passes.append("plugins")
         return 0
 

@@ -424,6 +424,7 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
     ],
 )
 def test_a_model_or_effort_that_could_carry_a_flag_is_refused(model, effort):
+    """A model or effort shaped like a CLI flag is refused before it reaches argv."""
     codex = pinned_clis.pinned_cli("codex")
     assert codex is not None and codex.run is not None
     with pytest.raises(ValueError, match="not a plain"):

@@ -21,6 +21,7 @@ class _Response:
     """A recorded response as `AuthorizedSession` returns it."""
 
     def __init__(self, name: str) -> None:
+        """The response recorded under *name*."""
         recorded = json.loads((RECORDED / f"{name}.json").read_text())
         self.status_code = recorded["status"]
         self._body = recorded["body"]
@@ -35,6 +36,7 @@ class _Session:
     """Answers each call with the next recorded response and keeps what was sent."""
 
     def __init__(self, *names: str) -> None:
+        """Answer with the responses recorded under *names*, in order."""
         self.responses = [_Response(name) for name in names]
         self.calls: list[tuple[str, str, Any]] = []
 

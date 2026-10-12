@@ -52,6 +52,7 @@ class CloudRunJobs:
     def __init__(
         self, *, project: str, region: str, job: str, session: _Session | None = None
     ) -> None:
+        """One job, called through *session* (a fresh authorized one when None)."""
         self._job = f"projects/{project}/locations/{region}/jobs/{job}"
         self._session = session
 
