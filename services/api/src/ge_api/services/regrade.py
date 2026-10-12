@@ -60,7 +60,7 @@ async def stored_task_regrade_reasons(
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     try:
-        with task_storage_reachable():
+        with task_storage_reachable(storage):
             files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
         if "task.toml" not in files:
             return ["task bundle has no task.toml"]

@@ -1705,7 +1705,7 @@ async def test_a_launch_mixes_one_phase_and_two_phase_gcpbatch_tasks(
 
 
 async def test_a_launch_that_cannot_reach_task_storage_answers_503(
-    client, session, users, monkeypatch
+    client, session, users, api_app, monkeypatch
 ) -> None:
     """The 2026-10-11 launch 500: google-auth's TransportError while admission opened
     a task's view now answers 503 with a retry message."""
@@ -1723,6 +1723,12 @@ async def test_a_launch_that_cannot_reach_task_storage_answers_503(
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", dropped)
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        api_app.state.services.storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
     )
     request = _request(dataset_id, tasks, key="task-storage-unreachable")
     request["run"]["sandbox"] = {"provider": "gcpbatch"}

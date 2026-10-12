@@ -43,7 +43,6 @@ from ge_api.services.controlled_taxonomy_status import (
     reachable_task as _reachable_task,
 )
 from ge_api.services.dataset_filters import current_publication_ids
-from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
 from ge_core.bundle import TAXONOMY_FILES, bundle_view
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
@@ -712,17 +711,16 @@ async def backfill_controlled_taxonomy(
     ]
     try:
         candidates = list(await asyncio.gather(*evidence_tasks))
-    except (OSError, TimeoutError, *TRANSIENT_ERRORS) as exc:
+    except BaseException as exc:
         for evidence_task in evidence_tasks:
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
-        raise ControlledBackfillRetryableError(
-            "taxonomy evidence storage is unavailable"
-        ) from exc
-    except BaseException:
-        for evidence_task in evidence_tasks:
-            evidence_task.cancel()
-        await asyncio.gather(*evidence_tasks, return_exceptions=True)
+        if isinstance(exc, (OSError, TimeoutError)) or (
+            isinstance(exc, Exception) and storage.is_transient(exc)
+        ):
+            raise ControlledBackfillRetryableError(
+                "taxonomy evidence storage is unavailable"
+            ) from exc
         raise
     semaphore = asyncio.Semaphore(concurrency)
     pending: dict[

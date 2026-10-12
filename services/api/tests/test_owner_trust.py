@@ -336,7 +336,7 @@ async def test_unreadable_stored_bytes_are_a_named_refusal(
 
 
 async def test_trust_answers_503_when_task_storage_cannot_be_reached(
-    client, session, users, tmp_path, monkeypatch
+    client, session, users, tmp_path, monkeypatch, api_app
 ):
     """Review (PR storage-503): trust opens the same admission view as a launch."""
     from contextlib import asynccontextmanager
@@ -353,6 +353,12 @@ async def test_trust_answers_503_when_task_storage_cannot_be_reached(
         yield  # pragma: no cover - never reached
 
     monkeypatch.setattr("ge_api.services.owner_trust.admission_view", dropped)
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        api_app.state.services.storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
+    )
 
     response = await trust(client, task_id)
 

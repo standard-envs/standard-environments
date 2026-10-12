@@ -82,7 +82,7 @@ async def _enter_view(
     stack: AsyncExitStack, storage: ObjectStorage, archive_digest: str
 ) -> TaskPath:
     """The task's admission view; an outage reaching the store is a 503, not a 500."""
-    with task_storage_reachable():
+    with task_storage_reachable(storage):
         return await stack.enter_async_context(admission_view(storage, archive_digest))
 
 

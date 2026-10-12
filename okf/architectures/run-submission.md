@@ -955,10 +955,13 @@ reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. When the store cannot be reached as a view opens (the GCS
 adapter's `TRANSIENT_ERRORS` after its retries, a token refresh's `TransportError`
-included), the read raises `TaskStorageUnreachable` (`services/task_storage.py`), and
+included), the read raises `TaskStorageUnreachable` (`services/task_storage.py`, which
+asks the store's own `ObjectStorage.is_transient`, so no service names a backend's
+exceptions), and
 the API answers 503 "Can't reach task storage right now; retry in a moment." instead
 of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
-lane's admission view (`sandbox._enter_view`), the continuation `task.toml` read
+lane's admission view (`sandbox._enter_view`), a launch's draft manifest comparison
+(`run_groups.with_task_drafts`), the continuation `task.toml` read
 (`continuation.read_task_continuation`), a Skill2Env creation's receipt
 (`skill2env.runnable_generated_tasks`), a regrade's `task.toml`
 (`regrade.stored_task_regrade_reasons`, for `retry-grading` and a run group's Regrade)

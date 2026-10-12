@@ -20,7 +20,13 @@ from ge_api.services.sandbox import (
     resolve_run_group_sandboxes,
     resolve_sandbox,
 )
+from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
 from ge_core.config import Settings
+
+#: A store that classifies failures as the GCS adapter does, without a bucket.
+GCS_LIKE = SimpleNamespace(
+    is_transient=lambda error: isinstance(error, TRANSIENT_ERRORS)
+)
 
 TASK = SimpleNamespace(
     task_id=None,
@@ -64,7 +70,7 @@ async def test_a_single_run_cannot_reach_task_storage(
             if provider == "gcpbatch"
             else SandboxSelection(provider=provider),
             settings=settings,
-            storage=object(),  # type: ignore[arg-type]
+            storage=GCS_LIKE,  # type: ignore[arg-type]
             task=TASK,  # type: ignore[arg-type]
             session=AsyncMock(),
         )
@@ -81,7 +87,7 @@ async def test_a_launch_cannot_reach_task_storage(unreachable: None) -> None:
             settings=settings,
             tasks=[TASK],  # type: ignore[list-item]
             session=AsyncMock(),
-            storage=object(),  # type: ignore[arg-type]
+            storage=GCS_LIKE,  # type: ignore[arg-type]
         )
 
 
@@ -105,7 +111,7 @@ async def test_the_continuation_read_cannot_reach_task_storage(
     monkeypatch.setattr(continuation, "read_bundle_files", unreachable)
 
     with pytest.raises(TaskStorageUnreachable):
-        await continuation.read_task_continuation(object(), "sha256:" + "a" * 64)  # type: ignore[arg-type]
+        await continuation.read_task_continuation(GCS_LIKE, "sha256:" + "a" * 64)  # type: ignore[arg-type]
 
 
 async def test_a_generated_tasks_evidence_read_cannot_reach_task_storage(
@@ -140,7 +146,7 @@ async def test_a_generated_tasks_evidence_read_cannot_reach_task_storage(
     with pytest.raises(TaskStorageUnreachable):
         await skill2env.runnable_generated_tasks(
             session,
-            object(),
+            GCS_LIKE,
             [(task_id, digest)],  # type: ignore[arg-type]
         )
 
@@ -160,4 +166,16 @@ async def test_a_regrade_submit_cannot_reach_task_storage(
     task = SimpleNamespace(archive_digest="sha256:" + "e" * 64)
 
     with pytest.raises(TaskStorageUnreachable):
-        await regrade.stored_task_regrade_reasons(task, storage=object())  # type: ignore[arg-type]
+        await regrade.stored_task_regrade_reasons(task, storage=GCS_LIKE)  # type: ignore[arg-type]
+
+
+def test_each_store_says_which_failures_a_retry_may_get_past(tmp_path) -> None:
+    """Review (PR 846): request paths ask the port, so no service names a backend's
+    exception types; GCS transport drops are transient, local disk errors are not."""
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    gcs = object.__new__(GcsStorage)
+    assert gcs.is_transient(_dropped())
+    assert not gcs.is_transient(ValueError("bad"))
+    assert not LocalFileStorage(tmp_path).is_transient(_dropped())

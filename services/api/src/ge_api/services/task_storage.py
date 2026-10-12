@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
+from ge_core.ports.storage import ObjectStorage
 
 
 class TaskStorageUnreachable(RuntimeError):
@@ -17,10 +17,12 @@ class TaskStorageUnreachable(RuntimeError):
 
 
 @contextmanager
-def task_storage_reachable() -> Iterator[None]:
-    """Raise `TaskStorageUnreachable` for the store's transport errors once the
-    adapter's own retries are spent; every other error passes through unchanged."""
+def task_storage_reachable(storage: ObjectStorage) -> Iterator[None]:
+    """Raise `TaskStorageUnreachable` for a failure *storage* calls transient, once its
+    own retries are spent; every other error passes through unchanged."""
     try:
         yield
-    except TRANSIENT_ERRORS as exc:
-        raise TaskStorageUnreachable() from exc
+    except Exception as exc:
+        if storage.is_transient(exc):
+            raise TaskStorageUnreachable() from exc
+        raise

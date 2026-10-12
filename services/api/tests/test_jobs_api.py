@@ -3367,6 +3367,12 @@ async def test_trial_detail_survives_an_unreachable_task_store(
         raise TransportError(requests.exceptions.ConnectionError("No route to host"))
 
     monkeypatch.setattr("ge_api.services.regrade.read_bundle_files", unreachable)
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        api_app.state.services.storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
+    )
 
     detail = await client.get(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")

@@ -97,7 +97,7 @@ async def trust_task(
     if task.archive_digest is None:
         raise TrustRefused("the version has no stored bundle")
     try:
-        with task_storage_reachable():
+        with task_storage_reachable(storage):
             async with admission_view(storage, task.archive_digest) as root:
                 sources = inspect_image_sources(root)
                 if sources is None:

@@ -108,8 +108,10 @@ Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
 backoff. Provider 5xx and 429 answers, and transport failures (a requests
 timeout, a dropped or reset connection, a truncated chunked body, and a token
 refresh that loses the network, google-auth's `TransportError`), are retried; anything
-else surfaces at once. That set is `gcs_storage.TRANSIENT_ERRORS`; a request path that
-exhausts it answers 503 (`services/task_storage.py`). A retried upload is still a generation-zero
+else surfaces at once. That set is `gcs_storage.TRANSIENT_ERRORS`, and the port's
+`ObjectStorage.is_transient` answers from it (the local store answers false), so a
+request path that exhausts it answers 503 (`services/task_storage.py`) without naming
+the backend. A retried upload is still a generation-zero
 create, so when the first attempt landed and only its reply was lost, the retry
 gets `PreconditionFailed` and settles the object by size and MD5 instead of
 re-sending it.

@@ -638,7 +638,7 @@ async def runnable_generated_tasks(
             and origin.validated_at is None
         ):
             try:
-                with task_storage_reachable():
+                with task_storage_reachable(storage):
                     evidence = await _read_evidence(storage, origin.evidence_digest)
                 ready = (
                     isinstance(evidence, dict)

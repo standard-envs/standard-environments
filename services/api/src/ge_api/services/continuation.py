@@ -42,7 +42,7 @@ async def read_task_continuation(
     if archive_digest is None:
         return _NO_FACTS
     try:
-        with task_storage_reachable():
+        with task_storage_reachable(storage):
             files = await read_bundle_files(storage, archive_digest, ("task.toml",))
         raw = tomllib.loads(files["task.toml"].decode("utf-8"))
     except (
