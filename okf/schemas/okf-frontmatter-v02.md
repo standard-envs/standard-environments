@@ -96,7 +96,9 @@ links:                           # Supplementary internal or external references
 ```
 
 Unknown types and extension keys must be preserved. A bare `verified` mapping
-normalizes to a one-element list. Every timestamp-valued v0.2 field uses an ISO
+normalizes to a one-element list. A GE PR may record a stamp in its own file under
+`okf/attestations/` instead of in the note's `verified` (see OKF Integrity and
+Maintenance); the note's frontmatter is untouched. Every timestamp-valued v0.2 field uses an ISO
 8601 datetime with an explicit UTC offset. `index.md` and `log.md` are reserved
 files and follow their own structures.
 

@@ -55,7 +55,7 @@ Concepts whose `stale_after` precedes that timestamp serialize with
 - `file_type`: a `NodeType` of `okf_concept`, `okf_index`, `source_code`, `legacy_doc`, `external_url` or `unresolved_reference`.
 - `timestamp`, `stale_after`, `is_stale` and `trust_tier`, plus a free-form `metadata` dict.
 
-`trust_tier` is `deprecated` for a note whose status is deprecated, superseded or archived; otherwise `human_reviewed` or `machine_confirmed` when a `verified` entry has status `pass` or `warning` (`human_reviewed` when its `by` starts `human:` or its `method` starts `manual-`), and `unverified` when it has none, since an `unknown` or `fail` entry confirms nothing.
+`trust_tier` is `deprecated` for a note whose status is deprecated, superseded or archived; otherwise `human_reviewed` or `machine_confirmed` when a `verified` entry or an attestation record naming the note (`okf/attestations/*.yaml`) has status `pass` or `warning` (`human_reviewed` when its `by` starts `human:` or its `method` starts `manual-`), and `unverified` when it has none, since an `unknown` or `fail` entry confirms nothing. A note's `timestamp` is its own or its latest attestation record's, whichever is later.
 
 `GraphEdge` carries `source` and `target` node IDs, a `relation` (`RelationType`: `depends_on`, `references`, `implements`, `supersedes`, `sources_from`, `contains`, `related_to` or `implements_resource`), a `confidence` (`EXTRACTED`, `INFERRED` or `AMBIGUOUS`) with its numeric `confidence_score`, `provenance`, `weight` and `metadata`.
 
