@@ -22,8 +22,24 @@ from ge_core.plugin_exec import (
 from ge_core.run_plugins import Plugin, plugin, plugins_root, publish_skill
 
 #: A codex sign-in as the vault holds it, and as codex leaves it after a refresh.
-SIGNED_IN = '{"tokens": {"refresh_token": "rt-old", "access_token": "at-old"}}'
-REFRESHED = '{"tokens": {"refresh_token": "rt-new", "access_token": "at-new"}}'
+SIGNED_IN = json.dumps(
+    {
+        "tokens": {
+            "refresh_token": "rt-old",
+            "access_token": "at-old",
+            "account_id": "a1",
+        }
+    }
+)
+REFRESHED = json.dumps(
+    {
+        "tokens": {
+            "refresh_token": "rt-new",
+            "access_token": "at-new",
+            "account_id": "a1",
+        }
+    }
+)
 
 #: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
 CODEX_EVENTS = [
@@ -356,6 +372,8 @@ async def test_links_the_agent_plants_are_never_read_back(tmp_path: Path) -> Non
     "rewrite",
     [
         '{"tokens": {"refresh_token": "rt-old", "access_token": "swapped"}}',
+        '{"tokens": {"refresh_token": "rt-other", "account_id": "another-account"}}',
+        '{"tokens": {"refresh_token": "rt-other"}}',
         "not json at all",
         '{"tokens": {"refresh_token": ""}}',
     ],

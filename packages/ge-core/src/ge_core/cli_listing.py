@@ -102,6 +102,8 @@ class ListingRow:
     #: The JSON path, inside the sign-in file, whose change means the CLI rotated
     #: the sign-in and the vault copy must be replaced.
     rotation_field: tuple[str, ...] = ()
+    #: The JSON path naming the account a sign-in belongs to; a rotation must keep it.
+    identity_field: tuple[str, ...] = ()
     #: The `--version` output's prefix before the bare version.
     version_prefix: str = ""
     #: False when one list serves every version (an API, not the CLI, lists).
@@ -141,6 +143,7 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 api_key_field="OPENAI_API_KEY",
                 account_marker=".codex/models_cache.json",
                 rotation_field=("tokens", "refresh_token"),
+                identity_field=("tokens", "account_id"),
                 version_prefix="codex-cli ",
                 **pinned_signin(pinned_cli("codex")),
             ),
@@ -438,8 +441,8 @@ def _field(text: str, path: Sequence[str]) -> object:
 
 
 def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
-    """The sign-in file as the CLI left it, when its rotation field changed; a link
-    or an oversized file is never read."""
+    """The sign-in file as the CLI left it, when its rotation field changed for the
+    same account; a link or an oversized file is never read."""
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
@@ -455,6 +458,10 @@ def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
         or after_value == before_value
     ):
         return None
+    if row.identity_field:
+        account = _field(seeded, row.identity_field)
+        if not account or _field(after, row.identity_field) != account:
+            return None
     return after
 
 
