@@ -311,7 +311,13 @@ async def run_plugin(
             # A refresh the CLI made, judged as model listing judges one, goes back.
             rotated = rotated_signin(listing, home, signin)
             if rotated is not None:
-                await on_rotation(rotated)
+                try:
+                    await on_rotation(rotated)
+                except Exception as exc:
+                    # A lost refresh costs a re-login; a lost report costs the run.
+                    logger.warning(
+                        "refreshed sign-in not handed back: %s", type(exc).__name__
+                    )
         usage = parse_usage(stdout_path)
         if exit_code != 0:
             return PluginResult(

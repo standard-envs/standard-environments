@@ -442,13 +442,16 @@ def _field(text: str, path: Sequence[str]) -> object:
 
 def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
     """The sign-in file as the CLI left it in *home*, when it is a rotation of
-    *seeded* (`rotation_of`); a link or an oversized file is never read."""
+    *seeded* (`rotation_of`); a link, an oversized or an unreadable file is None."""
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
-    if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
-        return None
-    return rotation_of(row, seeded, path.read_text(encoding="utf-8"))
+    try:
+        if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
+            return None
+        return rotation_of(row, seeded, path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None  # an unreadable handback is no rotation
 
 
 def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:
@@ -500,10 +503,7 @@ async def list_with_cli(
         """The sign-in the CLI rotated during this run, whatever the run's outcome."""
         if seeded is None or kind is not CredentialKind.OAUTH_SUBSCRIPTION:
             return None
-        try:
-            return rotated_signin(row, home, seeded)
-        except (OSError, UnicodeDecodeError):
-            return None
+        return rotated_signin(row, home, seeded)
 
     def failed(reason: CatalogUnavailableReason) -> ListingResult:
         """A failed result that still hands back a sign-in the CLI rotated."""

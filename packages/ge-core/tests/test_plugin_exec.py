@@ -555,3 +555,48 @@ def test_a_message_is_checked_whole_before_it_is_cut(tmp_path: Path) -> None:
     said = last_message(events)
 
     assert said is not None and "MIIEvQ" not in said
+
+
+async def test_an_unreadable_sign_in_left_by_the_cli_still_files_the_report(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 827): a non-UTF-8 auth file after the run is no rotation, so the
+    finished report is still stored."""
+    rotations: list[str] = []
+    corrupt = "auth.write_bytes(b'\\xff\\xfe not utf-8')\n"
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, rotations=rotations, then=corrupt
+    )
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    assert rotations == []
+
+
+async def test_a_failed_sign_in_hand_back_still_files_the_report(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit (PR 827): Secret Manager refusing the refreshed sign-in costs a
+    re-login later, never the finished report."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    binary, _ = _fake_codex(tmp_path, rotate=True)
+
+    async def refused(signin: str) -> None:
+        """Secret Manager failing the new version."""
+        raise RuntimeError("503 unavailable")
+
+    result = await run_plugin(
+        _order(skill, CredentialKind.SIGNIN),
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+        on_rotation=refused,
+    )
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
