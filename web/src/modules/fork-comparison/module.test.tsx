@@ -239,3 +239,20 @@ describe("fork comparison module", () => {
     expect(openDraft).toHaveBeenCalledWith(comparison.draftId);
   });
 });
+
+
+it("shows rubric source edits when projected criteria are unchanged", async () => {
+  renderComparison({
+    ...comparison,
+    diff: { ...comparison.diff, criteria: { status: "changed", changes: [], documents: [{
+      path: "tests/grading_config.json", diff: { status: "changed", lines: [
+        { kind: "removed", value: "Old scoring policy" },
+        { kind: "added", value: "New scoring policy" },
+      ] },
+    }] } },
+  });
+  const changes = await screen.findByRole("region", { name: "Bundle changes" });
+  expect(within(changes).getByText("tests/grading_config.json")).toBeVisible();
+  expect(within(changes).getByText("+ New scoring policy")).toBeVisible();
+  expect(within(changes).queryByText("Criteria unchanged")).not.toBeInTheDocument();
+});

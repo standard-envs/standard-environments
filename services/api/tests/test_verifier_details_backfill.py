@@ -441,14 +441,16 @@ async def test_a_rollback_that_itself_fails_stops_the_run_where_it_can_resume(
     assert report.last_trial_id == trial_id and report.page_exhausted is False
 
 
+@pytest.mark.parametrize("migrated", [False, True])
+@pytest.mark.parametrize("stored", [False, True])
 async def test_backfill_hydrates_immutable_rubric_and_repairs_missing_text(
-    session, users, tmp_path, attested
+    session, users, tmp_path, attested, migrated, stored
 ):
     """Companion text comes from CAS even after the local task directory is gone."""
     import shutil
 
     trial = await _stored_trial(session)
-    resolve = _resolver(tmp_path, trial)
+    resolve = _resolver(tmp_path, trial, stored=stored)
     storage = LocalFileStorage(tmp_path / "cas")
     bundle = await storage.put_dir_layered(tmp_path / "bundles" / BUNDLE)
     task = Task(
@@ -466,10 +468,11 @@ async def test_backfill_hydrates_immutable_rubric_and_repairs_missing_text(
     await session.flush()
     trial.task_id = task.task_id
     submission = await session.get(JobSubmission, trial.job_id)
-    submission.harbor_job_config = {"tasks": [{"path": f"cas:{bundle.digest}"}]}
+    recorded_digest = "sha256:" + "d" * 64 if migrated else bundle.digest
+    submission.harbor_job_config = {"tasks": [{"path": f"cas:{recorded_digest}"}]}
     trial_dir = tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234"
     (trial_dir / "config.json").write_text(
-        json.dumps({"task": {"path": f"cas:{bundle.digest}"}})
+        json.dumps({"task": {"path": f"cas:{recorded_digest}"}})
     )
     shutil.rmtree(tmp_path / "bundles")
     await session.flush()

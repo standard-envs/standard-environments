@@ -600,7 +600,10 @@ def project_criteria_sources(
             or (
                 not criteria
                 and any(
-                    _is_rubric_document(PurePosixPath(path).name) for path, _ in sources
+                    _is_rubric_document(PurePosixPath(path).name)
+                    or (tests_root(path) or ("", PurePosixPath("")))[1].as_posix()
+                    in NATIVE_RUBRIC_READERS
+                    for path, _ in sources
                 )
             )
             else _overall_aggregation(dict(sources))

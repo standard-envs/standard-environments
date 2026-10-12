@@ -427,3 +427,12 @@ it("shows evidence read failures without claiming explanations were not recorded
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
   expect(screen.queryByText(/without separate criterion results/)).toBeNull();
 });
+
+
+it.each([true, false])("shows retained evidence validation warning only when invalid=%s", (evidenceInvalid) => {
+  renderPanel({ ...artifactsOf(CODEX), evidenceInvalid }, null);
+  const warning = screen.queryByText(/This trial’s evidence validation failed/);
+  if (evidenceInvalid) expect(warning).toBeVisible();
+  else expect(warning).not.toBeInTheDocument();
+  expect(screen.getByLabelText("trial reward")).toBeVisible();
+});

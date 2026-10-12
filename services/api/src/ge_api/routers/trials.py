@@ -1113,7 +1113,7 @@ async def get_trial_grading_details(
         artifacts = await _run_reader(resolved, list_artifacts)
         names = [item.name for item in artifacts if item.kind == "reward-details"]
         companions: dict[str, Any] = {}
-        errors: list[str] = []
+        companion_errors: dict[str, str] = {}
         for name in names:
             row = next(
                 row
@@ -1133,17 +1133,14 @@ async def get_trial_grading_details(
                     raise ValueError("rubric must be an object")
                 companions[path] = companion
             except (TaskTreeError, ValueError, RecursionError):
-                errors.append(
+                companion_errors[path] = (
                     "The task rubric could not be loaded; "
                     "report text is shown where available."
                 )
         result = await _run_reader(
-            resolved, normalize_retained_grading, names, companions
+            resolved, normalize_retained_grading, names, companions, companion_errors
         )
         result.evidence_invalid = invalid
-        result.errors.extend(dict.fromkeys(errors))
-        if result.errors:
-            result.status = "incomplete"
         return result
     finally:
         await resolved.aclose()

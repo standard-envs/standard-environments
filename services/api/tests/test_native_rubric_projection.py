@@ -126,3 +126,17 @@ def test_non_utf8_source_rubric_does_not_hide_the_task(tmp_path):
     sources = _criteria_sources(tmp_path)
     assert sources[0][0] == "tests/rubric.json"
     assert "not UTF-8" in sources[0][1]
+
+
+def test_wordless_native_scoring_is_reported():
+    """A native configuration owns scoring even without prose criterion wording."""
+    projection = project_criteria_sources(
+        [
+            (
+                "tests/grading_config.json",
+                json.dumps({"verifiers": [{"verifier_id": "file"}]}),
+            )
+        ]
+    )
+    assert projection.criteria == ()
+    assert projection.aggregation == "reported"

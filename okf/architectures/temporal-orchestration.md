@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/benchmark-grading-evidence-review"
+    at: "2026-10-12T14:45:00Z"
+    details: "Dataset-loading now documents selected-report companion errors and rubric recovery after archive restoration."
+    method: "Dependency-only: searched rubric, grading and dataset-loading references and compared the note diff; Temporal workflows and the rest of this note were not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:48:00Z"
     details: "Dataset-loading note gains a dependency-only grading-display attestation; no workflow or schedule changes."

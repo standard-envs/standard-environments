@@ -360,9 +360,16 @@ function criteriaDiff(
     }
     if (fields.length > 0) changes.push({ id, status: "changed", fields });
   }
+  const parentDocuments = new Map((parent.rubricDocuments ?? []).map((document) => [document.path, document.content]));
+  const forkDocuments = new Map((fork.rubricDocuments ?? []).map((document) => [document.path, document.content]));
+  const documents = [...new Set([...parentDocuments.keys(), ...forkDocuments.keys()])]
+    .sort()
+    .filter((path) => parentDocuments.get(path) !== forkDocuments.get(path))
+    .map((path) => ({ path, diff: lineDiff(parentDocuments.get(path) ?? "", forkDocuments.get(path) ?? "") }));
   return {
-    status: changes.length > 0 ? "changed" : "unchanged",
+    status: changes.length > 0 || documents.length > 0 ? "changed" : "unchanged",
     changes,
+    ...(documents.length > 0 ? { documents } : {}),
   };
 }
 

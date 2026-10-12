@@ -3270,3 +3270,33 @@ async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversiz
             assert LEAKED not in reasoning
     finally:
         await resolved.aclose()
+
+
+async def test_unused_native_companion_does_not_make_report_incomplete(
+    client, session, users, tmp_path
+):
+    """A complete RewardKit report does not depend on a lower-priority native rubric."""
+    task = await _task(
+        session, name="report-precedence", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://")) / "verifier"
+    (root / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1,
+                    "criteria": [{"id": "city", "value": 1, "weight": 1}],
+                }
+            }
+        )
+    )
+    (root / "grade_details.json").write_text("{}")
+    _private(root / "reward-details.json")
+    _private(root / "grade_details.json")
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+    assert response.json()["errors"] == []

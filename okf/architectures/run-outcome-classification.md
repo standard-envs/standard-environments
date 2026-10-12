@@ -1253,7 +1253,7 @@ judge defaults are not reported as the model that judged an attempt, across inge
 and retained reads.
 
 `ge-ingest verifier-details-backfill [--job-id] [--limit] [--after] [--dry-run]` stores criteria for
-attested, non-failed trials that have none or lack criterion descriptions or reasoning. It loads task companions from immutable object storage, adds missing rows, and fills missing text only when the recorded score and error agree; existing scores and text stay unchanged. A worker-local tree is re-attested before and
+attested, non-failed trials that have none or lack criterion descriptions or reasoning. It loads task companions through the trial’s pinned task version and passes that tree directly to report collection, so archive restoration to a layered digest does not break the historical task reference. It adds missing rows, and fills missing text only when the recorded score and error agree; existing scores and text stay unchanged. A worker-local tree is re-attested before and
 after the read, as the no-answer repair does. A tree the API fetched from the lane bucket
 cannot be re-attested that way, because the batch attestation inspects the worker's two-phase
 layout and the API holds one phase tree. It is trusted by content address instead: it was

@@ -56,6 +56,7 @@ def _retained_details(
     task_bundle_root: Path | None,
     still_attested: Callable[[], bool],
     task_trees: Mapping[str, TaskPath] | None = None,
+    task_tree: TaskPath | None = None,
 ) -> dict[str, object] | None:
     """Details read between two attestations of a tree on this host. Blocking."""
     if not still_attested():
@@ -64,6 +65,7 @@ def _retained_details(
         Path(resolved.trial_dir),
         task_bundle_root=task_bundle_root,
         task_trees=task_trees,
+        task_tree=task_tree,
     )
     return details if details and still_attested() else None
 
@@ -72,6 +74,7 @@ async def _stored_details(
     resolved: ResolvedTrialArtifacts,
     task_bundle_root: Path | None,
     task_trees: Mapping[str, TaskPath] | None = None,
+    task_tree: TaskPath | None = None,
 ) -> dict[str, object] | None:
     """Details read from a stored tree: only the registered detail files and the
     trial config are fetched, each checked against its content address."""
@@ -100,21 +103,22 @@ async def _stored_details(
         view.root / trial,
         task_bundle_root=task_bundle_root,
         task_trees=task_trees,
+        task_tree=task_tree,
     )
     return collected or None
 
 
-async def _trial_task_trees(
+async def _trial_task_tree(
     session: AsyncSession,
     trial: Trial,
     storage: ObjectStorage | None,
-) -> Mapping[str, TaskPath]:
-    """Load this trial's rubric companions without fetching the job's whole dataset."""
-    if storage is None or trial.job_id is None:
-        return {}
+) -> TaskPath | None:
+    """Read companions by pinned task version, whose archive may have been restored."""
+    if storage is None:
+        return None
     task = await session.get(Task, trial.task_id) if trial.task_id else None
     if task is None or task.archive_digest is None:
-        return await _task_trees(session, trial.job_id, storage)
+        return None
     patterns = companion_patterns()
     try:
         tree = await load_manifest_tree(
@@ -124,9 +128,8 @@ async def _trial_task_trees(
             caps=dict.fromkeys(patterns, MAX_COMPANION_BYTES),
         )
     except (OSError, ValueError):
-        return {}
-    # Task rows are immutable versions; trial.task_id cannot advance on re-upload.
-    return {task.archive_digest: tree.root}
+        return None
+    return tree.root
 
 
 async def _backfill_one(
@@ -143,7 +146,12 @@ async def _backfill_one(
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
         return False  # its stored tree is the private original: never public criteria
-    task_trees = await _trial_task_trees(session, trial, task_storage)
+    task_tree = await _trial_task_tree(session, trial, task_storage)
+    task_trees = (
+        await _task_trees(session, trial.job_id, task_storage)
+        if task_tree is None and trial.job_id is not None
+        else {}
+    )
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
         return False
@@ -156,9 +164,12 @@ async def _backfill_one(
                 task_bundle_root,
                 still_attested,
                 task_trees,
+                task_tree,
             )
         elif still_attested():
-            details = await _stored_details(resolved, task_bundle_root, task_trees)
+            details = await _stored_details(
+                resolved, task_bundle_root, task_trees, task_tree
+            )
         else:
             details = None
     finally:

@@ -35,6 +35,7 @@ def normalize_retained_grading(
     resolved: ResolvedTrialArtifacts,
     names: list[str],
     companions: Mapping[str, Mapping[str, Any]],
+    companion_errors: Mapping[str, str] | None = None,
 ) -> RetainedGradingRead:
     """Normalize registered reports through the bounded, scrubbed artifact reader."""
     result = RetainedGradingRead()
@@ -68,6 +69,8 @@ def normalize_retained_grading(
             ):
                 result.errors.append(f"Could not interpret grading report: {name}")
                 continue
+            if companion_errors and path in companion_errors:
+                result.errors.append(companion_errors[path])
             break
     result.details = details or None
     result.status = (

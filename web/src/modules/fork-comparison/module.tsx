@@ -130,7 +130,15 @@ export default function ForkComparisonModule({
             />
           </DiffField>
           <DiffField title="Criteria">
-            <CriteriaDiff changes={comparison.diff.criteria.changes} />
+            {comparison.diff.criteria.changes.length > 0 || !comparison.diff.criteria.documents?.length ? (
+              <CriteriaDiff changes={comparison.diff.criteria.changes} />
+            ) : null}
+            {comparison.diff.criteria.documents?.map(({ path, diff }) => (
+              <div key={path} className="mt-2">
+                <h4 className="mb-1 font-mono text-xs">{path}</h4>
+                <TextDiff unchangedText="Rubric unchanged" diff={diff} />
+              </div>
+            ))}
           </DiffField>
           <DiffField title="task.toml">
             {comparison.diff.taskToml.identityChange ? (

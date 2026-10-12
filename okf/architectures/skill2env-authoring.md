@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "codex/benchmark-grading-evidence-review"
+    at: "2026-10-12T14:44:00Z"
+    details: "Added component coverage for the retained-report warning on invalid evidence and its absence for valid evidence."
+    method: "Dependency-only: read Normal Harbor runs and output collection; inspected the shared verifier warning and its component tests. Conversion and hosted execution were not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:44:03Z"
     details: "The shared verifier panel now displays retained explanations and explicit report-read errors while preserving scalar scores and validity distinctions."

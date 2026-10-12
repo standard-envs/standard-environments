@@ -657,13 +657,18 @@ def _collect_reward_details[P: TaskPath](
     *,
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
+    task_tree: TaskPath | None = None,
 ) -> dict[str, Any] | None:
     """Read root and step details, in any registered format, by TrialReward's names."""
     verifiers = [
         trial_dir / "verifier",
         *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
     ]
-    task_dir = _task_dir(trial_dir, task_trees or {}, task_bundle_root)
+    task_dir = (
+        task_tree
+        if task_tree is not None
+        else _task_dir(trial_dir, task_trees or {}, task_bundle_root)
+    )
     found = False
     collected: dict[str, Any] = {}
     for verifier in verifiers:
