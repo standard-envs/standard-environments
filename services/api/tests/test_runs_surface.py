@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -2081,8 +2082,13 @@ async def test_a_task_row_lists_and_counts_the_runs_of_every_version(
         (str(latest.job_id), 2),
         (str(earlier.job_id), 1),
     }
-    assert {str(latest.job_id), str(earlier.job_id)} <= _ids(across)
-    assert str(corpus["own_failed"].job_id) in _ids(across)
+    # Review (PR 845): exact, so another task's run in this list fails the test.
+    assert _ids(across) == {
+        str(latest.job_id),
+        str(earlier.job_id),
+        str(corpus["own_failed"].job_id),
+        str(corpus["own_running"].job_id),
+    }
     assert _ids(one) == {str(latest.job_id)}
     assert counted == 2
 
@@ -2115,3 +2121,65 @@ async def test_another_persons_private_version_stays_hidden_across_versions(
     }
     assert str(hidden.job_id) not in _ids(across)
     assert counted == 0
+
+
+async def test_a_hidden_version_id_never_reads_its_familys_runs(
+    client, session: AsyncSession, corpus
+) -> None:
+    """Review (PR 845): another user's private version id must not resolve to the
+    public versions' runs, which would name the task it belongs to."""
+    public = corpus["benchmark_task"]
+    graded = await _graded(session, public, by=RUNNER)
+    hidden = await _version(session, public, owner=RUNNER)
+
+    batch = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(hidden.task_id)], "limit": 20},
+    )
+    across = await _page(
+        client, STRANGER, f"?task_id={hidden.task_id}&all_versions=true"
+    )
+    seen = await _page(client, STRANGER, f"?task_id={public.task_id}&all_versions=true")
+
+    assert batch.json()["tasks"][0]["items"] == []
+    assert _ids(across) == set()
+    assert str(graded.job_id) in _ids(seen)
+
+
+async def test_asking_for_several_versions_reads_the_family_once(
+    session: AsyncSession, corpus
+) -> None:
+    """Review (PR 845): runs are materialized per task family, not once per asked
+    version, so many versions of one task cannot multiply the batch's work."""
+    first = corpus["private_task"]
+    versions = [first]
+    for _ in range(3):
+        versions.append(await _version(session, versions[-1], owner=RUNNER))
+    for version in versions:
+        await _graded(session, version, by=RUNNER)
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[version.task_id for version in versions],
+        limit=20,
+    )
+    sql = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+
+    # Literal binds drop the VALUES column's uuid type; cast the asked ids back.
+    typed = re.sub(r"\('([0-9a-f-]{36})'\)", r"('\1'::uuid)", str(sql))
+    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {typed}"))
+
+    def materialized(node: dict) -> list[int]:
+        """Actual rows of each node producing the eligible_runs CTE."""
+        own = (
+            [node["Actual Rows"]]
+            if node.get("Subplan Name") == "CTE eligible_runs"
+            else []
+        )
+        return own + [
+            rows for child in node.get("Plans", []) for rows in materialized(child)
+        ]
+
+    assert materialized(plan[0]["Plan"]) == [4]

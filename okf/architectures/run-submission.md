@@ -1113,7 +1113,9 @@ A task row tracks its task across versions (2026-10-12): the graded-run count
 read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
 version still shows the earlier versions' scores. Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes
-nothing. Every run row carries `task_version`, and the expansion table's Version column shows it,
+nothing, and an asked id resolves to its family only when the caller can see that task
+(`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
+runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it,
 marking the asked version "this version". Plain `GET /runs?task_id=` still reads one version.
 
 ## Custom benchmark runs
