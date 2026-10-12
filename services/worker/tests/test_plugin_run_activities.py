@@ -610,13 +610,18 @@ async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
 async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
     sessions, store, tmp_path
 ) -> None:
-    """CodeRabbit (PR 827): when looking at the run failed while it still runs, finish
-    cancels the execution, so the CLI does not keep the credential for hours."""
+    """CodeRabbit (PR 827): when looking at the run failed, finish cancels the
+    execution without looking again, so the CLI does not keep the credential."""
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
     launched = await activities.launch(str(analysis_id), "cas:x/y")
 
+    async def outage(name: str) -> ExecutionView | None:
+        """The look that failed is still failing."""
+        raise RuntimeError("503 Service Unavailable")
+
+    jobs.get = outage  # type: ignore[method-assign]
     await activities.finish(
         str(analysis_id),
         Seen(state=ExecutionState.FAILED, message="503 Service Unavailable"),
