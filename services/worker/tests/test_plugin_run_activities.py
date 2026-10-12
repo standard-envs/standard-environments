@@ -15,6 +15,7 @@ from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    AnalysisJob,
     Identity,
     IdentityDeletion,
     PluginSettings,
@@ -744,6 +745,38 @@ async def test_a_deleted_launcher_or_payer_stops_a_run_already_executing(
                 event_id="evt-1",
                 deleted_at=datetime.now(UTC),
             )
+        )
+
+    await activities.poll(str(analysis_id), launched.execution)
+
+    assert jobs.cancelled == [EXECUTION]
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        # Cancelled like a revoke, so a report the run still writes is never filed.
+        assert (analysis.status, analysis.ended_at is not None) == (
+            AnalysisStatus.CANCELLED,
+            True,
+        )
+
+
+async def test_a_run_whose_analysis_is_gone_is_stopped(
+    sessions, store, tmp_path
+) -> None:
+    """Background review (PR 827): an analysis deleted while its run executes leaves
+    nothing to file for, so the next look cancels the execution."""
+    import sqlalchemy as sa
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(AnalysisJob).where(AnalysisJob.analysis_id == analysis_id)
+        )
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
         )
 
     await activities.poll(str(analysis_id), launched.execution)

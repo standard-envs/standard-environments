@@ -354,7 +354,7 @@ class PluginRunActivities:
         """One look at the execution; a run cancelled, or whose launcher or payer is
         suspended or deleted since it started, is stopped here."""
         deps = self._ready()
-        async with deps.sessions() as session:
+        async with deps.sessions() as session, session.begin():
             row = (
                 await session.execute(
                     sa.select(
@@ -367,15 +367,24 @@ class PluginRunActivities:
                     .where(Analysis.analysis_id == UUID(analysis_id))
                 )
             ).first()
-            status = row.status if row is not None else None
-            # As launch reads them: a deletion tombstone stops the run it paid for.
-            gone = row is not None and not await parties_active(
+            # As launch reads them: a deletion tombstone stops the run it paid for, and
+            # the analysis is cancelled as a revoke cancels it, so no late report files.
+            gone = row is None or not await parties_active(
                 session, row.submitted_by, row.user_id
             )
+            if row is not None and gone and row.status == AnalysisStatus.QUEUED:
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(
+                        Analysis.analysis_id == UUID(analysis_id),
+                        Analysis.status == AnalysisStatus.QUEUED,
+                    )
+                    .values(status=AnalysisStatus.CANCELLED, ended_at=datetime.now(UTC))
+                )
+            stop = row is None or gone or row.status == AnalysisStatus.CANCELLED
         view = await deps.jobs.get(execution)
         if view is None:
             return Seen(state=ExecutionState.FAILED, message="the execution is gone")
-        stop = status == AnalysisStatus.CANCELLED or gone
         if stop and view.state is ExecutionState.RUNNING:
             await deps.jobs.cancel(execution)
             return Seen(state=ExecutionState.RUNNING)
