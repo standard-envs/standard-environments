@@ -2436,24 +2436,46 @@ def test_okf_requires_the_code_review_plugins_code_but_not_its_prompts() -> None
     )
     rules = _coverage_index(root / "okf", root).rules
     plugin = "packages/plugins/code-review"
+    note = "okf/architectures/code-review-plugin.md"
 
     def required(path: str) -> bool:
+        """Whether the checked-in policy requires an OKF mapping for path."""
         return any(_matches(path, pattern) for pattern in policy.required)
 
     def notes(path: str) -> set[str]:
+        """The OKF notes whose sources or covers map path."""
         return {rule.concept_path for rule in rules if _rule_matches(path, rule)}
 
-    note = "okf/architectures/code-review-plugin.md"
-    for code in (
-        f"{plugin}/src/review_core/cli.py",
-        f"{plugin}/src/review_core/aggregator/dedup.py",
-        f"{plugin}/src/review_core/pipeline.toml",
-        f"{plugin}/generator/generate.py",
-        f"{plugin}/generator/rubric/finish.py",
+    # Exact, so removing or narrowing any of the plugin's patterns fails here.
+    ours = {
+        p
+        for p in policy.required
+        if p.startswith((plugin, ".github/workflows/code-review"))
+    }
+    assert ours == {
+        ".github/workflows/code-review*.yml",
+        f"{plugin}/action.yml",
+        f"{plugin}/ge.toml",
+        f"{plugin}/generator/*.py",
+        f"{plugin}/generator/*.toml",
+        f"{plugin}/generator/exclude.txt",
+        f"{plugin}/generator/rubric/*.py",
+        f"{plugin}/generator/rubric/*.sh",
+        f"{plugin}/generator/team/*.py",
         f"{plugin}/run-review.sh",
-        ".github/workflows/code-review-base-change.yml",
-    ):
-        assert required(code) and notes(code) == {note}, code
+        f"{plugin}/src/review_core/**/*.json",
+        f"{plugin}/src/review_core/**/*.py",
+        f"{plugin}/src/review_core/**/*.toml",
+    }
+    tracked = (
+        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+        .decode()
+        .split("\0")
+    )
+    for pattern in sorted(ours):
+        files = [path for path in tracked if _matches(path, pattern)]
+        assert files, f"{pattern} matches no tracked file"
+        assert all(notes(path) == {note} for path in files), pattern
     for prompt in (
         f"{plugin}/src/review_core/launcher/prompt.md",
         f"{plugin}/generator/rubric/prompt.md",
