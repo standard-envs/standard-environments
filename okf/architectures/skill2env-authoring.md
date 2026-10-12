@@ -34,6 +34,10 @@ verified:
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
     method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body mentions regrade only as dependent evidence a deletion refuses (line ~468), which does not change. Not re-read otherwise."
+  - by: "claude/import-fanout"
+    at: "2026-10-12T00:49:44Z"
+    details: "Attestation only: TM-29 in the threat model now says an import reads up to 8 folders at a time on the import queue. Nothing this note describes changes."
+    method: "Attestation only: searched this note for repository imports, the import queue, the control queue and TM-29; its body names no repository import, import queue or TM-29, so no sentence rests on the change. Not re-read otherwise."
     status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"

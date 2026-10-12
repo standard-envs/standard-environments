@@ -60,8 +60,8 @@ class RepoImportActivities:
             async with httpx.AsyncClient(timeout=60) as client:
                 github = GithubApp(self._github, client)
                 # Review note (PR 804): one transaction spans the folder's reads,
-                # as `POST /bundles` does. A workflow reads one folder at a time, so
-                # an import holds one connection; the row lock stops a racing retry.
+                # as `POST /bundles` does. A workflow reads up to FOLDERS_IN_FLIGHT
+                # folders at once, a connection each; the row lock stops a racing retry.
                 async with self._sessionmaker() as session, session.begin():
                     await import_task(
                         session,
