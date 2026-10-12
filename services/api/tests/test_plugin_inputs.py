@@ -419,6 +419,7 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     """CI review and gitar (PR 827): when one file fails, reads already running in
     threads finish before the trial's artifact reference closes, never after it."""
     import asyncio
+    import threading
     import time
     from types import SimpleNamespace
     from uuid import uuid4
@@ -427,6 +428,8 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
 
     closed = asyncio.Event()
     late: list[str] = []
+    finished: list[str] = []
+    all_read = threading.Event()
 
     class Resolved:
         """A trial's artifacts that note when they are closed."""
@@ -449,6 +452,9 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
             time.sleep(0.2)
             if closed.is_set():
                 late.append(path)
+            finished.append(path)
+            if len(finished) == 2:
+                all_read.set()
 
         await asyncio.to_thread(read)
         return None
@@ -473,8 +479,8 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
 
     with pytest.raises(OSError):
         await plugin_inputs._stage_trial(recorder, uuid4(), ())  # type: ignore[arg-type]
-    await asyncio.sleep(0.3)
-
+    # Assert once both reads have finished, however slowly the threads ran.
+    assert await asyncio.to_thread(all_read.wait, 10)
     assert late == []
 
 
