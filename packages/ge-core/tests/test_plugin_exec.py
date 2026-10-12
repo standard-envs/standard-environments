@@ -824,6 +824,34 @@ async def test_a_trace_step_that_breaks_still_files_the_runs_result(
     assert result.report is not None and result.error is None
 
 
+class _FailsOnStderr(LocalNamedObjectStore):
+    """A bucket whose upload of the CLI's stderr fails."""
+
+    async def write_file(self, name: str, path: Path) -> None:
+        """Refuse the stderr trace; keep every other."""
+        if name.endswith("cli/stderr.txt"):
+            raise OSError("upload failed")
+        await super().write_file(name, path)
+
+
+async def test_one_trace_that_fails_to_upload_leaves_the_rest_and_the_result(
+    tmp_path: Path,
+) -> None:
+    """Sonnet review (2026-10-12): an upload failing for one trace keeps the others,
+    files the run's result and leaves no masked copy behind."""
+    store = _FailsOnStderr(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert "cli/stderr.txt" not in kept and "cli/stdout.jsonl" in kept
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in kept
+    assert result.report is not None and result.error is None
+    assert not list((tmp_path / "work").glob("masked-*"))
+
+
 async def test_a_timed_out_run_still_keeps_its_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
