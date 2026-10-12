@@ -1,7 +1,5 @@
-"""Resolve merge conflicts that sit only in OKF notes' attestation frontmatter.
-
-Usage: after `git merge origin/main` stops, run resolve_okf_attestations.py in the
-checkout; exits 1 naming every conflicted file it left for a person."""
+"""Resolve merge conflicts that sit only in OKF notes' attestation frontmatter: run it
+after `git merge origin/main` stops; it exits 1 naming each file left for a person."""
 
 from __future__ import annotations
 
@@ -78,7 +76,9 @@ def _block(text: str) -> tuple[int, int]:
 
 
 def _entries(text: str) -> list[list[str]]:
-    """A `verified:` list's entries, each as its own lines, verbatim."""
+    """A `verified:` list's entries as their own lines, verbatim; none for a mapping."""
+    if not isinstance(_meta(text).get("verified"), list):
+        return []
     lines = text.split("\n")
     start, stop = _block(text)
     entries: list[list[str]] = []
@@ -99,23 +99,53 @@ def _quoted(value: str) -> str:
     return yaml.safe_dump(value, default_style='"', width=10**9).strip()
 
 
+def _chained(base: Any, mine: Any, other: Any) -> str:
+    """One "Earlier:" chain merged three ways: our new segments, theirs, then the
+    chain both started from; refuses a side that rewrote that shared chain."""
+    shared = str(base).split(_EARLIER) if base else []
+
+    def new(chain: str) -> list[str]:
+        """The segments a side put ahead of the shared chain."""
+        segments = chain.split(_EARLIER)
+        if not shared:
+            return segments
+        if segments[-len(shared) :] != shared:
+            raise ValueError("a side rewrote the attestation history both started from")
+        return segments[: -len(shared)]
+
+    ours_new = new(str(mine))
+    theirs_new = [segment for segment in new(str(other)) if segment not in ours_new]
+    return _EARLIER.join(ours_new + theirs_new + shared)
+
+
 def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     """The `verified:` lines both sides' attestations need: for a list, ours then
     theirs' new entries; for one mapping, ours with theirs chained in as "Earlier:"."""
     mine, other = _meta(ours).get("verified"), _meta(theirs).get("verified")
     if isinstance(mine, dict) and isinstance(other, dict):
+        held = _meta(base).get("verified") if base else None
+        start = held if isinstance(held, dict) else {}
         merged = dict(mine)
         for key in ("details", "method"):
-            own, _, shared = str(mine.get(key, "")).partition(_EARLIER)
-            new = str(other.get(key, "")).partition(_EARLIER)[0]
-            merged[key] = own + _EARLIER + new + (_EARLIER + shared if shared else "")
+            merged[key] = _chained(
+                start.get(key), mine.get(key, ""), other.get(key, "")
+            )
         return [
             f"  {key}: {_quoted(value) if key != 'status' else value}"
             for key, value in merged.items()
         ]
     if not (isinstance(mine, list) and isinstance(other, list)):
         raise ValueError("the sides disagree on the shape of `verified:`")
-    held = [_parsed(entry) for entry in _entries(base)] if base else []
+    base_verified = _meta(base).get("verified") if base else None
+    # A note first attested as one mapping holds it as its oldest entry, in the
+    # one-item-list shape `_parsed` gives each list entry.
+    held = (
+        [_parsed(entry) for entry in _entries(base)]
+        if isinstance(base_verified, list)
+        else [[base_verified]]
+        if base_verified
+        else []
+    )
     ours_entries = _entries(ours)
     seen = [_parsed(entry) for entry in ours_entries]
     added = [entry for entry in _entries(theirs) if _parsed(entry) not in seen + held]
@@ -125,11 +155,11 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
 
 
 def _timestamp(ours: str, theirs: str) -> str | None:
-    """The later of the two sides' `timestamp:` lines, compared by their digits."""
+    """The later of the two sides' frontmatter `timestamp:` lines, by their digits."""
     stamps = [
         line
         for text in (ours, theirs)
-        for line in text.split("\n")
+        for line in _split(text)[0].split("\n")
         if line.startswith("timestamp:")
     ]
     return max(stamps, key=lambda line: re.sub(r"[^0-9]", "", line)) if stamps else None
@@ -177,8 +207,11 @@ def resolve(path: str) -> str:
     start, stop = _block("\n".join(lines))
     lines[start:stop] = _merged_block(base, ours, theirs)
     stamp = _timestamp(ours, theirs)
+    end = lines.index("---", 1)
     if stamp is not None:
-        lines = [stamp if line.startswith("timestamp:") else line for line in lines]
+        lines[:end] = [
+            stamp if line.startswith("timestamp:") else line for line in lines[:end]
+        ]
     result = "\n".join(lines)
     _check(result, base, ours, theirs)
     return result
@@ -193,8 +226,8 @@ def main() -> int:
             continue
         try:
             resolved = resolve(path)
-        except (ValueError, yaml.YAMLError) as exc:
-            left.append(f"{path}: {exc}")
+        except Exception as exc:  # noqa: BLE001 -- one odd note is named, never stops the run
+            left.append(f"{path}: {exc or type(exc).__name__}")
             continue
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(resolved)

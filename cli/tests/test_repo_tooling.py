@@ -3000,31 +3000,36 @@ def test_okf_resolver_keeps_both_attestations_and_the_later_timestamp(
 def test_okf_resolver_folds_a_single_attestation_both_sides_rewrote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A note whose `verified:` is one mapping keeps ours and chains theirs in."""
+    """A note whose `verified:` is one mapping keeps ours and chains theirs in; each
+    side prepended its record to the chain it found, as attestations do."""
+    first = (
+        "First. Earlier: The first record.",
+        "Read first. Earlier: Read the first.",
+    )
 
-    def single(by: str, words: str) -> str:
-        """A one-mapping `verified:` block, as adr-0009 writes it."""
-        return (
-            f'  by: "{by}"\n  at: "2026-10-12T00:00:00Z"\n'
-            f'  details: "{words} Earlier: The first record."\n'
-            f'  method: "Read {by}. Earlier: Read the first."\n  status: pass\n'
+    def side(by: str, words: str) -> str:
+        """One side's mapping: its own record ahead of the chain the base held."""
+        return _single(
+            by, f"{words} Earlier: {first[0]}", f"Read {by}. Earlier: {first[1]}"
         )
 
     note = _conflicted_note(
         tmp_path,
-        _note(single("claude/first", "First."), timestamp="2026-10-11T00:00:00Z"),
-        _note(single("claude/ours", "Ours."), timestamp="2026-10-11T00:00:00Z"),
-        _note(single("claude/theirs", "Theirs."), timestamp="2026-10-11T00:00:00Z"),
+        _note(_single("claude/first", *first), timestamp="2026-10-11T00:00:00Z"),
+        _note(side("claude/ours", "Ours."), timestamp="2026-10-11T00:00:00Z"),
+        _note(side("claude/theirs", "Theirs."), timestamp="2026-10-11T00:00:00Z"),
     )
 
     assert _run_resolver(tmp_path, monkeypatch) == 0
 
     verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
     assert verified["by"] == "claude/ours"
-    assert verified["details"] == "Ours. Earlier: Theirs. Earlier: The first record."
-    assert (
-        verified["method"]
-        == "Read claude/ours. Earlier: Read claude/theirs. Earlier: Read the first."
+    assert verified["details"] == (
+        "Ours. Earlier: Theirs. Earlier: First. Earlier: The first record."
+    )
+    assert verified["method"] == (
+        "Read claude/ours. Earlier: Read claude/theirs. Earlier: Read first. "
+        "Earlier: Read the first."
     )
     assert "  status: pass" in note.read_text()
 
@@ -3044,3 +3049,169 @@ def test_okf_resolver_leaves_a_conflict_in_the_text_for_a_person(
 
     assert _run_resolver(tmp_path, monkeypatch) == 1
     assert note.read_text() == before
+
+
+def _single(by: str, details: str, method: str) -> str:
+    """A one-mapping `verified:` block, as adr-0009 writes it."""
+    return (
+        f'  by: "{by}"\n  at: "2026-10-12T00:00:00Z"\n'
+        f'  details: "{details}"\n  method: "{method}"\n  status: pass\n'
+    )
+
+
+def test_okf_resolver_keeps_every_new_segment_of_a_chained_attestation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (resolver): a side that attested twice lost all but its newest segment."""
+    note = _conflicted_note(
+        tmp_path,
+        _note(
+            _single("claude/first", "First.", "Read first."),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First.",
+                "Read ours. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Two. Earlier: One. Earlier: First.",
+                "Read two. Earlier: Read one. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["details"] == "Ours. Earlier: Two. Earlier: One. Earlier: First."
+    assert verified["method"] == (
+        "Read ours. Earlier: Read two. Earlier: Read one. Earlier: Read first."
+    )
+
+
+def test_okf_resolver_never_touches_a_timestamp_line_in_the_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (resolver): a `timestamp:` line in the text was rewritten and staged."""
+    example = '```yaml\ntimestamp: "2026-01-01"\n```\n'
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z", body=example),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+            body=example,
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+            body=example,
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    assert 'timestamp: "2026-01-01"' in note.read_text().split("\n---\n", 1)[1]
+
+
+def test_okf_resolver_keeps_a_note_first_attested_as_one_mapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (resolver): a mapping base under two list sides crashed the whole run."""
+    first = _single("claude/first", "First.", "Read first.")
+    as_entry = "  - " + first[2:].replace("\n  ", "\n    ")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + as_entry,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + as_entry,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    meta = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])
+    assert [entry["by"] for entry in meta["verified"]] == [
+        "claude/ours",
+        "claude/theirs",
+        "claude/first",
+    ]
+
+
+def test_okf_resolver_refuses_a_field_both_sides_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (resolver): a field both sides changed is a person's call, never ours."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+
+    def titled(title: str, by: str) -> str:
+        """The note with its own title and one new attestation."""
+        return _note(
+            _entry(by, "2026-10-12T00:00:00Z") + shared,
+            timestamp="2026-10-12T00:00:00Z",
+        ).replace('title: "Worker loop"', f'title: "{title}"')
+
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        titled("Worker loop (ours)", "claude/ours"),
+        titled("Worker loop (theirs)", "claude/theirs"),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_leaves_files_outside_okf_and_deleted_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review (resolver): a non-OKF file and a note one side deleted are only named."""
+
+    def git(*args: str) -> None:
+        """One git command in the test repository."""
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "okf").mkdir()
+    readme, note = tmp_path / "README.md", tmp_path / "okf" / "note.md"
+    readme.write_text("base\n")
+    note.write_text(
+        _note(
+            _entry("claude/older", "2026-10-11T00:00:00Z"),
+            timestamp="2026-10-11T00:00:00Z",
+        )
+    )
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-q", "-b", "theirs")
+    readme.write_text("theirs\n")
+    git("rm", "-q", "okf/note.md")
+    git("commit", "-qam", "theirs")
+    git("checkout", "-q", "-b", "ours", "main")
+    readme.write_text("ours\n")
+    note.write_text(
+        note.read_text().replace("2026-10-11T00:00:00Z", "2026-10-12T00:00:00Z")
+    )
+    git("commit", "-qam", "ours")
+    subprocess.run(["git", "merge", "-q", "theirs"], cwd=tmp_path, capture_output=True)
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+
+    left = capsys.readouterr().err
+    assert "README.md: not an OKF note" in left
+    assert "okf/note.md: one side deleted the note" in left
