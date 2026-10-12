@@ -22,6 +22,11 @@ verified:
     at: "2026-10-12T13:49:51.873267+00:00"
     status: unknown
     method: "Dependency-only: searched analysis, trial_analyze, wrapper and local-lane passages. Harbor analysis keeps the existing job workflow and extends terminal recording to cancellation; the remainder was not re-read."
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Dependency-only (GE analyze, 2026-10-12): run-submission.md, which this note depends on, gained only a frontmatter attestation."
+    method: "Dependency-only: diffed run-submission.md against origin/main (one verified entry, body unchanged). This note was not read."
+    status: unknown
   - by: "claude/import-archives"
     at: "2026-10-12T13:37:34Z"
     details: "Import archives (2026-10-12): named only because run-submission.md changed; that change adds one sentence on repository imports and nested archives."

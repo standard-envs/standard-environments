@@ -422,7 +422,7 @@ export function useTrialAssociation(
 ) {
   return useQuery({
     queryKey: queryKeys.trialTask(trialId, devUserId),
-    queryFn: () => api.fetchTrialTaskId(trialId, devUserId),
+    queryFn: () => api.fetchTrialLinks(trialId, devUserId),
     enabled,
   });
 }

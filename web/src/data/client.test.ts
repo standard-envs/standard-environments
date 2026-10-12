@@ -1794,7 +1794,7 @@ describe("fetchTranscript / fetchGrade", () => {
 
     const transcript = await client.fetchTranscript(trialId, "dev-contributor");
     const grade = await client.fetchGrade(trialId, "dev-contributor");
-    const taskId = await client.fetchTrialTaskId(trialId, "dev-contributor");
+    const links = await client.fetchTrialLinks(trialId, "dev-contributor");
 
     expect(transcript).toMatchObject({
       trialId,
@@ -1827,7 +1827,11 @@ describe("fetchTranscript / fetchGrade", () => {
         note: "The answer cites the controlling rule.",
       },
     ]);
-    expect(taskId).toBe(fixtures.TASK_ID);
+    expect(links).toEqual({
+      taskId: fixtures.TASK_ID,
+      // The run the trial belongs to: GE analyze on the trial page analyzes this one.
+      jobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+    });
     expect(fetch).toHaveBeenCalledWith(
       apiUrl(`/trials/${trialId}`),
       expect.objectContaining({ method: "GET" }),

@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T13:37:16Z"
 status: stable
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."
+    method: "Dependency-only: Searched the body for Analyze and GE analyze: no passage names the run group's button. Not re-read otherwise."
+    status: unknown
   - by: "claude/import-archives"
     at: "2026-10-12T13:37:16Z"
     details: "Import archives (2026-10-12): the credential-check paragraph says a repository import does not count a nested archive as a finding."
