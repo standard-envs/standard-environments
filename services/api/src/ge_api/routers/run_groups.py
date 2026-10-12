@@ -339,7 +339,7 @@ async def _fan_out_group(
         preflight_pending = False
         if isinstance(resolved, ImagePublishPending):
             pending = resolved
-            child_environment = RunnerEnvironment.GCPBATCH.value
+            child_environment = resolved.environment
             child_kwargs = resolved.environment_kwargs
         elif isinstance(resolved, SandboxPreflightPending):
             preflight_pending = True

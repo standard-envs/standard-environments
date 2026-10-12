@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): a note this change's dependency-only entries cascade from; the Docker lane's publish hold changed in sandbox.py, the jobs and run-groups routers and the worker's remap, and this note's own text was not changed."
+    method: "Dependency-only: not read against the change; named only because a note it depends on gained an entry. The note was not re-read."
+    status: unknown
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:55Z"
     details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."

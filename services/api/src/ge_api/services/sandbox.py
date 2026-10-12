@@ -120,8 +120,10 @@ class ImagePublishPending(JobSubmissionRefused):
         workflow_id: str,
         run_id: str | None,
         environment_kwargs: dict[str, Any],
+        environment: str = RunnerEnvironment.GCPBATCH.value,
     ) -> None:
         super().__init__(f"waiting for image publish {workflow_id}")
+        self.environment = environment
         self.dataset = dataset
         self.workflow_id = workflow_id
         self.run_id = run_id
@@ -369,6 +371,7 @@ async def resolve_sandbox(
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+            image_publisher=image_publisher,
         )
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
@@ -377,6 +380,7 @@ async def resolve_sandbox(
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+            image_publisher=image_publisher,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -584,6 +588,7 @@ async def _docker_frozen_images(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
+    image_publisher: ImagePublishStarter | None = None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
@@ -616,6 +621,7 @@ async def _docker_frozen_images(
             trusted_runtime=trusted_runtime,
             egress_sidecar_image=egress_sidecar_image,
             bootstrap_pins=bootstrap_pins,
+            image_publisher=image_publisher,
         )
 
 
@@ -672,8 +678,10 @@ async def _docker_images_from(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
+    image_publisher: ImagePublishStarter | None = None,
 ) -> dict[str, Any]:
-    """The Docker lane's image map from the task's Compose files."""
+    """The Docker lane's image map from the task's Compose files; images with no
+    recorded digest start the dataset publish and hold the job on it."""
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(
@@ -744,13 +752,23 @@ async def _docker_images_from(
         fallback, missing = await registry_image_map(session, missing)
         images.update(fallback)
     if missing:
+        started, failure = await _start_publish(task.org, image_publisher)
+        if started is not None:
+            raise ImagePublishPending(
+                dataset=task.org,
+                workflow_id=started[0],
+                run_id=started[1],
+                environment_kwargs={"images": images} if images else {},
+                environment=RunnerEnvironment.DOCKER.value,
+            )
         raise JobSubmissionRefused(
             "docker refused at submit: "
             + "; ".join(
                 f"image {ref!r} has no recorded central registry digest; "
-                "publish it with `ge-ingest dataset-images publish`"
+                f"publish it with `ge-ingest dataset-images publish {task.org}`"
                 for ref in missing
             )
+            + (f" (auto-publish unavailable: {failure})" if failure else "")
         )
     return {"images": images} if images else {}
 
@@ -777,20 +795,25 @@ async def resolve_run_group_sandboxes(
     trusted_ids = await _require_generated_validation(session, tasks, storage)
     bootstrap_pins: dict[str, str] = {}
     if selection.provider == "docker":
-        return [
-            (
-                RunnerEnvironment.DOCKER.value,
-                await _docker_frozen_images(
+        docker: list[
+            tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
+        ] = []
+        for task in tasks:
+            try:
+                frozen = await _docker_frozen_images(
                     task,
                     storage=storage,
                     session=session,
                     trusted_runtime=_trusted_runtime(task, trusted_ids),
                     egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
                     bootstrap_pins=bootstrap_pins,
-                ),
-            )
-            for task in tasks
-        ]
+                    image_publisher=image_publisher,
+                )
+            except ImagePublishPending as pending:
+                docker.append(pending)
+            else:
+                docker.append((RunnerEnvironment.DOCKER.value, frozen))
+        return docker
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
         ("project_id", settings.gcpbatch.project),
@@ -982,20 +1005,27 @@ async def _group_facts(
     return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
 
 
+async def _start_publish(
+    dataset: str, publisher: ImagePublishStarter | None
+) -> tuple[tuple[str, str | None] | None, str | None]:
+    """Start the dataset's image publish when a publisher exists: `(workflow_id,
+    run_id)` once it started, else why not (a failure's text, or None)."""
+    if publisher is None:
+        return None, None
+    try:
+        with _timed_stage("publish_start", context=dataset):
+            return await publisher(dataset), None
+    except Exception as exc:  # noqa: BLE001 -- the refusal must still name the images
+        return None, f"{type(exc).__name__}: {exc}"[:200]
+
+
 async def _unmapped_reasons(
     unmapped: list[str], dataset: str, publisher: ImagePublishStarter | None
 ) -> tuple[list[str], tuple[str, str | None] | None]:
     """Name each local-only image, and start publishing them when a publisher
     exists. The second return is `(workflow_id, run_id)` when a publish
     actually started, so a caller can hold the job on it (422)."""
-    started: tuple[str, str | None] | None = None
-    failure: str | None = None
-    if publisher is not None:
-        try:
-            with _timed_stage("publish_start", context=dataset):
-                started = await publisher(dataset)
-        except Exception as exc:  # noqa: BLE001 -- the refusal must still name the images
-            failure = f"{type(exc).__name__}: {exc}"[:200]
+    started, failure = await _start_publish(dataset, publisher)
     reasons = [
         f"image {ref!r} is local-only with no pushed registry digest; a Batch VM "
         "cannot pull it"
