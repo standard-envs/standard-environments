@@ -103,6 +103,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.services.sandbox import TaskStorageUnreachable
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
@@ -466,6 +467,14 @@ async def _lane_output_unavailable(request: Request, exc: Exception) -> Response
     return _apply_private_cache_boundary(request, response)
 
 
+async def _task_storage_unreachable(request: Request, exc: Exception) -> Response:
+    """Admission could not reach the task store: an outage to retry (503), not a 500."""
+    response = JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
+    )
+    return _apply_private_cache_boundary(request, response)
+
+
 async def _unhandled_error_response(request: Request, exc: Exception) -> Response:
     """Preserve the private boundary on Starlette's outer 500 response."""
     del exc
@@ -535,6 +544,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
     app.add_exception_handler(Exception, _unhandled_error_response)
     app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
+    app.add_exception_handler(TaskStorageUnreachable, _task_storage_unreachable)
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,

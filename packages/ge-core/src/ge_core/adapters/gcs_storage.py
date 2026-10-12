@@ -35,7 +35,7 @@ from google.api_core.exceptions import (
     TooManyRequests,
 )
 from google.auth.credentials import Credentials
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
@@ -66,15 +66,16 @@ _logger = logging.getLogger(__name__)
 _StagingDelete = Literal["deleted", "gone", "refused"]
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
-#: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying;
-#: a replayed upload stays `if_generation_match=0`, so a lost reply settles by metadata.
-_TRANSIENT = (
+#: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying
+#: (a token refresh's included); a replayed upload settles by metadata (generation 0).
+TRANSIENT_ERRORS = (
     BadGateway,
     DeadlineExceeded,
     GatewayTimeout,
     InternalServerError,
     ServiceUnavailable,
     TooManyRequests,
+    TransportError,
     ConnectionError,
     requests.exceptions.ConnectionError,
     requests.exceptions.ChunkedEncodingError,
@@ -299,7 +300,7 @@ class GcsStorage:
                 return
             except NotFound as exc:
                 raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
-            except _TRANSIENT:
+            except TRANSIENT_ERRORS:
                 if attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
@@ -311,7 +312,7 @@ class GcsStorage:
             try:
                 async with self._operations:
                     return await asyncio.to_thread(function, *args, **kwargs)
-            except _TRANSIENT:
+            except TRANSIENT_ERRORS:
                 if attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 await asyncio.sleep(0.05 * (2**attempt))
@@ -846,7 +847,7 @@ class GcsStorage:
                 return b""
             except (NotFound, FileNotFoundError) as exc:
                 raise FileNotFoundError(f"no object for {digest}") from exc
-            except _TRANSIENT:
+            except TRANSIENT_ERRORS:
                 if attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))

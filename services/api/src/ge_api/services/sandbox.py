@@ -33,6 +33,7 @@ from ge_api.services.task_runtime import (
     inspect_task_runtime,
 )
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
+from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
@@ -77,16 +78,35 @@ def _timed_stage(stage: str, *, context: str):
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 
 
+class TaskStorageUnreachable(RuntimeError):
+    """The task store did not answer while a run was admitted; a retry may succeed."""
+
+    def __init__(self) -> None:
+        """The message the 503 shows."""
+        super().__init__("Can't reach task storage right now; retry in a moment.")
+
+
+async def _enter_view(
+    stack: AsyncExitStack, storage: ObjectStorage, archive_digest: str
+) -> TaskPath:
+    """The task's admission view; an outage reaching the store is a 503, not a 500."""
+    try:
+        return await stack.enter_async_context(admission_view(storage, archive_digest))
+    except TRANSIENT_ERRORS as exc:
+        raise TaskStorageUnreachable() from exc
+
+
 @asynccontextmanager
 async def _admission(
     storage: ObjectStorage, archive_digest: str, lane: str
 ) -> AsyncIterator[TaskPath]:
     """`admission_view` for a batch lane: a legacy tarball is refused by name."""
-    try:
-        async with admission_view(storage, archive_digest) as root:
-            yield root
-    except LegacyTarballBundle as exc:
-        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+    async with AsyncExitStack() as stack:
+        try:
+            root = await _enter_view(stack, storage, archive_digest)
+        except LegacyTarballBundle as exc:
+            raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+        yield root
 
 
 #: Starts the dataset image publish workflow for a task org; returns
@@ -585,15 +605,15 @@ async def _docker_frozen_images(
         )
     async with AsyncExitStack() as stack:
         try:
-            root = await stack.enter_async_context(
-                admission_view(storage, task.archive_digest)
-            )
+            root = await _enter_view(stack, storage, task.archive_digest)
         except FileNotFoundError as exc:
             # No such object: the worker cannot materialise it either, so Harbor
             # never sees a bare tag. Anything else is transient and must not admit
             # a job the worker could later run unfrozen (Codex security, PR 345).
             logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
             return {}
+        except TaskStorageUnreachable:
+            raise
         except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
             raise JobSubmissionRefused(
                 "docker refused at submit: task bundle unreadable while freezing "

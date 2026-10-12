@@ -389,6 +389,23 @@ async def test_transport_timeouts_and_resets_are_retried_until_the_put_lands() -
     assert len(bucket.upload_calls) == 3
 
 
+async def test_a_credential_refresh_that_loses_the_network_is_retried() -> None:
+    """The 2026-10-11 launch 500: google-auth wraps a dropped route in TransportError
+    while refreshing its token, on the same `get_prefix` read admission makes."""
+    from google.auth.exceptions import TransportError
+
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"task bundle bytes")
+    dropped = requests.exceptions.ConnectionError(
+        "Connection aborted.", OSError(65, "No route to host")
+    )
+    bucket.failures["reload"] = [TransportError(dropped)]
+
+    assert await storage.get_prefix(stored.digest, 4) == b"task"
+
+
 async def test_upload_whose_reply_timed_out_is_settled_by_metadata_on_retry(
     tmp_path: Path,
 ) -> None:

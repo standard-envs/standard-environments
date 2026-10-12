@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:13:36Z"
+    details: "Shared transient errors (2026-10-12): the evidence-read sentence says the batch aborts on the GCS adapter's TRANSIENT_ERRORS, which now include a token refresh's TransportError."
+    method: "Read that sentence against controlled_taxonomy_backfill (its except clause now reads gcs_storage.TRANSIENT_ERRORS) and the taxonomy backfill suites (green). The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence mapping run_readiness into CorpusTask.runReadiness still holds."
@@ -275,8 +280,9 @@ extractor takes a `TaskPath`: for a stored task it reads the manifest tree's fil
 each fetched under its cap and held in memory, with the same leading-bytes limit
 (`taxonomy_evidence._regular_prefix`), instead of a materialised copy. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
-metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry. A rate limit from either classifier route aborts the batch
+metadata alone; transient storage and filesystem failures (the GCS adapter's
+`TRANSIENT_ERRORS`, a token refresh's `TransportError` included since 2026-10-12)
+abort the batch so the operator can retry. A rate limit from either classifier route aborts the batch
 without recording a task-level unresolved result and returns temporary-failure
 exit status 75. A transport failure with unknown provider cost records an
 accounting error and blocks new scheduling until the named batch is reconciled.

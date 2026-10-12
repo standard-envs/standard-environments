@@ -13,14 +13,6 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from google.api_core.exceptions import (
-    BadGateway,
-    DeadlineExceeded,
-    GatewayTimeout,
-    InternalServerError,
-    ServiceUnavailable,
-    TooManyRequests,
-)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +43,7 @@ from ge_api.services.controlled_taxonomy_status import (
     reachable_task as _reachable_task,
 )
 from ge_api.services.dataset_filters import current_publication_ids
+from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
 from ge_core.bundle import TAXONOMY_FILES, bundle_view
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
@@ -77,15 +70,6 @@ from ge_core.taxonomy_evidence import (
     TaxonomyEvidenceError,
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
-)
-
-_TRANSIENT_STORAGE_ERRORS = (
-    BadGateway,
-    DeadlineExceeded,
-    GatewayTimeout,
-    InternalServerError,
-    ServiceUnavailable,
-    TooManyRequests,
 )
 
 
@@ -728,7 +712,7 @@ async def backfill_controlled_taxonomy(
     ]
     try:
         candidates = list(await asyncio.gather(*evidence_tasks))
-    except (OSError, TimeoutError, *_TRANSIENT_STORAGE_ERRORS) as exc:
+    except (OSError, TimeoutError, *TRANSIENT_ERRORS) as exc:
         for evidence_task in evidence_tasks:
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)

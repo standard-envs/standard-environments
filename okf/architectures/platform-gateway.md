@@ -35,6 +35,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:13:59Z"
+    details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission's view entry; the submit-time gateway refusal row is unchanged."
+    method: "Read the Submit row (resolve_sandbox, resolve_run_group_sandboxes, gcpbatch with an unreachable host): it refuses before storage is read, unchanged."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."

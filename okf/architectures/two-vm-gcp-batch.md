@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:13:59Z"
+    details: "Attestation only (task storage unreachable, 2026-10-12): the gcpbatch admission now answers 503 when the store cannot be reached; run-submission.md states it, and this note's Submit reads admission files only section still holds."
+    method: "Read the Submit reads admission files only section against resolve_run_group_sandboxes and _group_facts; it says nothing about outages."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:50:47Z"
     details: "Tasks Harbor cannot regrade ([[steps]] or a shared verifier) run as one phase graded in place instead of being refused; Phase 1's credential sentence names the exception. The rest of the note was not re-read."

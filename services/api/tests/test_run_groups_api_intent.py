@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -1701,6 +1702,37 @@ async def test_a_launch_mixes_one_phase_and_two_phase_gcpbatch_tasks(
         assert job is not None
         in_place[job.task_id] = job.sandbox_graded_in_place
     assert in_place == {tasks[0].task_id: True, tasks[1].task_id: False}
+
+
+async def test_a_launch_that_cannot_reach_task_storage_answers_503(
+    client, session, users, monkeypatch
+) -> None:
+    """The 2026-10-11 launch 500: google-auth's TransportError while admission opened
+    a task's view now answers 503 with a retry message."""
+    from google.auth.exceptions import TransportError
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    @asynccontextmanager
+    async def dropped(_storage, _digest):
+        """The store's token refresh lost its route."""
+        raise TransportError("No route to host")
+        yield  # pragma: no cover - never reached
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", dropped)
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    request = _request(dataset_id, tasks, key="task-storage-unreachable")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {
+        "detail": "Can't reach task storage right now; retry in a moment."
+    }
 
 
 async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(

@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T21:23:41.500723+00:00"
 status: stable
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:13:36Z"
+    details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
+    method: "Read that sentence against sandbox._enter_view and _admission, _docker_frozen_images, main._task_storage_unreachable and gcs_storage.TRANSIENT_ERRORS; test_a_launch_that_cannot_reach_task_storage_answers_503 failed with TransportError before and passes after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
@@ -948,7 +953,11 @@ same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
-docker lane already did. Ingest now stores layered by default, uploads included,
+docker lane already did. When the store cannot be reached as a view opens (the GCS
+adapter's `TRANSIENT_ERRORS` after its retries, a token refresh's `TransportError`
+included), every lane's admission (`sandbox._enter_view`) raises
+`TaskStorageUnreachable`, and `POST /jobs` and `POST /run-groups` answer 503 "Can't
+reach task storage right now; retry in a moment." instead of a 500 (2026-10-12). Ingest now stores layered by default, uploads included,
 and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
 upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
 multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz
