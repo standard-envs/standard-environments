@@ -96,7 +96,8 @@ def finish(
         return 1
     recall = float(scores[DIMENSION])
     reward = {"reward": recall, "recall": recall, "format": 1.0, "findings": float(len(findings))}
-    # Reward Kit's own document, unwrapped: graders and the platform read it as written.
+    # Reward Kit's own document, unwrapped: graders and the platform read it as written. Its
+    # shape is the one okf/schemas/ctrf-test-results.md already documents, so no note changes.
     _write(out, reward, details)
     return 0
 
