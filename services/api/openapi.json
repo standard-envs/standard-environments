@@ -22080,7 +22080,7 @@
     },
     "/analyses": {
       "get": {
-        "description": "The newest *limit* analyses of one target; for jobs, every analysis that read\nany of them, and only those the caller may read.",
+        "description": "The newest *limit* analyses of one target the caller may read; for jobs, every\nanalysis that read any of them, uncapped since a launch takes any number.",
         "operationId": "listTargetAnalyses",
         "parameters": [
           {
