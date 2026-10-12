@@ -2114,6 +2114,113 @@ async def test_a_replayed_comparison_returns_the_same_groups(
     assert await _group_count(session) == 2
 
 
+async def _finish(session, group: dict) -> None:
+    """Every child job of *group* finished, so Run again may start."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [UUID(child["job_id"]) for child in group["children"]]
+            )
+        )
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.commit()
+
+
+async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
+    client, session, users, fake_catalogs
+) -> None:
+    """Run again on one sibling launches every sibling again, linked under a new
+    comparison and sharing its total concurrency as the first launch did."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-rerun",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    first, second = created.json()["groups"]
+    running = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-early"},
+        headers=as_user(USER),
+    )
+    # One sibling done is not enough: the comparison reruns whole.
+    await _finish(session, second)
+    half = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-half"},
+        headers=as_user(USER),
+    )
+    await _finish(session, first)
+
+    again = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-again"},
+        headers=as_user(USER),
+    )
+    replayed = await client.post(
+        f"/run-groups/{second['group_id']}/rerun",
+        json={"idempotency_key": "compare-rerun-again"},
+        headers=as_user(USER),
+    )
+
+    assert running.status_code == 409 and half.status_code == 409, half.text
+    assert "still going" in half.json()["detail"]
+    assert again.status_code == 202, again.text
+    rerun = again.json()
+    assert rerun["comparison_id"] not in (None, created.json()["comparison_id"])
+    assert rerun["targets"][0]["harness_version"] == "0.154.0"
+    siblings = list(
+        await session.scalars(
+            sa.select(RunGroup)
+            .where(RunGroup.comparison_id == UUID(rerun["comparison_id"]))
+            .order_by(RunGroup.idempotency_key)
+        )
+    )
+    assert [group.max_concurrency for group in siblings] == [2, 2]
+    assert rerun["group_id"] == str(siblings[1].group_id)
+    assert replayed.json()["group_id"] == rerun["group_id"]
+    assert await _group_count(session) == 4
+
+
+async def test_run_again_of_a_dataset_subset_runs_the_same_tasks(
+    client, session, users, fake_catalogs
+) -> None:
+    """A dataset subset reruns exactly the task ids it ran."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=3
+    )
+    picked = request("subset")["selection"]["task_ids"][:2]
+    first = await client.post(
+        "/run-groups",
+        json=request("subset", selection={"mode": "subset", "task_ids": picked}),
+        headers=as_user(USER),
+    )
+    assert first.status_code == 202, first.text
+    await _finish(session, first.json())
+
+    again = await client.post(
+        f"/run-groups/{first.json()['group_id']}/rerun",
+        json={"idempotency_key": "subset-again"},
+        headers=as_user(USER),
+    )
+
+    assert again.status_code == 202, again.text
+    assert again.json()["dataset_id"] == first.json()["dataset_id"]
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        child["task_id"] for child in first.json()["children"]
+    ]
+
+
 async def test_a_comparison_whose_keys_were_partly_used_is_refused(
     client, session, users, fake_catalogs
 ) -> None:

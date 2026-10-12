@@ -49,7 +49,7 @@ function importWire(state: "running" | "done", read: number) {
       state: index < read ? "done" : "pending",
       task_id: index < read ? `0000000${index}-0000-4000-8000-000000000000` : null,
       trusted: index === 0 && index < read,
-      reason: index === 1 && index < read ? "no gate.json in the folder" : null,
+      reason: index === 1 && index < read ? "the local validity gate did not pass: nop did not score 0.0" : null,
     })),
   };
 }
@@ -118,7 +118,7 @@ describe("Repositories", () => {
     expect(await within(row).findByText("not imported yet")).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Import evals" }));
 
-    expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+    expect(await within(row).findByText("2 of 2 read")).toBeInTheDocument();
     // The versions it wrote show in My tasks without waiting for its cache to age.
     await vi.waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({
@@ -154,7 +154,7 @@ describe("Repositories", () => {
       mount();
 
       const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
-      expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+      expect(await within(row).findByText("2 of 2 read")).toBeInTheDocument();
       expect(within(row).queryByRole("button", { name: "Import evals" })).toBeNull();
     } finally {
       act(() => identityStore.setIdentity(before));
@@ -180,7 +180,7 @@ describe("Repositories", () => {
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     expect(
-      await within(row).findByText("evals/tasks/beta: no gate.json in the folder"),
+      await within(row).findByText("evals/tasks/beta: the local validity gate did not pass: nop did not score 0.0"),
     ).toBeInTheDocument();
   });
 
@@ -210,7 +210,7 @@ describe("Repositories", () => {
     const alert = await within(row).findByRole("alert");
     expect(alert).toHaveTextContent("The import history could not be read.");
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+    expect(await within(row).findByText("2 of 2 read")).toBeInTheDocument();
   });
 
   it("says when GitHub no longer lets the owner read the repository", async () => {

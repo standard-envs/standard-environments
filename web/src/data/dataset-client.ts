@@ -933,7 +933,6 @@ export interface RunReadiness {
   readonly runnable: boolean;
   readonly admission: string;
   readonly reason: string | null;
-  readonly canTrust: boolean;
 }
 
 export interface CorpusTaskPage {
@@ -981,7 +980,6 @@ export function corpusTaskFromWire(
             runnable: wire.run_readiness.runnable,
             admission: wire.run_readiness.admission,
             reason: wire.run_readiness.reason ?? null,
-            canTrust: wire.run_readiness.can_trust,
           },
         }
       : {}),
@@ -1021,6 +1019,39 @@ export async function fetchCorpusTaskPage(
   );
   if (wire.offset !== offset || wire.limit !== limit) {
     throw new Error("Corpus page does not match the requested window");
+  }
+  return {
+    items: wire.items.map(corpusTaskFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
+/** One page of the caller's own task versions, filtered as `GET /tasks` filters them,
+ * as corpus rows so they carry each version's digest and run readiness. */
+export async function fetchOwnTaskPage(
+  query: {
+    readonly contributorId: string;
+    readonly provenance: TaskProvenance;
+    readonly forked?: boolean;
+    readonly limit: number;
+    readonly offset: number;
+  },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const params = new URLSearchParams({
+    contributor_id: query.contributorId,
+    provenance: query.provenance,
+    limit: String(query.limit),
+    offset: String(query.offset),
+  });
+  if (query.forked !== undefined) params.set("forked", String(query.forked));
+  const wire = taskPageWireSchema.parse(
+    await datasetJson(`/tasks?${params.toString()}`, signal),
+  );
+  if (wire.offset !== query.offset || wire.limit !== query.limit) {
+    throw new Error("Task page does not match the requested window");
   }
   return {
     items: wire.items.map(corpusTaskFromWire),

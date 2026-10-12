@@ -71,7 +71,6 @@ weight = 2.0
         "runnable": True,
         "admission": "image",
         "reason": None,
-        "can_trust": False,
     }
     expected_gate = ValidityGateRead.model_validate(ingested.gate).model_dump(
         mode="json"
@@ -434,6 +433,101 @@ async def test_malformed_workspace_criteria_are_a_private_bounded_error(
         "current_revision_id": None,
     }
     assert response.headers["cache-control"] == "private, no-store"
+
+
+async def test_a_rubric_folder_run_by_rewardkit_lists_its_judge_criteria(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """`rewardkit tests/rubric` reads every judge toml in `tests/rubric/<dimension>/`;
+    the code-review tasks keep theirs at `tests/rubric/recall/judge.toml`."""
+    root = write_bundle(tmp_path / "rubric-folder")
+    rubric = root / "tests" / "rubric" / "recall" / "judge.toml"
+    rubric.parent.mkdir(parents=True)
+    rubric.write_text(
+        "# One binary criterion per golden issue; the score is their weighted mean.\n"
+        '[judge]\ntimeout = 600\nprompt_template = "prompt.md"\n\n'
+        '[[criterion]]\nname = "pr-720-g01"\n'
+        'description = "Empty mirror list passes installation"\n'
+        'type = "binary"\nweight = 1.0\n\n'
+        '[[criterion]]\nname = "pr-720-g04"\n'
+        'description = "Refresh the verification after the review fix"\n'
+        'type = "binary"\nweight = 2.0\n'
+    )
+    (rubric.parent / "prompt.md").write_text("Grade {criteria}\n")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    criteria = response.json()["criteria"]["criteria"]
+    assert [(c["id"], c["dimension"], c["weight"]) for c in criteria] == [
+        ("pr-720-g01", "recall", 1.0),
+        ("pr-720-g04", "recall", 2.0),
+    ]
+    assert criteria[0]["path"] == "tests/rubric/recall/judge.toml"
+
+
+async def test_a_steps_rubric_is_listed_under_its_step(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """A multi-step task keeps its rubric in a step's tests/, as the code-review team
+    tasks do; its dimension carries the step, as the step's grades do."""
+    root = write_bundle(tmp_path / "step-rubric")
+    rubric = root / "steps" / "validator" / "tests" / "rubric" / "recall" / "judge.toml"
+    rubric.parent.mkdir(parents=True)
+    rubric.write_text(
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "pr-720-g01"\n'
+        'description = "Empty mirror list passes installation"\n'
+        'type = "binary"\nweight = 1.0\n'
+    )
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    criteria = response.json()["criteria"]["criteria"]
+    assert [(c["id"], c["dimension"]) for c in criteria] == [
+        ("pr-720-g01", "validator/recall")
+    ]
+
+
+def test_a_symlinked_step_folder_is_refused_not_followed(tmp_path: Path) -> None:
+    """A step folder that is a link would lead the criteria scan out of the task tree,
+    so it is refused like a link under tests/."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.task_workspace import _criteria_sources
+
+    outside = tmp_path / "outside" / "tests" / "recall"
+    outside.mkdir(parents=True)
+    (outside / "judge.toml").write_text('[judge]\n[[criterion]]\nname = "x"\n')
+    root = tmp_path / "task"
+    (root / "steps").mkdir(parents=True)
+    (root / "steps" / "escape").symlink_to(
+        tmp_path / "outside", target_is_directory=True
+    )
+
+    with pytest.raises(AuthoringValidationError, match="symbolic link"):
+        _criteria_sources(root)
 
 
 class _TaskSession:

@@ -1,8 +1,8 @@
-"""Author trust for private task versions that build their images on demand.
+"""Which author-scoped task versions build their images on demand, and trust receipts.
 
-A contributed task is a draft until review, and source builds admit only accepted
-versions or Skill2Env receipts. A receipt here admits one exact private version
-for whoever may already see it, through the same isolated build as Skill2Env.
+A private, shared or collaborative version that passed the server's schema check builds
+through the same isolated build as Skill2Env, its image sources checked at each launch.
+A trust receipt only records the author's local nop and oracle scores for that version.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from ge_core.models.task import RUNG_TARGETS, TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
-#: The rungs an author picked; every wider audience goes through review instead.
+#: The rungs an author picked, which run unreviewed; every wider audience needs review.
 TRUSTABLE_VISIBILITY = frozenset(
     {TaskVisibility.PRIVATE, TaskVisibility.SHARED, TaskVisibility.COLLABORATIVE}
 )
@@ -71,7 +71,8 @@ async def trust_task(
     principal: Principal,
     evidence: Mapping[str, Any],
 ) -> TaskOwnerTrust:
-    """Record the author's trust in *task*'s exact version, or raise `TrustRefused`."""
+    """Record the author's local gate scores for *task*'s exact version, or raise
+    `TrustRefused`; running the version does not depend on it."""
     if task.contributor_id != principal.user_id:
         raise TrustRefused("only the task's author may trust its version")
     if task.visibility not in TRUSTABLE_VISIBILITY:
@@ -124,21 +125,22 @@ async def trust_task(
     return trust
 
 
-async def owner_trusted_tasks(
+async def author_scoped_tasks(
     session: AsyncSession, tasks: Sequence[tuple[UUID, str | None]]
 ) -> set[UUID]:
-    """The ids whose exact version holds a trust receipt and is still author-scoped."""
+    """The ids whose exact version is still author-scoped and passed the server's schema
+    check; such a version builds on demand, the launch checking its image sources."""
     versions = [(task_id, digest) for task_id, digest in tasks if digest is not None]
     if not versions:
         return set()
     return set(
         await session.scalars(
-            sa.select(TaskOwnerTrust.task_id)
-            .join(Task, Task.task_id == TaskOwnerTrust.task_id)
+            sa.select(Task.task_id)
+            .join(ValidityGateResult, ValidityGateResult.task_id == Task.task_id)
             .where(
-                sa.tuple_(TaskOwnerTrust.task_id, TaskOwnerTrust.digest).in_(versions),
-                Task.digest == TaskOwnerTrust.digest,
+                sa.tuple_(Task.task_id, Task.digest).in_(versions),
                 Task.visibility.in_(TRUSTABLE_VISIBILITY),
+                ValidityGateResult.schema_valid.is_(True),
             )
         )
     )

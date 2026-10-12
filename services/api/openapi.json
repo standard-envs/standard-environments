@@ -10599,6 +10599,26 @@
         "title": "LaunchOptionRead",
         "type": "object"
       },
+      "MatchedBenchmarkRead": {
+        "description": "The caller's live benchmark holding exactly the asked versions, or none.",
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomBenchmarkRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "benchmark"
+        ],
+        "title": "MatchedBenchmarkRead",
+        "type": "object"
+      },
       "McpToolIn": {
         "properties": {
           "description": {
@@ -11291,6 +11311,7 @@
         "description": "An exact portfolio version selected for benchmark membership.",
         "properties": {
           "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
             "type": "string"
           },
@@ -15515,6 +15536,23 @@
         "title": "RunGroupRead",
         "type": "object"
       },
+      "RunGroupRerunRequest": {
+        "additionalProperties": false,
+        "description": "Run a finished group's launch again; the same key replays the same rerun.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 190,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "RunGroupRerunRequest",
+        "type": "object"
+      },
       "RunGroupResultRecoveryRead": {
         "properties": {
           "group_id": {
@@ -16644,11 +16682,6 @@
         "properties": {
           "admission": {
             "$ref": "#/components/schemas/RunAdmission"
-          },
-          "can_trust": {
-            "default": false,
-            "title": "Can Trust",
-            "type": "boolean"
           },
           "reason": {
             "anyOf": [
@@ -23258,6 +23291,41 @@
         ]
       }
     },
+    "/custom-benchmarks/match": {
+      "post": {
+        "description": "Exact membership in any order, so a selection reuses the benchmark it made;\na version that cannot run now is refused with its reason (422).",
+        "operationId": "matchBenchmark",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendOwnedTasks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchedBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "My live benchmark holding exactly these task versions",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/taxonomy": {
       "get": {
         "description": "The registry's axes and terms in display order, for the benchmark form.",
@@ -29331,6 +29399,60 @@
         ]
       }
     },
+    "/run-groups/{group_id}/rerun": {
+      "post": {
+        "description": "A new group from the stored launch over its source's current tasks; a comparison\nsibling reruns the whole comparison, linked again, and answers with its new self.",
+        "operationId": "rerunRunGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupRerunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run a group's launch again over its source's current tasks",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/run-groups/{group_id}/retry": {
       "post": {
         "operationId": "retryRunGroupRoute",
@@ -33360,7 +33482,7 @@
     },
     "/tasks/{task_id}/trust": {
       "post": {
-        "description": "Admit on-demand image builds for this exact version, for anyone who can see it.\n\nAuthor-only, and only for a private, shared or collaborative version whose server\nand local gates passed (`services.owner_trust`); a refusal is a 409 naming why.",
+        "description": "Record a trust receipt holding this exact version's local nop and oracle scores.\n\nAuthor-only, for a private, shared or collaborative version whose server and local\ngates passed; running it never needs the receipt. A refusal is a 409 naming why.",
         "operationId": "createTrust",
         "parameters": [
           {
@@ -33406,7 +33528,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trust a private version so it may build its images on demand",
+        "summary": "Record the author's local gate scores for a private version",
         "tags": [
           "tasks"
         ]

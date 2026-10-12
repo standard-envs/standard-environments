@@ -12,10 +12,20 @@ verified:
     details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
     method: "Read the new paragraph against images/plugin-run/Dockerfile, infra/control-plane/dev/plugin_run.tf, infra/gcpbatch/main.tf (ge-plugin- condition) and deploy.yml. Earlier: Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
     status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
+    method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T21:19:24Z"
     details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
     method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
+    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T19:05:00Z"
@@ -1326,19 +1336,23 @@ result. Docker
 and GCP Batch apply this exception to standalone and grouped submissions; a
 missing or invalidated receipt requires revalidation. Execution keeps the task
 private and does not grant security approval for sharing.
-An author's trust receipt (`task_owner_trusts`, `POST /tasks/{task_id}/trust`) admits a
-contributed private, shared or collaborative version the same way, for its exact digest
-and only while it keeps one of those visibilities.
+A contributed private, shared or collaborative version that passed the server's schema
+check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
+exact digest and only while it keeps one of those visibilities; the launch still checks its
+image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
+`POST /tasks/{task_id}/trust`, `ge push --trust`) only records their local nop and oracle scores. A draft revision builds the same way, alone or in a run-group slot
+(`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a
+slot's draft may not change what decides its images. A comparison resolves each distinct set
+of slot drafts on its own, so a committed arm never shares a draft arm's admission.
 Every task read (detail, lists, dataset and custom benchmark members, forks) carries
 `run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
-sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
+sandbox applies, read from task columns, schema-check results and Skill2Env origins, with no
 storage read, so a creation receipt reads as runnable and the launch still checks its
 evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
-`needs_trust` (`can_trust`: its author may trust it, false when the version failed the
-schema check that trust requires; trust's own check of the bundle's image sources against
-the approved bases happens in the call), `needs_review`, `needs_revalidation` or `no_bundle` with a
+`needs_trust` (an author-scoped version that failed the schema check, so its author fixes
+and re-pushes it), `needs_review`, `needs_revalidation` or `no_bundle` with a
 reason. A version whose runtime was never indexed reads `unindexed`, not runnable, with a
-reason (re-push it, or have it accepted or trusted): only a launch, reading its bundle, could
+reason (re-push it, or have it accepted): only a launch, reading its bundle, could
 tell whether it builds its images on demand. A missing image policy means a published image
 only once the runtime is indexed. The published schema requires the field on `TaskRead` and `TaskDetail`. Lane readiness stays
 with the launch.
@@ -1664,6 +1678,8 @@ launcher's agent selector. The submitted intent (`gateway: "litellm"`,
 Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_versions`, a harness to CLI release map. Before any child job exists, the job and run-group routers and the `ge-ingest job-submit` CLI call `freeze_launch_versions` (which freezes the launch's targets, else its agents, and re-raises a refusal as the caller's own error) once, so every child of one launch runs the same release: a cataloged pick is kept, a pickable harness left out takes its newest live release, and a harness with no release row or no catalog rows runs unpinned as before. The worker's hourly `harness-release-sync` Schedule keeps that newest release current; an unpinned trial runs whatever CLI its environment image baked in, which can be too old for a new model (a baked codex 0.153.4 refused gpt-6.1-sol). A pick outside the catalog, or any pick while `GE_HARNESS_VERSIONS_ENABLED` is off, is refused with 409, before sandbox resolution can start an image publish. A `/jobs` request that replays an active job keeps that job's frozen release for every harness it did not pick explicitly, so a newer catalog release does not turn the replay into a 409; run groups replay before any freeze. The `ge-ingest job-submit` CLI freezes the same way the API does. The catalog and release rows are described in [Harness release catalog](harness-release-catalog.md).
 
 `task_job_config` writes the frozen release into each matching `agents[]` entry under the row's Harbor kwarg (`version` today); for a row with a `digests_kwarg` (antigravity-cli) it also writes the release's recorded digests (`release_digests`), and a release recorded without them is refused at submit as `JobSubmissionRefused`. `execution_snapshot` lifts those kwargs out before comparing the shared kwargs and records it in `ExecutionSnapshot.harness_versions`; the harness identity digest includes it only when non-empty, so unpinned and older groups keep their fingerprints and replay digests (the intent digest also drops an empty `harness_versions`); both `execution_snapshot` and the `/jobs` replay read a stored pin through `pinned_version`, so a pin the release row does not admit is refused or ignored. `run_group_targets.harness_version` persists it and `RunGroupTargetRead` returns it; retries copy the frozen `agents[]` entry verbatim, so a retry runs the launch's release even after a newer one is cataloged.
+
+Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
 
 Two versions of the same harness are compared as sibling run groups over the same task selection, linked by a `comparison_id` (persisted on `run_groups`, returned on `RunGroupRead`). One group never holds two versions of one harness: routing dedup, cost reconciliation and per-target attribution all key on harness and model.
 

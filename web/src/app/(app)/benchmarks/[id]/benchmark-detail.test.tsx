@@ -145,7 +145,6 @@ describe("BenchmarkDetail", () => {
             runnable: false,
             admission: "needs_trust",
             reason: "Needs a trust receipt.",
-            canTrust: true,
           },
         },
         task(2),
@@ -168,7 +167,7 @@ describe("BenchmarkDetail", () => {
   it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {
     const blockedNow = {
       ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const page = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -189,7 +188,7 @@ describe("BenchmarkDetail", () => {
   it("keeps a blocked pick out of the launch after paging away from its row", async () => {
     const blockedNow = {
       ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     let firstPage = [task(1), task(2)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
@@ -216,7 +215,7 @@ describe("BenchmarkDetail", () => {
   it("ends an all-mode selection when a visited page turns out to hold a blocked task", async () => {
     const blocked = {
       ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
@@ -237,7 +236,7 @@ describe("BenchmarkDetail", () => {
   it("forgets blocked tasks seen for another identity", async () => {
     const blocked = {
       ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
@@ -264,7 +263,7 @@ describe("BenchmarkDetail", () => {
   it("returns a pick to the launch once a refetch reports it runnable again", async () => {
     const blockedNow = {
       ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     let rows = [task(1), task(2)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
@@ -926,7 +925,7 @@ describe("BenchmarkDetail", () => {
   it("frees a subset slot when a picked task at the 500-task cap turns unrunnable", async () => {
     const blockedNow = {
       ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt.", canTrust: true },
+      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
     let first = manyTasksPage(0, 500, 600, 500);
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);

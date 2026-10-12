@@ -505,7 +505,6 @@ const runReadinessWireSchema = z.object({
   runnable: z.boolean(),
   admission: z.string(),
   reason: z.string().nullish(),
-  can_trust: z.boolean().default(false),
 });
 
 /**

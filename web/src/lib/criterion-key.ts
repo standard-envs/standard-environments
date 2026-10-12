@@ -1,0 +1,20 @@
+import type { Criterion, GradeEntry } from "@/contracts";
+
+const STEP_TESTS = /^steps\/([^/]+)\/tests\//;
+
+/** A criterion's identity: ids are unique per step, so a step criterion's key joins
+ * its step folder; a single-step criterion keeps its bare id. */
+export function criterionKey(criterion: Pick<Criterion, "id" | "path">): string {
+  const step = STEP_TESTS.exec(criterion.path)?.[1];
+  return step ? `${step}/${criterion.id}` : criterion.id;
+}
+
+/** The projected criterion a grade row scores: its own dimension's when two steps
+ * share the id, otherwise the one criterion with that id. */
+export function criterionForGrade<C extends Pick<Criterion, "id" | "dimension">>(
+  criteria: readonly C[],
+  entry: Pick<GradeEntry, "criterionId" | "dimension">,
+): C | undefined {
+  const matches = criteria.filter((criterion) => criterion.id === entry.criterionId);
+  return matches.find((criterion) => criterion.dimension === entry.dimension) ?? matches[0];
+}

@@ -31,9 +31,11 @@ from ge_api.services.custom_benchmarks import (
     append_owned_tasks,
     archive_custom_benchmark,
     create_custom_benchmark,
+    find_exact,
     list_members,
     list_owned,
     owned_detail,
+    require_runnable,
     set_member_order,
     update_custom_benchmark,
 )
@@ -327,13 +329,41 @@ class OwnedTaskReference(BaseModel):
     """An exact portfolio version selected for benchmark membership."""
 
     task_id: UUID
-    digest: str
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class AppendOwnedTasks(BaseModel):
     """Ordered owned task versions to append to a benchmark."""
 
     tasks: list[OwnedTaskReference] = Field(min_length=1, max_length=1000)
+
+
+class MatchedBenchmarkRead(BaseModel):
+    """The caller's live benchmark holding exactly the asked versions, or none."""
+
+    benchmark: CustomBenchmarkRead | None
+
+
+@router.post(
+    "/match",
+    response_model=MatchedBenchmarkRead,
+    responses={422: _ERRORS[422]},
+    summary="My live benchmark holding exactly these task versions",
+)
+async def match_benchmark(
+    body: AppendOwnedTasks, principal: CurrentUser, session: DbSession
+) -> MatchedBenchmarkRead:
+    """Exact membership in any order, so a selection reuses the benchmark it made;
+    a version that cannot run now is refused with its reason (422)."""
+    references = [(item.task_id, item.digest) for item in body.tasks]
+    try:
+        await require_runnable(session, principal, references)
+        row = await find_exact(session, principal, references)
+    except CustomBenchmarkInvalid as exc:
+        raise http_error(exc) from exc
+    return MatchedBenchmarkRead(
+        benchmark=None if row is None else benchmark_read(row.benchmark, row.task_count)
+    )
 
 
 @router.post(

@@ -2805,6 +2805,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       2026-10-01: one row per user per harness, versions and models as JSONB).
     * `plugin_settings.agent_options` is a plugin's saved `POST /jobs`
       `agent_options`, validated by the launch-option schema and replayed whole.
+    * `run_groups.launch_request` is the validated launch a group was submitted
+      with, replayed whole by Run again and never queried into.
     """
     offenders = list(
         await session.execute(
@@ -2825,6 +2827,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
         ("plugin_settings", "agent_options"),
+        ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
         ("skill2env_sources", "snapshot"),

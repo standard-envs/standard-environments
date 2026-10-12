@@ -9,16 +9,16 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Skill2EnvTaskOrigin, Task, ValidityGateResult
+from ge_api.db.tables import Skill2EnvTaskOrigin, Task
 from ge_api.schemas import RunAdmission, RunReadinessRead
-from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, owner_trusted_tasks
+from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, author_scoped_tasks
 from ge_core.harbor.image_sources import POLICY as ON_DEMAND
 from ge_core.models.review import ReviewState
 
 
 def source_build_admitted(state: ReviewState, trusted_runtime: bool) -> bool:
     """Whether a version may build its own images: accepted in review, or trusted at
-    runtime by its author's receipt or its Skill2Env receipts."""
+    runtime as an author-scoped version or by its Skill2Env receipts."""
     return state is ReviewState.ACCEPTED or trusted_runtime
 
 
@@ -60,7 +60,7 @@ async def run_readiness(
     if not tasks:
         return {}
     versions = [(task.task_id, task.digest) for task in tasks]
-    trusted = await owner_trusted_tasks(session, versions)
+    trusted = await author_scoped_tasks(session, versions)
     origins = {
         origin.task_id: origin
         for origin in await session.scalars(
@@ -69,15 +69,6 @@ async def run_readiness(
             )
         )
     }
-    # Trust refuses a version that failed the schema check, so it is not offered.
-    schema_valid = set(
-        await session.scalars(
-            sa.select(ValidityGateResult.task_id).where(
-                ValidityGateResult.task_id.in_([task.task_id for task in tasks]),
-                ValidityGateResult.schema_valid.is_(True),
-            )
-        )
-    )
     readiness: dict[UUID, RunReadinessRead] = {}
     for task in tasks:
         origin = origins.get(task.task_id)
@@ -100,26 +91,14 @@ async def run_readiness(
                 runnable=False,
                 admission=RunAdmission.UNINDEXED,
                 reason="its runtime is not indexed, so whether it builds images on "
-                "demand is unknown; re-push it, or have it accepted or trusted",
-            )
-        elif task.visibility in TRUSTABLE_VISIBILITY and task.task_id in schema_valid:
-            # Trust's bundle check is left to the call: it reads the bundle against
-            # the approved bases as they stand then, which an index-time flag would let
-            # go stale, and a list read stays free of storage reads (launches check it).
-            read = RunReadinessRead(
-                runnable=False,
-                admission=RunAdmission.NEEDS_TRUST,
-                reason="it builds its images on demand: its author trusts this "
-                "version with ge push --trust, which also checks its image sources "
-                "against the approved bases, or it passes review",
-                can_trust=True,
+                "demand is unknown; re-push it, or have it accepted",
             )
         elif task.visibility in TRUSTABLE_VISIBILITY:
             read = RunReadinessRead(
                 runnable=False,
                 admission=RunAdmission.NEEDS_TRUST,
                 reason="it builds its images on demand and failed the server's schema "
-                "check, so its author fixes and re-pushes it before trusting it",
+                "check, so its author fixes and re-pushes it",
             )
         else:
             read = RunReadinessRead(

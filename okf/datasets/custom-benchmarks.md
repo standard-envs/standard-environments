@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-10-11T22:16:03.257010+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,40 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T22:16:03Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
+    method: "Read against services/run_group_reruns.rerun_request (the replay query), run_groups.launch_record and routers/run_groups submit_group and submit_comparison; test_a_first_launch_under_a_reruns_key_is_never_answered_as_the_rerun covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a task that left is left out even beside a version the run also ran, and that a run of its submitter's task drafts is the submitter's alone to rerun."
+    method: "Read the sentences against services/run_group_reruns._rerun_selection and rerun_request; test_run_group_reruns covers both. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph before Run scores says how a rerun replays a group over the benchmark's members now: one member per task it ran, the bound key, who may rerun, when it is refused, and that a stored launch names its task drafts again."
+    method: "Read the paragraph against services/run_group_reruns.py and services/run_groups.launch_record; test_run_group_reruns covers each rule. The Run scores section and the rest of the note were not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T19:14:48Z"
+    details: "Selection runs review round 4 (2026-10-11): the match paragraph says a task id repeats nowhere and a digest must be a sha256, both refused before any read."
+    method: "Read the sentence against routers/custom_benchmarks.OwnedTaskReference and services/custom_benchmarks.require_runnable; test_match_refuses_a_task_named_twice_or_a_malformed_digest covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T18:15:00Z"
+    details: "Selection runs review round 2 (2026-10-11): the match paragraph rewritten for the runnable check, the 100-candidate bound and the per-candidate probes."
+    method: "Read the paragraph against services/custom_benchmarks.require_runnable and find_exact and routers/custom_benchmarks.match_benchmark; test_custom_benchmarks_api covers the unrunnable and missing refusals and the candidate bound. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T17:32:51Z"
+    details: "Exact match on the server (2026-10-11): POST /custom-benchmarks/match and the three-way create lock."
+    method: "Read the paragraph against services/custom_benchmarks.find_exact (_live_owned, grouped count) and routers/custom_benchmarks.match_benchmark; test_match_names_only_a_live_benchmark_of_exactly_those_versions covers exact, subset, superset, archived and another owner."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
   - by: "claude/in-app-plugins"
     at: "2026-10-11T17:37:40Z"
     details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
@@ -304,6 +338,35 @@ distinct siblings. A group retry copies the source's `draft_revision_runs` row, 
 the worker's ingest stamps such a job's trials with the slot's task id
 (`slot_task_id`), because the draft's digest names no task row.
 
+`POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
+stores its launch (`run_groups.launch_request`: the selection mode and the request's
+`run` part), and the rerun submits it again as a new group through the same steps
+as `POST /run-groups` (`services/run_group_reruns.py`). The caller's
+`idempotency_key` (not blank, 422) is bound to the run or comparison it reruns
+before it is stored (`rerun-<sha256 of the source id and key>`), so a retry under it
+answers with that rerun before anything else is read, the same key on another run
+reruns that run, and a key a first launch used never answers with that launch. A rerun's
+stored launch carries `rerun_of` (the run or comparison it reran), which only the server
+writes, and only a group carrying it replays: a first launch that happens to sit under a
+rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
+that selected all of its source runs all of it again, members added since included;
+a dataset subset runs the same task ids; a custom benchmark subset, even one that
+named every member, runs one member per task it ran: that version while it is still
+a member, else the newest member of its `org/name`, so an edited task runs at its new
+version and a second version of the name never widens the run. A task that left is
+left out, also when the name's newest member is one the run ran too (it stands for
+itself only), and the rerun is refused only when none is left. A run that stored
+credentials, was given one it did not name (`agent_credential_id`,
+`judge_credential_id` on the group), or ran its submitter's task drafts is rerun by
+its submitter only (403 for anyone else), and none is rerun while a task of it, or of a comparison sibling, has no final
+status yet (the runner's terminal status lands before results are ingested) or awaits
+the automatic retry decision (409). A trial's standalone regrade is not awaited: it
+runs no agent. A stored launch that named `task_drafts` names them again, so it is
+refused once a draft has moved past the revision it ran. A comparison sibling reruns
+the whole comparison, linked again (run-submission.md). A group launched before the
+column existed, or whose stored launch the launch form no longer accepts, is refused
+(409). The per-task grid of rounds is not built: Run scores below is the scores read.
+
 ## Run scores
 
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
@@ -350,9 +413,12 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
   so a fork its author shared stays listed. The header's count is the caller's own
   tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
-  forks. A create
+  forks. Selected versions from My tasks and Forks run as a custom benchmark: one
+  holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created and filled
+  through `POST /custom-benchmarks/{id}/tasks/append` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
-  the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
+  the page aborts a pending create, so it never navigates. All three create flows (New task,
+  the benchmark, and a selection's benchmark) are held while any runs.
   The create form's Repository choice lists the caller's connected repositories with
   no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
   and starts its first import. A link or start that fails keeps the form, says which
@@ -431,5 +497,18 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   the page mid-save drops the redirect; the saved version still lands in My tasks.
 
 ## Owned generated tasks
+
+`POST /custom-benchmarks/match` takes exact task versions (`task_id` and a sha256
+`digest`, each task id once; a repeat or a malformed digest is a 422 before any read) and names the caller's most recently changed live benchmark whose members are exactly
+those versions, in any order, or null. It first refuses (422) a version the caller cannot
+see, or one that cannot run now, naming it with its readiness reason (`require_runnable`), so
+a pick the browser no longer lists is checked before a run is configured over it. The match
+(`find_exact`, sharing `list_owned`'s filter) compares only the newest 100 of the caller's
+unarchived benchmarks holding the first asked version (`MATCH_CANDIDATES`); past that an
+older exact match is not found and the selection makes a new benchmark. A candidate matches
+when it holds every asked version and no other member, read by index probes and a scan that
+stops at the first other member, so a superset, a subset, an archived benchmark or another
+owner's never does and no benchmark's whole membership is read. The CLI has no selection
+run, so it has no caller.
 
 `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).

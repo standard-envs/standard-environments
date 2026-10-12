@@ -411,6 +411,21 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     }
 
 
+def test_code_review_title_or_body_edit_does_not_cancel_the_running_review() -> None:
+    """A title or body edit gets its own group, so it cancels no review (PR 835)."""
+    workflow = yaml.safe_load(
+        (
+            Path(__file__).parents[2] / ".github" / "workflows" / "code-review.yml"
+        ).read_text(encoding="utf-8")
+    )
+    assert workflow["concurrency"] == {
+        "group": "code-review-${{ github.event.pull_request.number }}"
+        "${{ github.event.action == 'edited' && !github.event.changes.base"
+        " && format('-edit-{0}', github.run_id) || '' }}",
+        "cancel-in-progress": True,
+    }
+
+
 def test_no_file_is_tracked_under_docs() -> None:
     """okf/ is the only documentation; plans and working notes go to .notes."""
     repo = Path(__file__).parents[2]

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-10-12T03:00:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,19 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:21Z"
+    details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."
+    method: "Searched the note; not otherwise re-read."
+    status: pass
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
   - by: "claude/in-app-plugins"
-    at: "2026-10-11T17:37:40Z"
-    details: "In-app plugins (2026-10-11): new 'Plugin runs' section on claiming, preparing and filing plugin_run jobs."
-    method: "Read it against WorkerSettings.kinds, the PLUGIN_RUN_KIND branches in service.py and store._job_ended, and test_plugin_run_job; the rest of the body was not re-read."
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the 'Plugin runs' section is rewritten for the redesign: no job kind or lane, PluginRunWorkflow on the control worker, the Cloud Run job and the two settings it needs."
+    method: "Read the section against ge_worker.plugin_runs (dispatch_start_plugin_runs, _ready's refusal), workflows/plugin_run.py and WorkerSettings.plugin_run_*; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:00:00Z"
@@ -140,7 +149,13 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
-(tickets 181, 414). Most harness logs never echo the prompt they were started
+(tickets 181, 414). The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
+only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
+does not require the tailer to own the file or its directories, and neither does the live read of
+`verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's
+`[agent] user` (the code-review tasks use `reviewer`) and chowns its logs only after the agent
+exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
+file" until the run ended. Most harness logs never echo the prompt they were started
 with, so the preview used to open on the agent's first message. Since ticket 446
 the watcher reads `task.path` from the trial `config.json` it already validates
 and the publisher puts that task's `instruction.md` first, as `user` step 1,
@@ -906,10 +921,11 @@ latency before changing the worker count.
 
 ## Plugin runs (2026-10-11)
 
-Workers claim `plugin_run` by default. Its preparation records the analysis target and
-publishes the plugin's skill with the inputs inside before launch, so a slow target
-(a whole run group of staged files) shows as a long preparation, not a lane stall; a
-failure there nacks like any unmaterialisable bundle. Local lanes also materialise the
-generated task. At the end the worker files the report (`plugin_results.file_plugin_run`)
-beside trial analysis bookkeeping; every store path that ends a job (`ack`, `fail_pending`,
-`fail_unstarted_launch`, an exhausted `nack`) ends an analysis it never filed.
+A plugin analysis is no job, so no lane claims it. The control worker's dispatcher pass
+`dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis
+(`ge_worker.plugin_runs`). It stages the inputs, writes the run's secret, runs one execution
+of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
+30 s, and always files the result and deletes the secret. A slow staging (a whole round's
+files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
+`GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
+launch saying the deployment has no plugin run job.

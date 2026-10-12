@@ -1766,3 +1766,21 @@ def test_an_oversized_instruction_is_cut_and_says_so(
     assert first["message"] == (
         "Fix the failing \n[instruction truncated for the live preview]"
     )
+
+
+def test_verifier_details_written_by_a_non_root_verifier_user_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task's `[verifier] user` owns reward-details.json until Harbor's end-of-run
+    chown; the read rests on traversal, type, link and mode checks, not on owner."""
+    from test_live_native_tail import _ForeignOwnerOs
+
+    verifier = tmp_path / "task__trial" / "verifier"
+    verifier.mkdir(parents=True)
+    (verifier / "reward-details.json").write_text('{"recall": {"criteria": []}}')
+    monkeypatch.setattr(publisher_module, "os", _ForeignOwnerOs())
+
+    read = publisher_module._read_verifier_details(tmp_path / "task__trial")
+
+    assert read is not None
+    assert read[1] == {"recall": {"criteria": []}}

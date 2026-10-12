@@ -11,10 +11,10 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
-  - by: "claude/in-app-plugins"
-    at: "2026-10-11T17:37:52Z"
-    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; authoring's _store_scaffold is renamed store_task_scaffold so a plugin run stores its generated task the same way."
-    method: "Searched for scaffold and the store helper; the note's org and identity rules do not depend on the helper's name, and a plugin run's task uses the ge-plugins org through the same build_task_scaffold identity check. Not re-read otherwise."
+  - by: "claude/rewardkit-criterion-names"
+    at: "2026-10-11T23:50:00Z"
+    details: "Attestation only (rewardkit rubric layouts, 2026-10-11): authoring.py gains is_rubric_toml_path and the editor's RewardKit write policy now allows one TOML per dimension folder under tests/ or a rubric folder; searched this body for toml, rubric, criteria and editor, and it names none, so nothing it describes changed."
+    method: "authoring.py gains is_rubric_toml_path and the editor's RewardKit write policy now allows one TOML per dimension folder under tests/ or a rubric folder; searched this body for toml, rubric, criteria and editor, and it names none, so nothing it describes changed."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:24:40Z"

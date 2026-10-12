@@ -6,7 +6,7 @@ import tempfile
 
 import pytest
 
-from ge_api.services.authoring import store_task_scaffold
+from ge_api.services.authoring import _store_scaffold
 from ge_api.services.bundles import harbor_content_digest
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
@@ -34,7 +34,7 @@ async def test_a_scaffold_stored_from_memory_matches_its_written_tree(
 
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)
     monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse)
-    stored, harbor_digest = await store_task_scaffold(storage, scaffold)
+    stored, harbor_digest = await _store_scaffold(storage, scaffold)
 
     assert stored.digest == expected.digest
     assert harbor_digest == harbor_content_digest(root)

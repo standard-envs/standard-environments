@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { Criterion, GradeEntry } from "@/contracts";
 import { Glyph } from "@/components/ui/chip";
+import { criterionForGrade } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -23,18 +24,13 @@ export default function GradePanel({
   actions,
   capabilities,
 }: Props) {
-  const byId = useMemo(
-    () => new Map(data.criteria.criteria.map((c) => [c.id, c])),
-    [data.criteria.criteria],
-  );
-
   const rows = useMemo(
     () =>
       data.grade.entries.map((entry) => ({
         entry,
-        criterion: byId.get(entry.criterionId),
+        criterion: criterionForGrade(data.criteria.criteria, entry),
       })),
-    [data.grade.entries, byId],
+    [data.grade.entries, data.criteria.criteria],
   );
 
   const passing = rows.filter(
