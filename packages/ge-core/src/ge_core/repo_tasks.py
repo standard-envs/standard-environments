@@ -21,6 +21,23 @@ REGULAR_MODES = {"100644": 0o644, "100755": 0o755}
 #: Files of one folder read from GitHub at once; eight folders at a time stay inside
 #: httpx's default pool of 100 connections.
 FILES_IN_FLIGHT = 8
+#: GitHub reads one process holds open across every folder and import; GitHub allows 100
+#: concurrent requests, so two imports of eight folders stay under it.
+GITHUB_READS_IN_FLIGHT = 64
+
+
+def bounded(
+    read: Callable[[TreeEntry], AsyncGenerator[bytes]], slots: asyncio.Semaphore
+) -> Callable[[TreeEntry], AsyncGenerator[bytes]]:
+    """*read*, holding one of *slots* from a read's start until it is closed."""
+
+    async def held(entry: TreeEntry) -> AsyncGenerator[bytes]:
+        """*entry*'s chunks once a slot is free; the slot is freed when this closes."""
+        async with slots, aclosing(read(entry)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    return held
 
 
 @dataclass(frozen=True, slots=True)

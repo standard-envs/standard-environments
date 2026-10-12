@@ -19,6 +19,7 @@ from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, Tr
 from ge_core.repo_tasks import (
     FILES_IN_FLIGHT,
     TaskFolder,
+    bounded,
     folder_files,
     packed,
     task_folders,
@@ -336,6 +337,33 @@ async def test_a_github_error_opening_a_file_ahead_reaches_the_import_unchanged(
         await _collect(packed(files, read))
     assert raised.value is refused
     assert "f3" in started and closed == started
+
+
+async def test_folders_packing_at_once_share_one_github_bound() -> None:
+    """Concurrent folders, and concurrent imports, never hold more GitHub reads open
+    than one shared bound, and they all finish."""
+    live = 0
+    peak = 0
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Two chunks a round trip apart, counting reads open across every folder."""
+        nonlocal live, peak
+        live += 1
+        peak = max(peak, live)
+        try:
+            await asyncio.sleep(0.005)
+            yield b"x"
+            await asyncio.sleep(0.005)
+            yield b"y"
+        finally:
+            live -= 1
+
+    slots = asyncio.Semaphore(5)
+    folders = [[entry(f"{n}/f{i}", size=2) for i in range(12)] for n in range(4)]
+    packs = await asyncio.gather(
+        *(_collect(packed(files, bounded(read, slots))) for files in folders)
+    )
+    assert all(packs) and peak == 5 and live == 0
 
 
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
