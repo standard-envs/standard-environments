@@ -153,6 +153,20 @@ async def test_a_short_cloud_run_outage_does_not_fail_a_running_run() -> None:
     assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
 
 
+async def test_an_outage_past_half_an_hour_ends_the_run_failed_and_still_filed() -> (
+    None
+):
+    """CI review (PR 827): once failed looks pass `_POLL_OUTAGE`, the run is filed
+    failed with its launch, so finish stops the execution and deletes its secret."""
+    fake = FakeRun(poll_failures=10_000)
+
+    calls = await _run(fake)
+
+    polls = sum(1 for name, _ in calls if name == "poll")
+    assert polls > 5
+    assert calls[-1] == ("finish", (ExecutionState.FAILED, LAUNCHED))
+
+
 async def test_a_cancelled_workflow_still_files_and_cleans_up() -> None:
     """Review (PR 827): an operator cancelling the workflow mid-run still gets the
     finish step, told the run was cancelled so it stops the execution."""

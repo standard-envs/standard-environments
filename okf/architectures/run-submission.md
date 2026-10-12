@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T02:10:00Z"
+timestamp: "2026-10-12T05:58:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T05:58:00Z"
+    details: "Credential values in plugin output (2026-10-12): the plugin section adds that the entrypoint matches the run's own credential values literally, withholding an error tail and refusing a report that holds one."
+    method: "Read the added sentences against plugin_exec.credential_material, _holds_credential, _holds_material, _report_files and run_plugin; test_a_failure_naming_the_runs_own_token_is_withheld and test_a_report_holding_the_runs_credential_is_not_filed fail on the prior source. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T02:10:00Z"
     details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
@@ -1977,6 +1982,11 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+Before keeping either, it matches the run's own credential values literally (an API key
+whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
+token fits no credential shape. An error tail holding one is replaced by a fixed message,
+and a report file holding one stores no report and fails the run, for every plugin and
+target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.

@@ -13,6 +13,7 @@ import pytest
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
 from ge_core.plugin_exec import (
+    WITHHELD,
     CredentialKind,
     PluginOrder,
     PluginResult,
@@ -228,6 +229,50 @@ async def test_a_failed_run_keeps_the_stderr_tail_and_no_report(tmp_path: Path) 
 
     assert (result.exit_code, result.report) == (2, None)
     assert result.error == "stderr says why"
+
+
+#: The fake codex prints the refresh token its sign-in holds now.
+PRINT_TOKEN = (
+    "print(json.loads(auth.read_text())['tokens']['refresh_token'], file=sys.stderr)\n"
+)
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+async def test_a_failure_naming_the_runs_own_token_is_withheld(
+    tmp_path: Path, rotate: bool
+) -> None:
+    """CI review (PR 827): a refresh token matches no credential shape, so the run's
+    own tokens, refreshed ones too, are matched literally before an error is kept."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, exit_code=2, rotate=rotate, then=PRINT_TOKEN
+    )
+
+    assert (result.exit_code, result.error) == (2, WITHHELD)
+
+
+@pytest.mark.parametrize(
+    ("credential", "leak"),
+    [
+        (
+            CredentialKind.SIGNIN,
+            "(out / 'SUMMARY.md').write_text("
+            "json.loads(auth.read_text())['tokens']['refresh_token'])\n",
+        ),
+        (
+            CredentialKind.API_KEY,
+            "(out / 'SUMMARY.md').write_text(os.environ['OPENAI_API_KEY'])\n",
+        ),
+    ],
+)
+async def test_a_report_holding_the_runs_credential_is_not_filed(
+    tmp_path: Path, credential: CredentialKind, leak: str
+) -> None:
+    """CI review (PR 827): every signed-in user reads a round's report, so one holding
+    the run's own key or token is refused before anything uploads."""
+    result, _, _ = await _run(tmp_path, credential, then=leak)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "a report file held the run's credential; none was filed"
 
 
 async def test_a_run_that_writes_no_report_keeps_the_agents_last_words(

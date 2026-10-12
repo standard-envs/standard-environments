@@ -29,6 +29,7 @@ def _load():
 
 
 def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
+    """Every image the builder knows, plugin-run's included, has its Dockerfile."""
     mod = _load()
     assert sorted(mod.IMAGES) == ["control-plane", "plugin-run", "web"]
     for image in mod.IMAGES.values():

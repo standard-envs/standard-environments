@@ -8,10 +8,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -115,7 +116,7 @@ def parse_usage(events: Path) -> dict[str, int] | None:
     return totals or None
 
 
-def last_message(events: Path) -> str | None:
+def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
@@ -142,7 +143,7 @@ def last_message(events: Path) -> str | None:
     if said is None:
         return None
     data = said.encode()
-    if _holds_credential([data]):
+    if _holds_credential([data], material):
         return WITHHELD
     return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
 
@@ -151,9 +152,14 @@ def last_message(events: Path) -> str | None:
 WITHHELD = "the plugin's CLI output looked like it held a credential; it is not shown"
 
 
-def _holds_credential(chunks: Iterable[bytes]) -> bool:
-    """Whether the whole text, not only the kept tail, holds a credential shape."""
-    scan = LeakScan("plugin-error", platform_key(DEFAULT_KEY_PREFIX))
+def _holds_credential(chunks: Iterable[bytes], material: Sequence[str] = ()) -> bool:
+    """Whether the whole text, not only the kept tail, holds a credential shape or one
+    of the run's own credential values (*material*)."""
+    platform = platform_key(DEFAULT_KEY_PREFIX)
+    if material:
+        literal = (re.escape(value) for value in material)
+        platform = re.compile("|".join([platform.pattern, *literal]))
+    scan = LeakScan("plugin-error", platform)
     for chunk in chunks:
         scan.feed(chunk)
     return scan.close()
@@ -169,12 +175,12 @@ def _cut(data: bytes, *, whole: bool) -> str:
     return text.strip()
 
 
-def _tail(path: Path) -> str:
+def _tail(path: Path, material: Sequence[str] = ()) -> str:
     """The last `ERROR_TAIL_BYTES` of *path*, read from the end, once the whole file
     is checked for a credential."""
     size = path.stat().st_size
     with path.open("rb") as handle:
-        if _holds_credential(iter(lambda: handle.read(1024 * 1024), b"")):
+        if _holds_credential(iter(lambda: handle.read(1024 * 1024), b""), material):
             return WITHHELD
         handle.seek(max(0, size - ERROR_TAIL_BYTES))
         return _cut(handle.read(), whole=size <= ERROR_TAIL_BYTES)
@@ -184,9 +190,58 @@ class ReportTooLarge(ValueError):
     """The report passed what an analysis holds; nothing of it was uploaded."""
 
 
-def _report_files(found: Plugin, out: Path) -> list[LayerEntry]:
-    """The files *found* records from *out*, refused past the report caps before any
-    file is hashed or uploaded."""
+class ReportWithheld(ValueError):
+    """A report file holds one of the run's credential values; nothing was uploaded."""
+
+
+def credential_material(secret: str, *, signin: bool) -> tuple[str, ...]:
+    """The values a run's report and error must not hold: an API key whole, or each
+    token and key in a sign-in, which may match no known credential shape."""
+    if not signin:
+        return (secret,)
+    try:
+        parsed = json.loads(secret)
+    except ValueError:
+        return (secret,)
+    return tuple(_token_strings(parsed)) or (secret,)
+
+
+def _token_strings(value: object, key: str = "") -> Iterable[str]:
+    """Every string under a key ending in `token` or `key`, at any depth of *value*."""
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            yield from _token_strings(inner, str(name))
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _token_strings(inner, key)
+    elif (
+        isinstance(value, str)
+        and len(value) >= 6
+        and key.lower().endswith(("token", "key"))
+    ):
+        yield value
+
+
+def _holds_material(path: Path, material: Sequence[str]) -> bool:
+    """Whether the file at *path* holds any *material* value, read 1 MiB at a time with
+    an overlap as long as the longest value."""
+    pattern = re.compile(b"|".join(re.escape(value.encode()) for value in material))
+    overlap = max(len(value.encode()) for value in material)
+    tail = b""
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            window = tail + chunk
+            if pattern.search(window):
+                return True
+            tail = window[-overlap:]
+    return False
+
+
+def _report_files(
+    found: Plugin, out: Path, material: Sequence[str] = ()
+) -> list[LayerEntry]:
+    """The files *found* records from *out*, refused past the report caps or holding a
+    *material* value before any file is hashed or uploaded."""
     files: list[LayerEntry] = []
     total = 0
     for path in sorted(out.rglob("*")):  # never descends a linked folder
@@ -202,15 +257,25 @@ def _report_files(found: Plugin, out: Path) -> list[LayerEntry]:
             raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
         if total > MAX_REPORT_BYTES:
             raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
+        if material and _holds_material(path, material):
+            raise ReportWithheld(
+                "a report file held the run's credential; none was filed"
+            )
         files.append(file_entry(relative, path))
     return files
 
 
-async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
-    """The files *found* records from *out*, stored as one layer; None when none."""
+async def store_report(
+    found: Plugin,
+    out: Path,
+    storage: ObjectStorage,
+    material: Sequence[str] = (),
+) -> str | None:
+    """The files *found* records from *out*, stored as one layer; None when none or when
+    one holds a *material* value (`ReportWithheld`)."""
     # Review note: no race here. `sandbox do` deletes the sandbox when its command
     # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
-    files = _report_files(found, out)
+    files = _report_files(found, out, material)
     if not files:
         return None
     for entry in files:
@@ -307,28 +372,35 @@ async def run_plugin(
             )
             exit_code = await process.wait()
         listing = listing_row(order.cli)
-        if signin is not None and listing is not None and on_rotation is not None:
+        rotated = (
+            rotated_signin(listing, home, signin)
+            if signin is not None and listing is not None
+            else None
+        )
+        # The values a prompt-injected agent could print, before and after a refresh.
+        material = credential_material(secret, signin=signin is not None)
+        if rotated is not None:
+            material += credential_material(rotated, signin=True)
+        if rotated is not None and on_rotation is not None:
             # A refresh the CLI made, judged as model listing judges one, goes back.
-            rotated = rotated_signin(listing, home, signin)
-            if rotated is not None:
-                try:
-                    await on_rotation(rotated)
-                except Exception as exc:
-                    # A lost refresh costs a re-login; a lost report costs the run.
-                    logger.warning(
-                        "refreshed sign-in not handed back: %s", type(exc).__name__
-                    )
+            try:
+                await on_rotation(rotated)
+            except Exception as exc:
+                # A lost refresh costs a re-login; a lost report costs the run.
+                logger.warning(
+                    "refreshed sign-in not handed back: %s", type(exc).__name__
+                )
         usage = parse_usage(stdout_path)
         if exit_code != 0:
             return PluginResult(
-                exit_code=exit_code, usage=usage, error=_tail(stderr_path)
+                exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
             )
         try:
-            report = await store_report(found, out, storage)
-        except ReportTooLarge as exc:
+            report = await store_report(found, out, storage, material)
+        except (ReportTooLarge, ReportWithheld) as exc:
             return PluginResult(exit_code=0, usage=usage, error=str(exc))
         # A clean exit with nothing written: what the agent last said is the reason.
-        error = last_message(stdout_path) if report is None else None
+        error = last_message(stdout_path, material) if report is None else None
         return PluginResult(exit_code=0, report=report, usage=usage, error=error)
     finally:
         shutil.rmtree(home, ignore_errors=True)
