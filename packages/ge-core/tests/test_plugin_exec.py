@@ -46,6 +46,10 @@ REFRESHED = json.dumps(
     }
 )
 
+#: The timeout tests' agent limit: past the fake CLI's start-up on a loaded gate (the
+#: 1 s it was let a busy run kill the fake before it wrote anything).
+STOP_SEC = 5
+
 #: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
 CODEX_EVENTS = [
     {"type": "thread.started", "thread_id": "t1"},
@@ -610,8 +614,8 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     real = PluginManifest.model_validate
 
     def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """The shipped manifest with a one-second agent timeout."""
-        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+        """The shipped manifest with a short agent timeout."""
+        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
 
@@ -626,7 +630,7 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     )
 
     assert (result.exit_code, result.report) == (-1, None)
-    assert result.error == "the agent did not finish in 1s"
+    assert result.error == f"the agent did not finish in {STOP_SEC}s"
     # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
     assert rotations == [REFRESHED]
 
@@ -861,8 +865,8 @@ async def test_a_timed_out_run_still_keeps_its_traces(
     real = PluginManifest.model_validate
 
     def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """The shipped manifest with a one-second agent timeout."""
-        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+        """The shipped manifest with a short agent timeout."""
+        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
     store = LocalNamedObjectStore(tmp_path / "bucket")
