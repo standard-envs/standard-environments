@@ -1253,3 +1253,36 @@ describe("trial traces", () => {
     expect(result?.detailsError).toBeTruthy();
   });
 });
+
+it.each(["detail", "artifact", "projection", "download", "refold"])("aborts a pending %s trajectory read without starting a fallback", async (stage) => {
+  const controller = new AbortController();
+  const pending: { reject?: (reason: unknown) => void } = {};
+  const trajectory = { schema_version: "ATIF-v1.7", agent: { name: "goose" }, steps: [{ step_id: 1, source: "agent" }] };
+  const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+    const path = url.split("/artifacts/")[1];
+    const current = !path ? "detail" : path.endsWith("download") ? "download" : path === "projected-transcript" ? "projection" : "artifact";
+    if (current === (stage === "refold" ? "projection" : stage)) return new Promise((_resolve, reject) => {
+      pending.reject = reject;
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+    });
+    if (current === "projection") return Promise.resolve(new Response("", { status: 404 }));
+    return Promise.resolve(new Response(JSON.stringify(current === "detail" ? {
+      harbor_payload: stage === "refold" ? { trajectory } : null,
+    } : { name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
+      size_bytes: 5000000, modified_at: null, truncated: true, text: "tail" }), { status: 200 }));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const result = fetchRecordedTrajectory("trial", controller.signal).catch((error) => error);
+  try {
+    await vi.waitFor(() => expect(pending.reject).toBeDefined());
+    const calls = fetcher.mock.calls.length;
+    expect(fetcher.mock.calls[calls - 1][1]?.signal).toBe(controller.signal);
+    controller.abort();
+    expect(await result).toBe(controller.signal.reason);
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+  } finally {
+    controller.abort();
+    pending.reject?.(controller.signal.reason);
+    await result;
+  }
+});

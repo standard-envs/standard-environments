@@ -580,7 +580,7 @@ async def read_recommendations(
     """Require a readable recommendation object before accepting follow-up context."""
     try:
         document = await read_analysis_file(storage, analysis, "recommendations.json")
-        value = json.loads(document.content)
+        value = await asyncio.to_thread(json.loads, document.content)
     except (TaskTreeError, ValueError, RecursionError) as exc:
         raise AnalysisRefused(
             "previous analysis has no readable recommendations"

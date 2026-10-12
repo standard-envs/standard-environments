@@ -108,7 +108,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
     signal?.throwIfAborted();
     if (!entry.trial_id) return entry;
     try {
-      const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!));
+      const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!, signal));
       signal?.throwIfAborted();
       if (recorded?.kind !== "trajectory") { unreadable++; return entry; }
       const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };

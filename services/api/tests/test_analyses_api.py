@@ -780,7 +780,10 @@ async def test_group_metrics_keep_existing_group_viewer_access(
     assert response.status_code == 200
 
 
-async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(monkeypatch):
+@pytest.mark.parametrize("reader", ["metrics", "recommendations"])
+async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
+    monkeypatch, reader
+):
     """Source validation leaves the request loop available during JSON decoding."""
     import threading
     from types import SimpleNamespace
@@ -813,7 +816,9 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(monkeypa
             )
         ),
     )
-    await analyses.require_comparison_metrics(
-        None, SimpleNamespace(agent="codex", status=AnalysisStatus.READY)
-    )
+    analysis = SimpleNamespace(agent="codex", status=AnalysisStatus.READY)
+    if reader == "metrics":
+        await analyses.require_comparison_metrics(None, analysis)
+    else:
+        await analyses.read_recommendations(None, analysis)
     assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)

@@ -97,3 +97,45 @@ it("keeps provider and resolved revisions distinct behind the same launch alias"
   expect(executions.map((e) => e.model)).toEqual(["model", "model", "model"]);
   expect(new Set(executions.map(configurationKey)).size).toBe(3);
 });
+
+it("aborts active trace reads, skips cancelled queued reads and frees slots for the next run", async () => {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  const { metricsReportSchema } = await import("./observability");
+  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: Array.from({ length: 4 }, (_, i) => ({
+    execution_id: `trial-${i}`, trial_id: `trial-${i}`, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+    outcome: "scored", reward: 0, trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
+  })) });
+  const controller = new AbortController();
+  const rejects: ((reason: unknown) => void)[] = [];
+  const fetcher = vi.mocked(fetchRecordedTrajectory);
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockClear();
+  fetcher.mockImplementation((_id, signal) => new Promise((_resolve, reject) => {
+    rejects.push(reject);
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }));
+  const active = loadRunTraces(report, controller.signal).catch((error) => error);
+  const queuedController = new AbortController();
+  let queued: Promise<unknown> | undefined;
+  try {
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+    queued = loadRunTraces(report, queuedController.signal).catch((error) => error);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queuedController.abort();
+    expect(fetcher.mock.calls.every(([, signal]) => signal === controller.signal)).toBe(true);
+    controller.abort();
+    expect(await active).toBe(controller.signal.reason);
+    expect(await queued).toBe(queuedController.signal.reason);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    fetcher.mockResolvedValue(null);
+    await loadRunTraces(report);
+    expect(fetcher).toHaveBeenCalledTimes(8);
+  } finally {
+    controller.abort();
+    queuedController.abort();
+    rejects.forEach((reject) => reject(controller.signal.reason));
+    await active;
+    await queued;
+    fetcher.mockImplementation(original);
+  }
+});

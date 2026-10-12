@@ -288,3 +288,8 @@ requested model, matching saved reports. RewardKit recall component arrays combi
 criteria before the existing identity and binary-score checks; malformed components
 remain unavailable. Saved comparison CSVs render their source, configuration, task,
 score and delta columns with matched-pair counts.
+
+Dashboard cancellation propagates through active trajectory detail, artifact,
+projection and download requests; cancelled reads do not trigger fallback downloads.
+Staging concurrency tests wait for materialization events rather than fixed sleeps.
+Prior recommendation JSON decoding also runs off the API event loop.

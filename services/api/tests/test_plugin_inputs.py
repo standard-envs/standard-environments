@@ -671,12 +671,14 @@ async def test_comparison_staging_slots_bound_parallel_materialization(
 
     reads = _reads(api_app, None)
     started = 0
+    entered = asyncio.Queue()
     release = asyncio.Event()
 
     async def materialize(*args):
         """Hold a source snapshot in memory until released."""
         nonlocal started
         started += 1
+        entered.put_nowait(started)
         await release.wait()
         return []
 
@@ -686,11 +688,14 @@ async def test_comparison_staging_slots_bound_parallel_materialization(
         for _ in range(4)
     ]
     try:
-        await asyncio.sleep(0.02)
+        async with asyncio.timeout(5):
+            assert await entered.get() == 1
+            assert await entered.get() == 2
         assert started == 2
         tasks[0].cancel()
         await asyncio.gather(tasks[0], return_exceptions=True)
-        await asyncio.sleep(0.02)
+        async with asyncio.timeout(5):
+            assert await entered.get() == 3
         assert started == 3
     finally:
         release.set()
