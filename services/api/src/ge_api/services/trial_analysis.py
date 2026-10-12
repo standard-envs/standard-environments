@@ -300,6 +300,23 @@ async def enqueue_trial_analysis(
                         f"active analysis {active.job_id} uses a different credential"
                     )
             else:
+                retained_key = active_job.credential_for(CredentialRole.AGENT)
+                if (
+                    credential_id is None
+                    and active_job.submitted_by == submitted_by
+                    and retained_key is not None
+                ):
+                    try:
+                        retained_credential = await read_credential(
+                            session, credential_id=retained_key, user_id=submitted_by
+                        )
+                    except (CredentialForbidden, CredentialNotFound):
+                        retained_credential = None
+                    if (
+                        retained_credential is not None
+                        and credential_health(retained_credential) in RUNNABLE_HEALTH
+                    ):
+                        credential_id = retained_key
                 resolved = await _resolve_analysis_credential(
                     session,
                     agent=agent or active.agent,

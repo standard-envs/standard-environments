@@ -1377,3 +1377,5 @@ Analysis report downloads commit lazy Markdown retention and release the databas
 Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Platform-funded readiness applies the caller's platform-spend authorization; BYOK and self-hosted routes keep their existing funding rules on every lane.
 
 Harbor analysis history pages return attempt metadata and report availability without loading or transmitting report bodies; the selected attempt still serves its report separately. This applies to local and hosted attempts. Credential repair uses the readiness preselection unless the caller explicitly chooses another key. Analysis-result traces accept the retained `analysis-report` artifact kind.
+
+An explicit matching Harbor analysis target reuses the caller's active attempt with its still-runnable retained key, even when the source trial used another harness. Omitted-credential comparisons still reject a different currently runnable key after revocation, and never borrow another caller's retained key. Empty requests continue to reuse active work without new admission.

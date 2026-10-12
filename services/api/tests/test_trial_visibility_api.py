@@ -756,6 +756,62 @@ async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
     assert "different credential" in conflicting.json()["detail"]
 
 
+@pytest.mark.parametrize("active_owner", [RUNNER, ADMIN])
+async def test_matching_active_analysis_retains_only_the_callers_healthy_key(
+    client, session, corpus, tmp_path, monkeypatch, active_owner
+):
+    """An explicit matching target reuses its owner's chosen key across harnesses."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name = "nop"
+    await session.flush()
+    key_ids = []
+    for index, owner in enumerate((RUNNER, RUNNER, ADMIN)):
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "api_key",
+                "label": f"active key {index}",
+                "secret": "sk-ant-api03-" + f"Zq7Wm{index}p" * 8,
+            },
+            headers=as_user(owner),
+        )
+        assert created.status_code == 201, created.text
+        key_ids.append(created.json()["credential_id"])
+    target = {"agent": "claude-code", "model": "anthropic/claude-sonnet-5"}
+    url = f"/trials/{trial.trial_id}/analyze"
+    launched = await client.post(
+        url,
+        json={**target, "credential_id": key_ids[0 if active_owner == RUNNER else 2]},
+        headers=as_user(active_owner),
+    )
+    assert launched.status_code == 202, launched.text
+
+    async def no_new_admission(*args, **kwargs):
+        """Returning an active attempt never performs another spend admission."""
+        raise AssertionError("active analysis must not readmit spend")
+
+    monkeypatch.setattr(
+        "ge_api.services.trial_analysis.enforce_ceiling", no_new_admission
+    )
+    default = await client.post(url, json={}, headers=as_user(RUNNER))
+    assert default.status_code == 202, default.text
+    assert default.json()["job_id"] == launched.json()["job_id"]
+    repeated = await client.post(url, json=target, headers=as_user(RUNNER))
+    if active_owner == RUNNER:
+        assert repeated.status_code == 202, repeated.text
+        assert repeated.json()["job_id"] == launched.json()["job_id"]
+    else:
+        assert repeated.status_code == 409, repeated.text
+        assert repeated.json()["detail"]["code"] == "credential_ambiguous"
+    different = await client.post(
+        url, json={**target, "credential_id": key_ids[1]}, headers=as_user(RUNNER)
+    )
+    assert different.status_code == 409, different.text
+    assert "different credential" in different.json()["detail"]
+
+
 async def test_analyze_conflict_treats_credentialless_and_credentialed_as_different(
     client, session, corpus, tmp_path
 ) -> None:
