@@ -417,7 +417,9 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
                 continue
             cut = max(text.rfind(mark) for mark in _CUTS)
             if cut < 0:
-                cut = _clear_cut(text, len(text) - 1, material)
+                # Hold back a value's length, so one running into the next read stays.
+                longest = max((len(value) for value in material), default=1)
+                cut = _clear_cut(text, len(text) - longest, material)
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
     if carry:

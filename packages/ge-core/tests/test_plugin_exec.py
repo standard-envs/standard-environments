@@ -1047,6 +1047,26 @@ def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:
     assert cut == 94 and "secret-token-value" in text[cut + 1 :]
 
 
+def test_a_value_running_past_the_hold_into_the_next_read_is_masked_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gitar (PR 883): a run value starting just before the hold and ending in the next
+    read is held back with it, not cut in two, on the path production takes."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(
+        io.StringIO("x" * 60 + "SECRETVAL" + "y" * 40), target, ("SECRETVAL",)
+    )
+
+    assert "SECRET" not in target.getvalue() and "[redacted" in target.getvalue()
+
+
 def test_a_forced_cut_through_values_back_to_the_start_masks_the_whole_text() -> None:
     """Security review (PR 883): a value matching at every place back to the line's
     start leaves no clean cut; the whole held text is masked instead of split."""
