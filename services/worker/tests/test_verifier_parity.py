@@ -279,6 +279,22 @@ def test_the_build_reads_the_commit_ge_core_declares() -> None:
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
 
 
+def test_the_build_pins_the_litellm_uv_lock_resolves() -> None:
+    """The judges' LiteLLM is the platform's pin, passed to the Dockerfile exactly."""
+    import tomllib
+
+    build_script = _build_script()
+    locked = {
+        package["version"]
+        for package in tomllib.loads((REPO_ROOT / "uv.lock").read_text())["package"]
+        if package["name"] == "litellm"
+    }
+    inputs = build_script.resolve("0.4.0", "ge-verifier", stage=False)
+    assert {inputs.build_args()["LITELLM_VERSION"]} == locked
+    dockerfile = (REPO_ROOT / "images" / "verifier" / "Dockerfile").read_text()
+    assert '"litellm==${LITELLM_VERSION}"' in dockerfile
+
+
 def test_the_build_default_tag_is_the_scaffold_default() -> None:
     """The documented build produces the image new tasks and the worker select."""
     build_script = _build_script()

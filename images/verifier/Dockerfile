@@ -136,11 +136,16 @@ print('agy archive verified:', asset, actual)" \
 # staged wheel is the declared one, and so the label can say which it was.
 ARG REWARDKIT_WHEEL
 ARG REWARDKIT_COMMIT
+# The LiteLLM the judges call through, read from uv.lock by the build script, so the
+# image runs the platform's pin (AIKIDO-2026-775316 was fixed in 1.100.4).
+ARG LITELLM_VERSION
 COPY .ge-data/verifier-stage/ /stage/
 RUN test -n "${REWARDKIT_WHEEL}" \
     && test -n "${REWARDKIT_COMMIT}" \
+    && test -n "${LITELLM_VERSION}" \
     && uv pip install --no-cache \
         "harbor-rewardkit[all] @ file:///stage/${REWARDKIT_WHEEL}" \
+        "litellm==${LITELLM_VERSION}" \
         # markitdown rides the [all] extra with an open range upstream; the
         # == below is the version measured in the 0.4.0 build (repo rule 1:
         # a range is a standing invitation to a hijacked patch release).

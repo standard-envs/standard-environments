@@ -42,7 +42,7 @@ since it is worth knowing what you are paying for:
 
 | Component | Size | Removable? |
 | --- | --- | --- |
-| `litellm` | 115 MB | No — rewardkit's judge engine |
+| `litellm` | 115 MB | No — rewardkit's judge engine, installed at the version `uv.lock` resolves (`LITELLM_VERSION`) |
 | `pandas` + `numpy` + `onnxruntime` + `fontTools` | ~220 MB | No — pulled by `markitdown` via `magika` |
 | `duckdb` | 50 MB | No — the database criteria |
 | `asyncpg`, `lxml`, `pillow`, `pypdf`, … | ~80 MB | No |
