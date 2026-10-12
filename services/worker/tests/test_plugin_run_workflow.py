@@ -1,5 +1,5 @@
-"""`PluginRunWorkflow` stages, launches, follows a run until it ends, and always files
-it and deletes its secret, whether the run finished, failed to start or was cancelled."""
+"""`PluginRunWorkflow` stages, launches and follows a run until it ends, then files it
+and deletes its secret, whether it finished, failed to start or was cancelled."""
 
 from __future__ import annotations
 
