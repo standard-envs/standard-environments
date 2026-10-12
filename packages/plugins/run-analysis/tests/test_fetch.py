@@ -472,6 +472,20 @@ def test_a_round_member_whose_files_are_refused_is_marked_unreadable(api, out, c
     assert refused["files"]["unreadable"] is True and refused["files"]["count"] == 0
 
 
+def test_a_run_group_execution_whose_files_were_purged_is_marked_unreadable(api, out, capsys):
+    """Codex (PR 827): a purged run in a group or job set answers 404 for its files; the
+    fetch finishes with the other executions and that one judged from its facts."""
+    api.world[f"/trials/{TRIAL_PASSED_ONCE}/files"] = {"__status__": 404}
+
+    code = ra_fetch.main(["--group", EARLY, "--out", str(out), "--json"])
+    summary = json.loads(capsys.readouterr().out)
+    index = json.loads((out / "run.json").read_text())
+
+    assert code == 0 and summary["unreadable"] == 1 and summary["incomplete"] == []
+    purged = next(e for e in index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
+    assert purged["files"]["unreadable"] is True and purged["files"]["count"] == 0
+
+
 def test_a_round_member_whose_job_is_not_served_is_left_out_and_named(api, out, capsys):
     """A contributor reads another contributor's round member as 404 (job and trial are
     theirs alone); the round is analyzed from the members it can read, and run.json

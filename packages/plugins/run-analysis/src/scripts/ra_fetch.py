@@ -504,9 +504,7 @@ def main(argv: list[str] | None = None) -> int:
                 api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes
             )
         except NotFound:
-            if index["mode"] != "round":
-                raise
-            # A round mixes contributors; the platform serves run files only to their submitter or an admin.
+            # Another contributor's round member, or a run whose files were purged: its facts still count.
             execution["files"].update({"complete": True, "unreadable": True})
             write_json(index_path, index)
             continue
