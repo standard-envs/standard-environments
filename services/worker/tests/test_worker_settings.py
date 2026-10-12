@@ -57,3 +57,17 @@ def test_the_plugin_run_job_defaults_are_the_ones_terraform_creates() -> None:
     defaults = WorkerSettings.model_fields
     assert defaults["plugin_run_job"].default == job.group(1)
     assert defaults["plugin_run_region"].default == region.group(1)
+
+
+def test_an_empty_plugin_run_job_or_region_keeps_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 854): compose passes an empty value when the VM has no metadata
+    for them; the worker then keeps its defaults instead of naming no job."""
+    monkeypatch.setenv("GE_WORKER_PLUGIN_RUN_JOB", "")
+    monkeypatch.setenv("GE_WORKER_PLUGIN_RUN_REGION", "")
+
+    settings = WorkerSettings(_env_file=None)
+
+    assert settings.plugin_run_job == "ge-plugin-run"
+    assert settings.plugin_run_region == "us-east1"

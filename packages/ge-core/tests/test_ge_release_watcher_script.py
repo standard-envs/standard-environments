@@ -202,6 +202,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         f"GE_RELEASE_BUCKET={BUCKET}\n"
         f"GE_PLUGIN_RUN_PROJECT={PROJECT}\n"
         f"GE_PLUGIN_RUN_SERVICE_ACCOUNT=ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com\n"
+        "GE_PLUGIN_RUN_JOB=ge-plugin-run\n"
+        "GE_PLUGIN_RUN_REGION=us-east1\n"
     )
     docker_log = tmp_path / "docker.log"
     env = {
@@ -252,6 +254,8 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         "GE_PLUGIN_RUN_SERVICE_ACCOUNT": (
             f"ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com"
         ),
+        "GE_PLUGIN_RUN_JOB": "ge-plugin-run",
+        "GE_PLUGIN_RUN_REGION": "us-east1",
     }
     assert (watcher.root / "deploy.env").stat().st_mode & 0o777 == 0o600
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
@@ -337,6 +341,7 @@ def test_a_release_applies_without_the_plugin_run_settings(watcher: Watcher) -> 
     written = watcher.deploy_env()
     assert written["GE_PLUGIN_RUN_PROJECT"] == ""
     assert written["GE_PLUGIN_RUN_SERVICE_ACCOUNT"] == ""
+    assert written["GE_PLUGIN_RUN_JOB"] == written["GE_PLUGIN_RUN_REGION"] == ""
 
 
 def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(

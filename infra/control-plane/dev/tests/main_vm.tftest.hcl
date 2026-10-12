@@ -154,7 +154,11 @@ run "main_vm_security_contract" {
   }
 
   assert {
-    condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["ge-plugin-run-service-account"] == "ge-dev-plugin-run@test.iam.gserviceaccount.com"
+    condition = (
+      google_compute_instance.main_vm["ge-dev-main"].metadata["ge-plugin-run-service-account"] == "ge-dev-plugin-run@test.iam.gserviceaccount.com"
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-plugin-run-job"] == "ge-plugin-run"
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-plugin-run-region"] == "us-east1"
+    )
     error_message = "The VM is told the plugin-run job's account, so no one copies it into the env secret."
   }
 

@@ -70,6 +70,8 @@ services:
       # the principal's accepted risk TM-30 (okf/architectures/security-threat-model.md).
       GE_WORKER_PLUGIN_RUN_PROJECT: ${GE_PLUGIN_RUN_PROJECT:-}
       GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT: ${GE_PLUGIN_RUN_SERVICE_ACCOUNT:-}
+      GE_WORKER_PLUGIN_RUN_JOB: ${GE_PLUGIN_RUN_JOB:-}
+      GE_WORKER_PLUGIN_RUN_REGION: ${GE_PLUGIN_RUN_REGION:-}
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind

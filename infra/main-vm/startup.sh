@@ -205,6 +205,8 @@ printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
   "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" \
   "GE_PLUGIN_RUN_PROJECT=${project}" \
   "GE_PLUGIN_RUN_SERVICE_ACCOUNT=$(metadata ge-plugin-run-service-account)" \
+  "GE_PLUGIN_RUN_JOB=$(metadata ge-plugin-run-job)" \
+  "GE_PLUGIN_RUN_REGION=$(metadata ge-plugin-run-region)" \
   >/etc/ge/release.conf.new
 mv /etc/ge/release.conf.new /etc/ge/release.conf
 
