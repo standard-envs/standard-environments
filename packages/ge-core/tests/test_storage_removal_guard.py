@@ -195,7 +195,12 @@ def test_the_lock_refuses_the_aws_sdk_only_when_our_own_package_asks_for_it() ->
     root = _lock("general-environments", {"virtual": "."}, "botocore")
     dev = _lock("ge-api", {"editable": "services/api"})
     dev["dev-dependencies"] = {"dev": [{"name": "boto3"}]}
-    assert _first_party_lock_findings({"package": [root, dev]}) == [
+    extra = _lock("ge-core", {"editable": "packages/ge-core"})
+    extra["optional-dependencies"] = {
+        "aws": [{"name": "s3transfer"}, {"name": "boto3"}]
+    }
+    assert _first_party_lock_findings({"package": [root, dev, extra]}) == [
         "uv.lock: general-environments -> botocore",
         "uv.lock: ge-api -> boto3",
+        "uv.lock: ge-core -> boto3",
     ]
