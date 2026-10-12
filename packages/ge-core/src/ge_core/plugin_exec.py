@@ -338,20 +338,24 @@ async def store_report(
 
 def _trace_files(
     home: Path, logs: Path, globs: Sequence[str]
-) -> list[tuple[str, Path]]:
-    """Each trace file and the name it is kept under: the CLI's own output from
-    *logs*, then every link-free file under *home* a row's glob names."""
-    files = [
+) -> list[tuple[str, Path, tuple[int, int]]]:
+    """Each trace file, the name it is kept under and its identity (device, inode):
+    the CLI's own output from *logs*, then each link-free file a row's glob names."""
+    found = [
         (f"cli/{path.name}", path)
         for path in sorted(logs.iterdir())
         if path.is_file() and plain_file(logs, path)
     ]
     for pattern in globs:
-        files += [
+        found += [
             (f"home/{path.relative_to(home).as_posix()}", path)
             for path in sorted(home.glob(pattern))
             if plain_file(home, path)
         ]
+    files = []
+    for name, path in found:
+        info = path.lstat()
+        files.append((name, path, (info.st_dev, info.st_ino)))
     return files
 
 
@@ -377,11 +381,12 @@ async def store_traces(
     masked_dir = Path(tempfile.mkdtemp(prefix="masked-", dir=logs.parent))
     kept = 0
     try:
-        for index, (name, path) in enumerate(_trace_files(home, logs, globs)):
+        for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
             masked = masked_dir / str(index)
             name = _masked(name, material)  # the agent names the files it writes
             try:
-                # No link is followed even if the agent swapped one in after the check.
+                # An agent outliving a timeout may swap a link in after the check: the
+                # file opened must be the one checked, or it is not kept.
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 with (
                     open(
@@ -389,6 +394,9 @@ async def store_traces(
                     ) as source,
                     masked.open("w", encoding="utf-8") as target,
                 ):
+                    opened = os.fstat(source.fileno())
+                    if (opened.st_dev, opened.st_ino) != identity:
+                        raise ValueError("not the file that was checked")
                     for line in source:
                         target.write(_masked(line, material))
                 await store.write_file(trace_name(analysis_id, name), masked)

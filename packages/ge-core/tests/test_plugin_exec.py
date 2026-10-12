@@ -731,6 +731,35 @@ async def test_a_rollout_the_agent_turned_into_a_link_is_not_kept(
     assert all("not the run's file" not in text for text in kept.values())
 
 
+async def test_a_folder_swapped_for_a_link_after_the_check_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (2026-10-12): an agent outliving a timeout swaps a rollout's
+    folder for a link after the check; the file opened is not the one checked."""
+    from ge_core import plugin_exec
+
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    day = home / SESSIONS
+    day.mkdir(parents=True)
+    (day / "rollout-a.jsonl").write_text("the run's own\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "rollout-a.jsonl").write_text("not the run's file\n")
+    checked = plugin_exec._trace_files(home, logs, (".codex/sessions/**/*.jsonl",))
+    day.rename(tmp_path / "moved")
+    day.symlink_to(outside)
+    monkeypatch.setattr(plugin_exec, "_trace_files", lambda *_: checked)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    kept = await plugin_exec.store_traces(
+        uuid4(), home=home, logs=logs, globs=(), material=("at-old",), store=store
+    )
+
+    assert kept == 0
+    assert _kept(tmp_path / "bucket") == {}
+
+
 async def test_a_timed_out_run_still_keeps_its_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
