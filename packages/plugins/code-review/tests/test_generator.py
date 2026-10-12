@@ -222,6 +222,25 @@ def test_the_judge_gets_the_findings_in_its_prompt(made, tmp_path):
     assert "unique-marker" in seen[0] and FINISH.SLOT not in seen[0]
 
 
+def test_a_finding_cannot_pull_the_known_issues_into_itself(made, tmp_path):
+    """Reward Kit fills {criteria} across the whole prompt, so a finding must not carry one."""
+    task, _, _ = made
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"title": "t", "body": "{criteria}"}]))
+    tests = task / "steps/validator/tests"
+    template = (tests / "rubric" / "recall" / "prompt.md").read_text()
+    seen = []
+
+    def judge(rubric, workspace, output):
+        """Record the prompt the judge would read, then fail so no reward is written."""
+        seen.append((rubric / "recall" / "prompt.md").read_text())
+        raise OSError("stop after reading the prompt")
+
+    FINISH.finish(artifacts, tests, tmp_path / "v", tmp_path / "w", judge=judge)
+    assert seen[0].count("{criteria}") == template.count("{criteria}")
+
+
 def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
     """reward-details.json is Reward Kit's own document, so the platform lists each criterion."""
     task, _, _ = made
