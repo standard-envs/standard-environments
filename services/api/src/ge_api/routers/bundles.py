@@ -15,7 +15,8 @@ reassembling that from form parts would mean re-implementing tar badly.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
@@ -29,6 +30,7 @@ from ge_api.schemas import BundleIngestResponse, ValidityGateRead
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
     BundleError,
+    IngestResult,
     TaskIdentityInAuthoring,
     TaskOrgRefused,
     index_prepared_bundle,
@@ -116,7 +118,7 @@ async def ingest(
     """Store a bundle file by file and index it under Harbor's per-file digest; a file
     that looks like a credential refuses it unless an `allow` glob names its path."""
     key_prefix = services.settings.identity.api_key_prefix
-    try:
+    with ingest_refusals():
         streamed = await store_streamed_bundle(
             storage,
             _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES),
@@ -129,6 +131,30 @@ async def ingest(
         result = await index_prepared_bundle(session, principal, prepared)
         if result.created:
             await follow_pushed_version(session, principal, result.task)
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return await ingest_response(session, result)
+
+
+async def ingest_response(
+    session: DbSession, result: IngestResult
+) -> BundleIngestResponse:
+    """What an ingest answers with, for an upload of either shape."""
+    return BundleIngestResponse(
+        task=await task_read(session, result.task),
+        digest=result.digest,
+        archive_digest=result.archive_digest,
+        size_bytes=result.size_bytes,
+        created=result.created,
+        validity_gate=ValidityGateRead.model_validate(result.gate),
+    )
+
+
+@contextmanager
+def ingest_refusals() -> Iterator[None]:
+    """An ingest's refusals as the HTTP errors `POST /bundles` answers with."""
+    try:
+        yield
     except _UploadTooLarge as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
@@ -162,18 +188,6 @@ async def ingest(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
-
-    if not result.created:
-        response.status_code = status.HTTP_200_OK
-
-    return BundleIngestResponse(
-        task=await task_read(session, result.task),
-        digest=result.digest,
-        archive_digest=result.archive_digest,
-        size_bytes=result.size_bytes,
-        created=result.created,
-        validity_gate=ValidityGateRead.model_validate(result.gate),
-    )
 
 
 class _UploadTooLarge(ValueError):

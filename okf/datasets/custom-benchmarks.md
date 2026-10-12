@@ -20,10 +20,20 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:15Z"
+    details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
+    method: "Read against services/upload_sessions._finalize and routers/bundles, both calling follow_pushed_version; test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version covers the session route. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T23:14:12Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a first launch under a rerun's key is a 409 also when it repeats the rerun's launch exactly."
     method: "Read against services/run_group_reruns.require_rerun_of and its two calls in routers/run_group_reruns; test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_either covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
     status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T05:47:05Z"
@@ -39,15 +49,6 @@ verified:
     at: "2026-10-12T04:55:51Z"
     details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says the page rereads the task list, the repository import views and every run and run-group read after a delete."
     method: "Read the sentence against refreshAfterDelete in custom-benchmark-detail.tsx; the page test 'deletes a task version only after a preview' fails before the change and passes after. The rest of the note was not re-read."
-    status: pass
-  - by: "claude/selection-runs"
-    at: "2026-10-11T11:23:39Z"
-    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
-    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
-  - by: "claude/in-app-plugins"
-    at: "2026-10-11T17:37:40Z"
-    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
-    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
@@ -83,6 +84,10 @@ verified:
     at: "2026-10-11T11:23:39Z"
     details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
     method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
+    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
@@ -309,10 +314,11 @@ it still uses. The draft's base moves to the new version, so the same draft save
 again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
-A push of the owner's next version (`POST /bundles`, which `ge push` calls) is followed
+A push of the owner's next version (`ge push`: an upload session's
+`POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
 indexing, in the same transaction and so under ingest's identity lock, once the old version
-is superseded, whatever that version's visibility. Only the push route calls it: repository
+is superseded, whatever that version's visibility. Only those two push routes call it: repository
 imports and dataset publication index without following, and an import replaces its own
 benchmark whole. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,

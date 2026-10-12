@@ -29,6 +29,11 @@ covers:
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
   - "web/src/lib/api-transport.ts"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:30:00Z"
+    details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router; nothing this note describes changed."
+    method: "Read the main.py diff: one include_router line. The upload paths' storage behaviour is in content-addressed-storage.md."
+    status: pass
   - by: "claude/plugin-run-settings"
     at: "2026-10-12T10:50:00Z"
     details: "Deployer image read (2026-10-12): the plugin_run.tf paragraph adds that the deployer reads the ge repository, which Deploy's job update needs."
