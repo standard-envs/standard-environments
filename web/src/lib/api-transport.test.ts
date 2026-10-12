@@ -334,6 +334,7 @@ describe("API-key bridge (TM-01)", () => {
       await new Response(init?.body).arrayBuffer();
       return new Response("{}", { status: 200 });
     });
+    /** An API-key request of *bytes* bytes to *path*; *length* sets whether it declares its length. */
     const send = (path: string[], bytes: number, length = true, method = "POST") => forwardApiKeyRequest(
       new Request(`https://ge.test/api/ge/${path.join("/")}`, {
         method,
@@ -387,6 +388,7 @@ describe("API-key bridge (TM-01)", () => {
   it("lets a session's file be as large as a task's unpacked cap, and a packed upload no larger than before", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
     // Only the declared length is checked up front, so no body of that size is built here.
+    /** A request that only declares a body of *bytes* bytes, which is all the up-front length check reads. */
     const declare = (path: string[], method: string, bytes: number) => forwardApiKeyRequest(
       new Request(`https://ge.test/api/ge/${path.join("/")}`, {
         method, headers: { authorization: "Bearer ge-sk-0123456789ab.secret", "content-length": String(bytes) }, body: "x",
@@ -405,6 +407,7 @@ describe("API-key bridge (TM-01)", () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response(null, { status: 204 });
     });
+    /** A PUT of one file to upload session s1, forwarded with an API key. */
     const file = () => forwardApiKeyRequest(
       new Request("https://ge.test/api/ge/uploads/s1/files/0", {
         method: "PUT", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
