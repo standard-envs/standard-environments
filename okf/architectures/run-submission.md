@@ -1773,9 +1773,10 @@ The import records that store's scope beside its private snapshot digest; the co
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer; its result document is the bucket's one named object,
-  `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
-  these through the CAS client, never through `batch_cas`.
+  layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  result document `result.json` (`plugin_exec.result_name`) and the run's traces under
+  `traces/` (`plugin_exec.trace_name`). New code writes the hash-named files through the CAS
+  client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2273,6 +2274,32 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+However the CLI ended (finished, failed, timed out or refused at the check or the report), the
+entrypoint writes `result.json` and only then keeps the run's traces under
+`plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
+container killed during that upload still leaves the result the run is filed from:
+- `cli/`: the CLI's stdout events, its stderr and the check's output;
+- `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
+  For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
+  each subagent; the sign-in file never matches. A file reached again by another hard link
+  is kept once.
+- `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
+  agent writes from it. The row's `harbor_agent` names the agent and `harbor_logs` the place
+  in its logs folder it reads from (Codex: `sessions/run`). `plugin_exec.harbor_trajectory`
+  links the file there and calls the agent's `populate_context_post_run`, so no converter is
+  copied into this repo. A conversion that fails or writes nothing is logged and skipped.
+Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
+holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
+and never through one of the run's own values. A private-key block is held until its END
+line, so the key shape matches it whole. Each file streams straight into its object, with
+no second copy in the job's memory-backed `/work`, and nothing is refused. A name that
+masking changed, or one already taken, gets the file's index so no two collide. A file that
+fails to upload is logged and never fails the run.
+Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
+plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
+`plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
+an attachment, never read whole. Each is admin-only, returns 404 for an upload or a path
+that leaves the folder, and reads the CAS bucket with the API's own account.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

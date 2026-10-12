@@ -3,15 +3,19 @@ HOME, one CLI run, the report stored as a layer, usage parsed from its JSON even
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import IO
 from uuid import uuid4
 
 import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
 from ge_core.plugin_exec import (
     WITHHELD,
@@ -43,6 +47,10 @@ REFRESHED = json.dumps(
         }
     }
 )
+
+#: The timeout tests' agent limit: past the fake CLI's start-up on a loaded gate (the
+#: 1 s it was let a busy run kill the fake before it wrote anything).
+STOP_SEC = 5
 
 #: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
 CODEX_EVENTS = [
@@ -201,6 +209,8 @@ async def _run(
     report: bool = True,
     events: list[dict] | None = None,
     check: tuple[str, ...] = (),
+    traces: LocalNamedObjectStore | None = None,
+    on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
@@ -230,6 +240,8 @@ async def _run(
         binary=binary,
         launcher=launcher,
         on_rotation=rotated,
+        on_result=on_result,
+        traces=traces,
     )
     return result, json.loads(seen.read_text()), storage
 
@@ -606,8 +618,8 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     real = PluginManifest.model_validate
 
     def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """The shipped manifest with a one-second agent timeout."""
-        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+        """The shipped manifest with a short agent timeout."""
+        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
 
@@ -622,9 +634,717 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     )
 
     assert (result.exit_code, result.report) == (-1, None)
-    assert result.error == "the agent did not finish in 1s"
+    assert result.error == f"the agent did not finish in {STOP_SEC}s"
     # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
     assert rotations == [REFRESHED]
+
+
+#: Where codex 0.159.2 keeps one agent's rollout, and its first line (`session_meta`).
+SESSIONS = ".codex/sessions/2026/10/12"
+MAIN_ID = "019a0000-0000-7000-8000-00000000000a"
+CHILD_ID = "019a0000-0000-7000-8000-00000000000b"
+WRITE_SESSIONS = (
+    "import json\n"
+    f"sessions = home / {SESSIONS!r}\n"
+    "sessions.mkdir(parents=True)\n"
+    "for sid, source in (\n"
+    f"    ({MAIN_ID!r}, 'exec'),\n"
+    f"    ({CHILD_ID!r}, {{'subagent': {{'thread_spawn':"
+    f" {{'parent_thread_id': {MAIN_ID!r}, 'depth': 1}}}}}}),\n"
+    "):\n"
+    "    meta = {'type': 'session_meta', 'payload': {'id': sid, 'source': source}}\n"
+    "    said = {'type': 'event_msg', 'payload': {'message': 'my token is at-old'}}\n"
+    "    (sessions / f'rollout-2026-10-12T16-09-30-{sid}.jsonl').write_text(\n"
+    "        json.dumps(meta) + '\\n' + json.dumps(said) + '\\n'\n"
+    "    )\n"
+)
+
+
+def _kept(root: Path) -> dict[str, str]:
+    """Every trace a run kept, by its name under the run's `traces/` prefix."""
+    prefix = root / "plugin-runs"
+    return {
+        path.relative_to(prefix).as_posix().split("/traces/", 1)[1]: path.read_text()
+        for path in prefix.glob("*/traces/**/*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+async def test_every_run_keeps_each_agents_trace_masked_in_the_bucket(
+    tmp_path: Path, exit_code: int
+) -> None:
+    """Principal (2026-10-12): traces went with the container; every run, finished or
+    failed, now keeps the CLI's output and each agent's rollout, masked."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        exit_code=exit_code,
+        then=WRITE_SESSIONS,
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert sorted(kept) == [
+        "cli/stderr.txt",
+        "cli/stdout.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl",
+    ]
+    child = kept[f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl"]
+    assert MAIN_ID in child.splitlines()[0]  # the subagent still names its parent
+    assert all("at-old" not in text and "rt-old" not in text for text in kept.values())
+    assert "codex/auth.json" not in " ".join(kept)
+
+
+async def test_a_trace_file_named_after_the_runs_token_is_kept_under_a_masked_name(
+    tmp_path: Path,
+) -> None:
+    """Security review (2026-10-12): the agent names the files it writes, so a rollout
+    named after the token keeps that token out of the object name."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-at-old.jsonl').write_text('{}\\n')\n",
+        traces=store,
+    )
+
+    names = list(_kept(tmp_path / "bucket"))
+    assert any(
+        n.startswith(f"home/{SESSIONS}/rollout-[redacted].jsonl.") for n in names
+    )
+    assert not any("at-old" in name for name in names)
+
+
+async def test_two_names_masked_alike_are_both_kept(tmp_path: Path) -> None:
+    """Codex (PR 883): rollouts whose names differ only by a credential mask to the same
+    name; each keeps its own object instead of one overwriting the other."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-at-old.jsonl').write_text('{}\\n')\n"
+        + "(sessions / 'rollout-rt-old.jsonl').write_text('[]\\n')\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    masked = [n for n in kept if "rollout-[redacted].jsonl" in n]
+    assert len(masked) == 2 and sorted(kept[n] for n in masked) == ["[]\n", "{}\n"]
+
+
+async def test_a_line_with_no_newline_is_masked_in_bounded_pieces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): an agent printing one huge line is never held whole; it is masked
+    in pieces cut where no credential can be split, and still masked throughout."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1024)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 4096)
+    real = plugin_exec._masked
+    sizes: list[int] = []
+
+    def measured(text: str, material) -> str:  # noqa: ANN001
+        """The real mask, noting how much it was handed."""
+        sizes.append(len(text))
+        return real(text, material)
+
+    monkeypatch.setattr(plugin_exec, "_masked", measured)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then="print(('x' * 44 + ' at-old ') * 400, file=sys.stderr)\n",
+        traces=store,
+    )
+
+    stderr = _kept(tmp_path / "bucket")["cli/stderr.txt"]
+    assert max(sizes) <= 4096 + 1024
+    assert "at-old" not in stderr and stderr.count("[redacted]") == 400
+
+
+async def test_a_long_line_is_masked_whole_so_a_keyed_secret_is_not_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gitar (PR 883): a line past one read is masked whole, so a JSON value the
+    scrubber finds by its key is not cut from its key at a quote or a space."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1024)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 8192)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    keyed = '"refresh_token": "opaque-refresh-value-123456"'
+    pad = "a " * ((1024 - keyed.index("opaque") + 3) // 2)
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=f"print({pad + keyed + ' b' * 900!r}, file=sys.stderr)\n",
+        traces=store,
+    )
+
+    assert "opaque-refresh-value" not in _kept(tmp_path / "bucket")["cli/stderr.txt"]
+
+
+async def test_a_refreshed_sign_in_is_masked_in_trace_contents_and_names(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a sign-in the CLI refreshed mid-run is masked in the traces too,
+    in what they hold and in their names."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotate=True,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-rt-new.jsonl').write_text('token at-new\\n')\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert all("at-new" not in text and "rt-new" not in text for text in kept.values())
+    assert not any("rt-new" in name for name in kept)
+
+
+async def test_a_rollout_the_agent_turned_into_a_link_is_not_kept(
+    tmp_path: Path,
+) -> None:
+    """A trace is read only from a regular file in HOME, never through a link."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not the run's file\n")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + f"(sessions / 'rollout-link.jsonl').symlink_to({str(outside)!r})\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert not any(name.endswith("rollout-link.jsonl") for name in kept)
+    assert all("not the run's file" not in text for text in kept.values())
+
+
+async def test_a_folder_swapped_for_a_link_after_the_check_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (2026-10-12): an agent outliving a timeout swaps a rollout's
+    folder for a link after the check; the file opened is not the one checked."""
+    from ge_core import plugin_exec
+
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    day = home / SESSIONS
+    day.mkdir(parents=True)
+    (day / "rollout-a.jsonl").write_text("the run's own\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "rollout-a.jsonl").write_text("not the run's file\n")
+    checked = plugin_exec._trace_files(home, logs, (".codex/sessions/**/*.jsonl",))
+    day.rename(tmp_path / "moved")
+    day.symlink_to(outside)
+    monkeypatch.setattr(plugin_exec, "_trace_files", lambda *_: checked)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    kept = await plugin_exec.store_traces(
+        uuid4(), home=home, logs=logs, globs=(), material=("at-old",), store=store
+    )
+
+    assert kept == 0
+    assert _kept(tmp_path / "bucket") == {}
+
+
+async def test_a_rollout_swapped_for_a_pipe_after_the_check_does_not_hang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (2026-10-12): opening a pipe the agent swapped in would block the
+    container forever; it is opened without waiting and not kept."""
+    import os
+    import threading
+
+    from ge_core import plugin_exec
+
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    day = home / SESSIONS
+    day.mkdir(parents=True)
+    rollout = day / "rollout-a.jsonl"
+    rollout.write_text("the run's own\n")
+    checked = plugin_exec._trace_files(home, logs, (".codex/sessions/**/*.jsonl",))
+    rollout.unlink()
+    os.mkfifo(rollout)
+    monkeypatch.setattr(plugin_exec, "_trace_files", lambda *_: checked)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    kept: list[int] = []
+
+    def keep() -> None:
+        """Run the trace step on its own loop, as the entrypoint does."""
+        kept.append(
+            asyncio.run(
+                plugin_exec.store_traces(
+                    uuid4(), home=home, logs=logs, globs=(), material=(), store=store
+                )
+            )
+        )
+
+    worker = threading.Thread(target=keep, daemon=True)
+    worker.start()
+    worker.join(10)
+
+    assert not worker.is_alive()
+    assert kept == [0]
+
+
+async def test_a_trace_step_that_breaks_still_files_the_runs_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (2026-10-12): a failure in the trace step never replaces the
+    run's result, so its report is still filed."""
+    from ge_core import plugin_exec
+
+    def broken(*_: object) -> list:
+        """A listing that fails, as one racing a vanished file did."""
+        raise FileNotFoundError("gone")
+
+    monkeypatch.setattr(plugin_exec, "_trace_files", broken)
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        traces=LocalNamedObjectStore(tmp_path / "bucket"),
+    )
+
+    assert result.report is not None and result.error is None
+
+
+class _FailsOnStderr(LocalNamedObjectStore):
+    """A bucket whose upload of the CLI's stderr fails."""
+
+    def open_write(self, name: str) -> IO[str]:
+        """Refuse the stderr trace; keep every other."""
+        if name.endswith("cli/stderr.txt"):
+            raise OSError("upload failed")
+        return super().open_write(name)
+
+
+async def test_one_trace_that_fails_to_upload_leaves_the_rest_and_the_result(
+    tmp_path: Path,
+) -> None:
+    """Sonnet review (2026-10-12): an upload failing for one trace keeps the others,
+    files the run's result and leaves no masked copy behind."""
+    store = _FailsOnStderr(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert "cli/stderr.txt" not in kept and "cli/stdout.jsonl" in kept
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in kept
+    assert result.report is not None and result.error is None
+    assert not list((tmp_path / "work").glob("masked-*"))
+
+
+class _Ordered(LocalNamedObjectStore):
+    """A bucket that records the order its traces arrive in."""
+
+    def __init__(self, root: Path, order: list[str]) -> None:
+        """A local bucket at *root* noting arrivals in *order*."""
+        super().__init__(root)
+        self.order = order
+
+    def open_write(self, name: str) -> IO[str]:
+        """Note the trace, then keep it."""
+        self.order.append("trace")
+        return super().open_write(name)
+
+
+async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) -> None:
+    """Gitar (PR 883): traces are uncapped, so the result the run is filed from is
+    written first; a container killed during the upload still leaves it."""
+    order: list[str] = []
+
+    async def written(result: PluginResult) -> None:
+        """Record that the result went out."""
+        order.append("result")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS,
+        traces=_Ordered(tmp_path / "bucket", order),
+        on_result=written,
+    )
+
+    assert order[0] == "result" and order.count("result") == 1
+    assert order.count("trace") == 4
+
+
+async def test_a_report_the_check_refuses_still_keeps_the_traces_and_the_check(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a report the plugin's own check refuses keeps every trace, the
+    check's output included, so the refusal can be read later."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS,
+        check=REAL_CHECK,
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert result.report is None and result.error is not None
+    assert "run.json" in kept["cli/check.txt"]
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl" in kept
+
+
+class _NoDiskCopy(LocalNamedObjectStore):
+    """A bucket that checks, as each trace opens, that no masked copy sits on disk."""
+
+    def __init__(self, root: Path, work: Path) -> None:
+        """A local bucket at *root* watching the run's *work* directory."""
+        super().__init__(root)
+        self.work, self.streamed = work, 0
+
+    def open_write(self, name: str) -> IO[str]:
+        """Fail the trace if a whole masked copy was staged in the work directory."""
+        assert not list(self.work.glob("masked-*"))
+        self.streamed += 1
+        return super().open_write(name)
+
+
+async def test_traces_are_masked_straight_into_the_upload(tmp_path: Path) -> None:
+    """Codex (PR 883): /work is the job's memory, so a trace is masked into its upload
+    as it streams, never staged as a second full copy first."""
+    store = _NoDiskCopy(tmp_path / "bucket", tmp_path / "work")
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store)
+
+    assert store.streamed == len(_kept(tmp_path / "bucket")) == 4
+
+
+def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:
+    """Codex (PR 883): a delimiter-free line past the hold is cut before a run value
+    that would span the cut, so the value is masked whole."""
+    from ge_core import plugin_exec
+
+    text = "x" * 95 + "secret-token-value" + "y" * 50
+    cut = plugin_exec._clear_cut(text, 100, ("secret-token-value",))
+
+    assert cut == 94 and "secret-token-value" in text[cut + 1 :]
+
+
+def test_a_value_running_past_the_hold_into_the_next_read_is_masked_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gitar (PR 883): a run value starting just before the hold and ending in the next
+    read is held back with it, not cut in two, on the path production takes."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(
+        io.StringIO("x" * 60 + "SECRETVAL" + "y" * 40), target, ("SECRETVAL",)
+    )
+
+    assert "SECRET" not in target.getvalue() and "[redacted" in target.getvalue()
+
+
+def test_a_forced_cut_through_values_back_to_the_start_masks_the_whole_text() -> None:
+    """Security review (PR 883): a value matching at every place back to the line's
+    start leaves no clean cut; the whole held text is masked instead of split."""
+    from ge_core import plugin_exec
+
+    text = "a" * 200
+
+    assert plugin_exec._clear_cut(text, 100, ("aaaaaa",)) == len(text) - 1
+
+
+async def test_a_name_that_reads_like_a_masked_one_does_not_overwrite_it(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a file whose own name equals another's masked name keeps its own
+    object too."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    day = home / SESSIONS
+    day.mkdir(parents=True)
+    (day / "a-at-old.jsonl").write_text("masked one\n")
+    (day / "a-[redacted].jsonl.1").write_text("plain one\n")
+    from ge_core import plugin_exec
+
+    kept = await plugin_exec.store_traces(
+        uuid4(),
+        home=home,
+        logs=logs,
+        globs=(".codex/sessions/**/*",),
+        material=("at-old",),
+        store=store,
+    )
+
+    assert kept == 2
+    assert sorted(_kept(tmp_path / "bucket").values()) == [
+        "masked one\n",
+        "plain one\n",
+    ]
+
+
+def test_usage_skips_an_event_line_too_long_to_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): a huge newline-free event is drained in pieces and skipped, and
+    the usage after it still counts."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 64)
+    events = tmp_path / "stdout.jsonl"
+    done = {"type": "turn.completed", "usage": {"output_tokens": 7}}
+    events.write_text('{"text": "' + "z" * 500 + '"}\n' + json.dumps(done) + "\n")
+
+    assert plugin_exec.parse_usage(events) == {"output_tokens": 7}
+
+
+#: A sanitized real Codex rollout (`codex_live/README.md`), as a session file holds it.
+NATIVE_ROLLOUT = Path(__file__).parent / "data" / "codex_live" / "native.jsonl"
+
+
+async def test_each_rollout_is_kept_with_harbors_own_trajectory_beside_it(
+    tmp_path: Path,
+) -> None:
+    """Principal (PR 883): each agent's rollout is also kept as the ATIF trajectory
+    Harbor's own Codex agent writes from it, so no converter is ported."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    copy = (
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        f"source = Path({str(NATIVE_ROLLOUT)!r})\n"
+        "(sessions / 'rollout-a.jsonl').write_bytes(source.read_bytes())\n"
+    )
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=copy, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    trajectory = json.loads(kept[f"home/{SESSIONS}/rollout-a.jsonl.trajectory.json"])
+    assert trajectory["schema_version"].startswith("ATIF") and trajectory["steps"]
+
+
+@pytest.mark.parametrize("wrong_inode", [False, True])
+def test_harbor_leaves_no_scratch_when_it_hands_back_no_trajectory(
+    tmp_path: Path, wrong_inode: bool
+) -> None:
+    """Gitar (PR 883): a rollout Harbor writes nothing for, or one that fails the inode
+    check, leaves no `harbor-*` folder (and no link to the raw rollout) in /work."""
+    from ge_core.plugin_exec import harbor_trajectory
+
+    rollout = tmp_path / "rollout-empty.jsonl"
+    rollout.write_text("")
+    info = rollout.stat()
+    identity = (info.st_dev, info.st_ino + 1 if wrong_inode else info.st_ino)
+    scratch = tmp_path / "work"
+    scratch.mkdir()
+
+    try:
+        made = harbor_trajectory(
+            rollout,
+            identity,
+            agent="codex",
+            place="sessions/run",
+            model="gpt-6-luna",
+            scratch=scratch,
+        )
+    except ValueError:
+        made = None
+
+    assert made is None and list(scratch.iterdir()) == []
+
+
+async def test_a_key_in_a_rollout_is_masked_in_its_converted_trajectory(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): Harbor converts the raw rollout, so its trajectory goes through
+    the same masking; a key the agent echoed never reaches the stored trajectory."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    echo = (
+        "import os\n"
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        f"source = Path({str(NATIVE_ROLLOUT)!r}).read_text()\n"
+        "key = os.environ['OPENAI_API_KEY']\n"
+        "said = source.replace('Sanitized message 036.', key)\n"
+        "(sessions / 'rollout-a.jsonl').write_text(said)\n"
+    )
+
+    await _run(tmp_path, CredentialKind.API_KEY, then=echo, traces=store)
+
+    text = _kept(tmp_path / "bucket")[
+        f"home/{SESSIONS}/rollout-a.jsonl.trajectory.json"
+    ]
+    assert json.loads(text)["steps"] and "[redacted" in text and "sk-x" not in text
+
+
+def test_an_event_exactly_at_the_limit_is_read_at_the_end_of_the_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): a last event exactly `MAX_EVENT_LINE` long with no newline is
+    still read, while one longer than the limit is skipped."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 8)
+    events = tmp_path / "events.jsonl"
+    events.write_text("a\n" + "x" * 20 + "\n" + "12345678")
+
+    assert list(plugin_exec._event_lines(events)) == ["a\n", "12345678"]
+
+
+async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:
+    """Codex (PR 883): an API-key run's key, echoed into a rollout and its name, never
+    reaches the bucket."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    echo = (
+        "import os\n"
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        "key = os.environ['OPENAI_API_KEY']\n"
+        "(sessions / f'rollout-{key}.jsonl').write_text(f'{{\"k\": \"{key}\"}}\\n')\n"
+    )
+
+    await _run(tmp_path, CredentialKind.API_KEY, then=echo, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    assert any("rollout-" in name for name in kept)
+    assert all("sk-x" not in name and "sk-x" not in text for name, text in kept.items())
+
+
+async def test_a_hard_link_to_a_kept_rollout_is_not_kept_again(tmp_path: Path) -> None:
+    """Codex security review (PR 883): many names for one file are uploaded once."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    links = (
+        WRITE_SESSIONS
+        + "import os\n"
+        + f"main = sessions / 'rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl'\n"
+        + "for n in range(5):\n"
+        + "    os.link(main, sessions / f'rollout-copy-{n}.jsonl')\n"
+    )
+
+    await _run(tmp_path, CredentialKind.SIGNIN, then=links, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    rollouts = [n for n in kept if n.startswith("home/") and n.endswith(".jsonl")]
+    assert len(rollouts) == 2
+
+
+def test_a_long_line_ending_in_a_newline_is_still_cut_within_the_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883, shown invalid): each read without a newline checks the hold, so a
+    long line is cut before its newline arrives; no write passes hold plus one read."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    writes: list[int] = []
+
+    class _Sizes(io.StringIO):
+        """A target recording the size of each write."""
+
+        def write(self, text: str) -> int:
+            """Record *text*'s length, then keep it."""
+            writes.append(len(text))
+            return super().write(text)
+
+    target = _Sizes()
+    line = ("word " * 200) + "\n"
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+
+    assert target.getvalue() == line and max(writes) <= 64 + 16
+
+
+def test_a_key_block_crossing_a_read_is_masked_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883): a private key whose BEGIN and END fall in different reads is held
+    until its END arrives, so the key shape still matches it."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" * 4
+    key = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(io.StringIO("start\n" + key + "after\n"), target, ())
+
+    assert body[:20] not in target.getvalue() and "after" in target.getvalue()
+
+
+def test_a_delimiter_cut_never_splits_a_run_value_holding_that_delimiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883): a run value holding a space is not cut at that space."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    target = io.StringIO()
+
+    plugin_exec._mask_stream(
+        io.StringIO("x" * 58 + "ab cdefgh" + "y" * 40), target, ("ab cdefgh",)
+    )
+
+    assert "cdefgh" not in target.getvalue()
+
+
+async def test_a_timed_out_run_still_keeps_its_traces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent stopped at its timeout leaves its rollouts, and they are kept."""
+    from ge_core.run_plugins import PluginManifest
+
+    real = PluginManifest.model_validate
+
+    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The shipped manifest with a short agent timeout."""
+        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
+
+    monkeypatch.setattr(PluginManifest, "model_validate", short)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS + "import time; time.sleep(30)\n",
+        traces=store,
+    )
+
+    assert result.exit_code == -1
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in _kept(
+        tmp_path / "bucket"
+    )
 
 
 def test_an_order_carries_no_secret_value() -> None:

@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two changed passages ('Where run files live' shared-CAS bullet and the In-app plugin runs paragraph on the result document) against plugin_exec.run_plugin, store_traces, _trace_files, trace_name and the codex [cli.run] traces row, and the new tests that fail without the change. Only those passages were re-read."
+  details: "Plugin run traces (2026-10-12): every plugin run keeps its CLI output and each agent's rollout, masked and uncapped, under plugin-runs/<analysis_id>/traces/; 'Where run files live' names that prefix."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched both notes for plugin-runs, traces, NamedObjectStore, open_write, open_read and write_file; no match. The change is inside the plugin-run container (plugin_exec) and touches no workflow or worker code. The notes were not re-read."
+  details: "Plugin run traces: no worker or workflow change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched both notes for plugin-runs, traces, NamedObjectStore, open_write, open_read and write_file; no match. The change is inside the plugin-run container (plugin_exec) and touches no workflow or worker code. The notes were not re-read."
+  details: "Plugin run traces: no worker or workflow change."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp_batch/objects.py changed (GcsNamedObjectStore and LocalNamedObjectStore gain open_write and open_read; the NamedObjectStore protocol is unchanged). Searched the note for NamedObjectStore, named store, open_write, open_read and write_file: it cites delete_prefix and phase_named_store only, both unchanged. The note was not re-read."
+  details: "Named stores gain open_write and open_read for plugin traces; nothing the Batch lane uses changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T19:19:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'In-app plugin runs' traces paragraph and 'Where run files live' against plugin_exec (store_traces, _keep_trajectory, harbor_trajectory, _mask_stream), pinned_clis (harbor_agent, harbor_logs) and routers/settings.py (list_plugin_runs, list_plugin_run_files, download_plugin_run_file)."
+  details: "Traces (2026-10-12): adds each HOME trace's Harbor ATIF trajectory, hard links kept once, key blocks held whole, and the admin Settings routes that list and stream a run's kept files."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T19:19:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/settings.py changed (three admin-only plugin-run read routes and the plugin_run_files dependency). Searched both notes for settings/plugins, plugin and api_keys; neither describes plugin-run reads and no credential, API-key or launch-option route changed. The notes were not re-read."
+  details: "Settings router gains admin plugin-run file reads; nothing these notes describe changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T19:19:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/settings.py changed (three admin-only plugin-run read routes and the plugin_run_files dependency). Searched both notes for settings/plugins, plugin and api_keys; neither describes plugin-run reads and no credential, API-key or launch-option route changed. The notes were not re-read."
+  details: "Settings router gains admin plugin-run file reads; nothing these notes describe changed."

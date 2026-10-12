@@ -12208,6 +12208,62 @@
         "title": "PluginRunLaunch",
         "type": "object"
       },
+      "PluginRunRead": {
+        "description": "One run of an in-app plugin, for the admin's list of its recent runs.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "producer": {
+            "title": "Producer",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisStatus"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisTarget"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "target_kind",
+          "status",
+          "producer",
+          "created_at"
+        ],
+        "title": "PluginRunRead",
+        "type": "object"
+      },
       "PluginSettingsRead": {
         "description": "One shipped plugin with its admin settings.",
         "properties": {
@@ -31845,6 +31901,100 @@
         ]
       }
     },
+    "/settings/plugins/runs/{analysis_id}/files": {
+      "get": {
+        "description": "Admins only: paths under the run's folder, in name order; none before it ends.",
+        "operationId": "listPluginRunFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Listpluginrunfiles",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The files a plugin run kept: its result and every trace",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/runs/{analysis_id}/files/{path}": {
+      "get": {
+        "description": "Admins only: the file streamed as an attachment, never read whole.",
+        "operationId": "downloadPluginRunFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download one file a plugin run kept",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/settings/plugins/{name}": {
       "put": {
         "description": "Admins only; the credential must be the admin's own, as runs are submitted as\nits owner.",
@@ -31893,6 +32043,65 @@
           }
         },
         "summary": "Set who may launch a plugin and how its runs are made",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/{name}/runs": {
+      "get": {
+        "description": "Admins only: every launched run of the plugin, whoever launched it.",
+        "operationId": "listPluginRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginRunRead"
+                  },
+                  "title": "Response Listpluginruns",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A plugin's recent runs, newest first",
         "tags": [
           "settings"
         ]

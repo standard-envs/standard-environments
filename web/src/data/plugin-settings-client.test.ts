@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pickFromRequest, selectionOf } from "./plugin-settings-client";
+import {
+  fetchPluginRunFile,
+  fetchPluginRunFiles,
+  fetchPluginRuns,
+  pickFromRequest,
+  selectionOf,
+} from "./plugin-settings-client";
 
 const CREDENTIAL = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
 
@@ -52,5 +58,76 @@ describe("selectionOf", () => {
 
     expect(selectionOf(saved)).toEqual(target);
     expect(selectionOf({ ...saved, agent: null })).toBeNull();
+  });
+});
+
+const ANALYSIS = "7718d80d-9351-4edb-b264-0d892d36518c";
+
+/** Stub fetch with one response, recording the URLs asked for. */
+function stubFetch(response: Response): string[] {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      urls.push(url);
+      return response;
+    }),
+  );
+  return urls;
+}
+
+describe("plugin run reads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lists a plugin's runs from its own route and maps the wire fields", async () => {
+    const urls = stubFetch(
+      Response.json([
+        {
+          analysis_id: ANALYSIS,
+          target_kind: "round",
+          status: "ready",
+          producer: "run-analysis@0.3.0",
+          model: "openai/gpt-6-luna",
+          error: null,
+          created_at: "2026-10-12T15:55:00Z",
+        },
+      ]),
+    );
+
+    const runs = await fetchPluginRuns("run-analysis");
+
+    expect(urls).toEqual(["/api/ge/settings/plugins/run-analysis/runs"]);
+    expect(runs).toEqual([
+      {
+        analysisId: ANALYSIS,
+        targetKind: "round",
+        status: "ready",
+        producer: "run-analysis@0.3.0",
+        model: "openai/gpt-6-luna",
+        error: null,
+        createdAt: "2026-10-12T15:55:00Z",
+      },
+    ]);
+  });
+
+  it("lists a run's kept files and refuses a listing the API refused", async () => {
+    const urls = stubFetch(Response.json(["result.json", "traces/cli/stdout.jsonl"]));
+    expect(await fetchPluginRunFiles(ANALYSIS)).toEqual(["result.json", "traces/cli/stdout.jsonl"]);
+    expect(urls).toEqual([`/api/ge/settings/plugins/runs/${ANALYSIS}/files`]);
+
+    stubFetch(Response.json({ detail: "no such plugin run" }, { status: 404 }));
+    await expect(fetchPluginRunFiles(ANALYSIS)).rejects.toThrow("no such plugin run");
+  });
+
+  it("downloads one file by its encoded path under the run's name, and fails on an error", async () => {
+    const urls = stubFetch(new Response("{}"));
+    const got = await fetchPluginRunFile(ANALYSIS, "traces/home/.codex/sessions/rollout a.jsonl");
+
+    expect(urls).toEqual([`/api/ge/settings/plugins/runs/${ANALYSIS}/files/traces/home/.codex/sessions/rollout%20a.jsonl`]);
+    expect(got.filename).toBe(`${ANALYSIS}-rollout a.jsonl`);
+    expect(await got.blob.text()).toBe("{}");
+
+    stubFetch(new Response("no", { status: 404 }));
+    await expect(fetchPluginRunFile(ANALYSIS, "result.json")).rejects.toThrow("Download failed (404).");
   });
 });
