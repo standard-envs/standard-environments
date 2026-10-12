@@ -154,6 +154,9 @@ async def require_rerun_of(
 ) -> None:
     """Refuse a rerun answered with groups that are not that source's rerun: a first
     launch may sit under a rerun's stored key, with the very same launch."""
+    # The submit set the marker on its groups; a session that does not autoflush
+    # (production's) would otherwise count the rows as they were inserted.
+    await session.flush()
     marked = await session.scalar(
         sa.select(sa.func.count())
         .select_from(RunGroup)

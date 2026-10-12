@@ -159,6 +159,24 @@ async def test_run_again_replays_the_launch_over_the_benchmark_now(
     assert replayed.json()["group_id"] == second["group_id"]
 
 
+async def test_run_again_lands_on_a_session_that_does_not_autoflush(
+    client, session, users
+) -> None:
+    """Production sessions do not flush before a query (`db/session.py`), so the
+    rerun marker has to be written before the route reads it back."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "noflush-first")
+    await _finish(session, first)
+    session.sync_session.autoflush = False
+
+    again = await _rerun(client, first, "noflush-again")
+    replayed = await _rerun(client, first, "noflush-again")
+
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] != first["group_id"]
+    assert replayed.json()["group_id"] == again.json()["group_id"]
+
+
 async def test_run_again_of_a_whole_benchmark_runs_all_of_it(
     client, session, users
 ) -> None:

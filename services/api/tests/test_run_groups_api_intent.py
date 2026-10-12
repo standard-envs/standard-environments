@@ -2192,6 +2192,40 @@ async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
     assert await _group_count(session) == 4
 
 
+async def test_run_again_of_a_comparison_lands_on_a_session_that_does_not_autoflush(
+    client, session, users, fake_catalogs
+) -> None:
+    """Production sessions do not flush before a query (`db/session.py`), so each
+    sibling's rerun marker has to be written before the route reads them back."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-noflush",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    for group in created.json()["groups"]:
+        await _finish(session, group)
+    session.sync_session.autoflush = False
+
+    again = await client.post(
+        f"/run-groups/{created.json()['groups'][0]['group_id']}/rerun",
+        json={"idempotency_key": "compare-noflush-again"},
+        headers=as_user(USER),
+    )
+
+    assert again.status_code == 202, again.text
+    assert again.json()["comparison_id"] not in (None, created.json()["comparison_id"])
+    assert await _group_count(session) == 4
+
+
 async def test_a_first_comparison_under_a_reruns_keys_is_not_the_rerun(
     client, session, users, fake_catalogs
 ) -> None:
