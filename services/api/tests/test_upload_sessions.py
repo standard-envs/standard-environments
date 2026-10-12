@@ -417,7 +417,9 @@ async def test_reading_targets_or_sending_a_file_keeps_a_session_from_being_repl
         await session.commit()
 
     async def idle() -> bool:
-        """Whether the session has been inactive past the idle limit."""
+        """Whether the session has been inactive past the idle limit; the request's own
+        edit is flushed first, as production's commit would."""
+        await session.flush()
         session.expire_all()
         return bool(
             await session.scalar(
