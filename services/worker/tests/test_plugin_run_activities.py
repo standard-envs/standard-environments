@@ -356,6 +356,41 @@ async def test_a_sign_in_the_run_refreshed_is_stored_on_the_credential(
     assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
 
 
+async def test_a_refused_sign_in_hand_back_still_files_the_run(
+    sessions, store, tmp_path
+) -> None:
+    """Devin (PR 827): the refreshed sign-in is optional and the filing is not; a
+    credential revoked mid-run refuses the hand-back, and the run is still filed."""
+    from datetime import UTC, datetime
+
+    signed_in = _codex_auth("rt-seeded")
+    analysis_id = await _seed(
+        sessions, store, kind=CredentialKind.OAUTH_SUBSCRIPTION, secret=signed_in
+    )
+    secrets = FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    )
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    secrets.versions[f"ge-plugin-{analysis_id}"].append(
+        _codex_auth("rt-rotated-by-cli").encode()
+    )
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        credential = await session.get(UserCredential, analysis.credential_id)
+        assert credential is not None
+        credential.revoked_at = datetime.now(UTC)
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+    assert analysis is not None and analysis.status == AnalysisStatus.FAILED
+
+
 async def test_no_plugin_job_configured_fails_the_run_saying_so() -> None:
     """A deployment that names no plugin job refuses to launch with the setting."""
     from ge_worker.plugin_runs import PluginRunUnavailable

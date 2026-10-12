@@ -27,6 +27,7 @@ from ge_api.plugin_inputs import (
     staging_target,
 )
 from ge_api.services.credentials import (
+    CredentialUnusable,
     credential_health,
     publish_rotated_sign_in,
     refresh_subscription_credential_if_due,
@@ -564,14 +565,18 @@ async def _publish_rotation(
         )
         if settings_credential is None:
             return
-        await publish_rotated_sign_in(
-            session,
-            deps.store,
-            credential_id=settings_credential.credential_id,
-            user_id=settings_credential.user_id,
-            source_ref=launched.secret_ref,
-            blob=blob,
-        )
+        try:
+            await publish_rotated_sign_in(
+                session,
+                deps.store,
+                credential_id=settings_credential.credential_id,
+                user_id=settings_credential.user_id,
+                source_ref=launched.secret_ref,
+                blob=blob,
+            )
+        except CredentialUnusable as exc:
+            # Revoked or replaced meanwhile: the hand-back is optional, the filing not.
+            logger.warning("plugin run %s: sign-in not kept: %s", analysis_id, exc)
 
 
 __all__ = [
