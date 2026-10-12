@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T13:37:16Z"
 status: stable
 verified:
+  - by: "codex/harbor-analyze"
+    at: "2026-10-12T19:25:00Z"
+    details: "Harbor Analyze storage review: the storage map now states remote wrapper and snapshot staging is transient and removed on success or failure, while retries use retained CAS."
+    method: "Scoped to prepare_trial_analysis and its worker caller; local/remote scrubbed-wrapper and retry tests cover publication failure cleanup and success cleanup. No hosted run or full-note verification."
+    status: pass
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."
@@ -1740,7 +1745,10 @@ The runner uses two GCS buckets, and each kind of file is written to exactly one
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
 by `trial_analyses.bundle_digest` and `report_digest`. Digest constraints make these
 references visible to the storage sweep. Local workers materialize the wrapper;
-remote lanes receive its CAS task reference. Result recording reads retained artifacts
+remote lanes build the bounded scrubbed wrapper and snapshot in transient staging under
+`bundle_root` (the hosted capped data tmpfs), publish CAS, and remove staging before
+return or error. They receive only its CAS task reference; a retry uses the retained
+bundle without reading the source again. Result recording reads retained artifacts
 through the shared resolver on both lanes. A report-upload failure retries terminal
 bookkeeping without launching Harbor again.
 Skill2Env source intake commits owner-scoped rows with exact planned CAS digests in a separate transaction before snapshot writes. The request keeps its owner admission lock through CAS persistence, and cancellation joins the whole bounded batch before staging cleanup. Aborted or incomplete writes retain that quota charge for operator review; the shared sweep reports unknown objects and does not delete them.

@@ -817,4 +817,4 @@ mode, extra arguments) are not compared, and the run records the values Studio r
 Saved requests have no count cap, and revoking a server keeps them. Failed loads keep
 saved intent.
 
-Harbor Analyze preserves a retained legacy `sh-...` model alias and uses self-hosted smoke proof when rebuilding its transport. The existing endpoint ownership and frozen-route admission checks run before the new analysis route on every lane.
+Harbor Analyze preserves a retained legacy `sh-...` model alias through an explicit plan opt-in after readmission, and uses self-hosted smoke proof when rebuilding its transport. Ordinary plan construction keeps its canonical-name requirement. The existing endpoint ownership and frozen-route admission checks run before the new analysis route on every lane.

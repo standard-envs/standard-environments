@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -186,6 +187,29 @@ async def _resolve_analysis_credential(
     return credential.credential_id
 
 
+async def _retained_analysis_target(
+    session: AsyncSession, trial: Trial, source_job: JobSubmission, *, user_id: str
+) -> tuple[str, str | None, JobSubmission]:
+    """Resolve the caller's inherited target identically for readiness and launch."""
+    previous = await session.scalar(
+        sa.select(TrialAnalysis)
+        .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
+        .where(
+            TrialAnalysis.source_trial_id == trial.trial_id,
+            JobSubmission.submitted_by == user_id,
+        )
+        .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
+        .limit(1)
+    )
+    target_job = await _load_job(session, previous.job_id) if previous else source_job
+    assert target_job is not None
+    return (
+        previous.agent if previous else trial.agent_name,
+        previous.model if previous else trial.resolved_model_name or trial.model_name,
+        target_job,
+    )
+
+
 async def enqueue_trial_analysis(
     session: AsyncSession,
     trial: Trial,
@@ -287,22 +311,11 @@ async def enqueue_trial_analysis(
                         f"active analysis {active.job_id} uses a different credential"
                     )
         return active
-    previous = await session.scalar(
-        sa.select(TrialAnalysis)
-        .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
-        .where(
-            TrialAnalysis.source_trial_id == trial_id,
-            JobSubmission.submitted_by == submitted_by,
-        )
-        .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
-        .limit(1)
+    retained_agent, retained_model, target_job = await _retained_analysis_target(
+        session, trial, source_job, user_id=submitted_by
     )
-    target_job = await _load_job(session, previous.job_id) if previous else source_job
-    assert target_job is not None
-    agent = agent or (previous.agent if previous else trial.agent_name)
-    model = model or (
-        previous.model if previous else trial.resolved_model_name or trial.model_name
-    )
+    agent = agent or retained_agent
+    model = model or retained_model
     if not model:
         raise TrialAnalysisRefused(
             "Choose a model for this analysis.", code=BLOCKED_MODEL_UNKNOWN
@@ -322,11 +335,7 @@ async def enqueue_trial_analysis(
     launch_model = model
     source_route = target_job.gateway_route
     if source_route is not None:
-        if model != (
-            previous.model
-            if previous
-            else trial.resolved_model_name or trial.model_name
-        ):
+        if model != retained_model:
             raise TrialAnalysisRefused("A gateway analysis uses its retained model.")
         if gateway_lifecycle is None or registry is None:
             raise TrialAnalysisRefused(
@@ -380,7 +389,9 @@ async def enqueue_trial_analysis(
                 )
                 assert route is not None
                 proof = (
-                    registry.self_hosted_plan((agent,), route.model)
+                    registry.self_hosted_plan(
+                        (agent,), route.model, allow_legacy_alias=True
+                    )
                     if names_self_hosted_model(route.model)
                     else registry.platform_litellm_plan((agent,), route.model)
                 )
@@ -404,7 +415,7 @@ async def enqueue_trial_analysis(
             source_job=target_job,
             credential_id=credential_id,
             submitted_by=submitted_by,
-            source_agent=previous.agent if previous else trial.agent_name,
+            source_agent=retained_agent,
         )
 
     credentials = (
@@ -460,7 +471,12 @@ class AnalysisReadiness:
 
 
 async def trial_analysis_readiness(
-    session: AsyncSession, trial: Trial, *, user_id: str, gateway_available: bool = True
+    session: AsyncSession,
+    trial: Trial,
+    *,
+    user_id: str,
+    gateway_available: bool = True,
+    may_spend_platform: bool = False,
 ) -> AnalysisReadiness:
     """Server-owned readiness (ticket 170); guidance, not authorization.
 
@@ -481,6 +497,11 @@ async def trial_analysis_readiness(
             blocked_code=BLOCKED_ARTIFACT_UNAVAILABLE,
             blocked_reason="the retained trial trajectory is unavailable",
         )
+    assert source_job is not None
+    agent, inherited_model, source_job = await _retained_analysis_target(
+        session, trial, source_job, user_id=user_id
+    )
+    model = inherited_model or ""
     if not model:
         return AnalysisReadiness(
             artifact_available=True,
@@ -517,6 +538,23 @@ async def trial_analysis_readiness(
                 blocked_reason="The model gateway is unavailable.",
             )
         if route.funding_route != "byo_api_key":
+            from ge_api.services.platform_spend import (
+                PLATFORM_SPEND_REFUSAL,
+                platform_funded,
+            )
+
+            if not may_spend_platform and platform_funded(
+                route.funding_route, route.entry_model, None
+            ):
+                return AnalysisReadiness(
+                    artifact_available=True,
+                    agent=agent,
+                    model=model,
+                    credential_required=False,
+                    runnable=False,
+                    blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
+                    blocked_reason=PLATFORM_SPEND_REFUSAL,
+                )
             return AnalysisReadiness(
                 artifact_available=True,
                 agent=agent,
@@ -617,11 +655,7 @@ async def trial_analysis_readiness(
             blocked_reason=reason,
         )
     preselected: UUID | None = None
-    source_credential_id = (
-        source_job.credential_for(CredentialRole.AGENT)
-        if source_job is not None and agent == trial.agent_name
-        else None
-    )
+    source_credential_id = source_job.credential_for(CredentialRole.AGENT)
     if source_credential_id is not None and any(
         c.credential_id == source_credential_id for c in runnable_candidates
     ):
@@ -649,9 +683,10 @@ async def prepare_trial_analysis(
     storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
-) -> Path:
-    """Build Harbor's wrapper under this host's *bundle_root* from a bounded,
-    scrubbed trial snapshot."""
+) -> Path | None:
+    """Publish a scrubbed wrapper; only local execution keeps a materialized path."""
+    import tempfile
+
     analysis_job_id = job.job_id
     analysis = await session.get(TrialAnalysis, analysis_job_id)
     if analysis is None:
@@ -672,7 +707,7 @@ async def prepare_trial_analysis(
         }
         if job.environment not in REMOTE_PHASE_LANES:
             await materialise_bundle(storage, analysis.bundle_digest, bundle_root)
-        return wrapper
+        return None if job.environment in REMOTE_PHASE_LANES else wrapper
     trial_id = trial.trial_id
     trial_name = trial.trial_name
     agent_name = trial.agent_name
@@ -703,57 +738,71 @@ async def prepare_trial_analysis(
         await resolved.aclose()
     if sources is None:
         raise TrialAnalysisRefused("source trial artifacts are unavailable")
-    snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
-    snapshot.mkdir(parents=True, exist_ok=True)
-    (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
-    (snapshot / "result.json").write_text(
-        scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
-    )
-    for name, artifact in sources.items():
-        if artifact is None:
-            continue
-        target = snapshot / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(scrub(artifact.text))
+    remote = job.environment in REMOTE_PHASE_LANES
+    if remote and storage is None:
+        raise TrialAnalysisRefused("remote analysis requires artifact storage")
+    with ExitStack() as staging:
+        if remote:
+            bundle_root.mkdir(parents=True, exist_ok=True)
+            scratch = staging.enter_context(
+                tempfile.TemporaryDirectory(prefix="analysis-", dir=bundle_root)
+            )
+            wrapper = resolve_task_path(
+                wrapper_reference(f"analysis-{analysis_job_id}"), Path(scratch)
+            )
+        snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
+        snapshot.mkdir(parents=True, exist_ok=True)
+        (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
+        (snapshot / "result.json").write_text(
+            scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
+        )
+        for name, artifact in sources.items():
+            if artifact is None:
+                continue
+            target = snapshot / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(scrub(artifact.text))
 
-    from harbor.analyze.analyzer import (
-        DEFAULT_RUBRIC_PATH,
-        PROMPTS_DIR,
-        assemble_analyze_task,
-    )
-    from harbor.analyze.models import (
-        build_analyze_response_model,
-        load_rubric,
-    )
+        from harbor.analyze.analyzer import (
+            DEFAULT_RUBRIC_PATH,
+            PROMPTS_DIR,
+            assemble_analyze_task,
+        )
+        from harbor.analyze.models import (
+            build_analyze_response_model,
+            load_rubric,
+        )
 
-    rubric = load_rubric(DEFAULT_RUBRIC_PATH)
-    assemble_analyze_task(
-        trial_dir=snapshot,
-        task_dir=None,
-        rubric=rubric,
-        template=(PROMPTS_DIR / "analyze.txt").read_text(),
-        output_schema=build_analyze_response_model(rubric).model_json_schema(),
-        dest=wrapper,
-    )
-    digest = harbor_content_digest(wrapper)
-    analysis = await session.get(TrialAnalysis, analysis_job_id)
-    if analysis is None:
-        raise TrialAnalysisRefused("analysis job lost its source association")
-    if analysis.wrapper_digest is None:
-        analysis.wrapper_digest = digest
-    elif analysis.wrapper_digest != digest:
-        raise TrialAnalysisRefused("analysis wrapper changed between launch attempts")
-    if storage is not None:
-        stored = await storage.put_dir_layered(wrapper)
-        analysis.bundle_digest = stored.digest
-        job.harbor_job_config = {
-            **job.harbor_job_config,
-            "tasks": [{"path": task_reference(stored.digest)}],
-        }
-        if job.environment not in REMOTE_PHASE_LANES:
-            await materialise_bundle(storage, stored.digest, bundle_root)
-    await session.flush()
-    return wrapper
+        rubric = load_rubric(DEFAULT_RUBRIC_PATH)
+        assemble_analyze_task(
+            trial_dir=snapshot,
+            task_dir=None,
+            rubric=rubric,
+            template=(PROMPTS_DIR / "analyze.txt").read_text(),
+            output_schema=build_analyze_response_model(rubric).model_json_schema(),
+            dest=wrapper,
+        )
+        digest = harbor_content_digest(wrapper)
+        analysis = await session.get(TrialAnalysis, analysis_job_id)
+        if analysis is None:
+            raise TrialAnalysisRefused("analysis job lost its source association")
+        if analysis.wrapper_digest is None:
+            analysis.wrapper_digest = digest
+        elif analysis.wrapper_digest != digest:
+            raise TrialAnalysisRefused(
+                "analysis wrapper changed between launch attempts"
+            )
+        if storage is not None:
+            stored = await storage.put_dir_layered(wrapper)
+            analysis.bundle_digest = stored.digest
+            job.harbor_job_config = {
+                **job.harbor_job_config,
+                "tasks": [{"path": task_reference(stored.digest)}],
+            }
+            if job.environment not in REMOTE_PHASE_LANES:
+                await materialise_bundle(storage, stored.digest, bundle_root)
+        await session.flush()
+        return None if remote else wrapper
 
 
 async def record_trial_analysis(

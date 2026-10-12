@@ -507,3 +507,17 @@ path = "packages/plugins/code-review/src/review_core/launcher/run.py"
 names = ["/tmp"]
 uses = 3
 reason = "names Codex's writable /tmp only to refuse it as the review's run folder; nothing is written there"
+
+[[allow]]
+module = "services/api/src/ge_api/services/trial_analysis.py"
+function = "prepare_trial_analysis"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "only the non-remote execution lane materializes its retained analysis wrapper"
+
+[[allow]]
+module = "services/api/src/ge_api/services/trial_analysis.py"
+function = "prepare_trial_analysis"
+names = ["tempfile", "put_dir_layered"]
+host = "SCRATCH"
+reason = "remote analysis publishes a bounded scrubbed wrapper from TemporaryDirectory under bundle_root and removes staging before return or error; local analysis publishes from its execution host"

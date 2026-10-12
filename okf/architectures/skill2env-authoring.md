@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "codex/harbor-analyze"
+    at: "2026-10-12T19:25:00Z"
+    details: "Dependency-only: the control-plane storage allowlist adds scoped Harbor Analyze staging and local execution sites; Skill2Env entries are unchanged."
+    method: "Read the allowlist diff and this note's transient intake staging claim; no Skill2Env behavior changed and the full note was not reverified."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): workbench.tsx renames a button, client.ts reads job_id on a trial and hooks.ts returns it; nothing here describes them."

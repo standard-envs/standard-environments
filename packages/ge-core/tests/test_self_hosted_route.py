@@ -104,6 +104,9 @@ def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
         ),
     ):
         view.self_hosted_plan(("claude-code",), other)
+    legacy = view.self_hosted_plan(("goose",), ALIAS, allow_legacy_alias=True)
+    assert legacy.gateway_model == ALIAS
+    assert legacy.harbor_model == f"openai/{ALIAS}"
     # Neither a provider's model nor the gateway's alias is a run's name for one.
     for refused in ("openrouter/openai/gpt-4.1", ALIAS):
         with pytest.raises(ValueError, match="reviewed name"):

@@ -987,6 +987,7 @@ async def get_trial_analysis_readiness(
         trial,
         user_id=principal.user_id,
         gateway_available=services.gateway_route_lifecycle is not None,
+        may_spend_platform=may_spend_platform(principal, services.settings),
     )
     options = [_credential_option(c) for c in readiness.credential_options]
     _, lane_refusal = _analysis_lane(services)

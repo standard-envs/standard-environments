@@ -918,6 +918,27 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     monkeypatch.setattr(trial_analysis, "read_artifact", read_from_the_store)
 
+    bundle_root = api_app.state.services.settings.bundle_root
+    previous_entries = set(bundle_root.iterdir()) if bundle_root.exists() else set()
+    if environment == "gcpbatch":
+
+        async def publication_fails(*args, **kwargs):
+            """Fail publication after scratch files exist."""
+            raise OSError("publication failed")
+
+        with monkeypatch.context() as failing_patch:
+            failing_patch.setattr(
+                api_app.state.services.storage, "put_dir_layered", publication_fails
+            )
+            with pytest.raises(OSError, match="publication failed"):
+                await prepare_trial_analysis(
+                    session,
+                    job,
+                    bundle_root=bundle_root,
+                    storage=api_app.state.services.storage,
+                )
+        assert set(bundle_root.iterdir()) == previous_entries
+
     wrapper = await prepare_trial_analysis(
         session,
         job,
@@ -928,6 +949,17 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     assert recovery_released_connection
     assert not (tmp_path / "analysis-source-cache").exists()
+    if environment == "gcpbatch":
+        from ge_core.bundle import materialise_bundle
+
+        assert wrapper is None
+        assert set(bundle_root.iterdir()) == previous_entries
+        wrapper = await materialise_bundle(
+            api_app.state.services.storage,
+            analysis.bundle_digest,
+            tmp_path / "inspect-wrapper",
+        )
+    assert wrapper is not None
     copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
     assert copied.is_file()
     assert secret not in copied.read_text()
@@ -2213,3 +2245,77 @@ async def test_report_download_commits_and_releases_session_before_stream(
     assert b"retained report" in body
     saved = await session.get(TrialAnalysis, analysis.job_id)
     assert saved.report_digest is not None
+
+
+async def test_readiness_repairs_the_callers_previous_analysis_target(
+    client, session, corpus, tmp_path
+):
+    """Repair choices follow the inherited analysis harness instead of the source."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name, trial.model_name = "nop", "source-model"
+    previous = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        kind="trial_analyze",
+    )
+    session.add(previous)
+    await session.flush()
+    session.add(
+        TrialAnalysis(
+            job_id=previous.job_id,
+            source_trial_id=trial.trial_id,
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5",
+        )
+    )
+    await session.flush()
+    key = await client.post(
+        "/settings/credentials",
+        headers=as_user(RUNNER),
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "replacement",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+    )
+    assert key.status_code == 201, key.text
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert readiness.status_code == 200
+    assert readiness.json()["agent"] == "claude-code"
+    assert readiness.json()["model"] == "anthropic/claude-sonnet-5"
+    assert [c["credential_id"] for c in readiness.json()["credential_options"]] == [
+        key.json()["credential_id"]
+    ]
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        headers=as_user(RUNNER),
+        json={"credential_id": key.json()["credential_id"]},
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["agent"] == "claude-code"
+    other = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(ADMIN)
+    )
+    assert other.json()["agent"] == "nop"
+
+
+async def test_gateway_readiness_applies_platform_spend_permission(
+    client, session, corpus, tmp_path, api_app
+):
+    """A hosted administrator cannot spend an owner's platform key via Analyze."""
+    from test_jobs_api import _hosted
+
+    trial, _, _ = await _gateway_analysis_source(session, corpus, tmp_path, api_app)
+    _hosted(api_app)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user("dev-dev")
+    )
+    assert response.status_code == 200
+    assert response.json()["runnable"] is False
+    assert response.json()["blocked_code"] == "unsupported_route"
+    assert "owner" in response.json()["blocked_reason"]
