@@ -1153,6 +1153,8 @@ async def get_trial_analysis_report(
 
     timestamp = analysis.created_at.strftime("%Y%m%dT%H%M%SZ")
     filename = f"analysis-{timestamp}-{analysis_id}.md"
+    await session.commit()
+    await session.close()
     return StreamingResponse(
         iterate_in_threadpool(read()),
         media_type="text/markdown",

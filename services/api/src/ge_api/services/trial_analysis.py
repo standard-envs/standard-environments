@@ -203,7 +203,9 @@ async def enqueue_trial_analysis(
     estimated_tokens_per_trial: int = 100_000,
     blended_usd_per_million_tokens: float = 15.0,
 ) -> TrialAnalysis:
-    """Queue an analysis job for *trial* on *agent* and *model*."""
+    """Queue analysis with explicit dependencies, matching job submission services.
+    The router assembles them once; a context wrapper would retain that assembly.
+    """
     from ge_api.services.jobs import (
         JobSubmissionRefused,
         _litellm_byok_intent,
@@ -882,7 +884,9 @@ def analysis_markdown(analysis: TrialAnalysis) -> str:
 async def retain_analysis_markdown(
     session: AsyncSession, analysis: TrialAnalysis, storage: ObjectStorage
 ) -> str:
-    """Publish once, including historical reports, then retain their CAS reference."""
+    """Publish once and retain the digest in this analysis lifecycle transaction.
+    Report formatting and retention use the same TrialAnalysis lifecycle.
+    """
     if analysis.report_digest is None:
         analysis.report_digest = await _publish_analysis_markdown(analysis, storage)
         await session.flush()

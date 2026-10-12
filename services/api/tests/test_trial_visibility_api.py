@@ -936,6 +936,35 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     assert secret not in copied_result.read_text()
     assert "AnalyzeResultResponse" in (wrapper / "instruction.md").read_text()
 
+    from ge_core.bundle import bundle_path
+
+    retained_digest = analysis.bundle_digest
+    retained_path = bundle_path(
+        api_app.state.services.settings.bundle_root, retained_digest
+    )
+    if retained_path.exists():
+        shutil.rmtree(retained_path)
+    job.harbor_job_config = {**job.harbor_job_config, "tasks": []}
+
+    async def source_unavailable(*args, **kwargs):
+        """A retry must use its retained bundle when source artifacts disappear."""
+        raise AssertionError("retry read the source artifacts")
+
+    with monkeypatch.context() as retry_patch:
+        retry_patch.setattr(trial_analysis, "resolve_job_trial", source_unavailable)
+        await prepare_trial_analysis(
+            session,
+            job,
+            bundle_root=api_app.state.services.settings.bundle_root,
+            storage=api_app.state.services.storage,
+        )
+    assert job.harbor_job_config["tasks"] == [{"path": f"cas:{retained_digest}"}]
+    assert retained_path.exists() is (environment == "docker")
+    if environment == "docker":
+        assert (retained_path / "instruction.md").read_text() == (
+            wrapper / "instruction.md"
+        ).read_text()
+
     result_name = "analysis-wrapper-trial"
     result_output = tmp_path / "analysis" / "jobs" / "analysis-job"
     artifact = result_output / result_name / "artifacts" / "analysis.json"
@@ -2128,3 +2157,59 @@ async def test_analysis_retains_legacy_self_hosted_alias(
     assert job.gateway_route.model == alias
     assert job.harbor_job_config["agents"][0]["model_name"].endswith(alias)
     assert readmissions == [(alias, {"user_id": RUNNER, "agent_only": True})]
+
+
+async def test_report_download_commits_and_releases_session_before_stream(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Lazy report retention commits before a download releases its connection."""
+    from ge_api.routers import trials as routes
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    analysis = await session.get(TrialAnalysis, UUID(launched.json()["job_id"]))
+    analysis.report = {"summary": "retained report"}
+    await session.flush()
+    calls = []
+
+    async def visible(*args):
+        """Supply the already-authorized report for the download lifecycle check."""
+        return analysis
+
+    class RequestSession:
+        """Track transaction release around a real session."""
+
+        def __getattr__(self, name):
+            """Forward reads and writes to the fixture transaction."""
+            return getattr(session, name)
+
+        async def commit(self):
+            """Commit lazy retention before releasing the connection."""
+            assert analysis.report_digest is not None
+            await session.commit()
+            calls.append("commit")
+
+        async def close(self):
+            """Release the session before any response bytes are consumed."""
+            await session.close()
+            calls.append("close")
+
+    monkeypatch.setattr(routes, "_visible_analysis", visible)
+    response = await routes.get_trial_analysis_report(
+        principal=None,
+        session=RequestSession(),
+        services=api_app.state.services,
+        trial_id=trial.trial_id,
+        analysis_id=analysis.job_id,
+    )
+    assert calls == ["commit", "close"]
+    assert not session.in_transaction()
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    assert b"retained report" in body
+    saved = await session.get(TrialAnalysis, analysis.job_id)
+    assert saved.report_digest is not None

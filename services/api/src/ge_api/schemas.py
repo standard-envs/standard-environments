@@ -2184,6 +2184,8 @@ class TrialCriterionResultRead(ORMModel):
 
 
 class TrialAnalyzeRequest(BaseModel):
+    """Omitted targets reuse the caller's last analysis or source trial settings."""
+
     model_config = ConfigDict(extra="forbid")
 
     agent: str | None = Field(default=None, min_length=1, max_length=200)
@@ -2192,6 +2194,8 @@ class TrialAnalyzeRequest(BaseModel):
 
 
 class TrialAnalysisRead(BaseModel):
+    """One retained analysis attempt, with timestamps and report availability."""
+
     job_id: UUID
     source_trial_id: UUID
     status: str

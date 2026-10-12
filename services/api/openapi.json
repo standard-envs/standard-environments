@@ -19645,6 +19645,7 @@
         "type": "object"
       },
       "TrialAnalysisRead": {
+        "description": "One retained analysis attempt, with timestamps and report availability.",
         "properties": {
           "agent": {
             "title": "Agent",
@@ -19827,6 +19828,7 @@
       },
       "TrialAnalyzeRequest": {
         "additionalProperties": false,
+        "description": "Omitted targets reuse the caller's last analysis or source trial settings.",
         "properties": {
           "agent": {
             "anyOf": [
