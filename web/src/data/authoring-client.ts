@@ -165,6 +165,7 @@ const rubricWireSchema = z.object({
 });
 
 export const criteriaWireSchema = z.object({
+  rubric_documents: z.array(z.object({ path: z.string(), content: z.string() })).default([]),
   revision_id: uuid,
   aggregation: z.enum([
     "weighted_mean",
@@ -172,6 +173,7 @@ export const criteriaWireSchema = z.object({
     "any_pass",
     "threshold",
     "required_pass",
+    "reported",
   ]),
   criteria: z.array(
     z.object({
@@ -185,6 +187,7 @@ export const criteriaWireSchema = z.object({
       weight: z.number().nonnegative(),
       rubric: rubricWireSchema.nullable(),
       shared: z.boolean(),
+      editable: z.boolean().default(true),
     }),
   ),
 });
@@ -1138,6 +1141,7 @@ export function mapCriteria(
 ): CriteriaSet {
   return {
     aggregation: wire.aggregation,
+    ...(wire.rubric_documents.length ? { rubricDocuments: wire.rubric_documents } : {}),
     criteria: wire.criteria.map((criterion) => ({
       id: criterion.id,
       statement: criterion.statement,
@@ -1149,6 +1153,7 @@ export function mapCriteria(
       config: criterion.config,
       ...(criterion.rubric ? { rubric: criterion.rubric } : {}),
       shared: criterion.shared,
+      editable: criterion.editable,
     })),
   };
 }

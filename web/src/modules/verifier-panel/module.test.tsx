@@ -419,3 +419,31 @@ describe("task-specific reward details (419)", () => {
     expect(screen.getByText(/reward-details\.json · task-specific report/)).toBeInTheDocument();
   });
 });
+
+it("shows evidence read failures without claiming explanations were not recorded", () => {
+  renderPanel({ trialId: "failed-read", reward: { reward: 1 }, rewardDetails: null, exceptionType: null,
+    detailsError: "Grading details could not be loaded. Refresh to retry." }, null);
+  expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
+  expect(screen.queryByText(/without separate criterion results/)).toBeNull();
+});
+
+
+it.each([true, false])("shows retained evidence validation warning only when invalid=%s", (evidenceInvalid) => {
+  renderPanel({ ...artifactsOf(CODEX), evidenceInvalid }, null);
+  const warning = screen.queryByText(/This trial’s evidence validation failed/);
+  if (evidenceInvalid) expect(warning).toBeVisible();
+  else expect(warning).not.toBeInTheDocument();
+  expect(screen.getByLabelText("trial reward")).toBeVisible();
+});
+
+
+it("preserves a recorded dimension whose name collides with a criterion ID", () => {
+  renderPanel({
+    trialId: "dimension-collision", reward: { reward: 1, "research/reward": 0.25 }, exceptionType: null,
+    rewardDetails: { reward: { score: 1, criteria: [{ id: "research/reward", name: "Root criterion", value: 1, weight: 1 }] } },
+  }, null);
+  const dimensions = screen.getByLabelText("Reported Harbor reward dimensions");
+  expect(within(dimensions).getByText("research/reward")).toBeVisible();
+  expect(within(dimensions).getByText("0.25")).toBeVisible();
+});

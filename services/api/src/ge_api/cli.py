@@ -3767,6 +3767,7 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
             session,
             resolve,
             task_bundle_root=get_settings().bundle_root,
+            task_storage=build_object_storage(get_settings()),
             job_id=args.job_id,
             limit=args.limit,
             after=args.after,

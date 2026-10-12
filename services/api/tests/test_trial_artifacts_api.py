@@ -3019,3 +3019,683 @@ def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
     path.write_text("{}")
 
     assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0
+
+
+# Retained-grading routes reuse this module’s authorization and storage fixtures.
+# Keeping them here exercises the same security boundary as raw artifact reads.
+@pytest.mark.parametrize("step", [None, "research"])
+@pytest.mark.parametrize("authority", ["invalid", "absent"])
+async def test_native_grading_report_is_readable_without_changing_authority(
+    client, session, users, tmp_path, step, authority, bundle_storage
+):
+    """Retained native explanations are readable even when indexing refused evidence."""
+    task = await _task(session, name="native-report", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.harbor_payload = {"_ge_evidence_authority": authority}
+    task_root = tmp_path / "task-rubric"
+    companion = (
+        task_root / (f"steps/{step}/tests" if step else "tests") / "grading_config.json"
+    )
+    companion.parent.mkdir(parents=True)
+    companion.write_text(
+        json.dumps(
+            {
+                "verifiers": [
+                    {
+                        "verifier_id": "ver_city",
+                        "verifier_values": {"criteria": "States RMS is 1.00"},
+                    }
+                ],
+                "grading_settings": {"llm_judge_model": "task-default-not-actual"},
+            }
+        )
+    )
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    directory = root / "steps" / step / "verifier" if step else root / "verifier"
+    directory.mkdir(parents=True, exist_ok=True)
+    report = directory / "grade_details.json"
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {
+                        "verifier_id": "ver_city",
+                        "score": 1.0,
+                        "status": "ok",
+                        "verifier_result_values": {
+                            "grade_rationale": "The table states 1.00.",
+                            "judge_grade": "pass",
+                        },
+                    }
+                ],
+                "scoring_results": {"final_score": 1.0},
+            }
+        )
+    )
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    dimension = f"{step}/reward" if step else "reward"
+    assert (
+        data["details"][dimension]["criteria"][0]["reasoning"]
+        == "The table states 1.00."
+    )
+    assert (
+        data["details"][dimension]["criteria"][0]["description"] == "States RMS is 1.00"
+    )
+    assert data["details"][dimension]["judge"]["model"] is None
+    assert data["status"] == "available"
+    assert data["evidence_invalid"] is True
+    assert data["sources"] == [report.relative_to(root).as_posix()]
+    denied = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(STRANGER)
+    )
+    assert denied.status_code == 404
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    assert report.relative_to(root).as_posix() in [
+        item["name"] for item in listing.json()
+    ]
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_evidence_authority"] == authority
+
+
+@pytest.mark.parametrize(
+    "payload", ["not json", "[" * 2000], ids=["malformed", "nested"]
+)
+async def test_invalid_retained_report_is_explicitly_incomplete(
+    client, session, users, tmp_path, payload
+):
+    """Malformed and deeply nested reports return a diagnostic, not an empty score."""
+    task = await _task(
+        session, name="invalid-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    report = root / "verifier" / "grade_details.json"
+    report.write_text(payload)
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert response.json()["details"] is None
+    assert response.json()["errors"]
+
+
+async def test_stored_step_report_is_catalogued_and_normalized(tmp_path):
+    """A shipped manifest exposes step reports with their own rubric companions."""
+    import asyncio
+    from pathlib import PurePosixPath
+
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_api.services.run_outputs import StoredTree
+    from ge_api.services.trial_artifacts import list_artifacts
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+    root = tmp_path / "shipped"
+    path = root / "trial/steps/research/verifier/grade_details.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {"verifier_id": "city", "score": 1, "status": "ok"}
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(root)
+    entries = decode_layer_manifest(await read_layer_manifest(storage, stored.digest))
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=PurePosixPath("trial"),
+        job_dir=PurePosixPath("."),
+        agent_name="agent",
+        tree=StoredTree(storage, {entry.path: entry for entry in entries}),
+    )
+    artifacts = await asyncio.to_thread(list_artifacts, resolved)
+    names = [item.name for item in artifacts if item.kind == "reward-details"]
+    assert names == ["steps/research/verifier/grade_details.json"]
+    result = await asyncio.to_thread(
+        normalize_retained_grading,
+        resolved,
+        names,
+        {
+            "steps/research/tests/grading_config.json": {
+                "verifiers": [
+                    {
+                        "verifier_id": "city",
+                        "verifier_values": {"criteria": "Step wording"},
+                    }
+                ],
+            },
+        },
+    )
+    assert (
+        result.details["research/reward"]["criteria"][0]["description"]
+        == "Step wording"
+    )
+    await resolved.aclose()
+
+
+def test_truncated_grading_report_is_incomplete(tmp_path):
+    """A bounded partial read must never masquerade as absent reasoning."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
+
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_bytes(b" " * (MAX_DETAILS_BYTES + 1))
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=tmp_path,
+        job_dir=tmp_path,
+        agent_name="agent",
+    )
+    result = normalize_retained_grading(resolved, ["verifier/reward-details.json"], {})
+    assert result.status == "incomplete"
+    assert result.details is None
+    assert result.errors
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "stored"])
+@pytest.mark.parametrize("oversized", [False, True], ids=["within-limit", "over-limit"])
+async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversized):
+    """Local and shipped reports use the ingest limit and still scrub explanations."""
+    import asyncio
+    from pathlib import PurePosixPath
+
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_api.services.run_outputs import StoredTree
+    from ge_api.services.trial_artifacts import list_artifacts, read_artifact
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+    root = tmp_path / "source"
+    path = root / "trial/verifier/grade_details.json"
+    path.parent.mkdir(parents=True)
+    document = {
+        "verifier_results": [
+            {
+                "verifier_id": "city",
+                "score": 1,
+                "status": "ok",
+                "verifier_result_values": {"grade_rationale": f"Evidence {LEAKED}"},
+            }
+        ],
+        "scoring_results": {"final_score": 1},
+    }
+    size = MAX_DETAILS_BYTES + 1 if oversized else MAX_ARTIFACT_BYTES + 1
+    payload = json.dumps(document).encode()
+    path.write_bytes(payload + b" " * (size - len(payload)))
+    _private(path)
+    tree = None
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        tree = StoredTree(storage, {entry.path: entry for entry in entries})
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=PurePosixPath("trial") if stored else root / "trial",
+        job_dir=PurePosixPath(".") if stored else root,
+        agent_name="agent",
+        tree=tree,
+    )
+    try:
+        result = await asyncio.to_thread(
+            normalize_retained_grading, resolved, ["verifier/grade_details.json"], {}
+        )
+        artifact = await asyncio.to_thread(
+            read_artifact, resolved, "verifier/grade_details.json"
+        )
+        listing = await asyncio.to_thread(list_artifacts, resolved)
+        listed = next(
+            item for item in listing if item.name == "verifier/grade_details.json"
+        )
+        assert artifact is not None
+        assert artifact.truncated == listed.truncated == oversized
+        if oversized:
+            assert result.status == "incomplete"
+            assert result.details is None
+            assert result.errors
+        else:
+            assert result.status == "available"
+            assert result.errors == []
+            reasoning = result.details["reward"]["criteria"][0]["reasoning"]
+            assert "Evidence" in reasoning
+            assert LEAKED not in reasoning
+    finally:
+        await resolved.aclose()
+
+
+async def test_unused_native_companion_does_not_make_report_incomplete(
+    client, session, users, tmp_path
+):
+    """A complete RewardKit report does not depend on a lower-priority native rubric."""
+    task = await _task(
+        session, name="report-precedence", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://")) / "verifier"
+    (root / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1,
+                    "criteria": [{"id": "city", "value": 1, "weight": 1}],
+                }
+            }
+        )
+    )
+    (root / "grade_details.json").write_text("{}")
+    _private(root / "reward-details.json")
+    _private(root / "grade_details.json")
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+    assert response.json()["errors"] == []
+
+
+async def test_step_companions_share_one_authorized_manifest_read(
+    client, session, users, tmp_path, bundle_storage, monkeypatch
+):
+    """Several step rubrics share one manifest fetch and retain their own wording."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_tree
+
+    task = await _task(
+        session, name="step-companions", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    task_root = tmp_path / "rubrics"
+    for step in ("research", "delivery"):
+        companion = task_root / "steps" / step / "tests/grading_config.json"
+        companion.parent.mkdir(parents=True)
+        companion.write_text(
+            json.dumps(
+                {
+                    "verifiers": [
+                        {
+                            "verifier_id": "city",
+                            "verifier_values": {"criteria": f"Wording for {step}"},
+                        }
+                    ]
+                }
+            )
+        )
+        report = root / "steps" / step / "verifier/grade_details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(
+            json.dumps(
+                {
+                    "verifier_results": [
+                        {"verifier_id": "city", "score": 1, "status": "ok"}
+                    ],
+                    "scoring_results": {"final_score": 1},
+                }
+            )
+        )
+        _private(report)
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    import asyncio
+
+    from ge_api.routers import trials
+
+    active = peak = 0
+    read_companion = trials.read_manifest_file
+
+    async def tracked_read(*args, **kwargs):
+        """Independent companion reads should overlap within the request limit."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0)
+            return await read_companion(*args, **kwargs)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(trials, "read_manifest_file", tracked_read)
+    manifest_read = AsyncMock(wraps=task_tree.read_manifest)
+    monkeypatch.setattr(task_tree, "read_manifest", manifest_read)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+    assert manifest_read.await_count == 1
+    assert peak == 2
+    for step in ("research", "delivery"):
+        assert (
+            response.json()["details"][f"{step}/reward"]["criteria"][0]["description"]
+            == f"Wording for {step}"
+        )
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
+async def test_nonfinite_retained_report_is_incomplete(
+    client, session, users, tmp_path, number
+):
+    """Nonfinite retained values produce a diagnostic instead of a broken response."""
+    task = await _task(
+        session, name="nonfinite-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    path = (
+        Path(trial.trial_uri.removeprefix("file://")) / "verifier/reward-details.json"
+    )
+    path.write_text('{"reward":{"score":' + number + ',"criteria":[]}}')
+    _private(path)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert response.json()["details"] is None
+    assert response.json()["errors"]
+
+
+def test_step_scan_race_preserves_root_artifact_catalog(tmp_path, monkeypatch):
+    """A disappearing local steps directory must not hide safe root reports."""
+    from ge_api.services.trial_artifacts import list_artifacts, read_artifact
+
+    (tmp_path / "steps").mkdir()
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_text('{"reward":{"score":1,"criteria":[]}}')
+    _private(path)
+    original = Path.iterdir
+
+    def disappearing(self):
+        """Model a purge between the directory check and scan."""
+        if self == tmp_path / "steps":
+            raise FileNotFoundError("steps were removed")
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", disappearing)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    assert "verifier/reward-details.json" in [
+        entry.name for entry in list_artifacts(resolved)
+    ]
+    assert read_artifact(resolved, "verifier/reward-details.json") is not None
+
+
+@pytest.mark.parametrize("step", [None, "research"])
+@pytest.mark.parametrize(
+    "payload", ["not json", " " * (8 * 1024 * 1024 + 1)], ids=["malformed", "oversized"]
+)
+def test_selected_invalid_report_never_falls_back(tmp_path, step, payload):
+    """The first present format owns a directory even when it cannot be read."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+
+    directory = f"steps/{step}/verifier" if step else "verifier"
+    root = tmp_path / directory
+    root.mkdir(parents=True)
+    names = [f"{directory}/reward-details.json", f"{directory}/assertion_results.json"]
+    for name, content in zip(
+        names, [payload, '[{"type":"stale","passed":true}]'], strict=True
+    ):
+        path = tmp_path / name
+        path.write_text(content)
+        _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    result = normalize_retained_grading(resolved, names, {})
+    assert result.status == "incomplete"
+    assert result.sources == names[:1]
+    assert result.details is None
+
+
+def test_retained_check_text_matches_ingested_text(tmp_path):
+    """Structured descriptions and long text have the same representation as indexes."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.reward_details import parse_reward_details
+    from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+
+    payload = [{"type": "check", "passed": True, "params": {"expected": "é" * 9000}}]
+    path = tmp_path / "verifier/assertion_results.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(payload))
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    converter = next(
+        row for row in VERIFIER_DETAIL_FORMATS if row.filename == path.name
+    )
+    expected = parse_reward_details(converter.convert(payload, None))[0]
+    result = normalize_retained_grading(
+        resolved, ["verifier/assertion_results.json"], {}
+    )
+    assert result.status == "available"
+    assert (
+        result.details[expected.dimension]["criteria"][0]["description"]
+        == expected.description
+    )
+
+
+async def test_grading_read_never_expands_output_archives(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Fetching verifier explanations does not stream unrelated output archives."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(
+        session, name="grading-with-archive", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    _write_output_archive(root)
+    path = root / "verifier/reward-details.json"
+    path.write_text('{"reward":{"score":1,"criteria":[]}}')
+    _private(path)
+
+    def refuse_archive(*args, **kwargs):
+        """Archive discovery is unrelated to grading report discovery."""
+        pytest.fail("grading read expanded output archives")
+
+    monkeypatch.setattr(trial_artifacts, "_archive_members", refuse_archive)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+
+
+@pytest.mark.parametrize("as_components", [False, True])
+def test_retained_criterion_text_bounds_preserve_errors(tmp_path, as_components):
+    """Text normalization retains errored evidence without applying score admission."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.reward_details import bounded_reward_text
+
+    fields = {
+        name: {"text": "é" * 9000}
+        for name in ("name", "raw", "reasoning", "description", "error")
+    }
+    criterion = {"id": "check", "value": None, "weight": 1, **fields}
+    detail = {"score": 0, "criteria": [criterion]}
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "reward": [detail] if as_components else detail,
+                "foreign": {"custom": [1, 2]},
+            }
+        )
+    )
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    result = normalize_retained_grading(resolved, ["verifier/reward-details.json"], {})
+    assert result.status == "available"
+    normalized = (
+        result.details["reward"][0] if as_components else result.details["reward"]
+    )
+    assert normalized["criteria"][0] == {
+        "id": "check",
+        "value": None,
+        "weight": 1,
+        **{name: bounded_reward_text(value) for name, value in fields.items()},
+    }
+    assert result.details["foreign"] == {"custom": [1, 2]}
+
+
+@pytest.mark.parametrize("count_limit,byte_limit", [(1, 10000), (32, 1000)])
+async def test_grading_request_bounds_reports_and_companions(
+    client,
+    session,
+    users,
+    tmp_path,
+    bundle_storage,
+    monkeypatch,
+    count_limit,
+    byte_limit,
+):
+    """A request budgets report and companion payloads before fetching either."""
+    from ge_api.routers import trials
+    from ge_api.services import retained_grading
+
+    task = await _task(
+        session, name="bounded-grading", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    task_root = tmp_path / "bounded-rubrics"
+    for step in ("a", "b", "c"):
+        report = root / "steps" / step / "verifier/grade_details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(
+            json.dumps(
+                {
+                    "verifier_results": [
+                        {"verifier_id": "city", "score": 1, "status": "ok"}
+                    ],
+                    "scoring_results": {"final_score": 1},
+                }
+            )
+            + " " * 200
+        )
+        _private(report)
+        companion = task_root / "steps" / step / "tests/grading_config.json"
+        companion.parent.mkdir(parents=True)
+        companion.write_text(
+            json.dumps(
+                {
+                    "verifiers": [
+                        {
+                            "verifier_id": "city",
+                            "verifier_values": {"criteria": "Retained wording"},
+                        }
+                    ]
+                }
+            )
+            + " " * 200
+        )
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    monkeypatch.setattr(trials, "MAX_GRADING_REPORTS", count_limit, raising=False)
+    monkeypatch.setattr(trials, "MAX_GRADING_READ_BYTES", byte_limit, raising=False)
+    reads = []
+    report_read = retained_grading.read_artifact
+    companion_read = trials.read_manifest_file
+
+    def read_report(resolved, name, **kwargs):
+        """Record report bytes before the actual bounded read."""
+        reads.append(("report", (root / name).stat().st_size))
+        return report_read(resolved, name, **kwargs)
+
+    async def read_companion(storage, entries, path, **kwargs):
+        """Record companion bytes before the actual bounded read."""
+        reads.append(
+            ("companion", next(entry.size for entry in entries if entry.path == path))
+        )
+        return await companion_read(storage, entries, path, **kwargs)
+
+    monkeypatch.setattr(retained_grading, "read_artifact", read_report)
+    monkeypatch.setattr(trials, "read_manifest_file", read_companion)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert sum(size for _, size in reads) <= byte_limit
+    assert sum(kind == "report" for kind, _ in reads) <= count_limit
+    assert response.json()["status"] == "incomplete"
+    assert any("budget" in error for error in response.json()["errors"])
+    assert response.json()["details"]
+
+
+@pytest.mark.parametrize("companion_content", [None, b"not json", b"\xff"])
+async def test_selected_native_report_keeps_text_when_companion_is_unreadable(
+    client, session, users, tmp_path, bundle_storage, companion_content
+):
+    """Unreadable companions preserve report explanations with a diagnostic."""
+    task = await _task(
+        session, name="missing-rubric", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    task_root = tmp_path / "unreadable-rubric"
+    (task_root / "tests").mkdir(parents=True)
+    (task_root / "task.toml").write_text('name = "native"')
+    if companion_content is not None:
+        (task_root / "tests/grading_config.json").write_bytes(companion_content)
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    report = (
+        Path(trial.trial_uri.removeprefix("file://")) / "verifier/grade_details.json"
+    )
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {
+                        "verifier_id": "city",
+                        "score": 1,
+                        "status": "ok",
+                        "verifier_result_values": {
+                            "grade_rationale": "Recorded rationale"
+                        },
+                    }
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert (
+        response.json()["details"]["reward"]["criteria"][0]["reasoning"]
+        == "Recorded rationale"
+    )
+    assert any(
+        "rubric could not be loaded" in error for error in response.json()["errors"]
+    )

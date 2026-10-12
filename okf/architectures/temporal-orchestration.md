@@ -18,6 +18,31 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/benchmark-grading-request-budget"
+    at: "2026-10-12T15:46:01Z"
+    details: "Grading reads share report and companion byte/count limits with bounded companion concurrency; native task views hide undeclared weights."
+    method: "Dependency-only: searched grading, artifact and output references against the request budget and related note diffs; no full pipeline, workflow or hosted execution audit."
+    status: unknown
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Dataset-loading gains a dependency-only note for grading-only artifact discovery."
+    method: "Dependency-only: searched grading and artifact passages and compared the dataset-loading note diff; workflows and the rest of this note were not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-manifest-review"
+    at: "2026-10-12T15:08:00Z"
+    details: "Dataset-loading documents one authorized manifest read for all grading companions and retained previews for oversized reports."
+    method: "Dependency-only: compared the dataset-loading paragraph change and its reference here; Temporal workflows and the rest of this note were not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence-review"
+    at: "2026-10-12T14:45:00Z"
+    details: "Dataset-loading now documents selected-report companion errors and rubric recovery after archive restoration."
+    method: "Dependency-only: searched rubric, grading and dataset-loading references and compared the note diff; Temporal workflows and the rest of this note were not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:48:00Z"
+    details: "Dataset-loading note gains a dependency-only grading-display attestation; no workflow or schedule changes."
+    method: "Dependency-only: searched dataset-loading references and compared its note diff; Temporal implementation and the remaining note were not re-read."
+    status: unknown
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
     details: "Dependency-only (Docker auto-publish, 2026-10-12): a note this change's dependency-only entries cascade from; the Docker lane's publish hold changed in sandbox.py, the jobs and run-groups routers and the worker's remap, and this note's own text was not changed."

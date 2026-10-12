@@ -22,6 +22,8 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
 )
 from ge_api.services.authoring_criteria import (
+    NATIVE_RUBRIC_READERS,
+    RUBRIC_DOCUMENT_NAMES,
     CriteriaProjection,
     criteria_dimensions,
     is_criteria_source,
@@ -127,7 +129,12 @@ def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
             continue
         if len(sources) >= MAX_CRITERION_FILES:
             raise AuthoringValidationError("task has too many criterion files")
-        source = _read_text(candidate, label=path)
+        try:
+            source = _read_text(candidate, label=path)
+        except AuthoringValidationError as exc:
+            if candidate.name not in RUBRIC_DOCUMENT_NAMES:
+                raise
+            source = f"Rubric could not be read: {exc}"
         total += len(source.encode("utf-8"))
         if total > MAX_MANIFEST_BYTES:
             raise AuthoringValidationError("task criteria sources exceed 16 MiB")
@@ -175,6 +182,16 @@ WORKSPACE_FILES: tuple[str, ...] = (
     "steps/*/tests/reward.toml",
     "steps/*/tests/*/*.toml",
     "steps/*/tests/*/*/*.toml",
+    *(
+        pattern
+        for path in NATIVE_RUBRIC_READERS
+        for pattern in (path, f"steps/*/{path}")
+    ),
+    *(
+        f"{prefix}/{name}"
+        for prefix in ("tests", "tests/**", "steps/*/tests", "steps/*/tests/**")
+        for name in RUBRIC_DOCUMENT_NAMES
+    ),
     *DIGEST_FILES,
 )
 

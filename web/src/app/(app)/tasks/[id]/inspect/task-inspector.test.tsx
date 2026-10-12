@@ -219,6 +219,19 @@ afterEach(() => {
 });
 
 describe("TaskInspector", () => {
+  it.each(["standard", "hero"])("hides undeclared native weights in the %s inspector", async (view) => {
+    const task = inspection();
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue({ ...task, criteria: { ...task.criteria, aggregation: "reported" } });
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    if (view === "hero") {
+      renderHeroInspector();
+      await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+    } else renderInspector();
+    expect(await screen.findByText("Every entry is reconciled")).toBeVisible();
+    expect(screen.getByText(/verifier-defined scoring/)).toBeVisible();
+    expect(screen.queryByText(/weight/i)).toBeNull();
+  });
+
   it("feeds alternate renderers the same task, manifest, runs, and permissions", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);

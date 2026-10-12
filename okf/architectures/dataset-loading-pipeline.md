@@ -53,6 +53,21 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-07T20:57:02Z"
 verified:
+  - by: "codex/benchmark-grading-request-budget"
+    at: "2026-10-12T15:46:01Z"
+    details: "Grading reads share report and companion byte/count limits with bounded companion concurrency; native task views hide undeclared weights."
+    method: "Dependency-only: searched grading, artifact and output references against the request budget and related note diffs; no full pipeline, workflow or hosted execution audit."
+    status: unknown
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Grading-detail requests discover registered reports without expanding unrelated output archives."
+    method: "Dependency-only: searched retained grading and output collection passages against the grading-only catalog reader; no full pipeline or hosted execution audit."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "The grading-details read endpoint uses existing retained artifact resolution; snapshot retention and import authority are unchanged."
+    method: "Dependency-only: searched grading, verifier, rubric and criterion passages and read the retained snapshot section; no full pipeline audit."
+    status: unknown
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
     details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
@@ -763,7 +778,7 @@ is hashed for provenance, independently of sandbox access. Ordinary run routes
 expose full evidence by default. Authorized legacy artifact reads also recover
 retained originals without rewriting immutable import provenance. Agent access depends on task configuration, container mounts,
 and injected credentials; worker-level object access alone proves no leakage.
-This change does not delete originals or rewrite existing imported rows.
+This change does not delete originals or rewrite existing imported rows. Retained grading requests authorize and read the task manifest once for all root and step companions, then verify each selected file. Reports over 8 MiB remain available as truncated raw previews, while grading interpretation reports them as incomplete. They use the selected format’s companion errors only; an unreadable unused native rubric does not mark a complete RewardKit report incomplete. Backfill reads rubric companions through the pinned task version even when archive restoration changed its storage digest.
 Ordinary unscoped/full imports retain their existing behavior. Explicit
 existing-publication evidence defaults to full display evidence; numeric
 projection remains an explicit legacy opt-in.
