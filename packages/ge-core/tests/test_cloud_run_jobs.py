@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from ge_core.adapters.cloud_run_jobs import (
+    TIMEOUT,
     CloudRunJobError,
     CloudRunJobs,
     ExecutionState,
@@ -43,10 +44,12 @@ class _Session:
         """Answer with the responses recorded under *names*, in order."""
         self.responses = [_Response(name) for name in names]
         self.calls: list[tuple[str, str, Any]] = []
+        self.timeouts: list[Any] = []
 
-    def request(self, method: str, url: str, json: Any = None, **_: Any) -> _Response:
-        """Record the call; return the next recorded response."""
+    def request(self, method: str, url: str, json: Any = None, **kw: Any) -> _Response:
+        """Record the call and its timeout; return the next recorded response."""
         self.calls.append((method, url, json))
+        self.timeouts.append(kw.get("timeout"))
         return self.responses.pop(0)
 
 
@@ -126,6 +129,19 @@ async def test_cancel_of_a_running_execution_posts_cancel() -> None:
 async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
     """The API refuses to cancel what is no longer running; that is the goal reached."""
     await _jobs(_Session("cancel-finished")).cancel(EXECUTION)
+
+
+async def test_every_call_is_bounded_by_a_timeout() -> None:
+    """CI review (PR 827): `requests` waits forever by default, and a thread stuck on a
+    stalled call outlives the activity that started it."""
+    session = _Session("run-short", "get-long-running", "cancel-long")
+    jobs = _jobs(session)
+
+    await jobs.run({}, timeout_seconds=60)
+    await jobs.get(EXECUTION)
+    await jobs.cancel(EXECUTION)
+
+    assert session.timeouts == [TIMEOUT] * 3
 
 
 @pytest.mark.parametrize("call", ["run", "get", "cancel"])

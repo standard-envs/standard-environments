@@ -177,6 +177,36 @@ async def test_another_users_job_is_neither_recorded_nor_staged(
     assert await _responses(api_app.state.services.storage, entries) == {}
 
 
+async def test_files_are_staged_with_the_recording_session_out_of_its_transaction(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """CI review (PR 827): a stored tree is opened after `session.close`, so no
+    connection sits in a transaction while a round's files upload."""
+    from test_trial_artifacts_api import RUNNER
+
+    _, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
+    storage = api_app.state.services.storage
+    put_stream = storage.put_stream
+    open_during_upload: list[bool] = []
+
+    async def watched(reader, *, size):  # noqa: ANN001, ANN202
+        """Store the file, noting whether the recording session is in a transaction."""
+        open_during_upload.append(session.in_transaction())
+        return await put_stream(reader, size=size)
+
+    monkeypatch.setattr(storage, "put_stream", watched)
+
+    await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert open_during_upload and not any(open_during_upload)
+
+
 async def test_the_plugin_replays_the_recording_into_its_run_index(
     session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -415,7 +415,9 @@ async def stage_plugin_run(
 ) -> tuple[str, dict[str, Any]]:
     """Record *target* and publish *found*'s skill with those inputs inside, holding no
     transaction across the upload; the skill's reference and the recorded responses."""
-    # The routes close their session before storage reads; this one is the recorder's.
+    # Review (PR 827), shown invalid: no transaction is held across a trial's uploads.
+    # `resolve_trial_artifacts` closes this session before it opens a stored tree (lane
+    # bucket or CAS, the only kind this deployment keeps), as the routes do.
     recorded: dict[str, Any] = {}
     async with sessionmaker() as reading:
         entries = await record_inputs(

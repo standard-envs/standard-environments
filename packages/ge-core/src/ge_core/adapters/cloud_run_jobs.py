@@ -12,6 +12,8 @@ from typing import Any, Protocol
 
 API = "https://run.googleapis.com/v2"
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
+#: Connect and read seconds per request: a stalled call frees its thread and is retried.
+TIMEOUT = (10, 60)
 #: An execution id as Cloud Run names one; nothing that could reshape the URL.
 _EXECUTION_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
@@ -71,7 +73,7 @@ class CloudRunJobs:
     async def _call(self, method: str, url: str, body: Any = None) -> tuple[int, Any]:
         """One request off the event loop: its status and decoded body."""
         response = await asyncio.to_thread(
-            self._authorized().request, method, url, json=body
+            self._authorized().request, method, url, json=body, timeout=TIMEOUT
         )
         return response.status_code, response.json() if response.content else {}
 
