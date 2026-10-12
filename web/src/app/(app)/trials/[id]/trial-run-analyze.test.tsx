@@ -94,3 +94,33 @@ it("offers no GE analyze on a run the viewer cannot read, as the analysis would 
   expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
   expect(options).not.toHaveBeenCalled();
 });
+
+it("keeps re-reading a live run through a failed read, and offers GE analyze once it ends", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      plugin: "run-analysis",
+      version: "0.3.0",
+      targets: ["round", "run_group", "jobs"],
+      refusal: null,
+    });
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    const job = vi
+      .spyOn(api, "fetchJob")
+      .mockResolvedValueOnce(run("running"))
+      .mockRejectedValueOnce(new Error("network blip"))
+      .mockResolvedValue(run("succeeded"));
+    renderControl();
+
+    await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(job).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

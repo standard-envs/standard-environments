@@ -83,11 +83,9 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
     queryKey: queryKeys.job(jobId ?? "", devUserId),
     queryFn: () => fetchJob(jobId as string),
     enabled: Boolean(jobId),
-    // A live run is re-read until it ends: an analysis files its report only for a finished run.
+    // A live run is re-read until it ends, past a failed read; a run never read (404) is not.
     refetchInterval: (query) =>
-      query.state.status === "success" && !TERMINAL_JOB_STATUSES.has(query.state.data?.status ?? "")
-        ? 5000
-        : false,
+      query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
   });
   return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
     <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} />
