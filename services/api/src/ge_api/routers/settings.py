@@ -1026,6 +1026,9 @@ async def download_plugin_run_file(
     parts = PurePosixPath(path).parts
     if files is None or not parts or path.startswith("/") or ".." in parts:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    # Authorized: release the pooled connection before opening a long download.
+    await session.commit()
+    await session.close()
     try:
         handle = await asyncio.to_thread(files.open_read, run_files(analysis_id) + path)
     except NamedObjectMissing as exc:

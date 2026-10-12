@@ -153,8 +153,11 @@ def _event_lines(events: Path) -> Iterable[str]:
             if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
                 yield line
                 continue
-            while (rest := handle.readline(MAX_EVENT_LINE)) and not rest.endswith("\n"):
-                pass
+            rest = handle.readline(MAX_EVENT_LINE)
+            if not rest:
+                yield line  # exactly the limit, ending the stream without a newline
+            while rest and not rest.endswith("\n"):
+                rest = handle.readline(MAX_EVENT_LINE)
 
 
 def parse_usage(events: Path) -> dict[str, int] | None:

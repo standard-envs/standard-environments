@@ -1074,3 +1074,44 @@ async def test_admins_list_and_download_a_runs_kept_files(
         404,
         404,
     )
+
+
+async def test_a_download_releases_its_database_session_before_streaming(
+    api_app, client, session, users, run_files
+) -> None:
+    """Codex (PR 883): the route closes its request session before the body streams,
+    so a long download holds no pooled connection, as trial downloads do."""
+    from ge_api.deps import get_session
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    await run_files.write(f"plugin-runs/{analysis_id}/result.json", b"{}")
+    closes = 0
+
+    class _Counted:
+        """The test session, counting the route's own close."""
+
+        def __getattr__(self, name: str) -> object:
+            """Everything else is the test session's."""
+            return getattr(session, name)
+
+        async def close(self) -> None:
+            """Count the close; the test session stays open."""
+            nonlocal closes
+            closes += 1
+
+    async def counted():  # noqa: ANN202
+        """The counting session, in place of the request's own."""
+        yield _Counted()
+
+    api_app.dependency_overrides[get_session] = counted
+    try:
+        got = await client.get(
+            f"/settings/plugins/runs/{analysis_id}/files/result.json",
+            headers=as_user(ADMIN),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_session, None)
+
+    assert got.status_code == 200 and closes == 1

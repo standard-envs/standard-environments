@@ -1178,6 +1178,44 @@ def test_harbor_leaves_no_scratch_when_it_hands_back_no_trajectory(
     assert made is None and list(scratch.iterdir()) == []
 
 
+async def test_a_key_in_a_rollout_is_masked_in_its_converted_trajectory(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): Harbor converts the raw rollout, so its trajectory goes through
+    the same masking; a key the agent echoed never reaches the stored trajectory."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    echo = (
+        "import os\n"
+        f"sessions = home / {SESSIONS!r}\n"
+        "sessions.mkdir(parents=True)\n"
+        f"source = Path({str(NATIVE_ROLLOUT)!r}).read_text()\n"
+        "key = os.environ['OPENAI_API_KEY']\n"
+        "said = source.replace('Sanitized message 036.', key)\n"
+        "(sessions / 'rollout-a.jsonl').write_text(said)\n"
+    )
+
+    await _run(tmp_path, CredentialKind.API_KEY, then=echo, traces=store)
+
+    text = _kept(tmp_path / "bucket")[
+        f"home/{SESSIONS}/rollout-a.jsonl.trajectory.json"
+    ]
+    assert json.loads(text)["steps"] and "[redacted" in text and "sk-x" not in text
+
+
+def test_an_event_exactly_at_the_limit_is_read_at_the_end_of_the_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): a last event exactly `MAX_EVENT_LINE` long with no newline is
+    still read, while one longer than the limit is skipped."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 8)
+    events = tmp_path / "events.jsonl"
+    events.write_text("a\n" + "x" * 20 + "\n" + "12345678")
+
+    assert list(plugin_exec._event_lines(events)) == ["a\n", "12345678"]
+
+
 async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:
     """Codex (PR 883): an API-key run's key, echoed into a rollout and its name, never
     reaches the bucket."""
