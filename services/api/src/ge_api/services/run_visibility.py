@@ -7,6 +7,7 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 from __future__ import annotations
 
 import sqlalchemy as sa
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Task
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
@@ -69,13 +70,28 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     return sa.or_(own, sa.and_(public_task, ~generated, ~draft))
 
 
+def task_versions(
+    org: sa.SQLColumnExpression[str], name: sa.SQLColumnExpression[str]
+) -> sa.Select:
+    """Every version's `task_id` sharing this `org/name`: one task, tracked across
+    the versions an import or a fork review writes."""
+    version = aliased(Task)
+    # Correlated: an outer `Task` passed in stays the enclosing row, never a new FROM.
+    return (
+        sa.select(version.task_id)
+        .where(version.org == org, version.name == name)
+        .correlate_except(version)
+    )
+
+
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
-    """Visible, completed, graded harbor runs of the outer query's `Task`."""
+    """Visible, completed, graded harbor runs of the outer query's `Task`, on any of
+    its versions."""
     return (
         sa.select(sa.func.count(JobSubmission.job_id))
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id == Task.task_id,
+            JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
             job_visible_to(principal),

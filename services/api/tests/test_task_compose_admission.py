@@ -31,6 +31,8 @@ from ge_api.services.harbor_dataset_import import (
     RejectingDatasetPublisher,
 )
 from ge_api.testing import WholeBundleGuard, write_bundle
+from ge_core.bundle import admission_view
+from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.layer_manifest import (
     decode_layer_manifest,
     encode_layer_manifest,
@@ -268,6 +270,36 @@ async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
         bundle_storage, stored.digest, unpacked_bytes=1
     )
     assert prepared.metadata.qualified_name == "fixture/compose"
+
+
+async def test_admission_reads_a_declared_steps_dockerfile(tmp_path, bundle_storage):
+    """Review (Codex, PR 840): Harbor builds a separate step verifier from
+    `steps/<name>/tests`, so admission reads that Dockerfile to stage its image."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    (step / "Dockerfile").write_text("FROM step-grader:1\n")
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    async with admission_view(bundle_storage, stored.digest) as root:
+        dockerfile = root / "steps" / "one" / "tests" / "Dockerfile"
+        assert dockerfile.read_text() == "FROM step-grader:1\n"
+
+
+async def test_a_team_tasks_validator_grader_is_a_source_recipe_at_admission(
+    bundle_storage,
+):
+    """The code-review team task's validator grader builds from its step folder, and
+    the stored bundle's admission view still holds it as a source recipe."""
+    team_task = (
+        Path(__file__).resolve().parents[3]
+        / "packages/plugins/code-review/evals/team-tasks/ge-d04"
+    )
+    stored = await bundle_storage.put_dir_layered(team_task)
+    async with admission_view(bundle_storage, stored.digest) as root:
+        sources = inspect_image_sources(root)
+    assert sources is not None
+    assert "steps/validator/tests/main" in {recipe.key for recipe in sources.recipes}
 
 
 async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_storage):

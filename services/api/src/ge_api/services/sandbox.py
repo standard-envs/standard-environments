@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -24,19 +25,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_api.services.regrade import task_regrade_reasons
+from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.task_runtime import (
     COMPOSE_FILES,
     inspect_image_references,
     inspect_task_runtime,
 )
+from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
-from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.image_sources import (
     ImageSourceError,
     ImageSources,
@@ -76,16 +78,25 @@ def _timed_stage(stage: str, *, context: str):
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 
 
+async def _enter_view(
+    stack: AsyncExitStack, storage: ObjectStorage, archive_digest: str
+) -> TaskPath:
+    """The task's admission view; an outage reaching the store is a 503, not a 500."""
+    with task_storage_reachable(storage):
+        return await stack.enter_async_context(admission_view(storage, archive_digest))
+
+
 @asynccontextmanager
 async def _admission(
     storage: ObjectStorage, archive_digest: str, lane: str
 ) -> AsyncIterator[TaskPath]:
     """`admission_view` for a batch lane: a legacy tarball is refused by name."""
-    try:
-        async with admission_view(storage, archive_digest) as root:
-            yield root
-    except LegacyTarballBundle as exc:
-        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+    async with AsyncExitStack() as stack:
+        try:
+            root = await _enter_view(stack, storage, archive_digest)
+        except LegacyTarballBundle as exc:
+            raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+        yield root
 
 
 #: Starts the dataset image publish workflow for a task org; returns
@@ -397,7 +408,15 @@ async def resolve_sandbox(
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
             else:
-                reasons.extend(task_regrade_reasons(toml_path.read_text()))
+                try:
+                    config = tomllib.loads(toml_path.read_text())
+                except tomllib.TOMLDecodeError as exc:
+                    reasons.append(f"task.toml is not valid TOML: {exc}")
+                else:
+                    if config_regrade_reasons(config):
+                        # Harbor cannot regrade it, so its one phase grades in place.
+                        kwargs[GRADED_IN_PLACE] = True
+                        reasons.extend(_step_verifier_reasons(toml_path.read_text()))
                 kwargs.update(_task_gpus(toml_path.read_text()))
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources = (
@@ -482,6 +501,33 @@ def _task_gpus(task_toml: str) -> dict[str, Any]:
     }
 
 
+def _step_verifier_reasons(task_toml: str) -> list[str]:
+    """Why one phase cannot run a step's separate verifier: it needs GPUs, and the one
+    VM is shaped for the agent's alone."""
+    # Imported here, as in `task_gpu_requests`: Harbor resolves each step's verifier.
+    from harbor.models.task.config import TaskConfig
+    from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
+
+    try:
+        raw = tomllib.loads(task_toml)
+        config = TaskConfig.model_validate(
+            {
+                key: raw[key]
+                for key in ("environment", "verifier", "steps")
+                if key in raw
+            }
+        )
+    except ValueError as exc:
+        return [f"task.toml steps unreadable: {exc}"]
+    return [
+        f"step {step.name!r} verifier needs GPUs, which a one-phase gcpbatch run "
+        "does not place beside the agent"
+        for step in config.steps or ()
+        if (environment := resolve_effective_verifier_env_config(config, step))
+        and environment.gpus
+    ]
+
+
 #: Compose pull policies that keep a staged image; anything else re-pulls.
 _FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
 
@@ -549,15 +595,15 @@ async def _docker_frozen_images(
         )
     async with AsyncExitStack() as stack:
         try:
-            root = await stack.enter_async_context(
-                admission_view(storage, task.archive_digest)
-            )
+            root = await _enter_view(stack, storage, task.archive_digest)
         except FileNotFoundError as exc:
             # No such object: the worker cannot materialise it either, so Harbor
             # never sees a bare tag. Anything else is transient and must not admit
             # a job the worker could later run unfrozen (Codex security, PR 345).
             logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
             return {}
+        except TaskStorageUnreachable:
+            raise
         except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
             raise JobSubmissionRefused(
                 "docker refused at submit: task bundle unreadable while freezing "
@@ -788,6 +834,7 @@ async def resolve_run_group_sandboxes(
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     task_gpus: dict[str, dict[str, Any]] = {}
+    task_in_place: set[str] = set()
     for task in tasks:
         found = facts.get(id(task))
         if isinstance(found, BaseException):
@@ -827,24 +874,28 @@ async def resolve_run_group_sandboxes(
                 )
             task_refs.append([])
             continue
-        task_reasons: list[str] = []
         if task.archive_digest is None:
-            task_reasons.append("task has no stored bundle to run")
-        if has_steps:
-            task_reasons.append(
-                "task has [[steps]]; Harbor regrade does not support multi-step tasks"
-            )
-        if mode != "separate":
-            task_reasons.append(
-                "task verifier resolves to shared mode; the grader phase needs "
-                '[verifier] environment_mode = "separate" so it can grade from '
-                "recorded artifacts"
-            )
-        if task_reasons:
             raise JobSubmissionRefused(
-                "gcpbatch refused at submit: " + "; ".join(task_reasons)
+                "gcpbatch refused at submit: task has no stored bundle to run"
             )
+        if regrade_reasons(
+            has_explicit_steps=has_steps, verifier_environment_mode=mode
+        ):
+            # Harbor cannot regrade it, so its one phase grades in place.
+            if found is not None and found.step_verifiers:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: " + "; ".join(found.step_verifiers)
+                )
+            task_in_place.add(task.archive_digest)
         task_refs.append(list(refs if live_refs is None else live_refs))
+
+    def task_extras(task: StoredRunSubject) -> dict[str, Any]:
+        """The kwargs one task adds to the group's: its GPUs, and grading in place."""
+        digest = task.archive_digest or ""
+        extras = dict(task_gpus.get(digest, {}))
+        if digest in task_in_place:
+            extras[GRADED_IN_PLACE] = True
+        return extras
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
@@ -871,14 +922,11 @@ async def resolve_run_group_sandboxes(
                     dataset=task.org,
                     workflow_id=started[0],
                     run_id=started[1],
-                    environment_kwargs={
-                        **kwargs,
-                        **task_gpus.get(task.archive_digest or "", {}),
-                    },
+                    environment_kwargs={**kwargs, **task_extras(task)},
                 )
             )
             continue
-        child_kwargs = {**kwargs, **task_gpus.get(task.archive_digest or "", {})}
+        child_kwargs = {**kwargs, **task_extras(task)}
         child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
@@ -902,6 +950,8 @@ class _GroupFacts:
     refs: list[str]
     runtime: tuple[str | None, bool | None, list[str] | None]
     gpus: dict[str, Any]
+    #: Why one phase cannot place its steps' verifiers; applied when it grades in place.
+    step_verifiers: list[str]
 
 
 async def _group_facts(
@@ -926,8 +976,10 @@ async def _group_facts(
         )
         runtime = (None, None, None) if indexed else _retain_runtime(task, root)
         toml_path = root / "task.toml"
-        gpus = _task_gpus(toml_path.read_text()) if toml_path.is_file() else {}
-    return _GroupFacts(sources, approved, refs, runtime, gpus)
+        toml = toml_path.read_text() if toml_path.is_file() else None
+        gpus = _task_gpus(toml) if toml is not None else {}
+        steps = _step_verifier_reasons(toml) if toml is not None else []
+    return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
 
 
 async def _unmapped_reasons(

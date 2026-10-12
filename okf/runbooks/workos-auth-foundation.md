@@ -26,6 +26,16 @@ verified:
     details: "Upload sessions (2026-10-11): the bridge paragraph says ge push now sends only its file list and finalize through the bridge."
     method: "Read the sentence against cli/_push.upload and routers/uploads.py. The rest of the note was not re-read."
     status: pass
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only (runs across versions, 2026-10-12): runs-client.ts adds the all_versions query parameter and the task_version field; GET /runs and POST /runs/by-tasks keep the same principal and visibility predicate."
+    method: "Read the Benchmark task-run batch reads paragraph; the change touches no session, cookie, API-key or role code. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; POST /analyses/launch takes a JSON body and no upload slot, and runs-client gains no auth change."
+    method: "Read the upload-slot line naming /analyses; publishing an analysis still takes the slot and the launch route does not. Not re-read otherwise."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."

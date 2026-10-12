@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -123,6 +124,188 @@ it("removes a task only after confirming, then saves without it", async () => {
     [member(2).task.id],
     [member(1).task.id, member(2).task.id],
   );
+});
+
+it("deletes a task version only after a preview that counts what goes", async () => {
+  serve([member(1), member(2)]);
+  const preview = vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+    previewToken: "token-1",
+  });
+  const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+
+  expect(preview).toHaveBeenCalledWith(member(1).task.id);
+  expect(await screen.findByText(/with 2 runs and 2 trials \(scores included\)/)).toBeInTheDocument();
+  // Review (PR 844): "It leaves 1 run group" read as the group staying, though a sole-member one goes.
+  expect(screen.getByText(/comes out of 1 benchmark and 1 run group/)).toBeInTheDocument();
+  expect(remove).not.toHaveBeenCalled();
+  serve([member(2)]);
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+
+  expect(remove).toHaveBeenCalledWith(member(1).task.id, "token-1");
+  await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
+  // Review (PR task-delete): the purged runs and changed groups leave no stale reads.
+  // Review (PR 844): the task list and repository import views also held the deleted version.
+  for (const key of ["runs", "run-groups", "run-group", "tasks", "repo-sources"]) {
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+  }
+});
+
+it("retries a failed delete with a fresh preview, since the first token is spent", async () => {
+  // Review (PR task-delete): the dialog kept the spent token, so Delete task never retried.
+  serve([member(1)]);
+  const counts = {
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+  };
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({ ...counts, previewToken: "token-1" })
+    .mockResolvedValueOnce({ ...counts, runCount: 1, previewToken: "token-2" });
+  const remove = vi
+    .spyOn(customBenchmarksApi, "deleteTask")
+    .mockRejectedValueOnce(
+      new customBenchmarksApi.CustomBenchmarkRequestError(
+        "1 runs could not be deleted; the task was kept, so preview again to retry them",
+        409,
+      ),
+    )
+    .mockResolvedValueOnce(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be deleted");
+  expect(await screen.findByText(/with 1 run and 2 trials/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+  expect(remove).toHaveBeenLastCalledWith(member(1).task.id, "token-2");
+});
+
+it("drops the row when a delete's response was lost but the version is gone", async () => {
+  // Review (PR 844): the 404 re-preview restored the deleted row with an error.
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({
+      name: "dev-contributor/task-1-fork",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 1,
+      runGroupCount: 0,
+      previewToken: null,
+    })
+    .mockRejectedValueOnce(
+      new customBenchmarksApi.CustomBenchmarkRequestError("no task of yours to delete", 404),
+    );
+  vi.spyOn(customBenchmarksApi, "deleteTask").mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  serve([member(2)]);
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+  await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+});
+
+it("lets Keep close a failed delete while its fresh preview is still counting", async () => {
+  // Review (PR 844): the spent preview stayed busy during the re-preview, so Keep was disabled.
+  serve([member(1)]);
+  const counts = {
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 1,
+    trialCount: 1,
+    benchmarkCount: 1,
+    runGroupCount: 0,
+  };
+  let answer: (preview: customBenchmarksApi.TaskDeletionPreview) => void = () => {};
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({ ...counts, previewToken: "token-1" })
+    .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  vi.spyOn(customBenchmarksApi, "deleteTask").mockRejectedValueOnce(
+    new customBenchmarksApi.CustomBenchmarkRequestError("the task changed; preview again", 409),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+  const keep = await screen.findByRole("button", { name: "Keep" });
+  await waitFor(() => expect(keep).toBeEnabled());
+  await user.click(keep);
+  await act(async () => answer({ ...counts, previewToken: "token-2" }));
+
+  expect(screen.queryByRole("button", { name: "Delete task" })).not.toBeInTheDocument();
+});
+
+it("keeps a dismissed delete closed when its slow preview arrives", async () => {
+  // Review (PR task-delete): Keep during a slow preview was undone when it resolved.
+  serve([member(1)]);
+  let answer: (preview: customBenchmarksApi.TaskDeletionPreview) => void = () => {};
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Keep" }));
+  answer({
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+    previewToken: "token-1",
+  });
+
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled(),
+  );
+  expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
+});
+
+it("shows why a task version cannot be deleted, and Keep closes it", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError(
+      "a run of this task is still queued or running; cancel it or let it finish",
+      409,
+    ),
+  );
+  const remove = vi.spyOn(customBenchmarksApi, "deleteTask");
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("still queued or running");
+  expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled();
+  expect(remove).not.toHaveBeenCalled();
 });
 
 it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
@@ -946,6 +1129,7 @@ function gradedRun(taskId: string): Run {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
     taskId,
     taskName: "task-1-fork",
+    taskVersion: null,
     org: "dev-contributor",
     dataset: null,
     agent: "codex",
@@ -998,6 +1182,62 @@ it("expands a member's graded runs into the completed runs table", async () => {
   );
   await user.click(screen.getByRole("button", { name: "2 graded runs" }));
   expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
+});
+
+it("lists the runs of every version of a member, each marked with its version", async () => {
+  const first = { ...member(1), runCount: 2 };
+  serve([first, member(2)]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
+  const earlier = {
+    ...gradedRun("0b5e8d1c-7a2f-4c3b-9d6e-5f4a3b2c1d0e"),
+    jobId: "7c2d9e41-5b3a-4f6c-8d1e-2a9b8c7d6e5f",
+    taskVersion: 1,
+    trialIds: ["4e3d2c1b-0a9f-4e8d-9c7b-6a5f4e3d2c1b"],
+  };
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    items: [{ ...gradedRun(first.task.id), taskVersion: 2 }, earlier],
+    total: 2,
+    limit: 20,
+    offset: 0,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
+
+  const table = await screen.findByRole("table", { name: "Completed graded runs" });
+  expect(within(table).getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
+  expect(within(table).getByText("v2")).toBeInTheDocument();
+  expect(within(table).getByText("· this version")).toBeInTheDocument();
+  expect(within(table).getByText("v1")).toBeInTheDocument();
+  expect(fetchRuns).toHaveBeenCalledWith(
+    expect.objectContaining({ taskId: first.task.id, allVersions: true }),
+    expect.anything(),
+  );
+});
+
+it("keeps asking for every version on later pages", async () => {
+  const first = { ...member(1), runCount: 25 };
+  serve([first, member(2)]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
+    total: 25,
+    limit: 20,
+    offset: 0,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "25 graded runs" }));
+  await user.click(await screen.findByRole("button", { name: "Next graded runs" }));
+
+  await waitFor(() =>
+    expect(fetchRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: first.task.id, allVersions: true, offset: 20 }),
+      expect.anything(),
+    ),
+  );
 });
 
 it("shows every graded task's runs from one batch read", async () => {

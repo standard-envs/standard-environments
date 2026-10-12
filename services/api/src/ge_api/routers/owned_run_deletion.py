@@ -6,7 +6,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
-from ge_api.services.owned_run_deletion import delete_owned_runs, preview_owned_deletion
+from ge_api.services.owned_run_deletion import (
+    MAX_SELECTED_RUNS,
+    delete_owned_runs,
+    preview_owned_deletion,
+)
 from ge_api.skill2env_schemas import OwnedRunDeletionPreviewRead, OwnedRunDeletionRead
 
 router = APIRouter(prefix="/runs/delete", tags=["runs"])
@@ -15,7 +19,7 @@ router = APIRouter(prefix="/runs/delete", tags=["runs"])
 class DeletionPreview(BaseModel):
     """Exact run identifiers the owner is considering deleting."""
 
-    job_ids: list[UUID] = Field(min_length=1, max_length=200)
+    job_ids: list[UUID] = Field(min_length=1, max_length=MAX_SELECTED_RUNS)
 
 
 class DeletionConfirmation(BaseModel):

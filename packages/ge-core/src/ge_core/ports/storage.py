@@ -214,6 +214,11 @@ class ObjectStorage(Protocol):
 
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]: ...
 
+    def is_transient(self, error: BaseException) -> bool:
+        """True for a failure reaching the store that a later retry may get past;
+        callers ask this instead of naming a backend's exception types."""
+        ...
+
     async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         """A retrieval URL. Local impl returns a file:// path; GCS returns a
         signed URL capped at 15 minutes. Anything user-facing must go through

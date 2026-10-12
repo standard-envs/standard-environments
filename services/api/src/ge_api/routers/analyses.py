@@ -3,22 +3,35 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
-from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    Storage,
+    UploadSlot,
+)
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
+    PluginLaunchOptionsRead,
+    PluginRunLaunch,
     TaskFileRead,
     TaskTreeEntryRead,
 )
 from ge_api.services.analyses import (
     ENTRY_FILE,
+    MAX_ANALYSIS_JOBS,
     MAX_ANALYSIS_UNPACKED_BYTES,
     AnalysisFacts,
     AnalysisRefused,
@@ -34,6 +47,12 @@ from ge_api.services.analyses import (
 )
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.plugin_runs import (
+    PluginRunRefused,
+    cancel_plugin_run,
+    launch_options,
+    launch_plugin_run,
+)
 from ge_api.services.task_tree import (
     TaskFileNotFound,
     TaskFileTooLarge,
@@ -69,11 +88,19 @@ class _UploadTooLarge(ValueError):
 
 
 def _spec(
-    round_id: UUID | None, group_id: UUID | None, job_ids: list[UUID] | None
+    round_id: UUID | None,
+    group_id: UUID | None,
+    job_ids: list[UUID] | None,
+    max_jobs: int | None = MAX_ANALYSIS_JOBS,
 ) -> AnalysisTargetSpec:
     """The one target the query names, or 422."""
     try:
-        return target_spec(round_id=round_id, group_id=group_id, job_ids=job_ids or [])
+        return target_spec(
+            round_id=round_id,
+            group_id=group_id,
+            job_ids=job_ids or [],
+            max_jobs=max_jobs,
+        )
     except AnalysisRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
@@ -128,6 +155,13 @@ def analysis_read(
         unpacked_bytes=row.unpacked_bytes,
         producer=row.producer,
         model=row.model,
+        status=row.status,
+        can_cancel=row.analysis_id in facts.cancellable,
+        agent=row.agent,
+        error=row.error,
+        input_tokens=row.input_tokens,
+        cached_input_tokens=row.cached_input_tokens,
+        output_tokens=row.output_tokens,
         # A null publisher is a deleted account.
         author=contributor_label(name, attributed=True),
         created_at=row.created_at,
@@ -199,11 +233,15 @@ async def publish(
 
 
 async def readable_analyses(
-    session: DbSession, spec: AnalysisTargetSpec, principal: Principal, limit: int
+    session: DbSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    limit: int,
+    only: AnalysisStatus | None = None,
 ) -> list[AnalysisRead]:
-    """The target's newest analyses the caller may read, newest first."""
+    """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, principal, limit=limit)
+    listed = await list_analyses(session, spec, principal, limit=limit, only=only)
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
@@ -268,10 +306,83 @@ async def list_target_analyses(
     # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AnalysisRead]:
-    """The newest *limit* analyses of one target; for jobs, every analysis that read
-    any of them, and only those the caller may read."""
-    spec = _spec(round_id, group_id, job_ids)
+    """The newest *limit* analyses of one target the caller may read; for jobs, every
+    analysis that read any of them, uncapped since a launch takes any number."""
+    spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(session, spec, principal, limit)
+
+
+#: The status a launch refusal answers with, by its code.
+_REFUSAL_STATUS = {
+    "unknown_plugin": status.HTTP_404_NOT_FOUND,
+    "target_missing": status.HTTP_404_NOT_FOUND,
+    "forbidden": status.HTTP_403_FORBIDDEN,
+    "off": status.HTTP_403_FORBIDDEN,
+    "admins_only": status.HTTP_403_FORBIDDEN,
+}
+
+
+def _refused(exc: PluginRunRefused) -> HTTPException:
+    """The HTTP answer to a launch refusal: its code for the control, and why."""
+    return HTTPException(
+        status_code=_REFUSAL_STATUS.get(exc.code, status.HTTP_409_CONFLICT),
+        detail={"code": exc.code, "message": str(exc)},
+    )
+
+
+@router.get(
+    "/launch-options",
+    response_model=PluginLaunchOptionsRead,
+    summary="Whether the caller may run a plugin, and on which targets",
+)
+async def read_launch_options(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    plugin: Annotated[str, Query(min_length=1, max_length=63)] = ANALYZE_PLUGIN,
+) -> PluginLaunchOptionsRead:
+    """The plugin's targets and, when the caller may not launch it, why."""
+    try:
+        options = await launch_options(session, principal, plugin)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return PluginLaunchOptionsRead(
+        plugin=options.plugin,
+        version=options.version,
+        targets=[AnalysisTarget(kind) for kind in options.targets],
+        refusal=options.refusal,
+    )
+
+
+@router.post(
+    "/launch",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Run an in-app plugin over a round, a run group or chosen jobs",
+)
+async def launch_analysis(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    body: PluginRunLaunch,
+) -> AnalysisRead:
+    """Queue the analysis for a plugin run on the admin's CLI, model and credential;
+    the same target still queued returns that launch."""
+    # Review (Codex, PR 827), by design: no job, file or byte cap on a launch. The
+    # principal asked that selecting a whole run analyze all of it; the admin who pays
+    # limits use with the launch switch and their ceiling, and the walk is bounded per
+    # trial by its stored manifest.
+    spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
+    try:
+        row = await launch_plugin_run(
+            session, services, settings, spec, principal, body.plugin, catalogs=catalogs
+        )
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    facts = await analysis_facts(session, [row], principal)
+    return analysis_read(row, await _author(session, row), facts)
 
 
 async def _analysis(
@@ -330,6 +441,26 @@ async def read_analysis(
         entry_file=ENTRY_FILE,
         files=[TaskTreeEntryRead.model_validate(entry) for entry in entries],
     )
+
+
+@router.post(
+    "/{analysis_id}/cancel",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel the plugin run writing an analysis",
+)
+async def cancel_analysis(
+    principal: CurrentUser, session: DbSession, analysis_id: UUID
+) -> AnalysisRead:
+    """Stop the run and its machine; the analysis is filed as cancelled."""
+    row, facts = await _analysis(session, analysis_id, principal)
+    try:
+        await cancel_plugin_run(session, row, principal)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    # The facts were read before the cancel; the analysis can no longer be cancelled.
+    facts = replace(facts, cancellable=facts.cancellable - {row.analysis_id})
+    return analysis_read(row, await _author(session, row), facts)
 
 
 @router.get(

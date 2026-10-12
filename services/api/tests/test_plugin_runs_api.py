@@ -1,0 +1,989 @@
+"""In-app plugin runs: an admin sets who may launch a plugin and which CLI, model and
+credential it runs with, and a launch queues an analysis for the worker, no job."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
+from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
+
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.services import plugin_runs
+from ge_api.testing import as_user
+from ge_core.ports.runner import RunStatus
+
+ADMIN = "dev-admin"
+LAB = "dev-lab"
+OPENAI_KEY = "sk-proj-" + "Lb4Rt8v" * 7
+OPENROUTER_KEY = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m"
+ANTHROPIC_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3
+#: The pick the settings page saves for a codex API key: the run form's model name
+#: for the catalog check, and the provider's id the CLI is run with.
+CODEX_PICK = {
+    "agent": "codex",
+    "model": "openai/gpt-6-luna",
+    "picked_model": "gpt-6-luna",
+    "agent_options": {"reasoning_effort": "high"},
+}
+
+
+@pytest.fixture(autouse=True)
+def _catalog_admits_the_model(monkeypatch) -> None:  # noqa: ANN001
+    """The credential's live catalog is the jobs suites' concern; here it admits."""
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, admitting the model."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+
+
+async def _credential(
+    client,  # noqa: ANN001
+    user: str = ADMIN,
+    provider: str = "openai",
+    secret: str = OPENAI_KEY,
+) -> str:
+    """An API key *user* saved."""
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": provider,
+            "kind": "api_key",
+            "label": f"{provider} key",
+            "secret": secret,
+        },
+        headers=as_user(user),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["credential_id"]
+
+
+async def _save(client, credential_id: str, launch: str = "everyone", **pick):  # noqa: ANN001, ANN003, ANN202
+    """PUT the admin's run-analysis settings."""
+    return await client.put(
+        "/settings/plugins/run-analysis",
+        json={"launch": launch, **CODEX_PICK, **pick, "credential_id": credential_id},
+        headers=as_user(ADMIN),
+    )
+
+
+async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
+    """The admin's codex settings for run-analysis on their own OpenAI key."""
+    credential_id = await _credential(client)
+    saved = await _save(client, credential_id, launch)
+    assert saved.status_code == 200, saved.text
+    return credential_id
+
+
+async def _launch(client, user: str = OWNER, **target):  # noqa: ANN001, ANN003
+    """POST /analyses/launch for one target."""
+    body = {key: str(value) for key, value in target.items()}
+    if "job_ids" in target:
+        body["job_ids"] = [str(job_id) for job_id in target["job_ids"]]
+    return await client.post("/analyses/launch", json=body, headers=as_user(user))
+
+
+async def _options(client, user: str = OWNER) -> str | None:  # noqa: ANN001
+    """The launch refusal the caller sees, or None."""
+    response = await client.get("/analyses/launch-options", headers=as_user(user))
+    assert response.status_code == 200, response.text
+    return response.json()["refusal"]
+
+
+async def _counts(session) -> tuple[int, int]:  # noqa: ANN001
+    """How many analyses and job submissions exist."""
+    analyses = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
+    jobs = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    return analyses, jobs
+
+
+async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
+    """Unset reads not set up; then everyone may launch, admins only, or nobody."""
+    unset = await _options(client)
+    credential_id = await _set_up(client)
+    everyone = await _options(client)
+    states = {}
+    for launch in ("admins", "off"):
+        await _save(client, credential_id, launch)
+        states[launch] = (await _options(client), await _options(client, ADMIN))
+
+    assert unset == "not_set_up"
+    assert everyone is None
+    assert states["admins"] == ("admins_only", None)
+    assert states["off"] == ("off", "off")
+
+
+async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) -> None:
+    """The analysis is the launcher's, queued with the admin's CLI and model; nothing
+    is submitted to a run lane."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    _, jobs_before = await _counts(session)
+
+    launched = await _launch(client, group_id=group_id)
+
+    assert launched.status_code == 201, launched.text
+    body = launched.json()
+    assert (body["status"], body["agent"], body["model"]) == (
+        "queued",
+        "codex",
+        "openai/gpt-6-luna",
+    )
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.3.0"
+    assert "run_job_id" not in body
+    row = await session.get(Analysis, UUID(body["analysis_id"]))
+    assert row is not None and row.submitted_by == OWNER
+    assert (row.execution, row.started_at) == (None, None)
+    assert (await _counts(session))[1] == jobs_before
+
+
+async def test_a_launch_cannot_choose_its_agent_or_model(
+    client, session, users
+) -> None:
+    """The CLI and model are the admin's; a body naming them is refused."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    response = await client.post(
+        "/analyses/launch",
+        json={"group_id": str(group_id), "agent": "codex", "model": "gpt-6"},
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_runs_still_in_flight_do_not_hold_a_launch_back(
+    client, session, users
+) -> None:
+    """A target with a run still going is analyzed over what it has."""
+    await _set_up(client)
+    done, running = await _job(session, OWNER), await _job(session, OWNER)
+    running.status = RunStatus.RUNNING
+    await session.flush()
+
+    launched = await _launch(client, job_ids=[done.job_id, running.job_id])
+
+    assert launched.status_code == 201, launched.text
+    assert set(launched.json()["job_ids"]) == {str(done.job_id), str(running.job_id)}
+
+
+async def test_a_second_click_returns_the_queued_launch(client, session, users) -> None:
+    """The same target while its run is queued returns the first analysis."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analyses_before, _ = await _counts(session)
+
+    first = await _launch(client, group_id=group_id)
+    second = await _launch(client, group_id=group_id)
+
+    assert first.json()["analysis_id"] == second.json()["analysis_id"]
+    assert (await _counts(session))[0] == analyses_before + 1
+
+
+async def test_refused_launches_create_nothing(client, session, users) -> None:
+    """Not set up or admins only: each refusal names its code and queues nothing."""
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    before = await _counts(session)
+    unset = await _launch(client, group_id=group_id)
+    await _set_up(client, launch="admins")
+    admins_only = await _launch(client, group_id=group_id)
+
+    assert (unset.status_code, unset.json()["detail"]["code"]) == (409, "not_set_up")
+    assert (admins_only.status_code, admins_only.json()["detail"]["code"]) == (
+        403,
+        "admins_only",
+    )
+    assert await _counts(session) == before
+
+
+async def test_only_admins_save_settings_and_only_on_their_own_credential(
+    client, session, users
+) -> None:
+    """A contributor cannot save; an admin naming another user's credential is told
+    to pick one of their own; the read lists the CLIs that can run plugins."""
+    theirs = await _credential(client, OWNER)
+
+    contributor = await client.put(
+        "/settings/plugins/run-analysis", json=CODEX_PICK, headers=as_user(OWNER)
+    )
+    borrowed = await _save(client, theirs)
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert contributor.status_code == 403
+    assert borrowed.status_code == 422
+    assert [p["plugin"] for p in listed.json()] == ["run-analysis"]
+    assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
+        "everyone",
+        ["codex"],
+    )
+
+
+async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
+    client, session, users
+) -> None:
+    """A CLI with no run instructions, another provider's key, an OpenRouter key and
+    a run-form-only field are refused, and nothing is saved."""
+    openai = await _credential(client)
+    anthropic = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    openrouter = await _credential(client, provider="openrouter", secret=OPENROUTER_KEY)
+
+    claude = await _save(client, anthropic, agent="claude-code", model="claude-5")
+    wrong_provider = await _save(client, anthropic)
+    routed = await _save(client, openrouter)
+    gateway = await client.put(
+        "/settings/plugins/run-analysis",
+        json={**CODEX_PICK, "credential_id": openai, "gateway": "litellm"},
+        headers=as_user(ADMIN),
+    )
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert (claude.status_code, claude.json()["detail"]) == (
+        422,
+        "claude-code cannot run plugins yet; choose codex",
+    )
+    for refused in (wrong_provider, routed):
+        assert refused.status_code == 422, refused.text
+        assert (
+            "gateway and OpenRouter routes are not offered" in refused.json()["detail"]
+        )
+    assert gateway.status_code == 422
+    assert listed.json()[0]["agent"] is None
+
+
+async def test_a_saved_pick_reads_back_as_saved(client, session, users) -> None:
+    """The settings keep the CLI, the model the catalog checks, the CLI's own model id,
+    the effort and the credential, and nothing a run lane used."""
+    credential_id = await _set_up(client)
+
+    (read,) = (await client.get("/settings/plugins", headers=as_user(ADMIN))).json()
+
+    assert {key: read[key] for key in (*CODEX_PICK, "credential_id")} == {
+        **CODEX_PICK,
+        "credential_id": credential_id,
+    }
+    assert not {"gateway", "exact", "harness_version", "compaction"} & set(read)
+
+
+async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
+    client, session, users
+) -> None:
+    """Cancel marks the queued analysis cancelled; another user sees no analysis."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+
+    stranger = await client.post(
+        f"/analyses/{analysis_id}/cancel", headers=as_user(STRANGER)
+    )
+    cancelled = await client.post(
+        f"/analyses/{analysis_id}/cancel", headers=as_user(OWNER)
+    )
+    again = await client.post(f"/analyses/{analysis_id}/cancel", headers=as_user(OWNER))
+
+    row = await session.get(Analysis, UUID(analysis_id), populate_existing=True)
+    assert stranger.status_code == 404
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["can_cancel"] is False
+    assert row is not None and row.ended_at is not None
+    assert again.json()["detail"]["code"] == "not_running"
+
+
+async def test_a_launch_reads_every_job_it_names(client, session, users) -> None:
+    """No job cap on a launch: past the upload's 200, every chosen run is read."""
+    await _set_up(client)
+    jobs = [await _job(session, OWNER) for _ in range(201)]
+
+    launched = await _launch(client, job_ids=[job.job_id for job in jobs])
+
+    assert launched.status_code == 201, launched.text
+    assert len(launched.json()["job_ids"]) == 201
+
+
+async def test_a_revoked_credential_is_refused_and_queues_nothing(
+    client, session, users
+) -> None:
+    """The admin's credential is checked before a run is queued; the launcher hears
+    a fixed message."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import UserCredential
+
+    credential_id = await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    row = await session.get(UserCredential, UUID(credential_id))
+    assert row is not None
+    row.revoked_at = datetime.now(UTC)
+    await session.flush()
+    before = await _counts(session)
+
+    revoked = await _launch(client, group_id=group_id)
+
+    assert (revoked.status_code, revoked.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
+async def test_a_credential_revoked_while_the_checks_run_is_refused(
+    client, session, users, monkeypatch
+) -> None:
+    """Gitar (PR 827): the lock is taken after the network checks, so the row is read
+    again under it and a revoke committed meanwhile refuses the launch."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import UserCredential
+
+    credential_id = await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    async def revoked_meanwhile(session, **_):  # noqa: ANN001, ANN202
+        """The catalog admits the model; the credential is revoked as it answers."""
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == UUID(credential_id))
+            .values(revoked_at=datetime.now(UTC))
+        )
+        return {}
+
+    monkeypatch.setattr(
+        plugin_runs, "validate_models_for_selected_credential", revoked_meanwhile
+    )
+    before = await _counts(session)
+
+    refused = await _launch(client, group_id=group_id)
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
+async def test_analyze_after_cancel_starts_a_new_run(client, session, users) -> None:
+    """A cancelled run is not returned to a new click; a fresh analysis is queued."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    cancelled = await client.post(f"/analyses/{first}/cancel", headers=as_user(OWNER))
+
+    again = await _launch(client, group_id=group_id)
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert again.status_code == 201, again.text
+    assert again.json()["analysis_id"] != first
+
+
+async def test_only_the_launcher_or_an_admin_cancels(client, session, users) -> None:
+    """A reader who did not launch the run is refused and nothing changes; an admin
+    may stop anyone's run."""
+    from ge_core.ports.identity import Principal, Role
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None
+
+    with pytest.raises(plugin_runs.PluginRunRefused) as refused:
+        await plugin_runs.cancel_plugin_run(
+            session, row, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+        )
+    assert refused.value.code == "forbidden"
+    assert row.status == "queued"
+    admin = await client.post(f"/analyses/{analysis_id}/cancel", headers=as_user(ADMIN))
+
+    assert admin.status_code == 202, admin.text
+
+
+async def test_a_second_plugin_launches_beside_a_running_one(
+    client, api_app, session, users, tmp_path, monkeypatch
+) -> None:
+    """De-dup is per plugin: a second plugin on a target the first is still running
+    starts its own analysis instead of returning the first one's."""
+    import shutil
+
+    shipped = plugin_runs.plugins_root() / "run-analysis"
+    for name in ("run-analysis", "second-analysis"):
+        folder = shutil.copytree(
+            shipped, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__")
+        )
+        manifest = folder / "plugin.toml"
+        manifest.write_text(
+            manifest.read_text().replace('name = "run-analysis"', f'name = "{name}"', 1)
+        )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path))
+    credential_id = await _set_up(client)
+    saved = await client.put(
+        "/settings/plugins/second-analysis",
+        json={**CODEX_PICK, "credential_id": credential_id},
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    first = await _launch(client, group_id=group_id)
+    second = await _launch(client, group_id=group_id, plugin="second-analysis")
+
+    assert (first.status_code, second.status_code) == (201, 201), second.text
+    assert first.json()["analysis_id"] != second.json()["analysis_id"]
+    assert second.json()["producer"].startswith("second-analysis@")
+
+
+async def test_a_model_the_credential_cannot_serve_is_refused(
+    client, session, users, monkeypatch
+) -> None:
+    """The saved model is checked against the credential's catalog at launch, as an
+    ordinary run's is, and nothing is queued when it is not served."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    async def refuse(session, **_):  # noqa: ANN001, ANN202
+        """The credential's catalog, without the model."""
+        raise JobSubmissionRefused("model gpt-6-luna is not in this credential's list")
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", refuse)
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    before = await _counts(session)
+
+    refused = await _launch(client, group_id=group_id)
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
+async def test_a_round_launch_is_for_contributors_and_names_its_round(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A contributor's round launch ties the analysis to that round at its revision; a
+    lab user, who may read the leaderboard but not publish to it, queues nothing."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    before = await _counts(session)
+
+    lab = await _launch(client, user=LAB, round_id=stored.round_id)
+    after_refusal = await _counts(session)
+    launched = await _launch(client, round_id=stored.round_id)
+
+    assert (lab.status_code, lab.json()["detail"]["code"]) == (403, "forbidden")
+    assert after_refusal == before
+    assert launched.status_code == 201, launched.text
+    body = launched.json()
+    assert (body["target_kind"], body["round_id"]) == ("round", str(stored.round_id))
+    assert body["round_revision"] == stored.revision
+
+
+async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
+    client, session, users, monkeypatch
+) -> None:
+    """The launch refreshes and probes the configured credential, as an ordinary job's
+    submit does, so a rejected key never starts a six-hour run."""
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key is rejected."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
+    await _set_up(client)
+    job = await _job(session, OWNER)
+    before = await _counts(session)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 409, launched.text
+    assert launched.json()["detail"] == {
+        "code": "credential_unusable",
+        "message": "the analysis credential is not usable; an admin must replace it",
+    }
+    assert await _counts(session) == before
+
+
+async def test_a_repeat_launch_returns_the_queued_one_without_probing_again(
+    client, session, users, monkeypatch
+) -> None:
+    """The provider probe runs after the duplicate check, so repeat clicks on a
+    queued analysis never touch the admin's credential again."""
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    probed: list[str] = []
+
+    async def accept(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key works."""
+        probed.append(provider.value)
+        return ProbeResult(ProbeVerdict.ACCEPTED, "ok")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", accept)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
+    await _set_up(client)
+    job = await _job(session, OWNER)
+
+    first = await _launch(client, job_ids=[job.job_id])
+    again = await _launch(client, job_ids=[job.job_id])
+
+    assert first.status_code == 201, first.text
+    assert again.json()["analysis_id"] == first.json()["analysis_id"]
+    assert len(probed) == 1
+
+
+async def test_simultaneous_launches_of_one_target_queue_one_run(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Two clicks racing in separate transactions: the launch lock lets the first
+    queue, and the second returns that analysis instead of a second one."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings, User
+    from ge_api.services.analyses import target_spec
+    from ge_api.services.credentials import register_credential
+    from ge_api.settings import get_api_settings
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                User(user_id=ADMIN, role=Role.ADMIN, is_active=True),
+                User(user_id=OWNER, role=Role.CONTRIBUTOR, is_active=True),
+            ]
+        )
+    async with sessions() as session, session.begin():
+        credential = await register_credential(
+            session,
+            services.secrets,
+            user_id=ADMIN,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="analysis",
+            secret=OPENAI_KEY,
+            salt="plugin-race",
+        )
+        session.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.EVERYONE,
+                agent="codex",
+                model="openai/gpt-6-luna",
+                picked_model="gpt-6-luna",
+                credential_id=credential.credential_id,
+            )
+        )
+        source = JobSubmission(
+            harbor_job_config={}, submitted_by=OWNER, status=RunStatus.SUCCEEDED
+        )
+        session.add(source)
+
+    async def slow_check(session, **_):  # noqa: ANN001, ANN202
+        """Hold the launch's transaction so the other click overlaps it."""
+        await asyncio.sleep(0.3)
+        return {}
+
+    monkeypatch.setattr(
+        plugin_runs, "validate_models_for_selected_credential", slow_check
+    )
+
+    async def click() -> UUID:
+        """One launch in its own transaction, as one request runs it."""
+        async with sessions() as session, session.begin():
+            analysis = await plugin_runs.launch_plugin_run(
+                session,
+                services,
+                get_api_settings(),
+                target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                "run-analysis",
+                catalogs=None,
+            )
+            return analysis.analysis_id
+
+    first, second = await asyncio.gather(click(), click())
+    async with sessions() as session:
+        queued = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
+
+    assert first == second
+    assert queued == 1
+
+
+async def test_the_legacy_round_route_lists_only_published_analyses(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """`GET /rounds/{id}/analyses` predates in-app runs and promises published reports
+    with a file count; a queued launch on the round stays off it."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == []
+
+
+async def test_the_legacy_round_route_limits_published_reports_not_launches(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """`limit` counts published reports: a newer queued launch does not push an older
+    ready report off a page of one."""
+    from datetime import timedelta
+
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    queued = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert queued is not None
+    ready = Analysis(
+        target_kind=queued.target_kind,
+        round_id=queued.round_id,
+        round_revision=queued.round_revision,
+        membership_digest=queued.membership_digest,
+        manifest_digest="sha256:" + "a" * 64,
+        file_count=1,
+        unpacked_bytes=1,
+        producer="run-analysis@1",
+        submitted_by=OWNER,
+        created_at=queued.created_at - timedelta(hours=1),
+    )
+    session.add(ready)
+    await session.commit()
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses",
+        params={"limit": 1},
+        headers=as_user(OWNER),
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [row["analysis_id"] for row in listed.json()] == [str(ready.analysis_id)]
+
+
+async def test_a_queued_round_run_stops_once_its_launcher_lost_the_contributor_role(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Security review (PR 827): the worker reads the launch's rules again before a
+    queued run starts, the round's contributor rule included."""
+    from test_dataset_reads_api import _stored_round
+
+    from ge_api.db.tables import User
+    from ge_core.models.user import Role as UserRole
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    analysis = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert analysis is not None
+    assert (
+        await plugin_runs.queued_run_refusal(session, analysis, "run-analysis") is None
+    )
+    owner = await session.get(User, OWNER)
+    assert owner is not None
+    owner.role = UserRole.LAB
+    await session.flush()
+
+    assert await plugin_runs.queued_run_refusal(session, analysis, "run-analysis") == (
+        "analyzing a round requires the contributor role"
+    )
+
+
+async def test_revoking_the_credential_cancels_the_runs_spending_it(
+    client, session, users
+) -> None:
+    """Codex security (PR 827): an admin who revokes the credential after a bad launch
+    cancels the analyses that hold it (the worker suite stops a running one)."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+    launched = await _launch(client, job_ids=[job.job_id])
+    assert launched.status_code == 201, launched.text
+
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=as_user(ADMIN)
+    )
+
+    assert revoked.status_code in (200, 204), revoked.text
+    session.expire_all()
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None and row.status == "cancelled"
+
+
+async def test_a_launch_takes_the_credential_admission_lock_a_revoke_takes(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 827): like every credential-funded launch, queueing a run serializes
+    with a revoke of its credential, so a revoke cannot miss it."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+    locked: list[str] = []
+    real = plugin_runs.lock_credential_admission_scope
+
+    async def recording(session, *, credential_id):  # noqa: ANN001, ANN202
+        """Note the credential whose admission is locked, then lock it."""
+        locked.append(str(credential_id))
+        await real(session, credential_id=credential_id)
+
+    monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", recording)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    assert locked == [credential_id]
+
+
+async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
+    client, session, users
+) -> None:
+    """With launch set to off, `/analyses/launch` refuses as the launch options say."""
+    await _set_up(client, launch="off")
+    job = await _job(session, OWNER)
+    before = await _counts(session)
+
+    refused = await _launch(client, job_ids=[job.job_id])
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "off")
+    assert await _counts(session) == before
+
+
+async def test_a_launch_records_the_pick_its_run_will_use(
+    client, session, users
+) -> None:
+    """Codex (PR 827): the queued analysis holds the credential, model id and options
+    checked at the click, so the worker never reads later settings."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None
+    assert (str(row.credential_id), row.picked_model, row.effort) == (
+        credential_id,
+        "gpt-6-luna",
+        "high",
+    )
+
+
+async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
+    client, session, users
+) -> None:
+    """Codex security (PR 827): a deleted admin's tombstone leaves `is_active` true;
+    their credential pays for no run, and the launcher hears the fixed message."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import Identity, IdentityDeletion
+
+    await _set_up(client)
+    job = await _job(session, OWNER)
+    session.add(Identity(provider="workos", subject="admin-sub", user_id=ADMIN))
+    session.add(
+        IdentityDeletion(
+            provider="workos",
+            subject="admin-sub",
+            event_id="evt-1",
+            deleted_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    before = await _counts(session)
+
+    refused = await _launch(client, job_ids=[job.job_id])
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
+async def test_only_the_launcher_and_admins_are_offered_cancel_on_a_round_analysis(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Every signed-in user reads a round analysis, but only its launcher or an admin
+    may cancel it, so the read says which: `can_cancel`."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    path = f"/analyses/{launched.json()['analysis_id']}"
+
+    reads = {
+        user: (await client.get(path, headers=as_user(user))).json()["can_cancel"]
+        for user in (OWNER, STRANGER, ADMIN)
+    }
+
+    assert launched.json()["can_cancel"] is True
+    assert reads == {OWNER: True, STRANGER: False, ADMIN: True}
+
+
+async def test_a_launch_reads_every_queued_candidates_jobs_in_one_query(
+    client, session, users
+) -> None:
+    """CI review (PR 827): matching a click to a queued run costs the same queries
+    however many runs the caller has queued."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.services.analyses import AnalysisTargetSpec
+    from ge_core.ports.identity import Principal, Role
+
+    await _set_up(client)
+    jobs = [(await _job(session, OWNER)).job_id for _ in range(4)]
+    for job_id in jobs[:3]:
+        queued = await _launch(client, job_ids=[job_id])
+        assert queued.status_code == 201, queued.text
+    calls = 0
+    execute = session.execute
+
+    async def counted(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Count the statement, then run it; `scalars` runs through here too."""
+        nonlocal calls
+        calls += 1
+        return await execute(*args, **kwargs)
+
+    session.execute = counted
+    try:
+        found = await plugin_runs._active_launch(
+            session,
+            AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(jobs[3],)),
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            "run-analysis",
+        )
+    finally:
+        del session.execute
+
+    assert found is None
+    assert calls == 3  # the lock, the candidates, and every candidate's jobs at once
+
+
+async def test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Principal (PR 827): a benchmark round's report is open to all; once it read a
+    private run, only admins and its launcher may read it."""
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    analysis_id = launched.json()["analysis_id"]
+
+    async def seen_by() -> dict[str, int]:
+        """Each reader's status reading the analysis."""
+        return {
+            user: (
+                await client.get(f"/analyses/{analysis_id}", headers=as_user(user))
+            ).status_code
+            for user in (OWNER, STRANGER, ADMIN)
+        }
+
+    public = await seen_by()
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None
+    row.public_inputs = False
+    await session.flush()
+
+    assert public == {OWNER: 200, STRANGER: 200, ADMIN: 200}
+    assert await seen_by() == {OWNER: 200, STRANGER: 404, ADMIN: 200}
+
+
+async def test_a_private_round_report_never_hides_an_older_public_one(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Gitar and Devin (PR 827): private round reports are filtered before the page
+    limit, so a member still sees the newest report they may read."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    older = await _launch(client, round_id=stored.round_id)
+    assert older.status_code == 201, older.text
+    row = await session.get(Analysis, UUID(older.json()["analysis_id"]))
+    assert row is not None
+    row.status = AnalysisStatus.FAILED
+    # One test transaction stamps both rows alike; the public one must be the older.
+    row.created_at = datetime.now(UTC) - timedelta(hours=1)
+    await session.flush()
+    newer = await _launch(client, round_id=stored.round_id)
+    assert newer.status_code == 201, newer.text
+    hidden = await session.get(Analysis, UUID(newer.json()["analysis_id"]))
+    assert hidden is not None
+    hidden.public_inputs = False
+    await session.flush()
+
+    page = await client.get(
+        "/analyses",
+        params={"round_id": str(stored.round_id), "limit": 1},
+        headers=as_user(STRANGER),
+    )
+
+    assert page.status_code == 200, page.text
+    assert [item["analysis_id"] for item in page.json()] == [
+        older.json()["analysis_id"]
+    ]

@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T22:16:03.257010+00:00"
+timestamp: "2026-10-12T05:47:05Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -24,6 +24,21 @@ verified:
     at: "2026-10-11T21:45:15Z"
     details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
     method: "Read against services/upload_sessions._finalize and routers/bundles, both calling follow_pushed_version; test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version covers the session route. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T05:47:05Z"
+    details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says Keep closes a failed delete while its fresh preview counts."
+    method: "Read the clause against confirmDelete in custom-benchmark-detail.tsx; the page test 'lets Keep close a failed delete while its fresh preview is still counting' fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T05:17:37Z"
+    details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says a failed delete previews again and a 404 there drops the row, since the delete committed and its answer was lost."
+    method: "Read the sentence against confirmDelete and dropDeleted in custom-benchmark-detail.tsx; the page test 'drops the row when a delete's response was lost but the version is gone' fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T04:55:51Z"
+    details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says the page rereads the task list, the repository import views and every run and run-group read after a delete."
+    method: "Read the sentence against refreshAfterDelete in custom-benchmark-detail.tsx; the page test 'deletes a task version only after a preview' fails before the change and passes after. The rest of the note was not re-read."
     status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
@@ -59,6 +74,10 @@ verified:
     at: "2026-10-11T11:23:39Z"
     details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
     method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
+    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
@@ -313,7 +332,9 @@ share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private.
+group's own 404, so a private benchmark's reports stay private. The benchmark card's
+"Analyze latest run" launches an in-app analysis of its newest run group, finished or not
+(2026-10-11; `okf/architectures/run-submission.md`, In-app plugin runs).
 
 A launch may name `task_drafts`, a map from member task id to the caller's draft of
 that task and its expected current revision (`with_task_drafts` in
@@ -428,13 +449,19 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked) with move and remove
-  kept local until "Save order", the launcher over the selection, the Runs tab,
+  kept local until "Save order", a row's Delete (2026-10-12: a preview counting the
+  version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
+  version and its runs at once, then rereads the task list, the repository import views
+  and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
+  delete committed with its answer lost, so the row goes; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
   and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
-  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member
-  repointed to a newer task version takes its older runs out of both lists. An empty benchmark says to fork into it, unless the reader cannot edit it
+  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's
+  Runs cell and its expansion count and list the runs of every version of its task, each
+  row naming its version (2026-10-12); the Runs tab still lists only the member versions' runs,
+  so a member repointed to a newer version takes its older runs out of that tab. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
   A repository benchmark also shows its repository, Import newest commit, and each

@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.analysis_targets import AnalysisTarget
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.base import Base, created_at, digest_check
 
 _TARGET_KINDS = ", ".join(repr(kind.value) for kind in AnalysisTarget)
+_STATUSES = ", ".join(repr(status.value) for status in AnalysisStatus)
+_LAUNCHES = ", ".join(repr(launch.value) for launch in PluginLaunch)
 
 
 class Analysis(Base):
@@ -51,6 +55,16 @@ class Analysis(Base):
             name="membership_digest_shape",
         ),
         digest_check("manifest_digest"),
+        sa.CheckConstraint(f"status IN ({_STATUSES})", name="status_known"),
+        # A launched analysis has its tree once its run files the report.
+        sa.CheckConstraint(
+            "(status = 'ready') = (manifest_digest IS NOT NULL)", name="ready_has_tree"
+        ),
+        sa.CheckConstraint(
+            "(manifest_digest IS NULL) = (file_count IS NULL) "
+            "AND (file_count IS NULL) = (unpacked_bytes IS NULL)",
+            name="tree_columns_together",
+        ),
         sa.Index("ix_analyses_round_created", "round_id", "created_at"),
         sa.Index("ix_analyses_group_created", "group_id", "created_at"),
     )
@@ -67,9 +81,34 @@ class Analysis(Base):
     group_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("run_groups.group_id", ondelete="CASCADE")
     )
-    manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    file_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    file_count: Mapped[int | None] = mapped_column(sa.Integer)
+    unpacked_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    status: Mapped[AnalysisStatus] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'ready'")
+    )
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    #: A launch's pick, copied from the plugin's settings at the click, so a later
+    #: settings change never alters a queued run; NULL for an upload.
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    effort: Mapped[str | None] = mapped_column(sa.Text)
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    #: False once a launch read a run no visitor may see: the report then goes only to
+    #: admins and its launcher (`analysis_facts`).
+    public_inputs: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    #: The Cloud Run execution running this plugin run; NULL for an upload.
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: Token counts the CLI reported for the run; NULL when it reported none.
+    input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     producer: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str | None] = mapped_column(sa.Text)
     submitted_by: Mapped[str | None] = mapped_column(
@@ -96,3 +135,36 @@ class AnalysisJob(Base):
         sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
         primary_key=True,
     )
+
+
+class PluginSettings(Base):
+    """An admin's settings for one in-app plugin, keyed by its manifest name: who may
+    launch it, and the run form's one-target pick its runs use."""
+
+    __tablename__ = "plugin_settings"
+    __table_args__ = (
+        sa.CheckConstraint(f"launch IN ({_LAUNCHES})", name="launch_known"),
+    )
+
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    launch: Mapped[PluginLaunch] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'everyone'")
+    )
+    #: The CLI (a pinned row with run instructions) and the model id it is run with.
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    #: The picker's own model id (`model` may be the catalog's Harbor name instead),
+    #: so the settings page reopens on the pick.
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    #: The picker's launch options; `reasoning_effort` becomes the CLI's effort.
+    agent_options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    #: An admin's own saved sign-in or API key, the only credential its runs use.
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    updated_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = created_at()

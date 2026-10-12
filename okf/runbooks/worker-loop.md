@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T20:02:21.091000+00:00"
+timestamp: "2026-10-12T03:00:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -22,6 +22,32 @@ verified:
     details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
     method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
     status: pass
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
+    method: "Diffed run-submission.md against origin/main: the only change is one verified entry; nothing this note cites from it moved. Not re-read otherwise."
+    status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:34:30Z"
+    details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission; the worker's held-job remap through admission_view is unchanged."
+    method: "Read the held-job remap sentence (admission_view); the worker does not call _admission or _enter_view."
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions; the worker loop is unchanged."
+    method: "Searched this note for runs.py, list_runs, GET /runs and versions; it describes the worker, not run listing reads."
+  - by: "claude/task-delete"
+    at: "2026-10-12T03:59:31Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs; no worker, queue or claim behavior changes. Searched this body for delete: its matches are worker cleanup paths this change does not touch."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs, so launches now produce the GPU-and-CPU groups this note's placement paragraph already describes."
+    method: "Read the group sizing paragraph (mixed GPU and CPU siblings) against the change; it needs no edit. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:52:27Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs and grader phase; its grader-phase passages (placement, the 182 capacity regrade) describe two-phase jobs, which keep that path; a job graded in place fails at the agent stage and never takes it. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."
@@ -31,6 +57,10 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the 'Plugin runs' section is rewritten for the redesign: no job kind or lane, PluginRunWorkflow on the control worker, the Cloud Run job and the two settings it needs."
+    method: "Read the section against ge_worker.plugin_runs (dispatch_start_plugin_runs, _ready's refusal), workflows/plugin_run.py and WorkerSettings.plugin_run_*; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:00:00Z"
@@ -881,8 +911,8 @@ For the initial rollout, migrate and restart evaluation workers predating this p
 
 The worker executes benchmarks populated through [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks) through the same run-group path.
 
-Owner-confirmed run deletion refuses retained regrade sources, recoverable group
-results and public canonical scores. A purged imported snapshot cannot supply
+Owner-confirmed run deletion refuses retained regrade sources (unless the regrade is
+selected too, then purged first), recoverable group results and public canonical scores. A purged imported snapshot cannot supply
 agent evidence for a later retry. See [run deletion](../architectures/run-submission.md).
 
 ## Skill2Env integration (2026-10-01)
@@ -919,3 +949,14 @@ The API now reports SQL and leaderboard admission timings separately through
 [`Server-Timing`](../architectures/gcp-control-plane.md#measuring-api-read-latency-2026-10-11).
 Use those measurements to distinguish page-query latency from worker dispatch
 latency before changing the worker count.
+
+## Plugin runs (2026-10-11)
+
+A plugin analysis is no job, so no lane claims it. The control worker's dispatcher pass
+`dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis
+(`ge_worker.plugin_runs`). It stages the inputs, writes the run's secret, runs one execution
+of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
+30 s, and always files the result and deletes the secret. A slow staging (a whole round's
+files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
+`GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
+launch saying the deployment has no plugin run job.

@@ -6,6 +6,16 @@ status: draft
 timestamp: "2026-10-08T18:54:43Z"
 tags: [workos, identity, security, migrations]
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
+    status: pass
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body names no steps, verifier mode, sandbox column, regrade or schema head. Not re-read otherwise."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     details: "Attestation only (ge-analyze, 2026-10-10): db/schema_revision.py moves ALEMBIC_HEAD to e4b7c2a91d35 for the analyses targets; nothing this note describes changed."

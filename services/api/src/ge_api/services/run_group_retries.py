@@ -206,6 +206,8 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     return sa.and_(
         _operator_retry_candidates(group),
         JobSubmission.failure_stage == "grader",
+        # Graded in place: Harbor cannot regrade the task, so Retry reruns it whole.
+        ~JobSubmission.sandbox_graded_in_place,
         ran_for_one_slot,
         sa.or_(
             output_ref_alone,
@@ -817,6 +819,8 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     reprocesses every trial the retained tree contains (Macroscope PR 244)."""
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
+    if source.sandbox_graded_in_place:
+        return False  # graded in place because Harbor cannot regrade its task
     if _is_grading_replacement(source.harbor_job_config):
         return True  # a regrade is single-slot by construction
     targets = source.harbor_job_config.get("agents")
@@ -1075,6 +1079,7 @@ def _build_frozen_replacement(
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
         sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
+        sandbox_graded_in_place=source.sandbox_graded_in_place,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
         max_attempts=source.max_attempts,

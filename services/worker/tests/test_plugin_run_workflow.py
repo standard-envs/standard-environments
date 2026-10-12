@@ -1,0 +1,225 @@
+"""`PluginRunWorkflow` stages, launches and follows a run until it ends, then files it
+and deletes its secret, whether it finished, failed to start or was cancelled."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from uuid import uuid4
+
+from temporalio import activity
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_worker.plugin_runs import Launched, Seen
+from ge_worker.workflows.plugin_run import PluginRunWorkflow
+
+LAUNCHED = Launched(
+    execution="projects/p/locations/r/jobs/ge-plugin-run/executions/e1",
+    secret_version="projects/p/secrets/ge-plugin-a/versions/1",
+    secret_ref="vault/ref",
+)
+
+
+class FakeRun:
+    """Activities recording each call: the stage's skill, the launch's result and the
+    states the polls see, in order."""
+
+    def __init__(
+        self,
+        *,
+        skill: str = "cas:sha256:" + "a" * 64 + "/analyze-runs",
+        launched: Launched = LAUNCHED,
+        states: tuple[ExecutionState, ...] = (ExecutionState.SUCCEEDED,),
+        launch_error: str | None = None,
+        poll_failures: int = 0,
+        hold_stage: asyncio.Event | None = None,
+    ) -> None:
+        """A run that goes as these arguments say; the first *poll_failures* looks
+        fail as a Cloud Run API outage would."""
+        self.skill, self.launched, self.states = skill, launched, list(states)
+        self.launch_error = launch_error
+        self.poll_failures = poll_failures
+        self.hold_stage = hold_stage
+        self.calls: list[tuple[str, object]] = []
+
+    @activity.defn(name="plugin_run_stage")
+    async def stage(self, analysis_id: str) -> str:
+        """The staged skill, or "" when the analysis is no longer queued."""
+        self.calls.append(("stage", analysis_id))
+        if self.hold_stage is not None:
+            await self.hold_stage.wait()
+        return self.skill
+
+    @activity.defn(name="plugin_run_launch")
+    async def launch(self, analysis_id: str, skill: str) -> Launched:
+        """The started execution, or the refusal that stops it starting."""
+        self.calls.append(("launch", skill))
+        if self.launch_error:
+            raise RuntimeError(self.launch_error)
+        return self.launched
+
+    @activity.defn(name="plugin_run_poll")
+    async def poll(self, analysis_id: str, execution: str) -> Seen:
+        """The next state."""
+        self.calls.append(("poll", execution))
+        if self.poll_failures:
+            self.poll_failures -= 1
+            raise RuntimeError("503 Service Unavailable")
+        return Seen(state=self.states.pop(0), message="exit 137")
+
+    @activity.defn(name="plugin_run_finish")
+    async def finish(
+        self, analysis_id: str, seen: Seen, launched: Launched | None = None
+    ) -> None:
+        """Record how the run is filed."""
+        self.calls.append(("finish", (seen.state, launched)))
+
+
+async def _run(fake: FakeRun) -> list[tuple[str, object]]:
+    """Run the workflow once against *fake*; the calls it made."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+    return fake.calls
+
+
+async def test_a_run_is_followed_until_it_ends_then_filed() -> None:
+    """Polls continue while the execution runs; the end is filed with the launch."""
+    fake = FakeRun(
+        states=(
+            ExecutionState.RUNNING,
+            ExecutionState.RUNNING,
+            ExecutionState.SUCCEEDED,
+        )
+    )
+
+    calls = await _run(fake)
+
+    assert [name for name, _ in calls] == [
+        "stage",
+        "launch",
+        "poll",
+        "poll",
+        "poll",
+        "finish",
+    ]
+    assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+
+
+async def test_a_launch_that_fails_is_still_filed_and_its_secret_deleted() -> None:
+    """A refused launch ends in finish, failed, with nothing launched to follow."""
+    calls = await _run(FakeRun(launch_error="the plugin's credential is not usable"))
+
+    assert [name for name, _ in calls] == ["stage", "launch", "finish"]
+    assert calls[-1] == ("finish", (ExecutionState.FAILED, None))
+
+
+async def test_a_run_cancelled_before_staging_starts_nothing() -> None:
+    """An analysis no longer queued is filed cancelled without a launch."""
+    calls = await _run(FakeRun(skill=""))
+
+    assert [name for name, _ in calls] == ["stage", "finish"]
+    assert calls[-1] == ("finish", (ExecutionState.CANCELLED, None))
+
+
+async def test_a_run_cancelled_before_launch_is_filed_cancelled() -> None:
+    """A launch that finds the analysis cancelled starts nothing and is filed so."""
+    empty = Launched(execution="", secret_version="", secret_ref="")
+
+    calls = await _run(FakeRun(launched=empty))
+
+    assert [name for name, _ in calls] == ["stage", "launch", "finish"]
+    assert calls[-1] == ("finish", (ExecutionState.CANCELLED, empty))
+
+
+async def test_a_short_cloud_run_outage_does_not_fail_a_running_run() -> None:
+    """CodeRabbit (PR 827): five failed looks in a row are an outage, not the run's
+    end; following resumes and the run is filed as it ended."""
+    calls = await _run(FakeRun(poll_failures=5))
+
+    assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+
+
+async def test_an_outage_past_half_an_hour_ends_the_run_failed_and_still_filed() -> (
+    None
+):
+    """CI review (PR 827): once failed looks pass `_POLL_OUTAGE`, the run is filed
+    failed with its launch, so finish stops the execution and deletes its secret."""
+    fake = FakeRun(poll_failures=10_000)
+
+    calls = await _run(fake)
+
+    polls = sum(1 for name, _ in calls if name == "poll")
+    assert polls > 5
+    assert calls[-1] == ("finish", (ExecutionState.FAILED, LAUNCHED))
+
+
+async def test_a_cancelled_workflow_still_files_and_cleans_up() -> None:
+    """Review (PR 827): an operator cancelling the workflow mid-run still gets the
+    finish step, told the run was cancelled so it stops the execution."""
+    import asyncio
+
+    fake = FakeRun(states=(ExecutionState.RUNNING,) * 1000)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not any(name == "poll" for name, _ in fake.calls):
+                await asyncio.sleep(0.05)
+            await handle.cancel()
+            with contextlib.suppress(Exception):
+                await handle.result()
+
+    assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, LAUNCHED))
+
+
+async def test_a_workflow_cancelled_during_staging_is_filed_cancelled() -> None:
+    """gitar (PR 827): a cancel that lands while an activity runs arrives as an
+    ActivityError wrapping Temporal's CancelledError; it is filed cancelled too."""
+    release = asyncio.Event()
+    fake = FakeRun(hold_stage=release)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not fake.calls:
+                await asyncio.sleep(0.05)
+            await handle.cancel()
+            with contextlib.suppress(Exception):
+                await handle.result()
+            release.set()
+
+    assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, None))

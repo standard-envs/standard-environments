@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { AnalyzeButton } from "@/components/analyze-control";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,7 @@ import {
   useDatasets,
 } from "@/data/hooks";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
-import { useIdentity } from "@/lib/identity";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -245,6 +246,7 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
 
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
+  const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
@@ -339,7 +341,11 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                         <Link className="text-accent underline-offset-2 hover:underline" href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
                           View analysis
                         </Link>
-                      ) : "—"}
+                      ) : canAnalyze && row.roundId ? null : "—"}
+                      {/* Only contributors and admins may launch a round analysis. */}
+                      {canAnalyze && row.roundId ? (
+                        <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />
+                      ) : null}
                     </td>
                   </tr>
                 );

@@ -1,0 +1,10 @@
+{
+  "status": 404,
+  "body": {
+    "error": {
+      "code": 404,
+      "message": "Resource 'ge-probe-plugin-run-nope' of kind 'EXECUTION' in region 'us-east1' in project 'general-envs-poc-20260824' does not exist.",
+      "status": "NOT_FOUND"
+    }
+  }
+}

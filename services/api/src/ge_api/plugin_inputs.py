@@ -1,0 +1,448 @@
+"""A plugin run's inputs: the read routes' responses for its target, recorded as the
+launcher, and each served run file staged in the CAS, for `ra_fetch.py --recorded`."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import Awaitable, Iterator
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.analysis_targets import AnalysisTarget
+from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
+
+# Review (PR 827), by design: the recorder calls the read routes themselves, so the
+# recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
+# a service copy would be a second owner of that schema to keep in step.
+from ge_api.routers.jobs import get_job
+from ge_api.routers.rounds import read_completed_round
+from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
+from ge_api.routers.tasks import get_task
+from ge_api.routers.trials import get_trial
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
+from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    list_run_files,
+    open_run_file_download,
+    resolve_trial_artifacts,
+)
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services, build_object_storage
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import (
+    Plugin,
+    publish_skill,
+)
+
+#: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
+RESPONSES_FILE = "responses.json"
+#: A trial's files stream into the CAS this many at a time (each read once to size it).
+STAGE_CONCURRENCY = 16
+#: Lineage rows read per call while recording a run group's whole lineage.
+_LINEAGE_PAGE = 500
+
+
+@dataclass(frozen=True)
+class RunReads:
+    """The stores the run routes read from, built as the API's dependencies are."""
+
+    services: Services
+    api_settings: ApiSettings
+    artifact_storage: ObjectStorage
+    original_storage: ObjectStorage
+    lane_outputs: LaneOutputStorage
+    live_relays: LiveRelayStore
+
+
+def run_reads(services: Services, api_settings: ApiSettings) -> RunReads:
+    """The stores `ge_api.deps` hands the routes, for a caller outside a request."""
+    artifact_storage = build_object_storage(services.settings)
+    return RunReads(
+        services=services,
+        api_settings=api_settings,
+        artifact_storage=artifact_storage,
+        original_storage=build_private_evidence_storage(
+            services.settings, api_settings, artifact_storage
+        ),
+        lane_outputs=lane_output_storage_for(services.settings, services.storage),
+        live_relays=live_relay_store_for(services.settings),
+    )
+
+
+class _Recorder:
+    """One target's recorded responses, by the path `ra_fetch` requests."""
+
+    def __init__(
+        self, session: AsyncSession, reads: RunReads, principal: Principal
+    ) -> None:
+        """A recorder reading as *principal*."""
+        self.session = session
+        self.reads = reads
+        self.principal = principal
+        self.responses: dict[str, Any] = {}
+
+    async def read(self, route: str, call: Awaitable[Any]) -> Any | None:
+        """The route's body, recorded; None (and nothing recorded) when it is a 404."""
+        try:
+            body = jsonable_encoder(await call)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        self.responses[route] = body
+        return body
+
+    async def job(self, job_id: str) -> dict[str, Any] | None:
+        """One job and every trial and task it names."""
+        p, s = self.principal, self.session
+        job = await self.read(
+            f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))
+        )
+        if job is None:
+            return None
+        for trial_id in job["trial_ids"]:
+            await self.read(
+                f"/trials/{trial_id}",
+                get_trial(p, s, self.reads.services, UUID(str(trial_id))),
+            )
+        await self.task(job["task_id"])
+        return job
+
+    async def task(self, task_id: str | None) -> None:
+        """One task, once."""
+        route = f"/tasks/{task_id}"
+        if task_id is not None and route not in self.responses:
+            storage = self.reads.services.storage
+            await self.read(
+                route, get_task(self.principal, self.session, storage, UUID(task_id))
+            )
+
+    async def group(self, group_id: UUID) -> list[str]:
+        """A run group and its whole lineage, merged into one page; its job ids."""
+        p, s = self.principal, self.session
+        if (
+            await self.read(f"/run-groups/{group_id}", get_run_group(p, s, group_id))
+            is None
+        ):
+            return []
+        items: list[Any] = []
+        cursor: str | None = None
+        while True:
+            page = jsonable_encoder(
+                await list_run_group_lineage(
+                    p, s, self.reads.api_settings, group_id, _LINEAGE_PAGE, cursor
+                )
+            )
+            items += page["items"]
+            cursor = page.get("next_cursor")
+            if not cursor:
+                break
+        self.responses[f"/run-groups/{group_id}/lineage"] = {
+            **page,
+            "items": items,
+            "next_cursor": None,
+        }
+        return [str(row["job_id"]) for row in items]
+
+
+async def record_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+    found: Plugin,
+    *,
+    seen: dict[str, Any] | None = None,
+) -> list[LayerEntry]:
+    """Record *spec*'s responses as *principal* (copied into *seen* when given) and
+    stage each served run file; returns the inputs folder's entries, all in the CAS."""
+    recorder = _Recorder(session, reads, principal)
+    if spec.kind is AnalysisTarget.ROUND:
+        assert spec.round_id is not None
+        found_round = await recorder.read(
+            f"/rounds/{spec.round_id}",
+            read_completed_round(principal, session, spec.round_id),
+        )
+        job_ids = [str(m["job_id"]) for m in (found_round or {}).get("members", [])]
+    elif spec.kind is AnalysisTarget.RUN_GROUP:
+        assert spec.group_id is not None
+        job_ids = await recorder.group(spec.group_id)
+    else:
+        job_ids = [str(job_id) for job_id in spec.job_ids]
+    trial_ids: list[str] = []
+    for job_id in dict.fromkeys(job_ids):
+        job = await recorder.job(job_id)
+        trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
+    entries: list[LayerEntry] = []
+    for trial_id in dict.fromkeys(trial_ids):
+        entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
+    if seen is not None:
+        seen.update(recorder.responses)
+    body = json.dumps(recorder.responses, sort_keys=True).encode()
+    stored = await reads.services.storage.put_bytes(body)
+    entries.append(LayerEntry(RESPONSES_FILE, stored.digest, len(body)))
+    return entries
+
+
+async def _stage_trial(
+    recorder: _Recorder, trial_id: UUID, omit_suffixes: tuple[str, ...]
+) -> list[LayerEntry]:
+    """Record a trial's run-folder listing and stage each file the plugin would
+    download, scrubbed as the download route serves it, under files/<trial_id>/."""
+    reads = recorder.reads
+    resolved = await resolve_trial_artifacts(
+        recorder.session,
+        recorder.principal,
+        trial_id,
+        storage=reads.artifact_storage,
+        original_storage=reads.original_storage,
+        lane_output_storage=reads.lane_outputs,
+    )
+    if resolved is None:
+        return []
+    entries: list[LayerEntry] = []
+    # Review (PR 827), the principal's call: these are the run's own artifacts, staged
+    # for a credentialed agent; the platform is internal, so that exposure is accepted
+    # (`plugin_runs.launch_plugin_run` names the decision).
+    try:
+        listing = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
+        recorder.responses[f"/trials/{trial_id}/files"] = listing
+        paths = [
+            row["path"]
+            for row in listing["files"]
+            if row["downloadable"] and not _omitted(row["path"], omit_suffixes)
+        ]
+        pool = asyncio.Semaphore(STAGE_CONCURRENCY)
+        failed = asyncio.Event()
+
+        async def stage(path: str) -> LayerEntry | None:
+            """One file into the CAS, at most `STAGE_CONCURRENCY` at a time; none
+            starts once another has failed."""
+            async with pool:
+                if failed.is_set():
+                    return None
+                return await _stage_file(reads.services.storage, resolved, path)
+
+        tasks = [asyncio.create_task(stage(path)) for path in paths]
+        try:
+            # `wait` never cancels the tasks it waits on: a cancel cannot stop a read
+            # running in a thread, so every read finishes before `resolved` closes.
+            if tasks:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            failure = next(
+                (
+                    task.exception()
+                    for task in tasks
+                    if task.done() and task.exception()
+                ),
+                None,
+            )
+            if failure is not None:
+                raise failure
+            staged = [task.result() for task in tasks]
+        except BaseException:
+            failed.set()  # queued files skip
+            if tasks:
+                await asyncio.shield(asyncio.wait(tasks))
+            raise
+        for path, entry in zip(paths, staged, strict=True):
+            if entry is not None:
+                entries.append(
+                    LayerEntry(f"files/{trial_id}/{path}", entry.digest, entry.size)
+                )
+    finally:
+        await resolved.aclose()
+    return entries
+
+
+def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
+    """The run folder's every file in one listing, walked by directory when the
+    one-call listing is cut, as `ra_fetch.list_files` would walk it. Blocking."""
+    whole = list_run_files(resolved)
+    if not whole.truncated:
+        return {"files": whole.files, "truncated": False, "directories": []}
+    files: list[Any] = []
+    cut = False
+    queue = [""]
+    while queue:
+        # "" is the root directory, as the route reads `directory=`; None, the cut list.
+        page = list_run_files(resolved, queue.pop())
+        files += page.files
+        queue += page.directories
+        cut = cut or page.truncated
+    # A directory past the cap stays cut; replay then names it a `listing_cut`.
+    return {"files": files, "truncated": cut, "directories": []}
+
+
+def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
+    """Whether the plugin leaves *path* on the platform (`ra_fetch.omit_reason`)."""
+    # Review (PR 827), shown edge-case: the suffixes are the manifest's one data file,
+    # and on replay `ra_fetch.omit_reason` re-applies its own rule to every recorded
+    # row, so this only decides what is staged, never what the plugin reads.
+    parts = PurePosixPath(path).parts
+    unsafe = not parts or path.startswith("/") or ".." in parts
+    return unsafe or parts[-1].lower().endswith(omit_suffixes)
+
+
+async def _stage_file(
+    storage: ObjectStorage, resolved: ResolvedTrialArtifacts, path: str
+) -> LayerEntry | None:
+    """One served file into the CAS: a pass to size it, then a streamed store."""
+    # Review (PR 827), shown invalid: both passes read one stored tree, whose files are
+    # digest-named blobs a running job cannot grow; an unfinished trial has no shipped
+    # tree yet, so it lists no files to stage.
+    size = await asyncio.to_thread(_served_size, resolved, path)
+    if size is None:
+        return None
+    download = await asyncio.to_thread(open_run_file_download, resolved, path)
+    if download is None:
+        return None
+    with io.BufferedReader(_ChunkReader(download.chunks)) as reader:
+        stored = await storage.put_stream(reader, size=size)
+    return LayerEntry(path, stored.digest, size)
+
+
+def _served_size(resolved: ResolvedTrialArtifacts, path: str) -> int | None:
+    """The scrubbed file's size, read once and discarded; None when it is not served."""
+    download = open_run_file_download(resolved, path)
+    if download is None:
+        return None
+    return sum(len(chunk) for chunk in _bytes(download.chunks))
+
+
+def _bytes(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
+    """The download's chunks as bytes, as the download route encodes them."""
+    for chunk in chunks:
+        yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+
+
+class _ChunkReader(io.RawIOBase):
+    """A forward reader over a download's chunks, for `put_stream`."""
+
+    def __init__(self, chunks: Iterator[str | bytes]) -> None:
+        """A reader that pulls from *chunks* as it is read."""
+        self._source = chunks
+        self._chunks = _bytes(chunks)
+        self._pending = b""
+
+    def close(self) -> None:
+        """Close the download's stream too, whether or not it was read to the end."""
+        close = getattr(self._source, "close", None)
+        if close is not None:
+            close()
+        super().close()
+
+    def readable(self) -> bool:
+        """It is read, never written."""
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        """Fill *buffer* from the next chunks; 0 once they are spent."""
+        while not self._pending:
+            chunk = next(self._chunks, None)
+            if chunk is None:
+                return 0
+            self._pending = chunk
+        count = min(len(buffer), len(self._pending))
+        buffer[:count] = self._pending[:count]
+        self._pending = self._pending[count:]
+        return count
+
+
+def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
+    """Label a round analysis with the revision and membership its inputs recorded,
+    which the round may have moved to since the click."""
+    found = recorded.get(f"/rounds/{analysis.round_id}") if analysis.round_id else None
+    if found:
+        analysis.round_revision = found["revision"]
+        analysis.membership_digest = found["membership_digest"]
+
+
+async def public_inputs(
+    session: AsyncSession, recorded: dict[str, Any], launcher: str | None
+) -> bool:
+    """Whether every job *recorded* read is the launcher's own: `GET /jobs/{id}` and a
+    run's files go to its owner and admins, so a report holding another's is private."""
+    read = [
+        UUID(route.removeprefix("/jobs/"))
+        for route in recorded
+        if route.startswith("/jobs/") and route.count("/") == 2
+    ]
+    if not read:
+        return True
+    # Review (PR 827), shown invalid: a job's owner is set when it is created and never
+    # moved (retries and imports copy it); only a deleted account clears it, and the
+    # report was already open while its launcher owned every run it read.
+    others = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(read),
+            JobSubmission.submitted_by.is_distinct_from(launcher),
+        )
+    )
+    return not others
+
+
+@dataclass(frozen=True)
+class StagingTarget:
+    """What staging reads, taken from the analysis in a short transaction."""
+
+    spec: AnalysisTargetSpec
+    principal: Principal
+
+
+async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
+    """*analysis*'s target and the principal its inputs are recorded as."""
+    job_ids = await session.scalars(
+        sa.select(AnalysisJob.job_id)
+        .where(AnalysisJob.analysis_id == analysis.analysis_id)
+        .order_by(AnalysisJob.job_id)
+    )
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget(analysis.target_kind),
+        round_id=analysis.round_id,
+        group_id=analysis.group_id,
+        job_ids=tuple(job_ids),
+    )
+    launcher = analysis.submitted_by
+    if launcher is None:
+        raise ValueError(f"analysis {analysis.analysis_id} has no launcher")
+    role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
+    # Every target reads as its launcher: an admin may analyze any run, owned or not.
+    principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
+    return StagingTarget(spec, principal)
+
+
+async def stage_plugin_run(
+    target: StagingTarget,
+    found: Plugin,
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    reads: RunReads,
+) -> tuple[str, dict[str, Any]]:
+    """Record *target* and publish *found*'s skill with those inputs inside, holding no
+    transaction across the upload; the skill's reference and the recorded responses."""
+    # Review (PR 827), shown invalid: no transaction is held across a trial's uploads.
+    # `resolve_trial_artifacts` closes this session before it opens a stored tree (lane
+    # bucket or CAS, the only kind this deployment keeps), as the routes do.
+    recorded: dict[str, Any] = {}
+    async with sessionmaker() as reading:
+        entries = await record_inputs(
+            reading, reads, target.principal, target.spec, found, seen=recorded
+        )
+    return await publish_skill(found, reads.services.storage, entries), recorded
