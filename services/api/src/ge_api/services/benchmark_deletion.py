@@ -144,15 +144,15 @@ async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmi
     )
 
 
-async def _submitters(session: AsyncSession, benchmark_id: UUID) -> set[str]:
-    """Everyone who launched a run of this benchmark; the delete covers all of them."""
-    return set(
-        await session.scalars(
-            sa.select(JobSubmission.submitted_by)
-            .where(JobSubmission.job_id.in_(_job_ids(benchmark_id)))
-            .distinct()
-        )
+async def _submitters(session: AsyncSession, benchmark: CustomBenchmark) -> set[str]:
+    """The owner and whoever launched a run group on it (only the owner or an admin
+    may, `load_owned`); a run anyone else submitted is held back, never deleted."""
+    launchers = await session.scalars(
+        sa.select(RunGroup.submitted_by)
+        .where(RunGroup.custom_benchmark_id == benchmark.benchmark_id)
+        .distinct()
     )
+    return {benchmark.owner_id, *launchers}
 
 
 async def preview_benchmark_deletion(
@@ -166,7 +166,7 @@ async def preview_benchmark_deletion(
         session,
         benchmark.owner_id,
         finished,
-        submitters=await _submitters(session, benchmark_id),
+        submitters=await _submitters(session, benchmark),
     )
     await session.commit()
     return BenchmarkDeletionPreview(
@@ -193,7 +193,7 @@ async def delete_benchmark(
     benchmark when no run is left; otherwise it is archived for later (D3, D4)."""
     benchmark, _ = await _deletable(session, principal, benchmark_id)
     owner_id = benchmark.owner_id
-    submitters = await _submitters(session, benchmark_id)
+    submitters = await _submitters(session, benchmark)
     await session.commit()
     # The token is spent and checked first, so a refused confirm cancels nothing.
     outcome = await delete_owned_runs(

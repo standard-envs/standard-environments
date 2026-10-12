@@ -203,22 +203,22 @@ async def freeze_deletable_runs(
 ) -> tuple[str, datetime, list[UUID], int]:
     """Freezes up to 200 of `ids` that may go together, regrades before their sources;
     returns the token, its expiry, the frozen ids and how many of `ids` qualify now."""
-    eligible: list[JobSubmission] = []
-    for start in range(0, len(ids), _ELIGIBLE_CHUNK):
-        chunk = ids[start : start + _ELIGIBLE_CHUNK]
-        eligible += await _eligible(session, owner_id, chunk, submitters=submitters)
-    by_id = {job.job_id: job for job in eligible}
-    chosen = [by_id[i] for i in (await _children_first(session, eligible))]
-    chosen = chosen[:MAX_SELECTED_RUNS]
-    # A source cut off from its regrade is held back by it; drop it to the next round.
-    while True:
-        kept = await _eligible(
-            session, owner_id, [job.job_id for job in chosen], submitters=submitters
-        )
-        if len(kept) == len(chosen):
-            break
-        kept_ids = {job.job_id for job in kept}
-        chosen = [job for job in chosen if job.job_id in kept_ids]
+
+    async def closed(jobs_ids: list[UUID]) -> list[JobSubmission]:
+        """The runs among `jobs_ids` that qualify together: a source whose regrade is
+        not among them is held back by it, so drop it until nothing more drops."""
+        while True:
+            kept: list[JobSubmission] = []
+            for start in range(0, len(jobs_ids), _ELIGIBLE_CHUNK):
+                chunk = jobs_ids[start : start + _ELIGIBLE_CHUNK]
+                kept += await _eligible(session, owner_id, chunk, submitters=submitters)
+            if len(kept) == len(jobs_ids):
+                return kept
+            jobs_ids = [job.job_id for job in kept]
+
+    eligible = await closed(ids)
+    ordered = await _children_first(session, eligible)
+    chosen = await closed(ordered[:MAX_SELECTED_RUNS])
     frozen = [job.job_id for job in chosen]
     token, expires = await _freeze(session, owner_id, frozen, chosen)
     return token, expires, frozen, len(eligible)

@@ -434,3 +434,27 @@ async def test_eligibility_is_asked_in_bounded_chunks(
 
     assert (preview["deletable"], preview["later"]) == (1, 1)
     assert sizes and max(sizes) == 1
+
+
+async def test_a_regrade_someone_else_submitted_is_held_back_not_deleted(
+    client, session, users
+) -> None:
+    """Security review: the delete reaches only the owner's runs and those of whoever
+    launched a group on the benchmark, never another user's regrade."""
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    source, _ = await rounds._trial(session, group, tasks[0])
+    regrade, _ = await rounds._trial(
+        session, group, tasks[0], member=False, submitted_by=STRANGER
+    )
+    regrade.source_agent_job_id = source.job_id
+    await session.flush()
+    regrade_id = regrade.job_id
+
+    preview = (await _preview(client, benchmark)).json()
+    assert (preview["deletable"], preview["held_back"]) == (0, 2)
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert (done["outcome"], done["remaining"]) == ("archived", 2)
+    purged = JobSubmission.purged_at
+    assert await _column(session, purged, JobSubmission.job_id == regrade_id) is None
