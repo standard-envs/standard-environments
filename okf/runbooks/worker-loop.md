@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-12T03:00:00Z"
+timestamp: "2026-10-12T10:01:40Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -21,6 +21,11 @@ verified:
     at: "2026-10-12T10:50:00Z"
     details: "Plugin-run settings from Terraform (2026-10-12): the plugin-run paragraph adds that on the main VM both settings come from Terraform through deploy.env."
     method: "Read the added clause against compose.yaml's worker environment and ge-release.sh's deploy.env lines. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/drop-this-version-marker"
+    at: "2026-10-12T10:01:40Z"
+    details: "Attestation only (Version column, 2026-10-12): run-submission.md, which this note depends on, now says the runs table's Version column carries no mark for the row's own version; this note describes no runs table."
+    method: "Searched the body for version column, this version, task_version and CompletedRunsTable; the only hits (worker-loop.md) are about installing a version of the API, unrelated. The rest of the note was not re-read."
     status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
