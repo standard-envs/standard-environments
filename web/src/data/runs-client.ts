@@ -69,6 +69,7 @@ export const sandboxStageSchema = z.union([
 export const RUN_PARAM = {
   status: "status",
   taskId: "task_id",
+  allVersions: "all_versions",
   dataset: "dataset",
   customBenchmark: "custom_benchmark",
   grouped: "grouped",
@@ -143,6 +144,7 @@ const runWireSchema = z.object({
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
   task_name: z.string().nullable().default(null),
+  task_version: z.number().int().nullable().default(null),
   task_org: z.string().nullable().default(null),
   dataset_id: z.string().uuid().nullable().default(null),
   dataset_name: z.string().nullable().default(null),
@@ -225,6 +227,8 @@ export interface Run {
   readonly jobId: string;
   readonly taskId: string | null;
   readonly taskName: string | null;
+  /** Which version of the task ran; runs listed across versions show it. */
+  readonly taskVersion: number | null;
   readonly org: string | null;
   /** The benchmark this run's task belongs to; the first aggregation level. */
   readonly dataset: string | null;
@@ -341,6 +345,8 @@ export interface TaskRunBatchPage {
 export interface RunQuery {
   readonly status?: RunStatus;
   readonly taskId?: string;
+  /** With `taskId`: the runs of every version of that task. */
+  readonly allVersions?: boolean;
   readonly dataset?: string;
   readonly customBenchmark?: string;
   readonly grouped?: boolean;
@@ -431,6 +437,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     jobId: wire.job_id,
     taskId: wire.task_id,
     taskName: wire.task_name,
+    taskVersion: wire.task_version,
     org: wire.task_org,
     /* Group by the human name, fall back to the id — a run whose task left
        its dataset still lands in a bucket rather than vanishing. */
@@ -483,6 +490,7 @@ export function runQueryString(query: RunQuery): string {
   const params = new URLSearchParams();
   if (query.status) params.set(RUN_PARAM.status, query.status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
+  if (query.taskId && query.allVersions) params.set(RUN_PARAM.allVersions, "true");
   if (query.dataset) params.set(RUN_PARAM.dataset, query.dataset);
   if (query.customBenchmark) {
     params.set(RUN_PARAM.customBenchmark, query.customBenchmark);
