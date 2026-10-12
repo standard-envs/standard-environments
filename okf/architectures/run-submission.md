@@ -2275,8 +2275,9 @@ records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh 
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
 However the CLI ended (finished, failed, timed out or refused at the check or the report), the
-entrypoint first keeps the run's traces under `plugin-runs/<analysis_id>/traces/`
-(`plugin_exec.store_traces`), whole and uncapped:
+entrypoint writes `result.json` and only then keeps the run's traces under
+`plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
+container killed during that upload still leaves the result the run is filed from:
 - `cli/`: the CLI's stdout events, its stderr and the check's output;
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and

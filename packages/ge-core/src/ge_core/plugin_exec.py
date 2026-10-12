@@ -507,10 +507,11 @@ async def run_plugin(
     binary: Path,
     launcher: Path = SANDBOX,
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
+    on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
     traces: TraceStore | None = None,
 ) -> PluginResult:
     """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
-    that HOME, store its report, and keep its traces in *traces* however it ended."""
+    that HOME, store its report, hand the result to *on_result*, then keep traces."""
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
@@ -584,7 +585,9 @@ async def run_plugin(
                     "refreshed sign-in not handed back: %s", type(exc).__name__
                 )
         usage = parse_usage(stdout_path)
-        try:
+
+        async def ended() -> PluginResult:
+            """The run's result once the CLI has exited, its report stored."""
             if timed_out:
                 return PluginResult(
                     exit_code=-1,
@@ -614,6 +617,14 @@ async def run_plugin(
             # A clean exit with nothing written: what the agent last said is the reason.
             error = last_message(stdout_path, material) if report is None else None
             return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+
+        try:
+            result = await ended()
+            if on_result is not None:
+                # Written before the traces: their upload is uncapped, and a container
+                # killed during it must still leave the result the run is filed from.
+                await on_result(result)
+            return result
         finally:
             if traces is not None:
                 try:
@@ -669,9 +680,15 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             client.transport.close()
 
+    async def written(result: PluginResult) -> None:
+        """Write the run's result document, which the worker files the run from."""
+        await named.write(
+            result_name(order.analysis_id), result.model_dump_json().encode()
+        )
+
     async def _run() -> PluginResult:
         """Run the order and write its result, whatever the CLI did."""
-        result = await run_plugin(
+        return await run_plugin(
             order,
             found=found,
             storage=storage,
@@ -679,12 +696,9 @@ def main(argv: list[str] | None = None) -> int:
             work=args.work,
             binary=Path(binary),
             on_rotation=rotated,
+            on_result=written,
             traces=named,
         )
-        await named.write(
-            result_name(order.analysis_id), result.model_dump_json().encode()
-        )
-        return result
 
     result = asyncio.run(_run())
     logger.info("plugin run %s exited %s", order.analysis_id, result.exit_code)

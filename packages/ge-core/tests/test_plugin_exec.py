@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import json
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -208,6 +209,7 @@ async def _run(
     events: list[dict] | None = None,
     check: tuple[str, ...] = (),
     traces: LocalNamedObjectStore | None = None,
+    on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
@@ -237,6 +239,7 @@ async def _run(
         binary=binary,
         launcher=launcher,
         on_rotation=rotated,
+        on_result=on_result,
         traces=traces,
     )
     return result, json.loads(seen.read_text()), storage
@@ -854,6 +857,40 @@ async def test_one_trace_that_fails_to_upload_leaves_the_rest_and_the_result(
     assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in kept
     assert result.report is not None and result.error is None
     assert not list((tmp_path / "work").glob("masked-*"))
+
+
+class _Ordered(LocalNamedObjectStore):
+    """A bucket that records the order its traces arrive in."""
+
+    def __init__(self, root: Path, order: list[str]) -> None:
+        super().__init__(root)
+        self.order = order
+
+    async def write_file(self, name: str, path: Path) -> None:
+        """Note the trace, then keep it."""
+        self.order.append("trace")
+        await super().write_file(name, path)
+
+
+async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) -> None:
+    """Gitar (PR 883): traces are uncapped, so the result the run is filed from is
+    written first; a container killed during the upload still leaves it."""
+    order: list[str] = []
+
+    async def written(result: PluginResult) -> None:
+        """Record that the result went out."""
+        order.append("result")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS,
+        traces=_Ordered(tmp_path / "bucket", order),
+        on_result=written,
+    )
+
+    assert order[0] == "result" and order.count("result") == 1
+    assert order.count("trace") == 4
 
 
 async def test_a_timed_out_run_still_keeps_its_traces(
