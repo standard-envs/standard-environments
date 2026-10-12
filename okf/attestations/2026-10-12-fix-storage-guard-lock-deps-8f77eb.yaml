@@ -1,0 +1,7 @@
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/fix-storage-guard-lock-deps"
+  at: "2026-10-12T17:21:21Z"
+  kind: reread
+  status: pass
+  method: "Read the removed-surface list's boto3 bullet against test_storage_removal_guard.py (_owned_surfaces, _first_party_lock_findings) and uv.lock (litellm 1.99.4 requires boto3; no editable or virtual package names it). Other sections not re-read."
+  details: "The guard now checks uv.lock by our packages' own dependencies; boto3 is in the lock only as LiteLLM's."

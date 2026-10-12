@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tomllib
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UNOWNED_DIRS = {
@@ -46,6 +48,22 @@ def _forbidden_surface_match(line: str, toml_section: str) -> re.Match[str] | No
     ):
         return None
     return match
+
+
+def _first_party_lock_findings(lock: dict[str, Any]) -> list[str]:
+    """Forbidden names our own lock packages depend on; a third party's own needs
+    (LiteLLM requires boto3 from 1.98.0) are not a surface we own."""
+    findings: list[str] = []
+    for package in lock.get("package", []):
+        if not {"editable", "virtual"} & set(package.get("source", {})):
+            continue
+        groups = [package.get("dependencies", [])]
+        for extra in ("optional-dependencies", "dev-dependencies"):
+            groups.extend(package.get(extra, {}).values())
+        for dependency in (dep for group in groups for dep in group):
+            if match := FORBIDDEN.search(dependency["name"]):
+                findings.append(f"uv.lock: {package['name']} -> {match.group(0)}")
+    return findings
 
 
 def _owned_surfaces() -> list[Path]:
@@ -103,6 +121,9 @@ def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
     )
 
     for path in scanned:
+        if path.name == "uv.lock":
+            findings.extend(_first_party_lock_findings(tomllib.loads(path.read_text())))
+            continue
         try:
             lines = path.read_text().splitlines()
         except (UnicodeDecodeError, OSError):
@@ -153,3 +174,28 @@ def test_the_retired_ec2_lane_leaves_no_setting_or_module_name() -> None:
 def test_no_script_drives_the_retired_aws_estate() -> None:
     """Review finding: the AWS estate is gone, so no `scripts/aws*` tool is left."""
     assert sorted(path.name for path in (REPO_ROOT / "scripts").glob("aws*")) == []
+
+
+def _lock(name: str, source: dict[str, str], *deps: str) -> dict[str, Any]:
+    """One uv.lock package entry in the shape uv writes."""
+    return {
+        "name": name,
+        "version": "1.0.0",
+        "source": source,
+        "dependencies": [{"name": dep} for dep in deps],
+    }
+
+
+def test_the_lock_refuses_the_aws_sdk_only_when_our_own_package_asks_for_it() -> None:
+    """A third party needing boto3 is allowed; one of our packages naming it is not."""
+    third_party = _lock("litellm", {"registry": "https://pypi.org/simple"}, "boto3")
+    ours = _lock("ge-worker", {"editable": "services/worker"}, "litellm", "httpx")
+    assert _first_party_lock_findings({"package": [third_party, ours]}) == []
+
+    root = _lock("general-environments", {"virtual": "."}, "botocore")
+    dev = _lock("ge-api", {"editable": "services/api"})
+    dev["dev-dependencies"] = {"dev": [{"name": "boto3"}]}
+    assert _first_party_lock_findings({"package": [root, dev]}) == [
+        "uv.lock: general-environments -> botocore",
+        "uv.lock: ge-api -> boto3",
+    ]
