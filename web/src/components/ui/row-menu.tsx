@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
@@ -44,10 +44,16 @@ export function RowMenu({
       menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [],
     );
 
-  /** Measures where the menu goes: under the button's right edge, on screen. */
+  /** Measures where the menu goes: under the button's right edge, or above it when the
+      space below the button is too short for the menu. */
   function measure() {
     const box = trigger.current?.getBoundingClientRect();
-    if (box) setPlace({ top: box.bottom + 4, right: window.innerWidth - box.right });
+    if (!box) return;
+    // Before the first paint the menu has no height yet, so one row per item is assumed.
+    const height = menu.current?.offsetHeight || items.length * 28 + 8;
+    const below = box.bottom + 4;
+    const flip = below + height > window.innerHeight && box.top - 4 - height >= 0;
+    setPlace({ top: flip ? box.top - 4 - height : below, right: window.innerWidth - box.right });
   }
 
   /** Opens the menu under the button. */
@@ -55,6 +61,12 @@ export function RowMenu({
     measure();
     setOpen(true);
   }
+
+  // Measured again once the menu has painted, with its real height.
+  useLayoutEffect(() => {
+    if (open) measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -80,6 +92,8 @@ export function RowMenu({
       window.removeEventListener("scroll", moved, true);
       window.removeEventListener("resize", moved);
     };
+    // `measure` reads refs and sets state only, so the listeners need no other dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   /** What follows the button in tab order, since the menu itself lives on body; none at the end. */

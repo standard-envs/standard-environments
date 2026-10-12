@@ -7,6 +7,9 @@ const DELETE_AFFECTED = [
   "runs",
   "run-groups",
   "run-group",
+  "run-group-cohort",
+  "run-group-lineage",
+  "run-group-retry-state",
   "repo-sources",
 ] as const;
 

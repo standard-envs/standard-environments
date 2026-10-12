@@ -154,6 +154,7 @@ it("stays open and follows its button through a scroll or resize", async () => {
   const user = userEvent.setup();
 
   const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  /** Places the button on screen with its bottom and right edges at these offsets. */
   const at = (bottom: number, right: number) =>
     vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({ bottom, right } as DOMRect);
   at(100, window.innerWidth - 20);
@@ -188,4 +189,21 @@ it("lets Tab leave a menu that is the last control on the page", async () => {
 
   expect(browserMoves).toBe(true);
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("opens above its button when the space below is too short", async () => {
+  // Review (PR 890): the last visible row's menu fell off the bottom of the screen.
+  render(<RowMenu label="Actions for ge-d02" items={[{ label: "Delete…", onSelect: vi.fn() }]} />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+    top: window.innerHeight - 30,
+    bottom: window.innerHeight - 6,
+    right: window.innerWidth - 20,
+  } as DOMRect);
+
+  await user.click(trigger);
+
+  // One item assumed at 28px plus 8px of padding: 36px tall, 4px above the button.
+  expect(screen.getByRole("menu")).toHaveStyle({ top: `${window.innerHeight - 30 - 4 - 36}px` });
 });

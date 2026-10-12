@@ -15,6 +15,9 @@ it("rereads every list a task or benchmark delete changes", async () => {
     ["runs"],
     ["run-groups"],
     ["run-group"],
+    ["run-group-cohort"],
+    ["run-group-lineage"],
+    ["run-group-retry-state"],
     ["repo-sources"],
   ]);
 });
