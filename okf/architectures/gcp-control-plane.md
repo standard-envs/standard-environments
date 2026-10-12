@@ -34,6 +34,11 @@ verified:
     details: "Deployer reads VM metadata (2026-10-12): the release paragraph says the deployer also reads the VM's metadata for the plugin job's name and region."
     method: "Read the sentence against deployer.tf (compute.instances.get beside getGuestAttributes) and deploy.yml; main_vm.tftest.hcl deployer_contract red then green. The rest of the note was not re-read."
     status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:30:00Z"
+    details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router; nothing this note describes changed."
+    method: "Read the main.py diff: one include_router line. The upload paths' storage behaviour is in content-addressed-storage.md."
+    status: pass
   - by: "claude/plugin-run-settings"
     at: "2026-10-12T10:50:00Z"
     details: "Deployer image read (2026-10-12): the plugin_run.tf paragraph adds that the deployer reads the ge repository, which Deploy's job update needs."

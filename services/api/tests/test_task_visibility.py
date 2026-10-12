@@ -733,6 +733,10 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
         "/tasks/{task_id}/visibility",
     ): "_own_task applies visible_to before set_visibility, which is author-only",
     ("POST", "/bundles"): "ingest; the caller authored what comes back",
+    (
+        "POST",
+        "/uploads/{session_id}/finalize",
+    ): "ingest as POST /bundles, on the caller's own upload session",
     ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
     (
         "GET",
