@@ -421,6 +421,27 @@ def test_only_general_environments_may_be_a_ge_source(tmp_path):
     assert ADD.source_row(GE_REPO)["ge"] is True
 
 
+def test_a_write_that_fails_after_the_first_file_removes_the_folder(monkeypatch, tmp_path):
+    """A disk error on golden.json, after case.toml exists, leaves no folder; a retry works."""
+    cases = tmp_path / "cases"
+    golden = json.loads((GE_D02 / "golden.json").read_text(encoding="utf-8"))
+    case = {"base": "a" * 40, "head": "b" * 40}
+    real = Path.write_text
+
+    def failing(self, *args, **kwargs):
+        """Fail the golden.json write as a full disk would."""
+        if self.name == "golden.json":
+            raise OSError("No space left on device")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing)
+    with pytest.raises(OSError, match="No space"):
+        ADD.write_ge_case("ge-x1", 1, case, golden, "Intent.\n", cases)
+    assert not (cases / "ge-x1").exists()
+    monkeypatch.setattr(Path, "write_text", real)
+    assert ADD.write_ge_case("ge-x1", 1, case, golden, "Intent.\n", cases).is_dir()
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""
