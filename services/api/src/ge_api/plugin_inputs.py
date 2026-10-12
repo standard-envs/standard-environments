@@ -32,7 +32,6 @@ from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
-from ge_api.services.run_visibility import job_public
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     list_run_files,
@@ -373,9 +372,11 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
         analysis.membership_digest = found["membership_digest"]
 
 
-async def public_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
-    """Whether every job *recorded* read is one any signed-in user may see; a round
-    report that read any other is shown only to admins and its launcher."""
+async def public_inputs(
+    session: AsyncSession, recorded: dict[str, Any], launcher: str | None
+) -> bool:
+    """Whether every job *recorded* read is the launcher's own: `GET /jobs/{id}` and a
+    run's files go to its owner and admins, so a report holding another's is private."""
     read = [
         UUID(route.removeprefix("/jobs/"))
         for route in recorded
@@ -383,12 +384,15 @@ async def public_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool
     ]
     if not read:
         return True
-    private = await session.scalar(
+    others = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobSubmission)
-        .where(JobSubmission.job_id.in_(read), ~job_public())
+        .where(
+            JobSubmission.job_id.in_(read),
+            JobSubmission.submitted_by.is_distinct_from(launcher),
+        )
     )
-    return not private
+    return not others
 
 
 @dataclass(frozen=True)

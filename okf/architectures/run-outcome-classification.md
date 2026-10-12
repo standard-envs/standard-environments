@@ -33,8 +33,8 @@ sources:
 verified:
   - by: "claude/in-app-plugins"
     at: "2026-10-12T09:20:00Z"
-    details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is public (analyses.public_inputs); one that read a private run, as an admin's launch can, goes to admins and its launcher."
-    method: "Read the changed sentence against analyses.analysis_facts, plugin_inputs.public_inputs, run_visibility.job_public and ge_worker.plugin_runs.stage; test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher and test_inputs_are_public_only_when_any_member_may_see_every_run_read fail on the prior source. The rest of the note was not re-read."
+    details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is its launcher's own (analyses.public_inputs); one that read another member's run, as an admin's launch can, is read and listed only by admins and its launcher."
+    method: "Read the changed sentence against analyses.analysis_facts and list_analyses, plugin_inputs.public_inputs and ge_worker.plugin_runs.stage; test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher, test_a_private_round_report_never_hides_an_older_public_one and test_inputs_are_public_only_when_every_run_read_is_the_launchers fail on the prior source. The rest of the note was not re-read."
     status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
@@ -940,10 +940,11 @@ none or several kinds is a 422) and takes the same body and limits; `POST /round
 is that route for a round. The `analyses` table keeps the target kind, `round_id` and
 `round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
 jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the
-target: a round analysis is open to every signed-in member while every run it read is one
-they may see (`analyses.public_inputs`, set at staging from `run_visibility.job_public`); an
-admin's launch reads every member, and once a report read a private run only admins and its
-launcher may read it (`analysis_facts`). A run-group or jobs
+target: a round analysis is open to every signed-in member while every run it read is its
+launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
+a job's row and files go only to its owner and admins). An admin's launch reads every member,
+and a report that read another member's run is read and listed only by admins and its launcher
+(`analysis_facts`, and `list_analyses` before its limit). A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET

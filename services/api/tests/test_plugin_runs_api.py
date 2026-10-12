@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services import plugin_runs
 from ge_api.testing import as_user
@@ -945,3 +946,44 @@ async def test_a_round_report_that_read_a_private_run_is_for_admins_and_its_laun
 
     assert public == {OWNER: 200, STRANGER: 200, ADMIN: 200}
     assert await seen_by() == {OWNER: 200, STRANGER: 404, ADMIN: 200}
+
+
+async def test_a_private_round_report_never_hides_an_older_public_one(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Gitar and Devin (PR 827): private round reports are filtered before the page
+    limit, so a member still sees the newest report they may read."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    older = await _launch(client, round_id=stored.round_id)
+    assert older.status_code == 201, older.text
+    row = await session.get(Analysis, UUID(older.json()["analysis_id"]))
+    assert row is not None
+    row.status = AnalysisStatus.FAILED
+    # One test transaction stamps both rows alike; the public one must be the older.
+    row.created_at = datetime.now(UTC) - timedelta(hours=1)
+    await session.flush()
+    newer = await _launch(client, round_id=stored.round_id)
+    assert newer.status_code == 201, newer.text
+    hidden = await session.get(Analysis, UUID(newer.json()["analysis_id"]))
+    assert hidden is not None
+    hidden.public_inputs = False
+    await session.flush()
+
+    page = await client.get(
+        "/analyses",
+        params={"round_id": str(stored.round_id), "limit": 1},
+        headers=as_user(STRANGER),
+    )
+
+    assert page.status_code == 200, page.text
+    assert [item["analysis_id"] for item in page.json()] == [
+        older.json()["analysis_id"]
+    ]

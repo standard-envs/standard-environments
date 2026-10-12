@@ -275,7 +275,7 @@ async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
     """Each row's jobs, its round's current revision and whether the caller may read
-    it; reads follow the target, and a round analysis of public runs is open to all."""
+    it; reads follow the target, and a round analysis of its launcher's runs is open."""
     ids = [row.analysis_id for row in rows]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
@@ -319,8 +319,8 @@ async def analysis_facts(
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if row.target_kind == AnalysisTarget.ROUND:
-            # A benchmark round's report is open to all; one that read a private run
-            # (an admin's launch reads every member) goes to admins and its launcher.
+            # A report that read only its launcher's runs is open to all; one that read
+            # another's (an admin's launch reads every member) goes to admins and them.
             return (
                 row.public_inputs
                 or principal.is_admin
@@ -366,6 +366,15 @@ async def list_analyses(
         query = query.where(Analysis.status == only)
     if spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
+        if not principal.is_admin:
+            # As `analysis_facts` reads it, filtered before the limit so a private
+            # report cannot push an older public one off the page.
+            query = query.where(
+                sa.or_(
+                    Analysis.public_inputs,
+                    Analysis.submitted_by == principal.user_id,
+                )
+            )
     elif spec.kind is AnalysisTarget.RUN_GROUP:
         query = query.where(Analysis.group_id == spec.group_id)
     else:

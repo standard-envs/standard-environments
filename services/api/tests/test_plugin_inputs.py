@@ -418,31 +418,25 @@ async def test_an_admins_round_is_recorded_with_the_admins_reach(
     assert (target.principal.user_id, target.principal.is_admin) == ("dev-admin", True)
 
 
-async def test_inputs_are_public_only_when_any_member_may_see_every_run_read(
+async def test_inputs_are_public_only_when_every_run_read_is_the_launchers(
     session, users, tmp_path: Path
 ) -> None:
-    """A round report that read a run of a private task is not public; one that read
-    only benchmark runs, or nothing, is."""
-    from test_trial_artifacts_api import RUNNER, _run, _task
+    """Devin (PR 827): a job's row and files go only to its owner and admins, so an
+    admin's report that read another's run, even of a benchmark task, is not public."""
+    from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
     from ge_api.plugin_inputs import public_inputs
 
     private = await _task(session, name="secret", visibility=TaskVisibility.PRIVATE)
     shown = await _task(session, name="shown", visibility=TaskVisibility.BENCHMARK)
-    hidden = await _run(session, tmp_path / "p", task=private, submitted_by=RUNNER)
-    public = await _run(session, tmp_path / "b", task=shown, submitted_by=RUNNER)
+    own = await _run(session, tmp_path / "own", task=private, submitted_by=RUNNER)
+    theirs = await _run(session, tmp_path / "b", task=shown, submitted_by=STRANGER)
+    read = {f"/jobs/{own.job_id}": {}, f"/trials/{own.trial_id}": {}}
 
-    assert await public_inputs(session, {}) is True
-    assert await public_inputs(session, {f"/jobs/{public.job_id}": {}}) is True
+    assert await public_inputs(session, {}, RUNNER) is True
+    assert await public_inputs(session, read, RUNNER) is True
     assert (
-        await public_inputs(
-            session,
-            {
-                f"/jobs/{public.job_id}": {},
-                f"/jobs/{hidden.job_id}": {},
-                f"/trials/{hidden.trial_id}": {},
-            },
-        )
+        await public_inputs(session, {**read, f"/jobs/{theirs.job_id}": {}}, RUNNER)
         is False
     )
 

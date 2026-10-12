@@ -253,7 +253,9 @@ class PluginRunActivities:
                 return ""
             bind_recorded_round(analysis, recorded)
             if analysis.target_kind == AnalysisTarget.ROUND:
-                analysis.public_inputs = await public_inputs(session, recorded)
+                analysis.public_inputs = await public_inputs(
+                    session, recorded, analysis.submitted_by
+                )
             analysis.producer = f"{found.name}@{found.version}"
         return skill
 
