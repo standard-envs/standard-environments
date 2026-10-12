@@ -315,6 +315,10 @@ class PluginRunActivities:
             cas_bucket=deps.cas_bucket,
             cas_project=deps.cas_project,
         )
+        # Review (PR 827), edge case: a lost `:run` response leaves an execution nothing
+        # records. Launch is tried once and the failure path deletes the run's secret,
+        # so one that has not read it yet exits with no sign-in; matching executions by
+        # label would add a reconcile path for that rare case.
         execution = await deps.jobs.run(
             {ORDER_ENV: order.model_dump_json()}, timeout_seconds=timeout
         )
