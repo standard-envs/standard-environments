@@ -8,6 +8,7 @@ import io
 import json
 import shutil
 import tarfile
+import zipfile
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -715,9 +716,9 @@ async def test_a_folder_holding_a_credential_is_refused(
     assert "environment/.env: credential file name" in beta["reason"]
 
 
-def _code_snapshot() -> bytes:
-    """A `repo.tar.gz` as the code-review generator's `_tarball` writes one: the
-    repository under repo/ with its git directory, and the change's diff."""
+def _code_snapshot(name: str) -> bytes:
+    """A code snapshot as the code-review generator's `_tarball` writes one, repo/ plus
+    the change's diff, packed in the archive format *name*'s suffix names."""
     buffer = io.BytesIO()
     members = {
         "repo/.git/HEAD": b"ref: refs/heads/main\n",
@@ -725,21 +726,29 @@ def _code_snapshot() -> bytes:
         "repo/.env.local.example": b"OPENAI_API_KEY=\n",
         "change.diff": b"--- a/src/settings.py\n+++ b/src/settings.py\n",
     }
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name, data in members.items():
-            info = tarfile.TarInfo(name)
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as stored:
+            for member, data in members.items():
+                stored.writestr(member, data)
+        return buffer.getvalue()
+    with tarfile.open(
+        fileobj=buffer, mode="w:gz" if name.endswith(".gz") else "w"
+    ) as archive:
+        for member, data in members.items():
+            info = tarfile.TarInfo(member)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
 
 
+@pytest.mark.parametrize("name", ["repo.tar.gz", "repo.tar", "repo.zip"])
 async def test_a_folder_holding_a_code_snapshot_imports(
-    client, session, users, repo
+    client, session, users, repo, name
 ) -> None:
-    """An import reads the owner's own repository into a private version, so the code
-    snapshot a task carries is not opened or refused; the task's own files still are."""
-    (repo.folders["evals/tasks/beta"] / "environment" / "repo.tar.gz").write_bytes(
-        _code_snapshot()
+    """An import reads the owner's own repository into a private version, so a code
+    snapshot is not refused, even one whose member bytes the scanner reads as stored."""
+    (repo.folders["evals/tasks/beta"] / "environment" / name).write_bytes(
+        _code_snapshot(name)
     )
     repo.install()
     source_id = await _source(client)
