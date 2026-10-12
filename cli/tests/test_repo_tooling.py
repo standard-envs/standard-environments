@@ -3693,3 +3693,58 @@ def test_okf_resolver_keeps_a_null_extension_field_in_a_mapping(
     assert _run_resolver(tmp_path, monkeypatch) == 0
     verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
     assert "ticket" in verified and verified["ticket"] is None
+
+
+def test_okf_resolver_keeps_their_whole_record_when_ours_left_it_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only theirs re-attested (ours bumped the timestamp): their `by` and `at` win."""
+    first = _single("claude/first", "First.", "Read first.")
+    theirs = _single(
+        "claude/theirs", "Theirs. Earlier: First.", "Read theirs. Earlier: Read first."
+    ).replace('at: "2026-10-12T00:00:00Z"', 'at: "2026-10-12T04:00:00Z"')
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(first, timestamp="2026-10-12T05:00:00Z"),
+        _note(theirs, timestamp="2026-10-12T04:00:00Z"),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert (verified["by"], verified["at"]) == ("claude/theirs", "2026-10-12T04:00:00Z")
+    assert verified["details"] == "Theirs. Earlier: First."
+
+
+def test_okf_resolver_stages_only_the_note_it_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A note whose name is a glob stages itself, never other notes it would match."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+        name="*.md",
+    )
+    other = tmp_path / "okf" / "other.md"
+    other.write_text("A local edit nobody asked to stage.\n")
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    staged = subprocess.run(
+        ["git", "diff", "--cached", "--name-only"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "okf/other.md" not in staged.stdout.split()

@@ -158,10 +158,16 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     theirs' new entries; for one mapping, ours with theirs chained in as "Earlier:"."""
     mine, other = _meta(ours).get("verified"), _meta(theirs).get("verified")
     if isinstance(mine, dict) and isinstance(other, dict):
-        if mine.get("status") != other.get("status"):
-            raise ValueError("the sides' attestations disagree on `status`")
         held = _meta(base).get("verified") if base else None
         start = held if isinstance(held, dict) else {}
+        if start and start in (mine, other):
+            # One side left the record as it was: the other side's whole record stands.
+            record = other if mine == start else mine
+            return [
+                line for key, value in record.items() for line in _field(key, value)
+            ]
+        if mine.get("status") != other.get("status"):
+            raise ValueError("the sides' attestations disagree on `status`")
         merged = dict(mine)
         for key in (set(mine) | set(other)) - set(_RECORD):
             merged[key] = _expected(
@@ -245,13 +251,17 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
             raise ValueError("the attestations are not both sides' entries")
     elif isinstance(mine, dict) and isinstance(other, dict):
         kept = got.get("verified") or {}
+        start = b.get("verified")
+        held: dict[str, Any] = start if isinstance(start, dict) else {}
+        if held and held in (mine, other):
+            if kept != (other if mine == held else mine):
+                raise ValueError("the attestation is not the side that changed it")
+            return
         if (kept.get("by"), kept.get("status")) != (
             mine.get("by"),
             other.get("status"),
         ):
             raise ValueError("the attestation is not ours, or hides their status")
-        start = b.get("verified")
-        held: dict[str, Any] = start if isinstance(start, dict) else {}
         for key in (set(mine) | set(other)) - set(_RECORD):
             wanted = _expected(
                 held.get(key, _ABSENT), mine.get(key, _ABSENT), other.get(key, _ABSENT)
@@ -301,7 +311,7 @@ def main() -> int:
             continue
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(resolved)
-        _git("add", path)
+        _git("--literal-pathspecs", "add", "--", path)
         print(f"resolved {path}")
     for line in left:
         print(f"left for you: {line}", file=sys.stderr)
