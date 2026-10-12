@@ -18,8 +18,8 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
-from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, UserCredential
+from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
+from ge_api.db.tables import Analysis, PluginSettings, UserCredential
 from ge_api.plugin_inputs import RunReads, stage_plugin_run
 from ge_api.services.credentials import (
     credential_health,
@@ -245,9 +245,19 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
-            # The pick frozen on the analysis at the click, never today's settings.
-            if analysis.credential_id is None or not analysis.agent:
-                raise PluginRunUnavailable("the run's credential is gone")
+            # The pick frozen on the analysis at the click, never today's settings; an
+            # admin who switched the plugin off or withdrew that credential stops it.
+            settings = await session.get(PluginSettings, found.name)
+            if (
+                settings is None
+                or settings.launch == PluginLaunch.OFF
+                or analysis.credential_id is None
+                or settings.credential_id != analysis.credential_id
+                or not analysis.agent
+            ):
+                raise PluginRunUnavailable(
+                    "an admin switched the plugin off or withdrew its credential"
+                )
             credential = await session.get(UserCredential, analysis.credential_id)
             if (
                 credential is None

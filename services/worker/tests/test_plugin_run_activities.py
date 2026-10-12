@@ -422,8 +422,8 @@ async def test_a_launch_refuses_a_suspended_launcher_owner_or_dead_credential(
 async def test_a_queued_run_launches_on_the_pick_it_was_queued_with(
     sessions, store, tmp_path
 ) -> None:
-    """Codex (PR 827): an admin changing the settings after the click does not change
-    the queued run's CLI, model, effort or credential."""
+    """Codex (PR 827): an admin changing the model or effort after the click does not
+    change the queued run's."""
     analysis_id = await _seed(sessions, store)
     async with sessions() as session, session.begin():
         settings = await session.get(PluginSettings, "run-analysis")
@@ -431,7 +431,6 @@ async def test_a_queued_run_launches_on_the_pick_it_was_queued_with(
         settings.model = "openai/gpt-6-sol"
         settings.picked_model = "gpt-6-sol"
         settings.agent_options = {"reasoning_effort": "low"}
-        settings.credential_id = None
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
 
@@ -488,3 +487,61 @@ async def test_a_worker_with_no_plugin_job_fails_queued_runs_saying_why(
         analysis.error is not None and "GE_WORKER_PLUGIN_RUN_PROJECT" in analysis.error
     )
     assert analysis.ended_at is not None
+
+
+@pytest.mark.parametrize("change", ["off", "withdrawn", "replaced"])
+async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
+    sessions, store, tmp_path, change
+) -> None:
+    """Security review (PR 827): the frozen pick never outlives the admin's consent; a
+    plugin switched off, or its credential withdrawn or replaced, starts no run."""
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        settings = await session.get(PluginSettings, "run-analysis")
+        assert settings is not None
+        if change == "off":
+            settings.launch = PluginLaunch.OFF
+        elif change == "withdrawn":
+            settings.credential_id = None
+        else:
+            other = await register_credential(
+                session,
+                store,
+                user_id=ADMIN,
+                provider=CredentialProvider.OPENAI,
+                kind=CredentialKind.API_KEY,
+                secret="sk-proj-" + "Zq7Wm2x" * 7,
+                salt=SALT,
+                label="another",
+            )
+            settings.credential_id = other.credential_id
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(PluginRunUnavailable):
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_the_party_check_holds_no_lock_a_deletion_would_wait_on(
+    sessions, store
+) -> None:
+    """Security review (PR 827): a launch goes on to call Secret Manager and Cloud Run,
+    so its launcher and payer check takes no lock that would hold off a tombstone."""
+    import sqlalchemy as sa
+
+    from ge_api.services.plugin_runs import parties_active
+
+    await _seed(sessions, store)
+    async with sessions() as checking, checking.begin():
+        assert await parties_active(checking, LAUNCHER, ADMIN)
+        async with sessions() as deleting, deleting.begin():
+            locked = await deleting.execute(
+                sa.select(User.user_id)
+                .where(User.user_id.in_([LAUNCHER, ADMIN]))
+                .with_for_update(nowait=True)
+            )
+            assert sorted(locked.scalars()) == sorted([LAUNCHER, ADMIN])

@@ -132,7 +132,7 @@ async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
     for user_id in user_ids:
         if user_id is None:
             return False
-        if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
+        if await DatabasePrincipalRepository.read_principal(session, user_id) is None:
             return False
     return True
 
