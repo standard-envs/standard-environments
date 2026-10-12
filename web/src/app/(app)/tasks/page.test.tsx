@@ -99,7 +99,9 @@ describe("TasksPage", () => {
   it("analyzes the selected tasks' latest finished runs as one report", async () => {
     mockTaskLists(() => taskPage(0, "Page zero"));
     const runs = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
-      items: [{ jobId: "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", status: "succeeded" }] as unknown as runsApi.Run[],
+      items: [
+        { jobId: "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", status: "succeeded", trialIds: ["t1"] },
+      ] as unknown as runsApi.Run[],
       total: 1,
       limit: 20,
       offset: 0,
@@ -131,7 +133,7 @@ describe("TasksPage", () => {
   it("analyzes tasks picked on different pages together (CI review, PR 819)", async () => {
     mockTaskLists((offset) => (offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one")));
     const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-      items: [{ jobId: `job-${query?.taskId}`, status: "succeeded" }] as unknown as runsApi.Run[],
+      items: [{ jobId: `job-${query?.taskId}`, status: "succeeded", trialIds: ["t1"] }] as unknown as runsApi.Run[],
       total: 1,
       limit: 1,
       offset: 0,
