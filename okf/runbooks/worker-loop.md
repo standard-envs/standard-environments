@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:52:27Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs and grader phase; its grader-phase passages (placement, the 182 capacity regrade) describe two-phase jobs, which keep that path; a job graded in place fails at the agent stage and never takes it. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."

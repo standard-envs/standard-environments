@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:50:47Z"
+    details: "Tasks Harbor cannot regrade ([[steps]] or a shared verifier) run as one phase graded in place instead of being refused; Phase 1's credential sentence names the exception. The rest of the note was not re-read."
+    method: "Read the new section against sandbox.resolve_sandbox and resolve_run_group_sandboxes, regrade.regrade_reasons, JobSubmission.environment_kwargs and sandbox_columns, and GcpBatchRunner.submit, the agent-done branch, phase_tree and _output_dir, and batch_evidence (batch_job_dir, _job_reason, _graded_in_place_reason, inspect_batch_runs); test_a_task_harbor_cannot_regrade_runs_and_grades_in_one_phase, test_gcpbatch_graded_in_place.py and test_a_job_graded_in_place_ingests_its_agent_tree_as_attested fail on the prior source."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
     details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): batch_evidence.strict_tree_digest gains an opt-in internal_symlinks flag; the Batch regrade reads a CAS tree and never sets it; nothing this note describes changed."
@@ -115,7 +120,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 ### Phase 1: The Agent Virtual Machine
 1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415), which rides `job_submissions.sandbox_disk_gib` → `GcpBatchHandle.boot_disk_gb` into both phases' Batch requests and into the `SSD_TOTAL_GB` placement fit on both the runner's and the worker's group-sizing path; retries keep the source job's disk. A baked image must be baked at or below the disk it will boot on.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
-3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent.
+3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent, except for a task graded in place (below), whose verifier runs on this VM.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.
 5. **Artifact Extraction**: Upon completion or timeout, the runner extracts only the file paths explicitly declared in `task.toml` under `artifacts = [...]`. These files are hashed, bundled, and uploaded to CAS.
 
@@ -157,6 +162,36 @@ manifest does not list is refused at setup. `runtime_from_storage`, behind
 view and has no whole-bundle fallback for source builds or tarballs. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
+
+## Tasks Harbor cannot regrade run as one phase (2026-10-12)
+
+The grader phase is a Harbor regrade of the agent's recorded output, and Harbor can
+regrade neither a task with `[[steps]]` (each step's verifier runs in the one shared
+container, between agent steps) nor one whose verifier resolves to `shared` mode.
+Until 2026-10-12 admission refused both. Now `resolve_sandbox` and
+`resolve_run_group_sandboxes` mark such a task with the `graded_in_place` sandbox
+kwarg (`regrade.regrade_reasons`, from the bundle's task.toml or the task's indexed
+`runtime_has_explicit_steps` and `runtime_verifier_environment_mode`), which
+`job_submissions.sandbox_graded_in_place` keeps and every rerun copies. The runner
+then writes only the agent manifest with its verifier left on, records
+`GcpBatchHandle.graded_in_place` (handle schema 6), settles the job when the agent
+phase's `done.json` lands, and reads the agent tree as the job's output
+(`phase_tree`, `collect`, from `GcpBatchHandle.grading_phase()`). Ingest attests such a job from that one tree: `batch_evidence._job_reason` checks the agent record alone, and each trial needs only its own `result.json` (`batch_grader_incomplete` otherwise), with no source-trial comparison; as on the local lane, that record carries the agent's errors too, so an agent timeout is scored by `attempt_outcome`, not refused at ingest. That is how `harbor run` grades the task on a single
+machine, so the judge role reaches the verifier on the agent VM: inside the agent's
+own container for a shared verifier, where a later step also runs. A failed in-place
+job is rerun whole on retry, even when only its verifier failed (stage `grader`;
+`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`, and the
+run-group Regrade count leaves it out), and the
+Regrade button and `retry-grading` still refuse the task with the same reasons. A
+launch marks each task by its own task.toml (`graded_in_place` is a per-task kwarg on
+the gcpbatch lane row), so one benchmark can mix one-phase and
+two-phase jobs. A step whose verifier runs separately (the code-review team tasks'
+validator) is built from `steps/<name>/tests`, so that folder is a build role like
+`tests/` (`image_sources.step_verifier_roles`): admission reads its Dockerfile, maps or
+approves its images, and `SourceDockerEnvironment` builds it from the task root
+(`task_build_role`). Admission still refuses an in-place task whose step verifier
+needs GPUs, since the one VM is shaped for the agent's GPUs alone
+(`sandbox._step_verifier_reasons`, both admission paths).
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 

@@ -33,6 +33,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.config import get_settings
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
@@ -436,6 +437,11 @@ class JobSubmission(Base):
     sandbox_vcpus: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_disk_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The task cannot be regraded (`[[steps]]` or a shared verifier), so the
+    #: `gcpbatch` agent phase grades in place and no grader job follows.
+    sandbox_graded_in_place: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: Object-storage prefix holding a remote lane's bulk output (121).
     artifact_ref: Mapped[str | None] = mapped_column(sa.Text)
     harbor_job_config: Mapped[dict[str, Any]] = mapped_column(
@@ -558,6 +564,8 @@ class JobSubmission(Base):
             kwargs["disk_gb"] = self.sandbox_disk_gib
         if self.sandbox_gpus:
             kwargs["gpus"] = JobSandboxGpu.kwarg(self.sandbox_gpus)
+        if self.sandbox_graded_in_place:
+            kwargs[GRADED_IN_PLACE] = True
         if self.sandbox_images:
             kwargs["images"] = {
                 row.reference: row.registry_reference for row in self.sandbox_images

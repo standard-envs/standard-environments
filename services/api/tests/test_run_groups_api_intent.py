@@ -1672,6 +1672,37 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
     assert stages[str(tasks[1].task_id)] == "checking_images"
 
 
+async def test_a_launch_mixes_one_phase_and_two_phase_gcpbatch_tasks(
+    client, session, users, monkeypatch
+) -> None:
+    """Review (PR 840): grading in place is decided per task, so a benchmark mixing a
+    multi-step task with a regradable one launches instead of reading as two plans."""
+    from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        """The first task grades in place; its sibling keeps two phases."""
+        return [("gcpbatch", {GRADED_IN_PLACE: True}), ("gcpbatch", {})]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-mixed-phases")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    in_place = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        in_place[job.task_id] = job.sandbox_graded_in_place
+    assert in_place == {tasks[0].task_id: True, tasks[1].task_id: False}
+
+
 async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(
     client, session, users, api_app, monkeypatch, tmp_path
 ) -> None:

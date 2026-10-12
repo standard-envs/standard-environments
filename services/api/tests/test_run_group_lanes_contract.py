@@ -114,7 +114,7 @@ def test_per_task_sandbox_kwargs_stay_a_lane_row_fact() -> None:
     the lane row, so the next lane that sizes per task adds a row value."""
     assert {lane.provider: lane.per_task_kwargs for lane in EXECUTION_LANES} == {
         "docker": frozenset({"images", "resources", "source_build_images"}),
-        "gcpbatch": frozenset({"images", "resources"}),
+        "gcpbatch": frozenset({"images", "resources", "graded_in_place"}),
     }
 
 
