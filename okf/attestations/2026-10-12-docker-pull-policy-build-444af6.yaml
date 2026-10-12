@@ -1,0 +1,63 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:54Z"
+  kind: reread
+  status: pass
+  method: "Read the changed clause against _compose_pull_policies and _docker_images_from in sandbox.py and the three new tests in test_sandbox_preflight.py. The rest of the note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): the Docker-lane hold paragraph says a service the source recipes build (main included) is spared when its policy is build, and in a source-build run whatever its policy, since the overlay sets the built image and pull_policy never."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:48:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because sandbox.py or a note it depends on changed. The note was not re-read."
+  details: "Docker pull_policy build (2026-10-12): sandbox.py's Docker-lane pull_policy check skips services an on-demand task builds; this note's own text was not changed."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/docker-pull-policy-build"
+  at: "2026-10-12T17:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_task_image_build.py changed; the note was not re-read. Searched it for the compose overlay and pull_policy and found neither."
+  details: "A test was added that merges the source-build overlay over a build+image service; the note's text did not change."

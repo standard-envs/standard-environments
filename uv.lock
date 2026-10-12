@@ -21,6 +21,7 @@ google-cloud-compute = "2026-08-25T00:00:00Z"
 google-cloud-core = "2026-08-30T15:30:00Z"
 grpcio = "2026-08-30T15:30:00Z"
 grpcio-status = "2026-08-30T15:30:00Z"
+litellm = "2026-09-29T23:05:00Z"
 protobuf = "2026-08-30T15:30:00Z"
 pygments = "2026-08-30T15:30:00Z"
 python-dotenv = "2026-08-30T15:30:00Z"
@@ -1416,7 +1417,7 @@ requires-dist = [
     { name = "asyncpg", specifier = "==0.31.0" },
     { name = "ge-api", editable = "services/api" },
     { name = "ge-core", editable = "packages/ge-core" },
-    { name = "litellm", specifier = "==1.99.4" },
+    { name = "litellm", specifier = "==1.100.4" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = "==2.0.52" },
@@ -2169,7 +2170,7 @@ wheels = [
 
 [[package]]
 name = "litellm"
-version = "1.99.4"
+version = "1.100.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -2187,15 +2188,15 @@ dependencies = [
     { name = "tiktoken" },
     { name = "tokenizers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/3e/b75a4eceaa91844f29b85da6faf1119de250bf2204392a94072b7c52478f/litellm-1.99.4.tar.gz", hash = "sha256:82de673a3a8fa36e0ebc4aecdf272f99ac41b1e39915131110c827f2a6c867ee", size = 16821253, upload-time = "2026-09-25T06:06:24.313Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/63/28fb5696e52f40f4bafd096a3d0ed2c8679a24311ed89c200a280ee3b68a/litellm-1.100.4.tar.gz", hash = "sha256:c031cbc63848be16403725594f6060fe002dc2e65f0866878285d72923ac27ab", size = 17338625, upload-time = "2026-09-29T23:04:57.065Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c1/d1/0fee95f0c1beb21cd865dbc30c0000f995e23786d51a0b5b04ad28d9fcd5/litellm-1.99.4-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b2ef12ca98bfa652f0c8e4760a89b154a41faaa935476e06783db1299996fd27", size = 23354266, upload-time = "2026-09-25T06:06:03.46Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/57/b0d174a35875b0dafa7dc719bb4d46dc897079238ebb363e0c5643a71a76/litellm-1.99.4-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:51a934c5d9056aa8c8da0d62841c680f82aa97060ec3539aabaa2f18dea13215", size = 23005437, upload-time = "2026-09-25T06:06:07.141Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/52/8c9353ca082cbefc21f28a1896331deb5fa48539273692cebb47b04bb69e/litellm-1.99.4-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:bceddb758514c00434ecd494545f601d9da3dfb4355ee359d24176ce78fb3e9f", size = 23147399, upload-time = "2026-09-25T06:06:09.953Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/72/f28467160fd8f8a8ae2caa325ea5de731cee1ad65d34bb635b541fd22c0a/litellm-1.99.4-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:da15b5ecf65d2cbf315ca5036917fadf3f3db91c815e11bfb71b9b601f9020bc", size = 23523275, upload-time = "2026-09-25T06:06:12.787Z" },
-    { url = "https://files.pythonhosted.org/packages/bf/06/11183fadb54e79d687c7bfba9f54114bc9fe32b86cec58681b470dd4da6d/litellm-1.99.4-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:f7e3e344fa57fc2abc5d210b94f8425ecadea4a897412df4af61293bd5aac3e5", size = 23224539, upload-time = "2026-09-25T06:06:16.099Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/ef/c1b9c937da5974842197013419533c43be6243a0c21cea2cb58f27222556/litellm-1.99.4-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:d9c93a0ba1505fb217f0fd1efa24b8a8aef88eb984b021e2930161362e930d31", size = 23618268, upload-time = "2026-09-25T06:06:18.664Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/92/0ab96d0299a8a8c9bcaf4f3686afe8d08e6f75b0778f6e791139ca74e2b1/litellm-1.99.4-cp310-abi3-win_amd64.whl", hash = "sha256:0784a43104b6e25fc4ab011c4202d554747b38fba2045a7dfa7e2ee21cfd5938", size = 23437439, upload-time = "2026-09-25T06:06:21.652Z" },
+    { url = "https://files.pythonhosted.org/packages/67/5e/407031806577da6b1f3c9217774dabcc1353345337282093915411596aa9/litellm-1.100.4-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c86e2e3370674557547022eb9acd8ec842f802bddb2cfa97992332ad56309a53", size = 23902271, upload-time = "2026-09-29T23:04:39.582Z" },
+    { url = "https://files.pythonhosted.org/packages/db/71/a284cce63fa6c37dab677415d146c968d9d802e1eed2778efcdddba49010/litellm-1.100.4-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:737c99748f9a37e74d4927ad9fe311e3f531a5379ea423eb0d1412d3310f1643", size = 23553194, upload-time = "2026-09-29T23:04:43.133Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/55/c16164e6cbae93437f50aaf550c5dcacc7a1ca4f1af80ece2c116fbeb01e/litellm-1.100.4-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:7228d4d12eb332e5e7b7dbfeb41a4182784ad2acf86f6b7eb806565e04912ada", size = 23696180, upload-time = "2026-09-29T23:04:45.734Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/09/d99612074d3e114c449fc928d7374f09d8e87cc74dc36fdbb466fc1b9f5a/litellm-1.100.4-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:ded14b15466163c76c9a7da0cd091663b4bebbff9aa56724a5905386a9d12532", size = 24066201, upload-time = "2026-09-29T23:04:48.071Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/a0/cc57f435963705f6baeaa717a870a616dd83981217daa81c9de2c2456a0d/litellm-1.100.4-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:eb12645456c19dd56f1fa5d7e165a2a76effb1501ace5d0a4df18efc0ac5c39a", size = 23769546, upload-time = "2026-09-29T23:04:50.353Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/dd/b7b458120100e47fa17718fa7aa7f1953cc01b34ce0439cc9f681cc746a0/litellm-1.100.4-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:aa8e8507678451b18c4369b69506d8948154b2ab4af211454dd062380597c1ce", size = 24166511, upload-time = "2026-09-29T23:04:52.583Z" },
+    { url = "https://files.pythonhosted.org/packages/26/35/51d5be49f6add1bea14a0d47cb4f125fc343150095e2e655aa02cba2e885/litellm-1.100.4-cp310-abi3-win_amd64.whl", hash = "sha256:83342175eb948f146f405735b03c1cb1e5c332aeef6a98cfb31f59233d10426a", size = 23981383, upload-time = "2026-09-29T23:04:54.838Z" },
 ]
 
 [[package]]

@@ -1,0 +1,25 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:14:17Z"
+  kind: reread
+  status: pass
+  method: "Read the deploy section, the two-stage cutover paragraph, the troubleshooting table and the Cloud SQL /cloudsql passage against infra/litellm/gcp/main.tf (volumes, volume_mounts, legacy_public_management_enabled, management_invoker) and the live service (anonymous liveliness 403, invoker members). Other sections not touched or re-read."
+  details: "Adds the volume-order row and records that the POC finished the management cutover on 2026-10-12."

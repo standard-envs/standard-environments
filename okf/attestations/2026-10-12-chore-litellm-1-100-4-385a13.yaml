@@ -1,0 +1,30 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/chore-litellm-1.100.4"
+  at: "2026-10-12T18:20:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through pyproject.toml, uv.lock, infra/litellm/uv.lock, services/worker/pyproject.toml and infra/gcpbatch/README.md. Searched each note for litellm, exclude-newer, 1.99, 1.100 and AIKIDO-2026-775316: aikido-2026-10-05 mentions infra/litellm/uv.lock as dated advisory history this bump does not change, and security-threat-model's cooldown row names Python exclude-newer, which the per-package litellm cutoff (a recorded Aikido exception under Dependencies rule 2) keeps. Not otherwise re-read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/chore-litellm-1.100.4"
+  at: "2026-10-12T18:20:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through pyproject.toml, uv.lock, infra/litellm/uv.lock, services/worker/pyproject.toml and infra/gcpbatch/README.md. Searched each note for litellm, exclude-newer, 1.99, 1.100 and AIKIDO-2026-775316: aikido-2026-10-05 mentions infra/litellm/uv.lock as dated advisory history this bump does not change, and security-threat-model's cooldown row names Python exclude-newer, which the per-package litellm cutoff (a recorded Aikido exception under Dependencies rule 2) keeps. Not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/chore-litellm-1.100.4"
+  at: "2026-10-12T18:20:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through pyproject.toml, uv.lock, infra/litellm/uv.lock, services/worker/pyproject.toml and infra/gcpbatch/README.md. Searched each note for litellm, exclude-newer, 1.99, 1.100 and AIKIDO-2026-775316: aikido-2026-10-05 mentions infra/litellm/uv.lock as dated advisory history this bump does not change, and security-threat-model's cooldown row names Python exclude-newer, which the per-package litellm cutoff (a recorded Aikido exception under Dependencies rule 2) keeps. Not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/chore-litellm-1.100.4"
+  at: "2026-10-12T18:20:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through pyproject.toml, uv.lock, infra/litellm/uv.lock, services/worker/pyproject.toml and infra/gcpbatch/README.md. Searched each note for litellm, exclude-newer, 1.99, 1.100 and AIKIDO-2026-775316: aikido-2026-10-05 mentions infra/litellm/uv.lock as dated advisory history this bump does not change, and security-threat-model's cooldown row names Python exclude-newer, which the per-package litellm cutoff (a recorded Aikido exception under Dependencies rule 2) keeps. Not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/chore-litellm-1.100.4"
+  at: "2026-10-12T18:20:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through pyproject.toml, uv.lock, infra/litellm/uv.lock, services/worker/pyproject.toml and infra/gcpbatch/README.md. Searched each note for litellm, exclude-newer, 1.99, 1.100 and AIKIDO-2026-775316: aikido-2026-10-05 mentions infra/litellm/uv.lock as dated advisory history this bump does not change, and security-threat-model's cooldown row names Python exclude-newer, which the per-package litellm cutoff (a recorded Aikido exception under Dependencies rule 2) keeps. Not otherwise re-read."

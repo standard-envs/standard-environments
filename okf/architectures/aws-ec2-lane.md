@@ -77,7 +77,9 @@ What went with it:
   skills name `boto3` as a finding in reviewed code. This change edits `ge_core/config.py`, which is in
   the runner recipe's import closure, so the runner contract moves and the first launch
   after the deploy starts one demand-driven runner build (`RunnerImageWorkflow`); dropping
-  the pin in the same change costs no second build.
+  the pin in the same change costs no second build. Since 2026-10-12 the guard checks `uv.lock`
+  only by what our own packages depend on: LiteLLM requires `boto3` from 1.98.0, so the SDK
+  is back in the lock as LiteLLM's dependency, while none of our packages may name it.
 
 The AWS account (`076463784618`), as of 2026-10-05 22:37 UTC:
 

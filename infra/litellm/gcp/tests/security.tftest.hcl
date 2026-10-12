@@ -155,4 +155,12 @@ run "database_transport_and_deletion_protection" {
     )
     error_message = "Cloud Run must retain its Cloud SQL connector mount and client permission."
   }
+
+  assert {
+    condition = (
+      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql"] &&
+      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql"]
+    )
+    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql), or every plan shows them swapping."
+  }
 }

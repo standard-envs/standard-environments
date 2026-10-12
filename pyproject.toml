@@ -25,6 +25,8 @@ package = false
 exclude-newer = "2 weeks"
 
 [tool.uv.exclude-newer-package]
+# AIKIDO-2026-775316 / GHSA-7hp6-4w63-5g45 (Critical); principal approved 1.100.4 on 2026-10-12.
+litellm = "2026-09-29T23:05:00Z"
 google-api-core = "2026-08-30T15:30:00Z"
 google-auth = "2026-08-30T15:30:00Z"
 google-cloud-compute = "2026-08-25T00:00:00Z"

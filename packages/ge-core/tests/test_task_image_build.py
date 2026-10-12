@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -957,3 +959,64 @@ async def test_an_allowlist_without_registry_hosts_still_fetches_approved_bases(
         )
     finally:
         await builder.close()
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
+@pytest.mark.asyncio
+async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never_pulls(
+    tmp_path, monkeypatch
+):
+    """The compose merge the run performs leaves the service built and never pulled."""
+    from harbor.environments.docker.docker import DockerEnvironment
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    root = source_task(tmp_path / "task")
+    compose = root / "environment" / "docker-compose.yaml"
+    compose.write_text(
+        "services:\n  main:\n    pull_policy: build\n"
+        "  app:\n    build: {context: .}\n    image: app-img:1\n"
+        "    pull_policy: always\n    command: [sleep, infinity]\n"
+    )
+    paths = TrialPaths(tmp_path / "trial")
+    paths.trial_dir.mkdir()
+    env = SourceDockerEnvironment(
+        environment_dir=root / "environment",
+        environment_name="overlay-merge",
+        session_id="overlay-" + tmp_path.name,
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig(build_timeout_sec=300),
+    )
+
+    async def command(self, *args, **kwargs):
+        """Answers the builder's docker commands without a daemon."""
+        return network_command_result(args)
+
+    async def build_recipe(self, recipe, timeout):
+        """Records a tag per recipe instead of building."""
+        self.images[recipe.key] = f"built/{recipe.service}:1"
+
+    async def started(self, force_build):
+        """Skips `docker compose up`; only the overlay is under test."""
+        return None
+
+    monkeypatch.setattr(TaskImageBuilder, "command", command)
+    monkeypatch.setattr(TaskImageBuilder, "build_recipe", build_recipe)
+    monkeypatch.setattr(DockerEnvironment, "start", started)
+    try:
+        await env.start(False)
+        merged = subprocess.run(
+            ["docker", "compose", "-f", str(compose)]
+            + ["-f", str(env._source_overlay), "config", "--format", "json"],
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        await env._source_builder.close()
+    assert merged.returncode == 0, merged.stderr
+    app = json.loads(merged.stdout)["services"]["app"]
+    assert app["image"] == "built/app:1"
+    assert app["pull_policy"] == "never"
+    assert "build" not in app
