@@ -3,6 +3,7 @@ in its own transaction on the control queue, so one refusal keeps the others."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Mapping
 from datetime import timedelta
@@ -23,6 +24,7 @@ from ge_api.services.repo_imports import (
 )
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
+from ge_core.repo_tasks import GITHUB_READS_IN_FLIGHT
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 
 
@@ -42,6 +44,8 @@ class RepoImportActivities:
         self._storage = storage
         self._github = github
         self._key_prefix = key_prefix
+        # One bound for every folder this worker reads, across imports.
+        self._github_reads = asyncio.Semaphore(GITHUB_READS_IN_FLIGHT)
 
     @activity.defn(name="repo_import_pending")
     async def pending(
@@ -70,6 +74,7 @@ class RepoImportActivities:
                         UUID(import_id),
                         path,
                         self._key_prefix,
+                        reads=self._github_reads,
                     )
         except TaskImportRefused as exc:
             async with self._sessionmaker() as session, session.begin():

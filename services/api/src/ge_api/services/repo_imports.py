@@ -3,6 +3,7 @@ versions, one folder at a time, trusted on gate results and held by its benchmar
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
@@ -53,7 +54,7 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_TASKS_ROOT
-from ge_core.repo_tasks import folder_files, packed, task_folders
+from ge_core.repo_tasks import bounded, folder_files, packed, task_folders
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.storage_stream import TooLarge
 
@@ -240,9 +241,11 @@ async def import_task(
     import_id: UUID,
     path: str,
     key_prefix: str = DEFAULT_KEY_PREFIX,
+    *,
+    reads: asyncio.Semaphore | None = None,
 ) -> None:
     """Read one pending folder at its import's commit into the owner's private versions
-    and record its gate result when it has one; `TaskImportRefused` when it cannot."""
+    and record its gate result when it has one; *reads* bounds open GitHub reads."""
     row = await session.get(RepoImportTask, (import_id, path), with_for_update=True)
     if row is None or row.state != "pending":
         return
@@ -279,8 +282,9 @@ async def import_task(
             """Stream one file of the folder from GitHub."""
             return github.blob(token, source.full_name, entry.sha)
 
+        reader = read if reads is None else bounded(read, reads)
         streamed = await store_streamed_bundle(
-            storage, packed(listing.files, read), member_scan=member_scan(key_prefix)
+            storage, packed(listing.files, reader), member_scan=member_scan(key_prefix)
         )
         # An import carries no `allow` globs, so any finding refuses the folder; it
         # reads the owner's own repository, so an archive a task holds is not one.

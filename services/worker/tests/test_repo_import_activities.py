@@ -206,3 +206,37 @@ async def test_a_folder_is_checked_for_the_deployments_own_key_prefix(
     await activities.task(str(uuid4()), "evals/a")
 
     assert seen == ["acme-sk-"]
+
+
+async def test_every_folder_on_a_worker_shares_one_github_read_bound(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Folders of every import a worker runs draw from one bound on open GitHub reads,
+    so two imports at once stay under GitHub's 100 concurrent requests."""
+    from ge_core.github_app import GithubAppConfig
+    from ge_core.repo_tasks import GITHUB_READS_IN_FLIGHT
+    from ge_worker import repo_imports
+
+    seen: list[object] = []
+
+    async def record(*_args, **kwargs) -> None:
+        """Note the read bound the import was given."""
+        seen.append(kwargs.get("reads"))
+
+    monkeypatch.setattr(repo_imports, "import_task", record)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    config = GithubAppConfig(
+        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
+    )
+    activities = RepoImportActivities(sessions, LocalFileStorage(tmp_path), config)
+
+    await activities.task(str(uuid4()), "evals/a")
+    await activities.task(str(uuid4()), "evals/b")
+
+    first, second = seen
+    assert first is not None and first is second
+    assert first._value == GITHUB_READS_IN_FLIGHT

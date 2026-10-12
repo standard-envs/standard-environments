@@ -3,8 +3,10 @@ at a time as the `.tar.gz` the bundle store reads, each file streamed through.""
 
 from __future__ import annotations
 
+import asyncio
 import tarfile
 import zlib
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -16,6 +18,26 @@ from ge_core.github_app import TreeEntry
 TASK_FILE = "task.toml"
 #: Git's modes for a regular and an executable file; links and submodules are skipped.
 REGULAR_MODES = {"100644": 0o644, "100755": 0o755}
+#: Files of one folder read from GitHub at once; eight folders at a time stay inside
+#: httpx's default pool of 100 connections.
+FILES_IN_FLIGHT = 8
+#: GitHub reads one process holds open across every folder and import; GitHub allows 100
+#: concurrent requests, so two imports of eight folders stay under it.
+GITHUB_READS_IN_FLIGHT = 64
+
+
+def bounded(
+    read: Callable[[TreeEntry], AsyncGenerator[bytes]], slots: asyncio.Semaphore
+) -> Callable[[TreeEntry], AsyncGenerator[bytes]]:
+    """*read*, holding one of *slots* from a read's start until it is closed."""
+
+    async def held(entry: TreeEntry) -> AsyncGenerator[bytes]:
+        """*entry*'s chunks once a slot is free; the slot is freed when this closes."""
+        async with slots, aclosing(read(entry)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    return held
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,31 +110,86 @@ def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
     )
 
 
+Opened = tuple[bytes, AsyncGenerator[bytes]]
+
+
+async def _opened(
+    read: Callable[[TreeEntry], AsyncGenerator[bytes]], entry: TreeEntry
+) -> Opened:
+    """*entry*'s stream with its first chunk read, so GitHub's answer has begun."""
+    chunks = read(entry)
+    try:
+        return await anext(chunks, b""), chunks
+    except BaseException:
+        await chunks.aclose()
+        raise
+
+
+async def _rest(first: bytes, chunks: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
+    """*first*, then the rest of *chunks*; the caller closes *chunks*."""
+    if first:
+        yield first
+    async for chunk in chunks:
+        yield chunk
+
+
+async def _release(ahead: deque[asyncio.Task[Opened]]) -> None:
+    """Cancel the reads opened ahead and close any that had already begun."""
+    for task in ahead:
+        task.cancel()
+    for task in ahead:
+        try:
+            _, chunks = await task
+        except (asyncio.CancelledError, Exception):
+            continue
+        await chunks.aclose()
+
+
 async def packed(
     files: Sequence[TreeEntry], read: Callable[[TreeEntry], AsyncGenerator[bytes]]
 ) -> AsyncIterator[bytes]:
     """*files* as a `.tar.gz`, owner and times zeroed, each read through *read* and
     closed when done; a length other than the tree's is refused with ValueError."""
     zipper = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
-    for entry in files:
-        info = tarfile.TarInfo(entry.path)
-        info.size = entry.size
-        info.mode = REGULAR_MODES[entry.mode]
-        if header := zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8")):
-            yield header
-        seen = 0
-        async with aclosing(read(entry)) as chunks:
-            async for chunk in chunks:
-                seen += len(chunk)
-                if seen > entry.size:
-                    break
-                if out := zipper.compress(chunk):
-                    yield out
-        if seen != entry.size:
-            raise ValueError(
-                f"{entry.path} is not the {entry.size} bytes its tree says"
-            )
-        pad = -entry.size % tarfile.BLOCKSIZE
-        if pad and (out := zipper.compress(bytes(pad))):
-            yield out
+    upcoming = iter(files)
+    # Up to FILES_IN_FLIGHT answers begin at once; each holds only its first chunk.
+    ahead: deque[asyncio.Task[Opened]] = deque()
+
+    try:
+        for entry in files:
+            # Topped up only once the previous file closed, so at most FILES_IN_FLIGHT.
+            while (
+                len(ahead) < FILES_IN_FLIGHT
+                and (nxt := next(upcoming, None)) is not None
+            ):
+                ahead.append(asyncio.ensure_future(_opened(read, nxt)))
+            # Popped only once open, so a cancel while waiting leaves it for _release.
+            first, chunks = await asyncio.shield(ahead[0])
+            ahead.popleft()
+            try:
+                info = tarfile.TarInfo(entry.path)
+                info.size = entry.size
+                info.mode = REGULAR_MODES[entry.mode]
+                header = zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8"))
+                if header:
+                    yield header
+                seen = 0
+                async with aclosing(_rest(first, chunks)) as stream:
+                    async for chunk in stream:
+                        seen += len(chunk)
+                        if seen > entry.size:
+                            break
+                        if out := zipper.compress(chunk):
+                            yield out
+            finally:
+                await chunks.aclose()
+            if seen != entry.size:
+                raise ValueError(
+                    f"{entry.path} is not the {entry.size} bytes its tree says"
+                )
+            pad = -entry.size % tarfile.BLOCKSIZE
+            if pad and (out := zipper.compress(bytes(pad))):
+                yield out
+    finally:
+        await _release(ahead)
     yield zipper.compress(bytes(2 * tarfile.BLOCKSIZE)) + zipper.flush()
