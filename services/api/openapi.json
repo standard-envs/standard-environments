@@ -4018,6 +4018,86 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "CustomBenchmarkCreate": {
+        "additionalProperties": false,
+        "description": "A new benchmark's identity, and the caller's own versions it starts with.",
+        "properties": {
+          "capability_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Capability Keys",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "domain_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Domain Keys",
+            "type": "array"
+          },
+          "environment_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Environment Keys",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedTaskReference"
+            },
+            "maxItems": 1000,
+            "title": "Tasks",
+            "type": "array"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "domain_keys",
+          "capability_keys"
+        ],
+        "title": "CustomBenchmarkCreate",
+        "type": "object"
+      },
       "CustomBenchmarkOrder": {
         "additionalProperties": false,
         "description": "The full member list in its new order; omitted members are removed.",
@@ -23587,13 +23667,13 @@
         ]
       },
       "post": {
-        "description": "Creates an empty private benchmark owned by the caller.",
+        "description": "Creates a private benchmark owned by the caller, empty or holding `tasks` in\norder; a refused task refuses the create, so no empty benchmark is left.",
         "operationId": "createBenchmark",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CustomBenchmarkWrite"
+                "$ref": "#/components/schemas/CustomBenchmarkCreate"
               }
             }
           },

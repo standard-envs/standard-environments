@@ -31,10 +31,10 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
-  - by: "claude/versioned-leaderboard"
-    at: "2026-10-12T12:58:57Z"
-    details: "Versioned leaderboard (2026-10-12): the community_scope sentence now describes the version-based match (own indexed task row, a version of the member's org/name not above the pinned one, by-name runs off), round numbering per task, configuration and version with the newest version representing the task, older_version_task_count, task_version on round members, and the runs-list and catalog counts; the Show leaderboard paragraph names the Evidence cell and panel text."
-    method: "Read the new paragraph against community_scope and eligible_round_trials in dataset_leaderboard.py, round_members in completed_rounds.py, dataset_run_filter and the catalog counts in dataset_reads.py and _membership in runs.py; test_leaderboard_versions.py (8 tests) and the leaderboard, round-completion and runs suites pass. The rest of the note was not re-read."
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T09:20:00Z"

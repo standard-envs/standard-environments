@@ -35,10 +35,10 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
-  - by: "claude/versioned-leaderboard"
-    at: "2026-10-12T12:58:57Z"
-    details: "Versioned leaderboard (2026-10-12): the community leaderboard paragraph says runs of any public version of a pinned task up to the pinned one count, what the round row, the incomplete-round panel and a rerun on the newer version show, and that a run attached by name with unindexed bytes stays off."
-    method: "Read the new sentences against community_scope in dataset_leaderboard.py and test_leaderboard_versions.py; the rest of the note was not re-read."
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:41Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
     status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:31:16Z"
