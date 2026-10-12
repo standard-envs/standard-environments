@@ -3,13 +3,16 @@ analysis, or the analysis records why there is none, with the CLI's token counts
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
+from unittest import mock
 from uuid import UUID
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import read_analysis_tree
 from ge_api.services.plugin_results import file_plugin_result
+from ge_core import plugin_exec
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.plugin_exec import PluginResult, store_report
 from ge_core.run_plugins import plugin
@@ -72,6 +75,11 @@ async def _file(
     )
 
 
+def _uncapped() -> AbstractContextManager:
+    """The container's per-file cap lifted, to store a layer only filing refuses."""
+    return mock.patch.object(plugin_exec, "MAX_REPORT_FILE_BYTES", 1 << 40)
+
+
 async def _filed(session, api_app, tmp_path: Path, report: dict[str, bytes]):  # noqa: ANN001, ANN202
     """A queued analysis filed from a finished run that stored *report*."""
     analysis = await _queued(session)
@@ -120,13 +128,15 @@ async def test_a_run_without_its_report_fails_naming_it(
 async def test_a_report_without_its_summary_or_past_a_files_limit_fails(
     session, users, tmp_path: Path, api_app
 ) -> None:
-    """The upload's limits hold for a filed report: SUMMARY.md, and 2 MiB a file."""
-    big = await _filed(
-        session,
-        api_app,
-        tmp_path / "big",
-        {**REPORT, "results.csv": b"x" * (2 * 1024 * 1024 + 1)},
-    )
+    """The upload's limits hold for a filed report: SUMMARY.md, and 2 MiB a file,
+    even for a layer the container's own caps did not stop."""
+    with _uncapped():
+        big = await _filed(
+            session,
+            api_app,
+            tmp_path / "big",
+            {**REPORT, "results.csv": b"x" * (2 * 1024 * 1024 + 1)},
+        )
     bare = await _filed(session, api_app, tmp_path / "bare", {"results.csv": b"a\n"})
 
     assert (big.status, big.error) == (
@@ -344,12 +354,13 @@ async def test_a_refusal_naming_a_key_shaped_path_is_withheld(
 ) -> None:
     """A path check names its file, so the message itself passes the key check before
     it lands on an analysis every signed-in user may read."""
-    analysis = await _filed(
-        session,
-        api_app,
-        tmp_path,
-        {**REPORT, f"sections/{LEAKED_KEY}.md": b"x" * (2 * 1024 * 1024 + 1)},
-    )
+    with _uncapped():
+        analysis = await _filed(
+            session,
+            api_app,
+            tmp_path,
+            {**REPORT, f"sections/{LEAKED_KEY}.md": b"x" * (2 * 1024 * 1024 + 1)},
+        )
 
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.error is not None and LEAKED_KEY not in analysis.error

@@ -20,7 +20,7 @@ from ge_api.db.tables import (
     RunGroup,
     User,
 )
-from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
+from ge_api.services.authoring import MAX_MANIFEST_BYTES
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -35,15 +35,20 @@ from ge_api.services.task_tree import (
     read_manifest_file,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_core.plugin_exec import (
+    MAX_REPORT_BYTES,
+    MAX_REPORT_FILE_BYTES,
+    MAX_REPORT_FILES,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 #: The file every analysis opens on, at the root of its tree.
 ENTRY_FILE = "SUMMARY.md"
-#: A report is prose and tables; the run files it read stay on the analyst's machine.
-MAX_ANALYSIS_UNPACKED_BYTES = 64 * 1024 * 1024
-MAX_ANALYSIS_ENTRIES = 5_000
+#: A report is prose and tables; an in-app run applies the same caps before upload.
+MAX_ANALYSIS_UNPACKED_BYTES = MAX_REPORT_BYTES
+MAX_ANALYSIS_ENTRIES = MAX_REPORT_FILES
 #: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
 MAX_ANALYSIS_JOBS = 200
 
@@ -181,7 +186,8 @@ async def store_analysis(
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)
     too_large = next(
-        (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
+        (e.path for e in streamed.entries if (e.size or 0) > MAX_REPORT_FILE_BYTES),
+        None,
     )
     if too_large is not None:
         raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")

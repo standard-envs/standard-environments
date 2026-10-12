@@ -332,6 +332,58 @@ def test_a_stream_without_usage_records_none(tmp_path: Path) -> None:
     assert parse_usage(events) is None
 
 
+def test_non_object_events_are_skipped_when_summing_usage(tmp_path: Path) -> None:
+    """Codex (PR 827): a JSON line that is not an object (null, a string, a list) is
+    skipped, so one odd vendor event does not lose the run's report."""
+    events = tmp_path / "events.jsonl"
+    lines = [
+        None,
+        "text",
+        [1],
+        {"type": "turn.completed", "usage": {"input_tokens": 3}},
+    ]
+    events.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    assert parse_usage(events) == {"input_tokens": 3}
+
+
+async def test_an_oversized_report_file_is_refused_before_any_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 827): a report past filing's caps uploads nothing; the run comes back
+    with filing's reason instead of a layer the API would refuse anyway."""
+    uploaded: list[Path] = []
+    put_file = LocalFileStorage.put_file
+
+    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note each upload, then store it as the adapter does."""
+        uploaded.append(Path(path))
+        return await put_file(self, path, **kwargs)
+
+    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
+    big = "(out / 'sections' / 'huge.md').write_bytes(b'x' * (2 * 1024 * 1024 + 1))\n"
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, then=big)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "a report file is past the 2 MiB a reader can open"
+    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+
+
+async def test_a_report_with_too_many_files_is_refused_before_any_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file-count cap holds before hashing or uploading, as the size caps do."""
+    import ge_core.plugin_exec as plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_REPORT_FILES", 1)
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "the report holds more than 1 files"
+
+
 def test_an_order_carries_no_secret_value() -> None:
     """The order names the secret's version only; an extra field is refused."""
     with pytest.raises(ValueError):

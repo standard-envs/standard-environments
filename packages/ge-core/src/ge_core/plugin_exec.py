@@ -41,6 +41,10 @@ SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
+#: What one report may hold; filing applies the same caps, so nothing past them uploads.
+MAX_REPORT_FILES = 5_000
+MAX_REPORT_BYTES = 64 * 1024 * 1024
+MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 #: Exports the key file as the row's env name, then runs the CLI.
 _WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
 
@@ -100,7 +104,9 @@ def parse_usage(events: Path) -> dict[str, int] | None:
                 event = json.loads(line)
             except ValueError:
                 continue  # banners and warnings are plain text
-            usage = event.get("usage") if isinstance(event, dict) else None
+            if not isinstance(event, dict):
+                continue
+            usage = event.get("usage")
             if event.get("type") != "turn.completed" or not isinstance(usage, dict):
                 continue
             for key, value in usage.items():
@@ -174,15 +180,37 @@ def _tail(path: Path) -> str:
         return _cut(handle.read(), whole=size <= ERROR_TAIL_BYTES)
 
 
+class ReportTooLarge(ValueError):
+    """The report passed what an analysis holds; nothing of it was uploaded."""
+
+
+def _report_files(found: Plugin, out: Path) -> list[LayerEntry]:
+    """The files *found* records from *out*, refused past the report caps before any
+    file is hashed or uploaded."""
+    files: list[LayerEntry] = []
+    total = 0
+    for path in sorted(out.rglob("*")):  # never descends a linked folder
+        relative = path.relative_to(out).as_posix()
+        if not (found.records(relative) and plain_file(out, path)):
+            continue
+        size = path.stat().st_size
+        total += size
+        if size > MAX_REPORT_FILE_BYTES:
+            # No path in the message: an agent-chosen name can be key-shaped.
+            raise ReportTooLarge("a report file is past the 2 MiB a reader can open")
+        if len(files) == MAX_REPORT_FILES:
+            raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
+        if total > MAX_REPORT_BYTES:
+            raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
+        files.append(file_entry(relative, path))
+    return files
+
+
 async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
     """The files *found* records from *out*, stored as one layer; None when none."""
     # Review note: no race here. `sandbox do` deletes the sandbox when its command
     # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
-    files = []
-    for path in sorted(out.rglob("*")):  # never descends a linked folder
-        relative = path.relative_to(out).as_posix()
-        if found.records(relative) and plain_file(out, path):
-            files.append(file_entry(relative, path))
+    files = _report_files(found, out)
     if not files:
         return None
     for entry in files:
@@ -289,7 +317,10 @@ async def run_plugin(
             return PluginResult(
                 exit_code=exit_code, usage=usage, error=_tail(stderr_path)
             )
-        report = await store_report(found, out, storage)
+        try:
+            report = await store_report(found, out, storage)
+        except ReportTooLarge as exc:
+            return PluginResult(exit_code=0, usage=usage, error=str(exc))
         # A clean exit with nothing written: what the agent last said is the reason.
         error = last_message(stdout_path) if report is None else None
         return PluginResult(exit_code=0, report=report, usage=usage, error=error)
