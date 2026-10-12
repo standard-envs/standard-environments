@@ -1,15 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as pluginsApi from "@/data/plugin-settings-client";
+import * as download from "@/lib/download";
 
 import { Plugins } from "./plugins";
 
 afterEach(() => vi.restoreAllMocks());
+beforeEach(() => void vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]));
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
 
@@ -84,4 +86,42 @@ it("saves Off even when the saved pick is no longer runnable", async () => {
   await user.click(button);
 
   expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
+});
+
+/** An admin opens a run under recent runs and saves one of its kept files. */
+it("lists a plugin's recent runs and downloads a kept trace", async () => {
+  const user = userEvent.setup();
+  const analysisId = "7718d80d-9351-4edb-b264-0d892d36518c";
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([
+    {
+      analysisId,
+      targetKind: "run_group",
+      status: "ready",
+      producer: "run-analysis@0.3.0",
+      model: "openai/gpt-6.1-sol",
+      error: null,
+      createdAt: "2026-10-12T16:09:30Z",
+    },
+  ]);
+  const files = vi
+    .spyOn(pluginsApi, "fetchPluginRunFiles")
+    .mockResolvedValue(["result.json", "traces/home/.codex/sessions/rollout-a.jsonl.trajectory.json"]);
+  const blob = new Blob(["{}"]);
+  const fetchFile = vi.spyOn(pluginsApi, "fetchPluginRunFile").mockResolvedValue({ filename: "x.json", blob });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: /run group.*gpt-6\.1-sol.*ready/ }));
+  await user.click(await screen.findByRole("button", { name: "traces/home/.codex/sessions/rollout-a.jsonl.trajectory.json" }));
+
+  expect(files).toHaveBeenCalledWith(analysisId, expect.anything());
+  expect(fetchFile).toHaveBeenCalledWith(analysisId, "traces/home/.codex/sessions/rollout-a.jsonl.trajectory.json");
+  expect(saved).toHaveBeenCalledWith("x.json", blob);
+  expect(screen.getByRole("link", { name: "open the report" })).toHaveAttribute("href", `/benchmarks/analyses/${analysisId}`);
 });

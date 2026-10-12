@@ -29,6 +29,11 @@ argv = [
 ]
 effort = ["-c", "model_reasoning_effort={effort}"]
 api_key_env = "OPENAI_API_KEY"
+# One rollout file per agent (the main one and each subagent), kept whole after every run.
+traces = [".codex/sessions/**/*.jsonl"]
+# Harbor's Codex agent converts each rollout to an ATIF trajectory from `sessions/`.
+harbor_agent = "codex"
+harbor_logs = "sessions/run"
 
 [[cli]]
 name = "agy"

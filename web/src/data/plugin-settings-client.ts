@@ -2,6 +2,12 @@
 import { z } from "zod";
 
 import type { LaunchOptions, RunTargetSelection } from "@/contracts";
+import {
+  analysisStatusSchema,
+  analysisTargetKindSchema,
+  type AnalysisStatus,
+  type AnalysisTargetKind,
+} from "@/data/analyses-client";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -127,4 +133,70 @@ export async function savePluginSettings(plugin: string, write: PluginSettingsWr
     }),
   });
   return fromWire(pluginWireSchema.parse(await parsed(response)));
+}
+
+/** One launched run of a plugin, as the admin's list of recent runs shows it. */
+export interface PluginRun {
+  readonly analysisId: string;
+  readonly targetKind: AnalysisTargetKind;
+  readonly status: AnalysisStatus;
+  readonly producer: string;
+  readonly model: string | null;
+  readonly error: string | null;
+  readonly createdAt: string;
+}
+
+const pluginRunWireSchema = z.object({
+  analysis_id: z.string(),
+  target_kind: analysisTargetKindSchema,
+  status: analysisStatusSchema,
+  producer: z.string(),
+  model: z.string().nullable(),
+  error: z.string().nullable(),
+  created_at: z.string(),
+});
+
+/** A plugin's recent runs, newest first; admins only. */
+export async function fetchPluginRuns(plugin: string, signal?: AbortSignal): Promise<PluginRun[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/runs`, {
+    cache: "no-store",
+    signal,
+  });
+  return z
+    .array(pluginRunWireSchema)
+    .parse(await parsed(response))
+    .map((run) => ({
+      analysisId: run.analysis_id,
+      targetKind: run.target_kind,
+      status: run.status,
+      producer: run.producer,
+      model: run.model,
+      error: run.error,
+      createdAt: run.created_at,
+    }));
+}
+
+/** The API path of the folder a run's kept files sit in. */
+function runFilesPath(analysisId: string): string {
+  return `${API_BASE_URL}/settings/plugins/runs/${encodeURIComponent(analysisId)}/files`;
+}
+
+/** The files a run kept, its result and every trace, as paths in its folder; admins only. */
+export async function fetchPluginRunFiles(analysisId: string, signal?: AbortSignal): Promise<string[]> {
+  const response = await fetch(runFilesPath(analysisId), { cache: "no-store", signal });
+  return z.array(z.string()).parse(await parsed(response));
+}
+
+/** One kept file's bytes and the name to save it under. */
+// Fetched, not linked (Gitar, PR 883, edge case): a plain link cannot carry the switcher's
+// identity header (lib/download.ts), trial trace downloads do the same, and Chrome keeps
+// a large Blob on disk rather than in the tab's memory.
+export async function fetchPluginRunFile(
+  analysisId: string,
+  path: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const response = await fetch(`${runFilesPath(analysisId)}/${encoded}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `${analysisId}-${path.split("/").pop() ?? "file"}`, blob: await response.blob() };
 }

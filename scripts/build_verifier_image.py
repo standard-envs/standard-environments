@@ -64,6 +64,7 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 #: out of this exact tree.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE_PYPROJECT = REPO_ROOT / "packages" / "ge-core" / "pyproject.toml"
+UV_LOCK = REPO_ROOT / "uv.lock"
 DOCKERFILE = REPO_ROOT / "images" / "verifier" / "Dockerfile"
 #: Inside the build context (the repo root) and inside `.gitignore`'s `.ge-data/`.
 #: The Dockerfile copies this whole directory and deletes it in the same layer.
@@ -95,6 +96,8 @@ class BuildInputs:
     rewardkit_wheel: str
     #: Sorted, comma-joined. The Dockerfile compares against this literally.
     host_judges: str
+    #: The LiteLLM version `uv.lock` resolves, so the judges run the platform's pin.
+    litellm_version: str
     image_version: str
     tag: str
 
@@ -103,6 +106,7 @@ class BuildInputs:
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
             "REWARDKIT_COMMIT": self.rewardkit_commit,
             "HOST_JUDGES": self.host_judges,
+            "LITELLM_VERSION": self.litellm_version,
             "IMAGE_VERSION": self.image_version,
         }
 
@@ -113,6 +117,20 @@ class BuildInputs:
         command += passthrough
         command.append(str(REPO_ROOT))
         return command
+
+
+def locked_litellm_version(lock: Path = UV_LOCK) -> str:
+    """The one `litellm` version `uv.lock` resolves; the image pins it exactly."""
+    versions = {
+        package["version"]
+        for package in tomllib.loads(lock.read_text())["package"]
+        if package["name"] == "litellm"
+    }
+    if len(versions) != 1:
+        raise PinMismatch(
+            f"{lock} resolves litellm to {sorted(versions)}, not one version"
+        )
+    return versions.pop()
 
 
 def declared_rewardkit_spec(pyproject: Path = GE_CORE_PYPROJECT) -> str:
@@ -224,6 +242,7 @@ def resolve(image_version: str, repository: str, *, stage: bool = True) -> Build
         rewardkit_commit=pin.commit,
         rewardkit_wheel=wheel,
         host_judges=",".join(host_judges()),
+        litellm_version=locked_litellm_version(),
         image_version=image_version,
         tag=f"{repository}:{image_version}",
     )

@@ -3,6 +3,7 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import UUID
 
 import pytest
@@ -1179,3 +1180,148 @@ async def test_comparison_refuses_unverified_or_pre_metrics_sources(
     )
     assert response.status_code == 404, response.text
     assert "GE Analyze" in response.json()["detail"]["message"]
+
+
+@pytest.fixture
+def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
+    """The bucket's named objects as a local folder, for the run-files routes."""
+    from ge_api.routers.settings import plugin_run_files
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    async def local():  # noqa: ANN202
+        """The local folder, in place of the CAS bucket."""
+        yield store
+
+    api_app.dependency_overrides[plugin_run_files] = local
+    yield store
+    api_app.dependency_overrides.pop(plugin_run_files, None)
+
+
+async def test_admins_list_a_plugins_runs_newest_first(client, session, users) -> None:
+    """Principal (PR 883): Settings lists every run of a plugin for admins, whoever
+    launched it; a contributor is refused."""
+    await _set_up(client)
+    first = (
+        await _launch(
+            client, group_id=(await _custom_run_group(session, OWNER)).group_id
+        )
+    ).json()
+    second = (
+        await _launch(
+            client, group_id=(await _custom_run_group(session, OWNER)).group_id
+        )
+    ).json()
+
+    earlier = await session.get(Analysis, UUID(first["analysis_id"]))
+    assert earlier is not None
+    earlier.created_at -= timedelta(minutes=5)
+    await session.flush()
+
+    listed = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(ADMIN)
+    )
+    refused = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [run["analysis_id"] for run in listed.json()] == [
+        second["analysis_id"],
+        first["analysis_id"],
+    ]
+    assert listed.json()[0]["model"] == "openai/gpt-6-luna"
+    assert refused.status_code == 403
+
+
+async def test_admins_list_and_download_a_runs_kept_files(
+    client, session, users, run_files
+) -> None:
+    """Principal (PR 883): an admin lists a run's result and traces and downloads one,
+    streamed as an attachment; a contributor, a path out of the folder and a missing
+    file are refused."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    folder = f"plugin-runs/{analysis_id}/"
+    await run_files.write(folder + "result.json", b'{"exit_code": 0}')
+    with run_files.open_write(folder + "traces/cli/stdout.jsonl") as target:
+        target.write('{"type": "turn.completed"}\n')
+    base = f"/settings/plugins/runs/{analysis_id}/files"
+
+    listed = await client.get(base, headers=as_user(ADMIN))
+    got = await client.get(f"{base}/traces/cli/stdout.jsonl", headers=as_user(ADMIN))
+    stranger = await client.get(f"{base}/result.json", headers=as_user(OWNER))
+    escaping = await client.get(
+        f"{base}/traces/../../other/result.json", headers=as_user(ADMIN)
+    )
+    missing = await client.get(f"{base}/traces/none.jsonl", headers=as_user(ADMIN))
+
+    assert listed.json() == ["result.json", "traces/cli/stdout.jsonl"]
+    assert got.status_code == 200 and got.text == '{"type": "turn.completed"}\n'
+    assert got.headers["content-disposition"].endswith(f"{analysis_id}-stdout.jsonl")
+    assert (stranger.status_code, escaping.status_code, missing.status_code) == (
+        403,
+        404,
+        404,
+    )
+
+
+async def test_a_download_releases_its_database_session_before_streaming(
+    api_app, client, session, users, run_files
+) -> None:
+    """Codex (PR 883): the route closes its request session before the body streams,
+    so a long download holds no pooled connection, as trial downloads do."""
+    from ge_api.deps import get_session
+
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    await run_files.write(f"plugin-runs/{analysis_id}/result.json", b"{}")
+    closes = 0
+
+    class _Counted:
+        """The test session, counting the route's own close."""
+
+        def __getattr__(self, name: str) -> object:
+            """Everything else is the test session's."""
+            return getattr(session, name)
+
+        async def close(self) -> None:
+            """Count the close; the test session stays open."""
+            nonlocal closes
+            closes += 1
+
+    async def counted():  # noqa: ANN202
+        """The counting session, in place of the request's own."""
+        yield _Counted()
+
+    api_app.dependency_overrides[get_session] = counted
+    try:
+        got = await client.get(
+            f"/settings/plugins/runs/{analysis_id}/files/result.json",
+            headers=as_user(ADMIN),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_session, None)
+
+    assert got.status_code == 200 and closes == 1
+
+
+async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
+    client, session, users
+) -> None:
+    """Codex (PR 883): `%` or `_` in the name is matched literally, never as a LIKE
+    wildcard, so it lists no run of another plugin."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    assert (await _launch(client, group_id=group_id)).status_code == 201
+
+    wild = await client.get("/settings/plugins/%25/runs", headers=as_user(ADMIN))
+    under = await client.get(
+        "/settings/plugins/run_analysis/runs", headers=as_user(ADMIN)
+    )
+
+    assert (wild.status_code, wild.json()) == (200, [])
+    assert (under.status_code, under.json()) == (200, [])

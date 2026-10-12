@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import IO, Any, Protocol, runtime_checkable
 
 import google.auth
 import google.cloud.storage as storage
@@ -74,6 +74,19 @@ class LocalNamedObjectStore:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(path)
+
+    def open_read(self, name: str) -> IO[bytes]:
+        """The object at *name*, read as it streams."""
+        path = self._path(name)
+        if not path.is_file():
+            raise NamedObjectMissing(name)
+        return path.open("rb")
+
+    def open_write(self, name: str) -> IO[str]:
+        """A text file at *name*, written as it streams."""
+        target = self._path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target.open("w", encoding="utf-8")
 
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
@@ -144,6 +157,21 @@ class GcsNamedObjectStore:
         await asyncio.to_thread(
             blob.upload_from_string, data, content_type="application/json"
         )
+
+    def open_read(self, name: str) -> IO[bytes]:
+        """A reader downloading *name* in chunks; never the whole object at once."""
+        blob = self._bucket.blob(name)
+        if not blob.exists():
+            raise NamedObjectMissing(name)
+        reader: IO[bytes] = blob.open("rb")
+        return reader
+
+    def open_write(self, name: str) -> IO[str]:
+        """A text writer uploading *name* in resumable chunks; closing it finishes."""
+        writer: IO[str] = self._bucket.blob(name).open(
+            "w", content_type="text/plain", encoding="utf-8"
+        )
+        return writer
 
     async def exists(self, name: str) -> bool:
         return bool(await asyncio.to_thread(self._bucket.blob(name).exists))

@@ -12,10 +12,13 @@ import {
   type TaskFile,
 } from "./dataset-client";
 
-export type AnalysisTargetKind = "round" | "run_group" | "jobs" | "comparison";
+/** What an analysis reads: a round, a run group, chosen jobs or saved reports. */
+export const analysisTargetKindSchema = z.enum(["round", "run_group", "jobs", "comparison"]);
+export type AnalysisTargetKind = z.infer<typeof analysisTargetKindSchema>;
 /** `queued` while its run goes, `ready` once the report is filed, `failed` without one,
  *  `cancelled` when its run was stopped. */
-export type AnalysisStatus = "queued" | "ready" | "failed" | "cancelled";
+export const analysisStatusSchema = z.enum(["queued", "ready", "failed", "cancelled"]);
+export type AnalysisStatus = z.infer<typeof analysisStatusSchema>;
 
 /** Exactly one target: a completed round, a run group, or a set of jobs. */
 export type AnalysisTarget =
@@ -82,7 +85,7 @@ export interface AnalysisLaunchOptions {
 
 const analysisWireSchema = z.object({
   analysis_id: z.string().uuid(),
-  target_kind: z.enum(["round", "run_group", "jobs", "comparison"]),
+  target_kind: analysisTargetKindSchema,
   round_id: z.string().uuid().nullable().optional(),
   round_revision: z.number().int().positive().nullable().optional(),
   current_revision: z.number().int().positive().nullable().optional(),
@@ -92,7 +95,7 @@ const analysisWireSchema = z.object({
   baseline_analysis_id: z.string().uuid().nullable().optional(),
   previous_analysis_id: z.string().uuid().nullable().optional(),
   job_ids: z.array(z.string().uuid()).optional(),
-  status: z.enum(["queued", "ready", "failed", "cancelled"]).optional(),
+  status: analysisStatusSchema.optional(),
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
@@ -118,7 +121,7 @@ const analysisDetailWireSchema = analysisWireSchema.extend({
 const launchOptionsWireSchema = z.object({
   plugin: z.string(),
   version: z.string(),
-  targets: z.array(z.enum(["round", "run_group", "jobs", "comparison"])),
+  targets: z.array(analysisTargetKindSchema),
   refusal: z.enum(["off", "admins_only", "not_set_up"]).nullable(),
 });
 

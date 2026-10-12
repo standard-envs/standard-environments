@@ -72,7 +72,7 @@ Harbor requires the directory even when `[environment].docker_image` selects a p
 Holds `solve.sh`, which onboarding runs to prove the task is solvable and that the verifier scores it.
 
 ### 5. `tests/`
-Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.1` from 2026-10-10) and copies `tests/` to `/tests`.
+Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.2` from 2026-10-12, which pins LiteLLM) and copies `tests/` to `/tests`.
 
 ## Artifact Boundary Hand-off
 

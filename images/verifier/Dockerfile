@@ -9,6 +9,9 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.2 -- LiteLLM is pinned to the version uv.lock resolves (AIKIDO-2026-775316
+#   fixed in 1.100.4); 0.4.1 let rewardkit's [all] extra float it.
+#
 # TAG 0.4.1 -- RewardKit at fork 056edc7f (harbor-patches#27): a failed Claude CLI
 #   judge reports its stdout envelope's `result`, not that JSON's first 200 characters.
 #
@@ -136,11 +139,16 @@ print('agy archive verified:', asset, actual)" \
 # staged wheel is the declared one, and so the label can say which it was.
 ARG REWARDKIT_WHEEL
 ARG REWARDKIT_COMMIT
+# The LiteLLM the judges call through, read from uv.lock by the build script, so the
+# image runs the platform's pin (AIKIDO-2026-775316 was fixed in 1.100.4).
+ARG LITELLM_VERSION
 COPY .ge-data/verifier-stage/ /stage/
 RUN test -n "${REWARDKIT_WHEEL}" \
     && test -n "${REWARDKIT_COMMIT}" \
+    && test -n "${LITELLM_VERSION}" \
     && uv pip install --no-cache \
         "harbor-rewardkit[all] @ file:///stage/${REWARDKIT_WHEEL}" \
+        "litellm==${LITELLM_VERSION}" \
         # markitdown rides the [all] extra with an open range upstream; the
         # == below is the version measured in the 0.4.0 build (repo rule 1:
         # a range is a standing invitation to a hijacked patch release).
@@ -216,12 +224,12 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.1
+ARG IMAGE_VERSION=0.4.2
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\
 from rewardkit.agents import known_agents;\
-pkgs = ['harbor-rewardkit','ge-core','ge-criteria','pydantic','pydantic-settings','pyyaml',\
+pkgs = ['harbor-rewardkit','ge-core','ge-criteria','litellm','pydantic','pydantic-settings','pyyaml',\
 'openpyxl','xlrd','xls2xlsx','python-docx',\
 'python-pptx','pypdf','pdf2image','pillow','duckdb','asyncpg','sqlglot',\
 'jsonschema','jsonpath-ng','icalendar'];\

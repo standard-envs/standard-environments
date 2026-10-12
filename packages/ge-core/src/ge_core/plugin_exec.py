@@ -5,16 +5,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+from typing import IO, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -22,9 +25,16 @@ from pydantic import BaseModel, ConfigDict
 from ge_core.bundle import skill_reference_parts
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
-from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
+from ge_core.pinned_clis import (
+    PluginRun,
+    child_env,
+    make_home,
+    pinned_cli,
+    plain_file,
+)
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
+from ge_core.scrubber import scrub
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -105,37 +115,69 @@ def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
     return found
 
 
+def run_files(analysis_id: UUID) -> str:
+    """The CAS bucket's named-object prefix holding everything a run kept."""
+    return f"plugin-runs/{analysis_id}/"
+
+
 def result_name(analysis_id: UUID) -> str:
     """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
-    return f"plugin-runs/{analysis_id}/result.json"
+    return f"{run_files(analysis_id)}result.json"
+
+
+def trace_name(analysis_id: UUID, path: str) -> str:
+    """Where one of a run's trace files is kept, beside its result."""
+    return f"{run_files(analysis_id)}traces/{path}"
+
+
+class TraceStore(Protocol):
+    """The part of a named store that keeps a run's traces."""
+
+    def open_write(self, name: str) -> IO[str]:
+        """A text writer streaming to *name*; closing it finishes the object."""
+        ...
 
 
 #: The token columns are BIGINT; a count past this is no count, and is dropped.
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
+#: The longest event line parsed; a longer one (a huge tool output) is skipped unread.
+MAX_EVENT_LINE = 4 * 1024 * 1024
+
+
+def _event_lines(events: Path) -> Iterable[str]:
+    """The lines of a JSONL stream, each read with a bound; one past `MAX_EVENT_LINE` is
+    drained in pieces and skipped, so no line is ever held whole."""
+    with events.open(encoding="utf-8", errors="replace") as handle:
+        while line := handle.readline(MAX_EVENT_LINE):
+            if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
+                yield line
+                continue
+            rest = handle.readline(MAX_EVENT_LINE)
+            if not rest:
+                yield line  # exactly the limit, ending the stream without a newline
+            while rest and not rest.endswith("\n"):
+                rest = handle.readline(MAX_EVENT_LINE)
+
+
 def parse_usage(events: Path) -> dict[str, int] | None:
     """Token counts summed over the `turn.completed` events of a JSONL stream, read
     line by line; None when the CLI reported none or a total overflows the column."""
     totals: dict[str, int] = {}
-    with events.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue  # banners and warnings are plain text
-            if not isinstance(event, dict):
-                continue
-            usage = event.get("usage")
-            if event.get("type") != "turn.completed" or not isinstance(usage, dict):
-                continue
-            for key, value in usage.items():
-                if (
-                    isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value >= 0
-                ):
-                    totals[key] = totals.get(key, 0) + value
+    for line in _event_lines(events):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # banners and warnings are plain text
+        if not isinstance(event, dict):
+            continue
+        usage = event.get("usage")
+        if event.get("type") != "turn.completed" or not isinstance(usage, dict):
+            continue
+        for key, value in usage.items():
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
     return totals or None
@@ -145,26 +187,25 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
-    with events.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            item = event.get("item")
-            if isinstance(item, dict) and item.get("type") == "agent_message":
-                text = item.get("text")
-            elif event.get("type") == "error":
-                text = event.get("message")
-            elif event.get("type") == "turn.failed":
-                error = event.get("error")
-                text = error.get("message") if isinstance(error, dict) else None
-            else:
-                continue
-            if isinstance(text, str) and text.strip():
-                said = text.strip()
+    for line in _event_lines(events):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        item = event.get("item")
+        if isinstance(item, dict) and item.get("type") == "agent_message":
+            text = item.get("text")
+        elif event.get("type") == "error":
+            text = event.get("message")
+        elif event.get("type") == "turn.failed":
+            error = event.get("error")
+            text = error.get("message") if isinstance(error, dict) else None
+        else:
+            continue
+        if isinstance(text, str) and text.strip():
+            said = text.strip()
     if said is None:
         return None
     data = said.encode()
@@ -331,6 +372,223 @@ async def store_report(
     return manifest.digest
 
 
+def _trace_files(
+    home: Path, logs: Path, globs: Sequence[str]
+) -> list[tuple[str, Path, tuple[int, int]]]:
+    """Each trace file, the name it is kept under and its identity (device, inode):
+    the CLI's own output from *logs*, then each link-free file a row's glob names."""
+    found = [
+        (f"cli/{path.name}", path)
+        for path in sorted(logs.iterdir())
+        if path.is_file() and plain_file(logs, path)
+    ]
+    for pattern in globs:
+        found += [
+            (f"home/{path.relative_to(home).as_posix()}", path)
+            for path in sorted(home.glob(pattern))
+            if plain_file(home, path)
+        ]
+    files = []
+    for name, path in found:
+        try:
+            info = path.lstat()
+        except OSError:
+            continue  # gone since the check: nothing to keep
+        files.append((name, path, (info.st_dev, info.st_ino)))
+    return files
+
+
+def _masked(text: str, material: Sequence[str]) -> str:
+    """*text* with credential shapes and each of the run's own values masked."""
+    # Review (PR 883), edge case: per line catches an accidental leak (no value holds a
+    # newline). An agent holding the credential can split, reverse or encode it past any
+    # mask, and has egress besides; traces are masked, never refused (principal).
+    text = scrub(text, material)
+    for value in material:
+        text = text.replace(value, "[redacted]")
+    return text
+
+
+#: How much of a trace is read at a time, and the longest line masked whole.
+TRACE_CHUNK = 1024 * 1024
+TRACE_HOLD = 16 * 1024 * 1024
+#: Where a line past the hold is cut: characters no credential value holds.
+_CUTS = ' \t",;'
+#: A key block's first and last markers; the private-key shape needs both in one piece.
+_KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
+
+
+def _keep_trajectory(
+    analysis_id: UUID,
+    name: str,
+    path: Path,
+    identity: tuple[int, int],
+    material: Sequence[str],
+    store: TraceStore,
+    convert: Callable[[Path, tuple[int, int]], Path | None],
+) -> int:
+    """Store *path*'s converted trajectory, masked, as `<name>.trajectory.json`; 1 when
+    kept. A conversion that fails or writes nothing is logged, never a run failure."""
+    made: Path | None = None
+    try:
+        made = convert(path, identity)
+        if made is None:
+            return 0
+        with (
+            made.open(encoding="utf-8", errors="replace") as source,
+            store.open_write(
+                trace_name(analysis_id, f"{name}.trajectory.json")
+            ) as target,
+        ):
+            _mask_stream(source, target, material)
+        return 1
+    except Exception as exc:
+        logger.warning("trajectory of %s not kept: %s", name, type(exc).__name__)
+        return 0
+    finally:
+        if made is not None:
+            shutil.rmtree(made.parent, ignore_errors=True)
+
+
+def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
+    """*cut* moved back until none of the run's own values spans it, or the whole text
+    when values run back to its start, so a forced cut never splits one of them."""
+    moved = True
+    while moved and cut >= 0:
+        moved = False
+        for value in material:
+            start = text.rfind(value, max(0, cut - len(value) + 1), cut + len(value))
+            if 0 <= start <= cut < start + len(value) - 1:
+                cut, moved = start - 1, True
+    return cut if cut >= 0 else len(text) - 1
+
+
+def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
+    """Copy *source* to *target* masked a line at a time, holding at most `TRACE_HOLD`:
+    only a longer line is cut, where no credential value has a character."""
+    carry = ""
+    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
+        text = carry + piece
+        cut = text.rfind("\n")
+        begin = text.rfind(_KEY_BEGIN)
+        end = text.find(_KEY_END, begin) if begin >= 0 else -1
+        if begin >= 0 and (end < 0 or text.find("\n", end) < 0):
+            cut = min(cut, text.rfind("\n", 0, begin))  # a key block is masked whole
+        # Every read without a newline checks the hold below, so a line that ends in one
+        # was already cut within it (Codex, PR 883, shown invalid): no carry passes
+        # TRACE_HOLD + TRACE_CHUNK.
+        if cut < 0:
+            if len(text) < TRACE_HOLD:
+                carry = text  # a shape can span spaces and quotes: mask the line whole
+                continue
+            # A key block still open at the hold is cut too (Codex, PR 883, edge case):
+            # a real PEM key is a few KiB, so 16 MiB without its END line is no key.
+            # Hold back a value's length, so one running into the next read stays.
+            longest = max((len(value) for value in material), default=1)
+            cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)
+            if cut < 0:
+                cut = len(text) - longest
+            cut = _clear_cut(text, cut, material)
+        target.write(_masked(text[: cut + 1], material))
+        carry = text[cut + 1 :]
+    if carry:
+        target.write(_masked(carry, material))
+
+
+def harbor_trajectory(
+    path: Path,
+    identity: tuple[int, int],
+    *,
+    agent: str,
+    place: str,
+    model: str,
+    scratch: Path,
+) -> Path | None:
+    """The ATIF trajectory Harbor's own *agent* writes from one trace file, linked into
+    a fresh logs folder at *place*; None when it writes none. The caller removes a
+    returned one; any other path removes the folder here."""
+    from harbor.agents.factory import AgentFactory
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.agent.name import AgentName
+
+    logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
+    try:
+        linked = logs / place / path.name
+        linked.parent.mkdir(parents=True, exist_ok=True)
+        os.link(path, linked, follow_symlinks=False)
+        info = linked.lstat()
+        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+            raise ValueError("not the file that was checked")
+        made = AgentFactory.get_agent_class(AgentName(agent))(
+            logs_dir=logs, model_name=model
+        )
+        made.populate_context_post_run(AgentContext())
+        out = logs / "trajectory.json"
+        if out.is_file():
+            return out
+    except BaseException:
+        shutil.rmtree(logs, ignore_errors=True)
+        raise
+    shutil.rmtree(logs, ignore_errors=True)
+    return None
+
+
+async def store_traces(
+    analysis_id: UUID,
+    *,
+    home: Path,
+    logs: Path,
+    globs: Sequence[str],
+    material: Sequence[str],
+    store: TraceStore,
+    convert: Callable[[Path, tuple[int, int]], Path | None] | None = None,
+) -> int:
+    """Keep every trace file of a run, masked in bounded pieces, whole and uncapped, and
+    each HOME trace's *convert*ed trajectory beside it; how many objects were kept."""
+    kept = 0
+    used: set[str] = set()
+    seen: set[tuple[int, int]] = set()
+    for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
+        if identity in seen:
+            continue  # a hard link to a file already kept
+        seen.add(identity)
+        safe = _masked(name, material)  # the agent names the files it writes
+        # A masked name, or one already taken, gets the file's index until it is unique.
+        name = safe if safe == name else f"{safe}.{index}"
+        while name in used:
+            name = f"{name}.{index}"
+        used.add(name)
+        try:
+            # Review (2026-10-12), shown invalid: the file opened must be the inode
+            # checked under HOME, and the sandbox sees only HOME, so no outside file
+            # can be linked in. A trace the agent spoils is skipped, never the run's
+            # failure: the principal's rule that traces never fail a run.
+            flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+            with open(
+                os.open(path, flags), encoding="utf-8", errors="replace"
+            ) as source:
+                opened = os.fstat(source.fileno())
+                if not stat.S_ISREG(opened.st_mode) or (
+                    (opened.st_dev, opened.st_ino) != identity
+                ):
+                    raise ValueError("not the file that was checked")
+                # Masked straight into the upload: no second copy in the job's memory.
+                # Review (PR 883), edge case: a stream failing midway leaves its masked
+                # object cut short (logged below); the job's account may only create,
+                # by the principal's choice, so it cannot delete it.
+                with store.open_write(trace_name(analysis_id, name)) as target:
+                    _mask_stream(source, target, material)
+            kept += 1
+        except Exception as exc:
+            logger.warning("trace %s not kept: %s", name, type(exc).__name__)
+            continue
+        if convert is not None and name.startswith("home/"):
+            kept += _keep_trajectory(
+                analysis_id, name, path, identity, material, store, convert
+            )
+    return kept
+
+
 #: How long a plugin's own completeness check may run once the agent has exited.
 CHECK_TIMEOUT_SEC = 600
 #: Kept beyond the agent's own timeout for the check, the report upload and the result.
@@ -410,6 +668,21 @@ def sandboxed(
     return [str(launcher), *flags, "--", *argv]
 
 
+def _converter(
+    run: PluginRun, model: str, scratch: Path
+) -> Callable[[Path, tuple[int, int]], Path | None] | None:
+    """Harbor's converter for *run*'s traces, from its row; None when it names none."""
+    if run.harbor_agent is None:
+        return None
+    return functools.partial(
+        harbor_trajectory,
+        agent=run.harbor_agent,
+        place=run.harbor_logs,
+        model=model,
+        scratch=scratch,
+    )
+
+
 async def run_plugin(
     order: PluginOrder,
     *,
@@ -420,9 +693,11 @@ async def run_plugin(
     binary: Path,
     launcher: Path = SANDBOX,
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
+    on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
+    traces: TraceStore | None = None,
 ) -> PluginResult:
     """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
-    that HOME, and store its report."""
+    that HOME, store its report, hand the result to *on_result*, then keep traces."""
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
@@ -496,35 +771,61 @@ async def run_plugin(
                     "refreshed sign-in not handed back: %s", type(exc).__name__
                 )
         usage = parse_usage(stdout_path)
-        if timed_out:
-            return PluginResult(
-                exit_code=-1,
-                usage=usage,
-                error=f"the agent did not finish in {timeout}s",
+
+        async def ended() -> PluginResult:
+            """The run's result once the CLI has exited, its report stored."""
+            if timed_out:
+                return PluginResult(
+                    exit_code=-1,
+                    usage=usage,
+                    error=f"the agent did not finish in {timeout}s",
+                )
+            if exit_code != 0:
+                return PluginResult(
+                    exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
+                )
+            failed = await final_check(
+                found,
+                skill=skill,
+                home=home,
+                out=out,
+                env=env,
+                launcher=launcher,
+                logs=logs,
+                material=material,
             )
-        if exit_code != 0:
-            return PluginResult(
-                exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
-            )
-        failed = await final_check(
-            found,
-            skill=skill,
-            home=home,
-            out=out,
-            env=env,
-            launcher=launcher,
-            logs=logs,
-            material=material,
-        )
-        if failed is not None:
-            return PluginResult(exit_code=0, usage=usage, error=failed)
+            if failed is not None:
+                return PluginResult(exit_code=0, usage=usage, error=failed)
+            try:
+                report = await store_report(found, out, storage, material)
+            except (ReportTooLarge, ReportWithheld) as exc:
+                return PluginResult(exit_code=0, usage=usage, error=str(exc))
+            # A clean exit with nothing written: what the agent last said is the reason.
+            error = last_message(stdout_path, material) if report is None else None
+            return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+
         try:
-            report = await store_report(found, out, storage, material)
-        except (ReportTooLarge, ReportWithheld) as exc:
-            return PluginResult(exit_code=0, usage=usage, error=str(exc))
-        # A clean exit with nothing written: what the agent last said is the reason.
-        error = last_message(stdout_path, material) if report is None else None
-        return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+            result = await ended()
+            if on_result is not None:
+                # Written before the traces: their upload is uncapped, and a container
+                # killed during it must still leave the result the run is filed from.
+                await on_result(result)
+            return result
+        finally:
+            if traces is not None:
+                try:
+                    await store_traces(
+                        order.analysis_id,
+                        home=home,
+                        logs=logs,
+                        globs=row.run.traces,
+                        material=material,
+                        store=traces,
+                        convert=_converter(row.run, order.model, logs.parent),
+                    )
+                except Exception as exc:
+                    # Lost traces cost the trace; never the run's result.
+                    logger.warning("traces not kept: %s", type(exc).__name__)
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)
@@ -566,9 +867,15 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             client.transport.close()
 
+    async def written(result: PluginResult) -> None:
+        """Write the run's result document, which the worker files the run from."""
+        await named.write(
+            result_name(order.analysis_id), result.model_dump_json().encode()
+        )
+
     async def _run() -> PluginResult:
         """Run the order and write its result, whatever the CLI did."""
-        result = await run_plugin(
+        return await run_plugin(
             order,
             found=found,
             storage=storage,
@@ -576,11 +883,9 @@ def main(argv: list[str] | None = None) -> int:
             work=args.work,
             binary=Path(binary),
             on_rotation=rotated,
+            on_result=written,
+            traces=named,
         )
-        await named.write(
-            result_name(order.analysis_id), result.model_dump_json().encode()
-        )
-        return result
 
     result = asyncio.run(_run())
     logger.info("plugin run %s exited %s", order.analysis_id, result.exit_code)

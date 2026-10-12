@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
+
+import pytest
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectStore
 
@@ -114,3 +117,126 @@ async def test_gcs_names_limit_asks_the_bucket_for_one_page_only() -> None:
         "p/00000004.jsonl",
         "p/00000005.jsonl",
     ]
+
+
+class _UploadBlob:
+    """A blob that records how it was opened and what was written."""
+
+    def __init__(self, name: str, uploads: list[tuple[str, str, dict]]) -> None:
+        """A blob called *name* recording into *uploads*."""
+        self.name, self._uploads = name, uploads
+
+    def open(self, mode: str, **kwargs: object) -> io.StringIO:
+        """A writer whose text is recorded when it closes."""
+        uploads, name = self._uploads, self.name
+
+        class _Writer(io.StringIO):
+            """A text buffer that records its object when closed."""
+
+            def close(self) -> None:
+                """Record the finished object."""
+                uploads.append((name, self.getvalue(), {"mode": mode, **kwargs}))
+                super().close()
+
+        return _Writer()
+
+
+class _UploadBucket:
+    """A bucket whose blobs record their uploads."""
+
+    def __init__(self) -> None:
+        """An empty upload record."""
+        self.uploads: list[tuple[str, str, dict]] = []
+
+    def blob(self, name: str) -> _UploadBlob:
+        """The blob called *name*."""
+        return _UploadBlob(name, self.uploads)
+
+
+class _UploadClient:
+    """A GCS client holding one recording bucket."""
+
+    def __init__(self) -> None:
+        """A client over one fresh recording bucket."""
+        self.held = _UploadBucket()
+
+    def bucket(self, name: str) -> _UploadBucket:
+        """The recording bucket, for the CAS bucket's name only."""
+        assert name == "cas-bucket"
+        return self.held
+
+
+async def test_gcs_store_streams_a_trace_into_its_object_as_text() -> None:
+    """Codex (PR 883): the production store opens a text writer on the trace's own
+    object name, so a masked trace streams into it."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _UploadClient()
+    store = GcsNamedObjectStore("cas-bucket", project="p", client=client)
+
+    with store.open_write("plugin-runs/a/traces/cli/stdout.jsonl") as target:
+        target.write("line\n")
+
+    assert client.held.uploads == [
+        (
+            "plugin-runs/a/traces/cli/stdout.jsonl",
+            "line\n",
+            {"mode": "w", "content_type": "text/plain", "encoding": "utf-8"},
+        )
+    ]
+
+
+class _StoredBlob:
+    """A blob over one stored object, recording how it was opened."""
+
+    def __init__(self, data: bytes | None, opened: list[str]) -> None:
+        """A blob holding *data*, or none when it is None."""
+        self._data, self._opened = data, opened
+
+    def exists(self) -> bool:
+        """Whether the object is stored."""
+        return self._data is not None
+
+    def open(self, mode: str) -> io.BytesIO:
+        """A chunked reader over the stored bytes."""
+        assert self._data is not None
+        self._opened.append(mode)
+        return io.BytesIO(self._data)
+
+
+class _StoredClient:
+    """A GCS client whose one bucket holds a single object."""
+
+    def __init__(self, name: str, data: bytes) -> None:
+        """Hold *data* under *name* in the CAS bucket."""
+        self.stored, self.opened = {name: data}, []
+
+    def bucket(self, name: str) -> object:
+        """The bucket; its blobs read what `stored` holds."""
+        assert name == "cas-bucket"
+        stored, opened = self.stored, self.opened
+
+        class _Bucket:
+            """The CAS bucket over `stored`."""
+
+            def blob(self, key: str) -> _StoredBlob:
+                """The blob called *key*."""
+                return _StoredBlob(stored.get(key), opened)
+
+        return _Bucket()
+
+
+async def test_gcs_store_streams_a_kept_file_and_names_a_missing_one() -> None:
+    """Codex (PR 883): the production store hands back a binary reader for an admin's
+    download, and a missing object raises NamedObjectMissing for the route's 404."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectMissing
+
+    name = "plugin-runs/a/traces/cli/stdout.jsonl"
+    client = _StoredClient(name, b'{"type": "turn.completed"}\n')
+    store = GcsNamedObjectStore("cas-bucket", project="p", client=client)
+
+    with store.open_read(name) as reader:
+        assert reader.read(4) + reader.read() == b'{"type": "turn.completed"}\n'
+    with pytest.raises(NamedObjectMissing):
+        store.open_read("plugin-runs/a/traces/none.jsonl")
+    assert client.opened == ["rb"]

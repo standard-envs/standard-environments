@@ -166,3 +166,10 @@
   status: pass
   method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
   details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:10:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged Where run files live paragraph against plugin_exec result_name, trace_name, report_file_limit and comparison staging; preserved the new trace retention description and the metrics manifest description. Other sections were not re-read in this merge check."
+  details: "Mechanical resolution with main PR 883 keeps trace retention and saved comparison inputs together."
