@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Platform Gateway on Cloud Run"
-description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the four apply failures met on its deploys and the interim tunnel topology for a laptop gateway."
+description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy, a recurring plan diff, and the interim tunnel topology for a laptop gateway."
 resource: "infra/litellm/gcp/main.tf"
 tags:
   - runbook
@@ -97,8 +97,9 @@ before any gateway writes, preserving the last known roster. Alerting on repeate
 failures remains an operational follow-up; use the execution list during the
 POC.
 
-A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Four failures
-met on the deploys, each with its fix already in `main.tf`:
+A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
+failures met on the first deploy, and one recurring plan diff, each with its fix
+already in `main.tf`:
 
 | Symptom | Cause | Fix in place |
 | --- | --- | --- |
