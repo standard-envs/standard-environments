@@ -463,6 +463,9 @@ async def run_plugin(
                 exit_code = await asyncio.wait_for(process.wait(), timeout)
             except TimeoutError:
                 # Stopped, not returned: a refresh it made still goes back below.
+                # Review (PR 827), edge case: an agent outliving this kill writes only
+                # what it could before; rotated_signin judges the file, no report is
+                # read on this path, and the container exits once the result is out.
                 process.kill()
                 await process.wait()
                 exit_code, timed_out = -1, True
