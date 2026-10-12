@@ -26,12 +26,14 @@ from ge_okf.freshness import check_freshness
 from ge_okf.freshness_diff import compare_freshness
 from ge_okf.graph import (
     GRAPH_EXPORTS,
+    _write_output,
     build_knowledge_graph,
     export_all,
     export_graph_report,
     graph_export_formats,
 )
 from ge_okf.impact import ImpactConfigurationError, check_impact
+from ge_okf.parser import OKFParser
 from ge_okf.validator import (
     ValidationProfile,
     find_repo_root,
@@ -334,9 +336,14 @@ def attest_cmd(
 ) -> None:
     """Record a stamp for notes in this PR's own attestation file, never in the note."""
     root = path.resolve()
+    workspace = find_repo_root(root)
+    by = by.strip()
+    if not by:
+        err_console.print("[bold red]error:[/bold red] --by names no one.")
+        raise typer.Exit(code=2)
     if name is None:
         branch = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            ["git", "-C", str(workspace), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
             check=False,
@@ -357,10 +364,23 @@ def attest_cmd(
         err_console.print("[bold red]error:[/bold red] --method says nothing.")
         raise typer.Exit(code=2)
     target = attestation_path(root, name)
-    workspace = find_repo_root(root)
+    folder = target.parent
+    if folder.is_symlink() or target.is_symlink() or folder.resolve().parent != root:
+        err_console.print(
+            f"[bold red]error:[/bold red] {target} or its folder is a symlink."
+        )
+        raise typer.Exit(code=2)
+    parsed = {
+        document.relative_path
+        for document in OKFParser(workspace).parse_directory(root)
+    }
     lines = []
     for note in notes:
-        if not note.resolve().is_file() or root not in note.resolve().parents:
+        if (
+            not note.resolve().is_file()
+            or root not in note.resolve().parents
+            or note.resolve().relative_to(workspace).as_posix() not in parsed
+        ):
             err_console.print(
                 f"[bold red]error:[/bold red] {note} is not a note in {path}."
             )
@@ -376,10 +396,10 @@ def attest_cmd(
             source_file="",
         )
         lines.append(render_record(record))
-    target.parent.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     held = target.read_text(encoding="utf-8") if target.exists() else ""
     separator = "" if not held or held.endswith("\n") else "\n"
-    target.write_text(held + separator + "".join(lines), encoding="utf-8")
+    _write_output(target, held + separator + "".join(lines))
     console.print(
         f"Recorded {len(lines)} {kind} record(s) in {target.relative_to(root.parent)}"
     )

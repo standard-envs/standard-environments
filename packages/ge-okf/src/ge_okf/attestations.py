@@ -94,6 +94,41 @@ def _faults(entry: dict[str, Any]) -> list[str]:
     return faults
 
 
+def parse_records(
+    text: str, source: str
+) -> tuple[list[AttestationRecord], list[AttestationProblem]]:
+    """Valid records of one attestation file's *text*, and the faults in the rest."""
+    records: list[AttestationRecord] = []
+    problems: list[AttestationProblem] = []
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError) as exc:
+        # PyYAML raises ValueError, not YAMLError, for a date like 2026-02-30.
+        return records, [AttestationProblem(source, f"cannot be read: {exc}")]
+    if not isinstance(data, list) or not data:
+        return records, [AttestationProblem(source, "must be a non-empty list")]
+    for position, entry in enumerate(data, start=1):
+        faults = _faults(entry) if isinstance(entry, dict) else ["is not a mapping"]
+        problems.extend(
+            AttestationProblem(source, f"record {position}: {fault}")
+            for fault in faults
+        )
+        if not faults:
+            records.append(
+                AttestationRecord(
+                    _text(entry, "note"),
+                    _text(entry, "by"),
+                    _when(entry["at"]) or datetime.now(UTC),
+                    _text(entry, "kind"),
+                    _text(entry, "status"),
+                    _text(entry, "method"),
+                    _text(entry, "details") or None,
+                    source,
+                )
+            )
+    return records, problems
+
+
 def load_attestations(
     okf_dir: Path,
 ) -> tuple[list[AttestationRecord], list[AttestationProblem]]:
@@ -103,32 +138,13 @@ def load_attestations(
     for path in sorted((okf_dir / ATTESTATIONS_DIR).glob("*.yaml")):
         source = path.relative_to(okf_dir.parent).as_posix()
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             problems.append(AttestationProblem(source, f"cannot be read: {exc}"))
             continue
-        if not isinstance(data, list) or not data:
-            problems.append(AttestationProblem(source, "must be a non-empty list"))
-            continue
-        for position, entry in enumerate(data, start=1):
-            faults = _faults(entry) if isinstance(entry, dict) else ["is not a mapping"]
-            problems.extend(
-                AttestationProblem(source, f"record {position}: {fault}")
-                for fault in faults
-            )
-            if not faults:
-                records.append(
-                    AttestationRecord(
-                        _text(entry, "note"),
-                        _text(entry, "by"),
-                        _when(entry["at"]) or datetime.now(UTC),
-                        _text(entry, "kind"),
-                        _text(entry, "status"),
-                        _text(entry, "method"),
-                        _text(entry, "details") or None,
-                        source,
-                    )
-                )
+        found, faults = parse_records(text, source)
+        records.extend(found)
+        problems.extend(faults)
     return records, problems
 
 

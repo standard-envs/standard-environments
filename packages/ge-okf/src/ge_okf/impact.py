@@ -10,7 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
-from ge_okf.attestations import ATTESTATIONS_DIR, load_attestations
+from ge_okf.attestations import (
+    ATTESTATIONS_DIR,
+    AttestationRecord,
+    load_attestations,
+    parse_records,
+)
 from ge_okf.parser import OKFParser, ParserError
 
 
@@ -367,6 +372,34 @@ def _coverage_rules_at_revision(
         return _coverage_index(snapshot_okf, snapshot_root)
 
 
+def _record_key(record: AttestationRecord) -> tuple[object, ...]:
+    """What makes a record the same stamp when it is read from two revisions."""
+    return (
+        record.note,
+        record.by,
+        record.at,
+        record.kind,
+        record.status,
+        record.method,
+    )
+
+
+def _base_records(
+    workspace_root: Path, merge_base: str, repo_path: str
+) -> set[tuple[object, ...]]:
+    """The stamps a file already held at the merge base; none if the file is new."""
+    shown = subprocess.run(
+        ["git", "show", f"{merge_base}:{repo_path}"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        return set()
+    held, _ = parse_records(shown.stdout.decode(errors="replace"), repo_path)
+    return {_record_key(old) for old in held}
+
+
 def check_impact(
     okf_root: str | Path,
     *,
@@ -405,6 +438,15 @@ def check_impact(
         record.note
         for record in load_attestations(target)[0]
         if (target.parent / record.source_file).resolve() in changed_files
+        and _record_key(record)
+        not in _base_records(
+            workspace,
+            merge_base,
+            (target.parent / record.source_file)
+            .resolve()
+            .relative_to(workspace)
+            .as_posix(),
+        )
     )
     changed_concepts = frozenset(path for path in changed if path in known_concepts) | (
         attested & known_concepts

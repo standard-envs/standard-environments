@@ -406,3 +406,128 @@ def test_attest_refuses_a_status_a_reread_cannot_have(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert not (okf / "attestations").exists()
+
+
+@pytest.mark.parametrize(
+    "by,method",
+    [("human:dave", "Read the passage."), ("claude/a", "manual-read of the passage")],
+)
+def test_a_human_attestation_makes_the_note_human_reviewed(
+    tmp_path: Path, by: str, method: str
+) -> None:
+    """`human:` as the author, or a `manual-` method, outranks a machine check."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS.replace("claude/a", by).replace("Read the passage", method))
+
+    assert _tier(okf) == "human_reviewed"
+
+
+def test_an_invalid_calendar_date_is_a_problem_not_a_crash(tmp_path: Path) -> None:
+    """PyYAML raises ValueError, not YAMLError, for `at: 2026-02-30`."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS.replace('"2026-10-12T10:00:00Z"', "2026-02-30"))
+
+    records, problems = load_attestations(okf)
+
+    assert records == [] and "cannot be read" in problems[0].message
+    assert any(e.rule_id == "ATT-001" for e in validate_directory(okf).errors)
+
+
+def test_touching_an_old_attestation_file_does_not_satisfy_impact(
+    repository: Path,
+) -> None:
+    """Only a record the PR adds counts, not the old ones in a file it edits."""
+    _attest(repository / "okf", PASS)
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    path = repository / "okf/attestations/2026-10-12-pr.yaml"
+    path.write_text(path.read_text() + "# touched\n", encoding="utf-8")
+
+    touched = check_impact(repository / "okf", base=base, workspace_root=repository)
+    path.write_text(path.read_text() + DEPENDENCY, encoding="utf-8")
+    added = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not touched.is_current
+    assert added.is_current
+
+
+def _attest_args(note: Path, okf: Path, *extra: str) -> list[str]:
+    """The CLI arguments of a plain re-read record."""
+    return [
+        "attest",
+        str(note),
+        "--by",
+        "b",
+        "--method",
+        "m",
+        "--okf",
+        str(okf),
+        *extra,
+    ]
+
+
+@pytest.mark.parametrize("by", ["", "   "])
+def test_attest_refuses_a_blank_author(tmp_path: Path, by: str) -> None:
+    """A blank --by would write a record validation then rejects."""
+    okf = _bundle(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["attest", str(tmp_path / NOTE), "--by", by, "--method", "m"]
+        + ["--name", "n", "--okf", str(okf)],
+    )
+
+    assert result.exit_code == 2
+    assert not (okf / "attestations").exists()
+
+
+@pytest.mark.parametrize("where", ["file", "folder"])
+def test_attest_never_writes_through_a_symlink(tmp_path: Path, where: str) -> None:
+    """A planted link at the PR's file or folder is refused; its target is untouched."""
+    okf = _bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "victim.yaml"
+    victim.write_text("keep\n", encoding="utf-8")
+    if where == "folder":
+        (okf / "attestations").symlink_to(outside)
+    else:
+        (okf / "attestations").mkdir()
+        attestation_path(okf, "n").symlink_to(victim)
+
+    result = runner.invoke(app, _attest_args(tmp_path / NOTE, okf, "--name", "n"))
+
+    assert result.exit_code == 2
+    assert victim.read_text() == "keep\n" and list(outside.iterdir()) == [victim]
+
+
+def test_attest_refuses_a_file_that_is_not_a_parsed_note(tmp_path: Path) -> None:
+    """A YAML file under the root is no note, so a stamp on it could never count."""
+    okf = _bundle(tmp_path)
+    (okf / "attestations").mkdir()
+    stray = _attest(okf, PASS)
+
+    result = runner.invoke(app, _attest_args(stray, okf, "--name", "n"))
+
+    assert result.exit_code == 2
+    assert [p.name for p in (okf / "attestations").iterdir()] == [stray.name]
+
+
+def test_attest_takes_the_branch_of_the_target_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run from another repository, the default file name is still this one's branch."""
+    mine, elsewhere = tmp_path / "mine", tmp_path / "elsewhere"
+    for repo, branch in ((mine, "feat-mine"), (elsewhere, "feat-other")):
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", branch], cwd=repo, check=True)
+    okf = _bundle(mine)
+    (elsewhere / "f").write_text("x", encoding="utf-8")
+    for repo in (mine, elsewhere):
+        _commit(repo)
+    monkeypatch.chdir(elsewhere)
+
+    result = runner.invoke(app, _attest_args(mine / NOTE, okf))
+
+    assert result.exit_code == 0, result.output
+    assert list((okf / "attestations").glob("*-feat-mine-*.yaml"))
