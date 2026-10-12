@@ -1569,10 +1569,17 @@ async def test_large_metrics_file_is_published_within_its_own_limit(
     tmp_path: Path,
 ) -> None:
     """Metrics can exceed prose limits while remaining bounded report artifacts."""
-    result, _, _ = await _run(
+    result, _, storage = await _run(
         tmp_path,
         CredentialKind.SIGNIN,
         then="(out / 'metrics.json').write_text('{}' + ' ' * (3 * 1024 * 1024))\n",
     )
     assert result.exit_code == 0
     assert result.report is not None, result.error
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    metrics = next((entry for entry in entries if entry.path == "metrics.json"), None)
+    assert metrics is not None
+    expected = b"{}" + b" " * (3 * 1024 * 1024)
+    assert metrics.size == len(expected)
+    assert metrics.digest is not None
+    assert await storage.get_bytes(metrics.digest) == expected

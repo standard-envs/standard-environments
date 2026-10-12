@@ -131,6 +131,81 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
   })}</>;
 }
 
+interface ReportState {
+  data?: Awaited<ReturnType<typeof report>>;
+  isPending: boolean;
+  error: Error | null;
+}
+
+interface WorkspaceProps {
+  chosen: Candidate[];
+  reports: ReportState[];
+}
+
+/** Render run selection and baseline controls without owning their URL state. */
+function RunSelector({ items, selected, selectedCount, baseline, filter, select }: {
+  items: Candidate[];
+  selected: string[];
+  selectedCount: number;
+  baseline: string | undefined;
+  filter: string;
+  select: (ids: string[], baseline?: string) => void;
+}) {
+  return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr><th>Select</th><th>Baseline</th><th>Run / configuration</th><th>Date</th><th>Analysis</th></tr></thead>
+      <tbody>{items.filter((c) => `${c.label} ${c.date}`.toLowerCase().includes(filter.toLowerCase())).map((c) => <tr key={c.id} className="border-t border-border-soft">
+        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
+        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
+        <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
+        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
+      </tr>)}</tbody>
+    </table></div></details>;
+}
+
+/** Render measured dashboards and source reports for the selected runs. */
+function MetricsWorkspace({ chosen, reports, baseline, showDashboard }: WorkspaceProps & {
+  baseline: string | undefined;
+  showDashboard: boolean;
+}) {
+  const baseReport = reports[chosen.findIndex((c) => c.id === baseline)]?.data?.metrics;
+  return <>
+    {showDashboard ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, revision: reports[i].data!.metricsRevision, report: reports[i].data!.metrics! }] : [])} /> : null}
+    <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
+      const result = reports[i], data = result.data;
+      return <article key={c.id} className="space-y-3 rounded border border-border-soft p-4">
+        <h3 className="font-medium">{c.id === baseline ? "Baseline" : "Candidate"} · {c.id.slice(0, 8)}</h3>
+        {data?.ready ? <Link className="text-accent underline" href={`/benchmarks/analyses/${data.ready.analysisId}`}>Master analysis · {new Date(data.ready.createdAt).toLocaleString()}</Link> : null}
+        {data?.newest && data.newest.status !== "ready" ? <p>Latest analysis: {data.newest.status} {data.newest.error}</p> : null}
+        {data?.ready?.stale ? <p className="text-warn">This report predates the current round revision.</p> : null}
+        {result.isPending ? <p>Loading analysis…</p> : result.error ? <p role="alert">{result.error.message}</p> : !data?.metrics ? <p>{data?.ready ? "This older report has no structured metrics. Run Analyze to extract them." : "Run Analyze to extract trace metrics and findings."}</p> : <>
+          <p className="text-xs text-muted">{data.metrics.scope}. Means include all scored attempts; leaderboard attempt selection may differ.</p>
+          <p className="text-sm">{data.metrics.executions.length} executions · {data.metrics.executions.filter((e) => e.outcome === "scored" && e.reward != null).length} scored · {data.metrics.executions.filter((e) => e.outcome === "failed").length} execution failures across all recorded configurations.</p>
+          <Measurements executions={data.metrics.executions} baseline={c.id === baseline ? undefined : baseReport?.executions} />
+        </>}
+      </article>;
+    })}</div></details>
+  </>;
+}
+
+/** Render completed GE Analyze findings alongside pending and failed report states. */
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }: WorkspaceProps & {
+  hasPrompts: boolean;
+  openRecommendations: (analysisId: string) => void;
+}) {
+  return <div className="space-y-5">{chosen.map((c, i) => {
+    const { data, isPending, error } = reports[i];
+    return <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5">
+      <h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>
+      {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
+      {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
+      {data?.ready ? <>
+        {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
+        <GEAnalysisResults analysisId={data.ready.analysisId} />
+      </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}
+    </article>;
+  })}</div>;
+}
+
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: BenchmarkSource; hasPrompts?: boolean }) {
   const router = useRouter();
@@ -213,8 +288,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     enabled: Boolean(comparisonId),
     refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
-  const baseIndex = chosen.findIndex((c) => c.id === baseline);
-  const baseReport = reports[baseIndex]?.data?.metrics;
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
@@ -235,30 +308,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>No runs available to analyze yet.</p> : null}
-    <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {chosen.length} selected</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
-      <thead><tr><th>Select</th><th>Baseline</th><th>Run / configuration</th><th>Date</th><th>Analysis</th></tr></thead>
-      <tbody>{list.data?.filter((c) => `${c.label} ${c.date}`.toLowerCase().includes(filter.toLowerCase())).map((c) => <tr key={c.id} className="border-t border-border-soft">
-        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
-        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
-        <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
-        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
-      </tr>)}</tbody>
-    </table></div></details>
-    {workspace === "metrics" && source.kind === "custom" ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, revision: reports[i].data!.metricsRevision, report: reports[i].data!.metrics! }] : [])} /> : null}
-    {workspace === "analysis" ? <div className="space-y-5">{chosen.map((c, i) => <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5"><h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>{reports[i].isPending ? <p>Loading report status…</p> : reports[i].error ? <p role="alert">{reports[i].error.message}</p> : null}{reports[i].data?.newest?.status && reports[i].data?.newest?.status !== "ready" ? <p>Latest GE Analyze: {reports[i].data?.newest?.status} {reports[i].data?.newest?.error}</p> : null}{reports[i].data?.ready ? <>{hasPrompts ? <Button onClick={() => openRecommendations(reports[i].data!.ready!.analysisId)}>Use recommendations</Button> : null}<GEAnalysisResults analysisId={reports[i].data!.ready!.analysisId} /></> : !reports[i].isPending && !reports[i].error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}</article>)}</div> : null}
-    {workspace === "metrics" ? <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
-      const result = reports[i], data = result.data;
-      return <article key={c.id} className="space-y-3 rounded border border-border-soft p-4">
-        <h3 className="font-medium">{c.id === baseline ? "Baseline" : "Candidate"} · {c.id.slice(0, 8)}</h3>
-        {data?.ready ? <Link className="text-accent underline" href={`/benchmarks/analyses/${data.ready.analysisId}`}>Master analysis · {new Date(data.ready.createdAt).toLocaleString()}</Link> : null}
-        {data?.newest && data.newest.status !== "ready" ? <p>Latest analysis: {data.newest.status} {data.newest.error}</p> : null}
-        {data?.ready?.stale ? <p className="text-warn">This report predates the current round revision.</p> : null}
-        {result.isPending ? <p>Loading analysis…</p> : result.error ? <p role="alert">{result.error.message}</p> : !data?.metrics ? <p>{data?.ready ? "This older report has no structured metrics. Run Analyze to extract them." : "Run Analyze to extract trace metrics and findings."}</p> : <>
-          <p className="text-xs text-muted">{data.metrics.scope}. Means include all scored attempts; leaderboard attempt selection may differ.</p>
-          <p className="text-sm">{data.metrics.executions.length} executions · {data.metrics.executions.filter((e) => e.outcome === "scored" && e.reward != null).length} scored · {data.metrics.executions.filter((e) => e.outcome === "failed").length} execution failures across all recorded configurations.</p>
-          <Measurements executions={data.metrics.executions} baseline={c.id === baseline ? undefined : baseReport?.executions} />
-        </>}
-      </article>;
-    })}</div></details> : null}
+    <RunSelector items={list.data ?? []} selected={selected} selectedCount={chosen.length} baseline={baseline} filter={filter} select={select} />
+    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} showDashboard={source.kind === "custom"} /> : null}
+    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} /> : null}
   </section>;
 }
