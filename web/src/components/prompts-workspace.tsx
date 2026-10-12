@@ -93,13 +93,17 @@ export function PromptsWorkspace({
   }, []);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
-  const listed = listing.data ? openablePaths(listing.data) : null;
-  // A remembered file the benchmark no longer lists is dropped, not opened.
-  const shown = listed ? open.filter((path) => listed.has(path)) : open;
-  const remembered = JSON.stringify(shown);
+  // Remembered files the benchmark no longer lists are dropped once, at the first
+  // listing; later listings leave open editors, and any unsaved draft, alone.
+  const [pruned, setPruned] = useState(false);
+  if (listing.data && !pruned) {
+    const listed = openablePaths(listing.data);
+    setPruned(true);
+    setOpen((paths) => paths.filter((path) => listed.has(path)));
+  }
   useEffect(() => {
-    writeOpen(benchmarkId, JSON.parse(remembered) as string[]);
-  }, [benchmarkId, remembered]);
+    if (pruned) writeOpen(benchmarkId, open);
+  }, [benchmarkId, open, pruned]);
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
   if (listing.error) {
@@ -152,18 +156,18 @@ export function PromptsWorkspace({
       <div className="grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]">
         <PromptTree
           listing={data}
-          open={shown}
+          open={open}
           selected={selected}
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
         />
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
-          {shown.length === 0 ? (
+          {open.length === 0 ? (
             <p className="font-mono text-[11.5px] text-faint">
               Tick a file, or Open a task&apos;s instruction, to edit it here.
             </p>
           ) : (
-            shown.map((path) => (
+            open.map((path) => (
               <PromptEditor
                 key={path}
                 benchmarkId={benchmarkId}

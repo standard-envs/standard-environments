@@ -12,7 +12,7 @@ verified:
   - by: "claude/sticky-prompt-ticks"
     at: "2026-10-12T01:01:33Z"
     details: "Open prompt files are remembered per benchmark in local storage and reopen on the next visit; a file no longer listed is dropped. The rest of the note was not re-read."
-    method: "Read the added sentence against PromptsWorkspace's readOpen, writeOpen and openablePaths; reopens the files ticked on this benchmark at the last visit and drops a remembered file the benchmark no longer lists fail on the prior source."
+    method: "Read the added sentence against PromptsWorkspace's readOpen, writeOpen, openablePaths and the one-time prune at the first listing; reopens the files ticked on this benchmark at the last visit and drops a remembered file the benchmark no longer lists fail on the prior source."
     status: pass
   - by: "claude/benchmark-prompts-workspace"
     at: "2026-10-11T22:00:00Z"
@@ -124,7 +124,7 @@ prompts. An editor holding an unsaved draft says so when its file changes undern
 (a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
 pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
-save from another tab raises that warning before Save. The files ticked open are remembered per benchmark in this browser's local storage (`ge.prompts.open.<benchmark id>`) and reopen on the next visit; a remembered file the benchmark no longer lists is dropped. The arms' key includes the imported commit, so a newer import
+save from another tab raises that warning before Save. The files ticked open are remembered per benchmark in this browser's local storage (`ge.prompts.open.<benchmark id>`) and reopen on the next visit; a remembered file the benchmark no longer lists is dropped when the first listing loads, and later listings leave open editors alone, so a refetch never unmounts an unsaved draft. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;

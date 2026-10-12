@@ -176,6 +176,27 @@ it("drops a remembered file the benchmark no longer lists", async () => {
 
   expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+});
+
+it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+
+  listing = listingWire({ skills: [], tasks: listingWire().tasks });
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: SKILL })).toBeNull());
+
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\ndraft");
 });
 
 it("holds the GitHub redirect while an editor has unsaved text", async () => {
