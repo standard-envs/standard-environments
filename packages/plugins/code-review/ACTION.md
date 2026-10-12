@@ -5,8 +5,9 @@ compliance, language) and a validator review every pull request on a GitHub runn
 are posted as one review, with inline comments on the lines they concern, plus a summary comment
 that is updated on every push.
 
-This folder is the tool itself, installed by `action/install.sh` from the code-review repository.
-Do not edit it by hand; run the installer again to update it.
+This folder is the tool itself. In another repository it is installed by `action/install.sh` from
+the code-review repository; in general-environments it is maintained here
+(`okf/architectures/code-review-plugin.md`).
 
 ## Install
 
@@ -64,7 +65,8 @@ Set these under `with:` in `.github/workflows/code-review.yml`.
 ## Which pull requests are reviewed
 
 Every non-draft pull request opened from a branch of this repository, on open, on each push and
-when it is marked ready. Pull requests from forks and from Dependabot get no secrets on GitHub,
+when it is marked ready. In general-environments, `code-review-base-change.yml` also re-reviews a
+pull request whose base branch changes; a title or body edit starts no review. Pull requests from forks and from Dependabot get no secrets on GitHub,
 so they are skipped. The files under `.code-review/` are never reviewed.
 
 Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped too, the
