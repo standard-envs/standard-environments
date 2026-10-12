@@ -170,6 +170,22 @@ it("reopens the files ticked on this benchmark at the last visit", async () => {
   expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
 });
 
+it("reopens a task instruction opened at the last visit", async () => {
+  const INSTRUCTION = "evals/tasks/ge-002/instruction.md";
+  const user = userEvent.setup();
+  listing = twoTasks();
+  renderWorkspace();
+  const [, open] = await screen.findAllByRole("button", { name: "Open" });
+  await user.click(open);
+  await screen.findByRole("textbox", { name: `Edit ${INSTRUCTION}` });
+  cleanup();
+
+  renderWorkspace();
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${INSTRUCTION}` })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", "true");
+});
+
 it("drops a remembered file the benchmark no longer lists", async () => {
   window.localStorage.setItem(
     `ge.prompts.open.${BENCHMARK}`,
@@ -188,6 +204,7 @@ it("restores each benchmark's own open files when the workspace switches benchma
   const user = userEvent.setup();
   const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace for *benchmarkId* on the one shared query client. */
   const view = (benchmarkId: string) => (
     <QueryClientProvider client={client}>
       <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
@@ -216,6 +233,7 @@ it("never carries an unsaved draft into another benchmark", async () => {
     queryKey: promptWorkspaceKeys.listing("dev-contributor", OTHER),
     queryFn: () => fetchPromptListing(OTHER),
   });
+  /** The workspace for *benchmarkId* on the one shared query client. */
   const view = (benchmarkId: string) => (
     <QueryClientProvider client={client}>
       <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
