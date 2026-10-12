@@ -22,6 +22,11 @@ verified:
     details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
     method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
     status: unknown
+  - by: "claude/import-archives"
+    at: "2026-10-12T13:37:34Z"
+    details: "Import archives (2026-10-12): named only because run-submission.md changed; that change adds one sentence on repository imports and nested archives."
+    method: "Dependency-only: searched the body for archive, nested, credential check, check_upload_secrets and repo.tar; the archive hits are about deployment files, image archives or phase archives, not the upload credential check. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:55Z"
     details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."
