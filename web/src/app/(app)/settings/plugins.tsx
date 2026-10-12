@@ -10,6 +10,7 @@ import type { RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import {
+  fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
   fetchPluginRuns,
@@ -172,7 +173,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
 }
 
 /** A plugin's recent runs, each opening to the files it kept: its result and every
- *  trace, downloadable one by one. */
+ *  trace, downloadable one by one or together. */
 function PluginRuns({ plugin }: { plugin: string }) {
   const runs = useQuery({
     queryKey: [...PLUGINS_KEY, plugin, "runs"],
@@ -192,7 +193,8 @@ function PluginRuns({ plugin }: { plugin: string }) {
   );
 }
 
-/** One run's line; opening it lists the run's kept files with a download for each. */
+/** One run's line; opening it lists the run's kept files, each downloadable, and all
+ *  of them as one `.zip`. */
 function RunFiles({ run }: { run: PluginRun }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -201,11 +203,12 @@ function RunFiles({ run }: { run: PluginRun }) {
     queryFn: ({ signal }) => fetchPluginRunFiles(run.analysisId, signal),
     enabled: open,
   });
-  /** Save one kept file under its run's name, or show why it could not be read. */
-  const download = async (path: string) => {
+  /** Save one kept file, or the whole run as a `.zip` when *path* is null. */
+  const download = async (path: string | null) => {
     setFailed(null);
     try {
-      const { filename, blob } = await fetchPluginRunFile(run.analysisId, path);
+      const { filename, blob } =
+        path === null ? await fetchPluginRunArchive(run.analysisId) : await fetchPluginRunFile(run.analysisId, path);
       saveBlob(filename, blob);
     } catch (error) {
       setFailed(error instanceof Error ? error.message : "Download failed.");
@@ -221,9 +224,16 @@ function RunFiles({ run }: { run: PluginRun }) {
       </button>
       {open ? (
         <div className="mt-1.5 space-y-1">
-          <a className="font-mono text-[11px] text-accent hover:underline" href={`/benchmarks/analyses/${run.analysisId}`}>
-            open the report
-          </a>
+          <div className="flex flex-wrap gap-3">
+            <a className="font-mono text-[11px] text-accent hover:underline" href={`/benchmarks/analyses/${run.analysisId}`}>
+              open the report
+            </a>
+            {files.data?.length ? (
+              <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => void download(null)}>
+                download all (.zip)
+              </button>
+            ) : null}
+          </div>
           {files.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
           {files.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
           {files.data?.length === 0 ? (
