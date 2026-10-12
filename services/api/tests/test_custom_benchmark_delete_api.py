@@ -550,3 +550,44 @@ async def test_a_regrade_of_a_regrade_goes_with_the_benchmark(
 
     assert done["outcome"] == "deleted"
     assert sorted(done["deleted_job_ids"]) == chain
+
+
+async def test_a_recent_run_group_keeps_an_admin_out_of_an_old_benchmark(
+    client, session, users
+) -> None:
+    """D1 review: an old edit is not idle when a run group launched recently."""
+    benchmark, _, _ = await _seeded(session)
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+        .values(updated_at=datetime.now(UTC) - timedelta(days=40))
+    )
+    await session.flush()
+
+    assert (await _preview(client, benchmark, ADMIN)).status_code == 404
+
+
+async def test_a_benchmark_deleted_by_a_concurrent_confirm_reads_as_deleted(
+    client, session, users, monkeypatch
+) -> None:
+    """Review: a row another confirm deleted meanwhile reads as deleted."""
+    benchmark, _ = await rounds._benchmark(session, count=1)
+    benchmark_id = benchmark.benchmark_id
+    token = (await _preview(client, benchmark)).json()["preview_token"]
+    original = benchmark_deletion.delete_owned_runs
+
+    async def then_gone(*args, **kwargs):
+        """Spends the token, then another request deletes the benchmark."""
+        outcome = await original(*args, **kwargs)
+        await session.execute(
+            sa.delete(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == benchmark_id)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        return outcome
+
+    monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", then_gone)
+    done = (await _confirm(client, benchmark, token)).json()
+
+    assert done["outcome"] == "deleted"

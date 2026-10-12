@@ -219,7 +219,11 @@ async def delete_benchmark(
     except CustomBenchmarkNotFound:
         await session.rollback()
         remaining = len(await _open_jobs(session, benchmark_id))
-        return BenchmarkDeletionResult(deleted, failed, remaining, "kept")
+        # A row another confirm deleted meanwhile is gone, not kept.
+        gone = await session.get(CustomBenchmark, benchmark_id) is None
+        return BenchmarkDeletionResult(
+            deleted, failed, remaining, "deleted" if gone else "kept"
+        )
     groups = await session.scalars(
         sa.select(RunGroup)
         .where(RunGroup.custom_benchmark_id == benchmark_id)

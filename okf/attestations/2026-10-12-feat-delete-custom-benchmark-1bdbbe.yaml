@@ -47,3 +47,10 @@
   status: pass
   method: "PR 886 review fix (2026-10-12): read the Order bullet against delete_benchmark (within_job_ids=_job_ids) and delete_owned_runs' within_job_ids check; the rest of the note was not re-read."
   details: "PR 886 review fix (2026-10-12): a confirm refuses a preview token whose runs are not all this benchmark's."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T21:11:15Z"
+  kind: reread
+  status: pass
+  method: "PR 886 review fix (2026-10-12): read the Order bullet's refusal sentence against delete_owned_runs' within_job_ids subset check; the rest of the note was not re-read."
+  details: "PR 886 review fix (2026-10-12): the refusal is stated as a token naming any run outside the benchmark's lineage, not every runs-page preview."
