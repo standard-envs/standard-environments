@@ -295,7 +295,7 @@ async def test_runs_must_be_previewed_and_the_token_must_be_this_tasks(
     other = await _imported_task(session)
     task_id, other_id = task.task_id, other.task_id
     await _run(session, task)
-    await _run(session, other)
+    other_job = (await _run(session, other)).job_id
     elsewhere = await client.post(
         f"/tasks/{other_id}/delete/preview", headers=as_user(OWNER)
     )
@@ -315,6 +315,15 @@ async def test_runs_must_be_previewed_and_the_token_must_be_this_tasks(
     assert "preview again" in borrowed.json()["detail"]
     session.expire_all()
     assert await session.get(Task, task_id) is not None
+    # Review (PR 844): the borrowed token must not purge the other task's run either.
+    assert (await session.get(JobSubmission, other_job)).purged_at is None
+    kept = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialReward)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(Trial.job_id == other_job)
+    )
+    assert kept == 1
 
 
 async def test_only_the_owner_deletes_and_only_a_private_version(
