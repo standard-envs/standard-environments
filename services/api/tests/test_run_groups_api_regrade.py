@@ -14,6 +14,7 @@ from run_groups_api_support import (
     _request,
     _request_with_retry,
     _retry_policy,
+    create_run_group_attempt_replacement,
 )
 
 from ge_api.db.tables import (
@@ -25,10 +26,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.run_group_retries import (
-    _operator_retry_request_digest,
-    create_run_group_attempt_replacement,
-)
+from ge_api.services.run_group_retries import _operator_retry_request_digest
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.market import CredentialSource
