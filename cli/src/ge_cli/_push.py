@@ -241,6 +241,18 @@ def publishable_files(root: Path) -> list[Path]:
     return files
 
 
+def _member(archive: tarfile.TarFile, path: Path, name: str) -> tarfile.TarInfo:
+    """*path*'s tar header as *name*, owner and times zeroed. A second hard link to a
+    file already packed is written as the file it is, never as a link member."""
+    info = archive.gettarinfo(path, name)
+    if info.islnk():
+        info.type, info.linkname, info.size = tarfile.REGTYPE, "", path.stat().st_size
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.mtime = 0
+    return info
+
+
 def pack(task_dir: Path) -> bytes:
     """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
     root = task_dir.resolve()
@@ -258,10 +270,7 @@ def pack(task_dir: Path) -> bytes:
             unpacked += path.stat().st_size
             if unpacked > MAX_BUNDLE_DECOMPRESSED_BYTES:
                 raise PushRefused("the task unpacks past what the server accepts")
-            info = archive.gettarinfo(path, path.relative_to(root).as_posix())
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mtime = 0
+            info = _member(archive, path, path.relative_to(root).as_posix())
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
     return sink.getvalue()
@@ -316,12 +325,8 @@ def pack_skills(skills_dir: Path) -> bytes:
         for folder, paths in files:
             for path in paths:
                 name = f"{folder.name}/{path.relative_to(folder).as_posix()}"
-                info = archive.gettarinfo(path, name)
-                info.uid = info.gid = 0
-                info.uname = info.gname = ""
-                info.mtime = 0
                 with path.open("rb") as handle:
-                    archive.addfile(info, handle)
+                    archive.addfile(_member(archive, path, name), handle)
     return sink.getvalue()
 
 
@@ -354,9 +359,12 @@ def bundle_files(bundle: bytes) -> list[dict[str, Any]]:
     listed = []
     with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
         for member in archive:
-            body = archive.extractfile(member) if member.isfile() else None
+            body = archive.extractfile(member) if member.isreg() else None
             if body is None:
-                continue
+                # Left out of the list it would be left out of the task, unnoticed.
+                raise PushRefused(
+                    f"{member.name} is not a regular file; nothing uploaded"
+                )
             digest = hashlib.sha256()
             while chunk := body.read(UPLOAD_CHUNK_BYTES):
                 digest.update(chunk)

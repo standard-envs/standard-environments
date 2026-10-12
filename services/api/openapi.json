@@ -20717,7 +20717,7 @@
         "type": "object"
       },
       "UploadTargetRead": {
-        "description": "Where one needed file goes: a signed storage PUT, or an API PUT.",
+        "description": "Where one needed file goes: an API PUT, or a signed storage PUT, which must\ncarry the header `x-goog-content-length-range: <size>,<size>`.",
         "properties": {
           "ordinal": {
             "title": "Ordinal",

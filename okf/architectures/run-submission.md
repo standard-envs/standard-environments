@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T23:58:03.446285+00:00"
+timestamp: "2026-10-12T00:29:36.890427+00:00"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-12T00:29:36Z"
+    details: "Upload sessions PR round 3 (2026-10-12): the session passage says the pack writes a second hard link as a regular file, the list refuses a member that is not a regular file, and a repeated finalize answers with the archive digest of the session's own file list."
+    method: "Read against cli _push (_member, pack, pack_skills, bundle_files) and services/upload_sessions._indexed; test_a_file_hard_linked_twice_is_packed_and_listed_as_two_files, test_a_bundle_member_that_is_no_regular_file_is_refused_not_left_out and test_a_repeated_finalize_answers_with_the_archive_this_session_sent cover each. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:58:03Z"
     details: "Upload sessions PR round 2 (2026-10-11): the session passage says the file list is held to 1 MiB for every caller, allow globs are bounded by the request model, an open takes an upload slot, a user opens at most 1,000 sessions with a file to send in an hour, finalized sessions older than ten minutes go on the owner's next open, a session cancelled, refused or replaced has its staged files deleted at once, and the CLI re-sends on a 408 or 429 from storage."
@@ -1057,14 +1062,17 @@ sends the file its own list holds at the target's ordinal and refuses a target n
 another path or size, so the platform never chooses which local file is sent. That list is
 read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
 so a file edited since fails finalize's digest check, and the packed route sends that same
-bundle.
+bundle. The pack writes a path that is a second hard link to a file already packed as the
+regular file it is, and the list refuses a member that is not a regular file, so no path
+the task holds is left out of an upload.
 `POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
 staged ones from staging and skipped ones from their content address, refusing any whose
 sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
 same pass, publishes the staged files, writes the layer manifest and then runs the same
 credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
 as it does (201, or 200 when already indexed; a repeated finalize answers with the same
-task and size). The client can still write a staged file while finalize runs, so finalize
+task, size and archive digest, the digest being that of the session's own file list, which
+differs from the task's when the task was stored earlier with other file modes). The client can still write a staged file while finalize runs, so finalize
 publishes the version it read back and no other (`publish_staged(version=...)`): a file
 written again in between is refused (422) and its digest key is never written. Staged
 copies stay until the task is indexed and are then deleted, so a finalize that failed

@@ -58,6 +58,7 @@ from ge_core.layer_manifest import (
     REGULAR_MODE,
     LayerEntry,
     LayerManifestError,
+    digest_bytes,
     encode_layer_manifest,
 )
 from ge_core.ports.identity import Principal
@@ -569,17 +570,22 @@ async def _drop_staged(storage: ObjectStorage, staged: dict[str, str]) -> None:
 
 
 async def _indexed(session: AsyncSession, row: UploadSession) -> IngestResult:
-    """A finalized session's task again, as an ingest of bytes already indexed."""
+    """A finalized session's task again, with the archive digest and size of the files
+    this session listed: the task's own archive may be an earlier one of other modes."""
     task = None if row.task_id is None else await session.get(Task, row.task_id)
     gate = None if task is None else await session.get(ValidityGateResult, task.task_id)
-    if task is None or gate is None or task.archive_digest is None:
+    if task is None or gate is None:
         raise UploadSessionNotFound(f"upload {row.session_id}'s task is gone")
-    size = await session.scalar(
-        sa.select(sa.func.coalesce(sa.func.sum(UploadSessionFile.size), 0)).where(
-            UploadSessionFile.session_id == row.session_id
+    files = list(
+        await session.scalars(
+            sa.select(UploadSessionFile)
+            .where(UploadSessionFile.session_id == row.session_id)
+            .order_by(UploadSessionFile.ordinal)
         )
     )
-    return IngestResult(task, task.digest, task.archive_digest, size or 0, False, gate)
+    archive = digest_bytes(encode_layer_manifest(_layer_entries(files)))
+    size = sum(file.size for file in files)
+    return IngestResult(task, task.digest, archive, size, False, gate)
 
 
 def _batches(files: Sequence[UploadSessionFile]) -> Iterator[list[UploadSessionFile]]:

@@ -1716,7 +1716,8 @@ class UploadSessionRead(BaseModel):
 
 
 class UploadTargetRead(BaseModel):
-    """Where one needed file goes: a signed storage PUT, or an API PUT."""
+    """Where one needed file goes: an API PUT, or a signed storage PUT, which must
+    carry the header `x-goog-content-length-range: <size>,<size>`."""
 
     ordinal: int
     path: str

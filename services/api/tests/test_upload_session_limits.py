@@ -155,6 +155,31 @@ async def test_a_finalized_uploads_file_list_goes_with_the_owners_next_open(
     assert again.status_code == 200, again.text
 
 
+async def test_a_repeated_finalize_answers_with_the_archive_this_session_sent(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Files that match a held task's content but not its modes index as that task
+    with their own archive digest, and a repeated finalize gives that digest again."""
+    root = write_bundle(tmp_path / "bundle")
+    first_id = (await _open(client, root)).json()["session_id"]
+    await _send(client, root, first_id)
+    held = await client.post(f"/uploads/{first_id}/finalize", headers=as_user(OWNER))
+    (root / "instruction.md").chmod(0o755)
+
+    session_id = (await _open(client, root)).json()["session_id"]
+    first, again = [
+        await client.post(f"/uploads/{session_id}/finalize", headers=as_user(OWNER))
+        for _ in range(2)
+    ]
+
+    assert held.status_code == 201, held.text
+    assert (first.status_code, again.status_code) == (200, 200), first.text
+    assert first.json()["task"]["task_id"] == held.json()["task"]["task_id"]
+    assert first.json()["archive_digest"] != held.json()["archive_digest"]
+    assert again.json()["archive_digest"] == first.json()["archive_digest"]
+    assert again.json()["size_bytes"] == first.json()["size_bytes"] > 0
+
+
 async def test_opens_with_a_file_to_send_are_capped_by_the_hour(
     client, session, users, tmp_path: Path, monkeypatch
 ) -> None:

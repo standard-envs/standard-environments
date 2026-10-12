@@ -244,6 +244,44 @@ def test_package_configs_pass_unless_they_hold_auth(tmp_path):
     ]
 
 
+def test_a_file_hard_linked_twice_is_packed_and_listed_as_two_files(tmp_path):
+    """Two paths to one inode are two files of the task: tar would write the second
+    as a link member, which an upload's file list would leave out without a word."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "a.txt").write_text("same bytes\n")
+    os.link(task / "environment" / "a.txt", task / "environment" / "b.txt")
+    skills = tmp_path / "skills" / "alpha"
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_text("# Alpha\n")
+    os.link(skills / "SKILL.md", skills / "COPY.md")
+
+    bundle = _push.pack(task)
+    listed = {file["path"]: file for file in _push.bundle_files(bundle)}
+
+    with tarfile.open(fileobj=io.BytesIO(bundle)) as archive:
+        assert all(member.isreg() for member in archive)
+    twins = [listed["environment/a.txt"], listed["environment/b.txt"]]
+    assert [twin["size"] for twin in twins] == [len("same bytes\n")] * 2
+    assert twins[0]["digest"] == twins[1]["digest"]
+    with tarfile.open(fileobj=io.BytesIO(_push.pack_skills(skills.parent))) as archive:
+        members = {member.name: member for member in archive}
+        assert all(member.isreg() for member in members.values())
+        assert members["alpha/COPY.md"].size == members["alpha/SKILL.md"].size > 0
+
+
+def test_a_bundle_member_that_is_no_regular_file_is_refused_not_left_out(tmp_path):
+    """An upload's list is of every member of the checked pack: one it cannot carry
+    (a link, a folder, a device) refuses the push instead of going missing."""
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+        link = tarfile.TarInfo("environment/link")
+        link.type, link.linkname = tarfile.SYMTYPE, "a.txt"
+        archive.addfile(link)
+
+    with pytest.raises(_push.PushRefused, match="environment/link is not a regular"):
+        _push.bundle_files(packed.getvalue())
+
+
 def test_pack_is_deterministic(tmp_path):
     """Equal trees pack to equal bytes whatever their timestamps."""
     first = make_task(tmp_path / "a")
