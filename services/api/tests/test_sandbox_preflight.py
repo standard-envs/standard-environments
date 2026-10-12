@@ -1516,3 +1516,74 @@ async def test_docker_draft_keeps_the_immediate_refusal_for_an_unrecorded_image(
             monkeypatch, root, session, task=draft, image_publisher=start
         )
     assert started == []
+
+
+async def test_docker_group_draft_holds_like_its_saved_task(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A run-group draft rides its saved task's images, so the publish can fix it."""
+    from ge_api.services.jobs import DraftRunSubject
+    from ge_api.services.sandbox import ImagePublishPending
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-1"
+
+    draft = DraftRunSubject(
+        task_id=uuid4(),
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:archive",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    [pending] = await _docker_resolve(
+        monkeypatch, root, session, task=draft, image_publisher=start
+    )
+
+    assert isinstance(pending, ImagePublishPending)
+
+
+async def test_docker_group_decides_a_standalone_draft_before_any_publish(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A saved task first and a refusing draft second: the refusal starts no publish."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    saved = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="example")
+    draft = DraftRunSubject(
+        task_id=None,
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:b",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="save the draft as a task version"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=[saved, draft],
+            session=session,
+            storage=object(),
+            image_publisher=start,
+        )
+    assert started == []

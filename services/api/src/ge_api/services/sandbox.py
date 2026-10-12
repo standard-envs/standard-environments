@@ -811,6 +811,7 @@ async def resolve_run_group_sandboxes(
                     bootstrap_pins=bootstrap_pins,
                 )
             except UnrecordedImages as refusal:
+                _refuse_standalone_draft(task, refusal)
                 docker.append(refusal)
             else:
                 docker.append((RunnerEnvironment.DOCKER.value, frozen))
@@ -1015,6 +1016,17 @@ async def _group_facts(
     return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
 
 
+def _refuse_standalone_draft(task: StoredRunSubject, refusal: UnrecordedImages) -> None:
+    """Raise *refusal* for a draft run on its own: a publish inventories saved tasks,
+    never a draft's bundle. A run-group draft rides its saved task's images."""
+    if isinstance(task, DraftRunSubject) and task.task_id is None:
+        refusal.args = (
+            f"{refusal} (a draft's image cannot be published from the draft: publish "
+            "it, or save the draft as a task version first)",
+        )
+        raise refusal
+
+
 async def _docker_or_hold(
     publisher: ImagePublishStarter | None, task: StoredRunSubject, **kwargs: Any
 ) -> dict[str, Any]:
@@ -1023,6 +1035,7 @@ async def _docker_or_hold(
     try:
         return await _docker_frozen_images(task, **kwargs)
     except UnrecordedImages as refusal:
+        _refuse_standalone_draft(task, refusal)
         raise await _hold_on_publish(task, refusal, publisher) from None
 
 
@@ -1033,13 +1046,6 @@ async def _hold_on_publish(
 ) -> ImagePublishPending:
     """Start *task*'s dataset publish and hold on it, or raise *refusal*, naming why a
     start failed, when there is no publisher or it cannot start."""
-    if isinstance(task, DraftRunSubject):
-        # The publish inventories saved tasks, never a draft revision's bundle.
-        refusal.args = (
-            f"{refusal} (a draft's image cannot be published from the draft: publish "
-            "it, or save the draft as a task version first)",
-        )
-        raise refusal
     started, failure = await _start_publish(task.org, publisher)
     if started is None:
         if failure:

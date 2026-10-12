@@ -7873,6 +7873,39 @@ async def test_a_replay_during_an_image_publish_hold_returns_the_held_job(
     assert replay.job_id == held.job_id
 
 
+async def test_a_replay_during_a_hold_cannot_change_a_frozen_digest(
+    api_app, session, task
+) -> None:
+    """Only image references the held job lacks may be added; a changed digest it
+    already froze is a different sandbox."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    frozen = "docker.io/acme/env@sha256:" + "e" * 64
+    other = "docker.io/acme/env@sha256:" + "f" * 64
+    submit = dict(
+        meter=api_app.state.services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    await submit_task_job(
+        session,
+        task,
+        environment_kwargs={"images": {frozen: frozen}},
+        image_publish_workflow_id="dataset-images/plain/example",
+        **submit,
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="sandbox"):
+        await submit_task_job(
+            session,
+            task,
+            environment_kwargs={"images": {frozen: other}},
+            **submit,
+        )
+
+
 async def test_a_gcpbatch_job_keeps_its_tasks_declared_gpus(
     api_app, session, task
 ) -> None:
