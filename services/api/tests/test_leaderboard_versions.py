@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,14 @@ from test_dataset_reads_api import (
     two_publications,  # noqa: F401  (fixture)
 )
 
-from ge_api.db.tables import CanonicalDatasetTask, CompletedRound, Task
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CanonicalDatasetTask,
+    CliJobImport,
+    CompletedRound,
+    Task,
+    Trial,
+)
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
@@ -290,3 +297,38 @@ async def test_progress_names_older_coverage_and_the_version_still_needed(
     await _complete_round(session, [pinned[2]], at=FIRST + timedelta(days=1))
     after = (await _board(client, new))["items"]
     assert [row["older_version_task_count"] for row in after] == [0]
+
+
+async def test_an_import_on_an_older_version_still_counts_as_imported(
+    client,
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    old = await _first_alpha_tasks(session, two_publications["alpha"])
+    await _complete_round(session, old)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == old[2].task_id)
+    )
+    assert trial is not None
+    session.add(
+        CliJobImport(
+            job_id=trial.job_id,
+            projection_kind=CLI_TASK_RUN,
+            source_harbor_job_id=uuid4(),
+            source_trial_id=trial.trial_id,
+            source_job_digest=_digest("imported-job"),
+            source_trial_digest=_digest("imported-trial"),
+            source_report_digest=None,
+            executed_task_digest=old[2].digest,
+            canonical_task_id=old[2].task_id,
+            canonical_task_digest=old[2].digest,
+            dataset_id=two_publications["alpha"],
+            artifact_ref="gs://benchmark/imported-trial",
+            importer_version="test",
+        )
+    )
+    new, _ = await _republish(session, two_publications["alpha"], changed=2)
+
+    [row] = (await _board(client, new))["items"]
+
+    assert (row["imported_task_count"], row["older_version_task_count"]) == (1, 1)

@@ -473,7 +473,8 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
     )
     imported = sa.exists().where(
         CliJobImport.source_trial_id == numbered.c.root_trial_id,
-        CliJobImport.canonical_task_id == numbered.c.task_id,
+        # The task the trial itself ran, which an import records, not the slot's id.
+        CliJobImport.canonical_task_id == Trial.task_id,
         CliJobImport.projection_kind == CLI_TASK_RUN,
     )
     statement = (
