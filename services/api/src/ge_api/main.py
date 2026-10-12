@@ -65,6 +65,7 @@ from ge_api.routers import (
     runs,
     skill2env,
     skill_overlays,
+    task_deletion,
     tasks,
     trials,
 )
@@ -571,6 +572,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(owned_run_deletion.router)
+    app.include_router(task_deletion.router)
     app.include_router(runs.router)
     app.include_router(review.router)
     app.include_router(catalog.router)

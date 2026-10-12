@@ -125,6 +125,54 @@ it("removes a task only after confirming, then saves without it", async () => {
   );
 });
 
+it("deletes a task version only after a preview that counts what goes", async () => {
+  serve([member(1), member(2)]);
+  const preview = vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+    previewToken: "token-1",
+  });
+  const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+
+  expect(preview).toHaveBeenCalledWith(member(1).task.id);
+  expect(await screen.findByText(/with 2 runs and 2 trials \(scores included\)/)).toBeInTheDocument();
+  expect(remove).not.toHaveBeenCalled();
+  serve([member(2)]);
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+
+  expect(remove).toHaveBeenCalledWith(member(1).task.id, "token-1");
+  await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
+});
+
+it("shows why a task version cannot be deleted, and Keep closes it", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError(
+      "a run of this task is still queued or running; cancel it or let it finish",
+      409,
+    ),
+  );
+  const remove = vi.spyOn(customBenchmarksApi, "deleteTask");
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("still queued or running");
+  expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled();
+  expect(remove).not.toHaveBeenCalled();
+});
+
 it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
   const blocked = member(1);
   serve([

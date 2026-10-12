@@ -17,6 +17,9 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/task-delete"
+    at: "2026-10-12T07:40:00Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs; no worker, queue or claim behavior changes. Searched this body for delete: its matches are worker cleanup paths this change does not touch."
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."

@@ -422,7 +422,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked) with move and remove
-  kept local until "Save order", the launcher over the selection, the Runs tab,
+  kept local until "Save order", a row's Delete (2026-10-12: a preview counting the
+  version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
+  version and its runs at once; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
   and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip

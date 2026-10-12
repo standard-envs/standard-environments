@@ -929,6 +929,21 @@ CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
 [Skill2Env portfolio API](skill2env-authoring.md).
 
+## Deleting a task version with its runs (2026-10-12)
+
+`POST /tasks/{id}/delete/preview` and `POST /tasks/{id}/delete`
+(`services/task_deletion.py`) let the owner delete one private or shared version.
+The preview counts its runs, trials, benchmarks and run groups. Its runs go through
+`preview_owned_deletion` and `delete_owned_runs` above (same files, same tombstones),
+and the delete accepts only a token that previewed exactly this version's runs. Then
+it removes the version's `custom_benchmark_tasks`, `run_group_tasks` (cascading to
+slots and executions) and `repo_import_tasks` rows, and the `tasks` row; jobs and
+trials keep their tombstones with `task_id` nulled. Any other reference that would
+block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
+it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, and
+a queued or running run. Removing the import row means the next import reads the
+folder again and makes a fresh version. Tests: `services/api/tests/test_task_deletion.py`.
+
 ## Admission reads the small files, never the bundle (2026-09-29)
 
 A 40-task apex-agents run group once made the API copy every task's whole bundle
