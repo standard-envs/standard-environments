@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T20:02:20.886647+00:00"
+timestamp: "2026-10-12T00:14:55.717324+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:55Z"
+    details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."
+    method: "Compared run-submission.md with main: only its frontmatter stamp and timestamp differ. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun, launch and run group submission; it describes the workflows, which a rerun starts through the same submit path as a launch, so no claim here moves."

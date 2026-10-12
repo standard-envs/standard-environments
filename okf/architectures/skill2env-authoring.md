@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. main.py mounts the rerun router and test_migrations names the new head 7c2e4b9d1f30; nothing this note states about Skill2Env changes."

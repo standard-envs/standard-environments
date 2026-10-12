@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T20:02:21.091000+00:00"
+timestamp: "2026-10-12T00:14:55.931697+00:00"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:55Z"
+    details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."
+    method: "Compared run-submission.md with main: only its frontmatter stamp and timestamp differ. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."

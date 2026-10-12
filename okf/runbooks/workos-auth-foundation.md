@@ -3,9 +3,14 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-11T12:00:00Z"
+timestamp: "2026-10-12T00:14:40.253483+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Create with tasks (2026-10-12): the custom benchmark routes section says a create carrying tasks validates their ownership against the caller."
+    method: "Read the added sentence against services/custom_benchmarks.create_custom_benchmark and _owned_versions; test_a_create_whose_tasks_are_refused_leaves_no_benchmark covers a stranger's task. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
@@ -419,7 +424,7 @@ excepted); creating, editing, archiving, reordering, `POST /forks` and
 either `dataset_id` or `custom_benchmark_id` through the same bridge origin, and
 `openapi.json` carries the new routes. Identity, session and bridge behavior are unchanged.
 
-The [owned-version append route](../datasets/custom-benchmarks.md#owned-generated-tasks) also takes `Contributor` and validates task ownership against the benchmark owner.
+The [owned-version append route](../datasets/custom-benchmarks.md#owned-generated-tasks) also takes `Contributor` and validates task ownership against the benchmark owner. A create that carries `tasks` validates their ownership against the caller, who is the new benchmark's owner.
 
 ## Runner preparation (2026-10-01)
 
