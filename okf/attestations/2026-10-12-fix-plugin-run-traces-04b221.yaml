@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two changed passages ('Where run files live' shared-CAS bullet and the In-app plugin runs paragraph on the result document) against plugin_exec.run_plugin, store_traces, _trace_files, trace_name and the codex [cli.run] traces row, and the new tests that fail without the change. Only those passages were re-read."
+  details: "Plugin run traces (2026-10-12): every plugin run keeps its CLI output and each agent's rollout, masked and uncapped, under plugin-runs/<analysis_id>/traces/; 'Where run files live' names that prefix."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched both notes for plugin-runs, traces, NamedObjectStore and write_file; no match. The change is inside the plugin-run container (plugin_exec) and touches no workflow or worker code. The notes were not re-read."
+  details: "Plugin run traces: no worker or workflow change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched both notes for plugin-runs, traces, NamedObjectStore and write_file; no match. The change is inside the plugin-run container (plugin_exec) and touches no workflow or worker code. The notes were not re-read."
+  details: "Plugin run traces: no worker or workflow change."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/plugin-run-traces"
+  at: "2026-10-12T17:41:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp_batch/objects.py changed (GcsNamedObjectStore and LocalNamedObjectStore gain write_file; the NamedObjectStore protocol is unchanged). Searched the note for NamedObjectStore, named store and write_file: it cites delete_prefix and phase_named_store only, both unchanged. The note was not re-read."
+  details: "Named stores gain write_file for plugin traces; nothing the Batch lane uses changed."
