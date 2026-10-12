@@ -57,6 +57,8 @@ def _fake_codex(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
         "    'auth': auth.read_text() if auth.exists() else None,\n"
         "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
         "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
+        "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
+        "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
         "}))\n"
         "(out / 'sections').mkdir()\n"
@@ -72,6 +74,32 @@ def _fake_codex(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
     )
     binary.chmod(0o755)
     return binary, seen
+
+
+def _fake_sandbox(tmp_path: Path) -> Path:
+    """A `sandbox do` that records its flags in `launch.json`, then runs the command
+    with only the `--env` it was given, from its `--workdir`, as Cloud Run's does."""
+    launch = tmp_path / "launch.json"
+    launcher = tmp_path / "bin" / "sandbox"
+    launcher.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "args = sys.argv[1:]\n"
+        "split = args.index('--')\n"
+        "flags, command = args[:split], args[split + 1:]\n"
+        "env, workdir = {}, None\n"
+        "for name, value in zip(flags, flags[1:]):\n"
+        "    if name == '--env':\n"
+        "        key, _, val = value.partition('=')\n"
+        "        env[key] = val\n"
+        "    if name == '--workdir':\n"
+        "        workdir = value\n"
+        f"open({str(launch)!r}, 'w').write(json.dumps({{'flags': flags}}))\n"
+        "os.chdir(workdir)\n"
+        "os.execve(command[0], command, env)\n"
+    )
+    launcher.chmod(0o755)
+    return launcher
 
 
 async def _staged(storage: LocalFileStorage) -> tuple[Plugin, str]:
@@ -112,6 +140,7 @@ async def _run(
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
     binary, seen = _fake_codex(tmp_path, exit_code=exit_code)
+    launcher = _fake_sandbox(tmp_path)
     result = await run_plugin(
         _order(skill, credential),
         found=found,
@@ -121,6 +150,7 @@ async def _run(
         else "sk-x",
         work=tmp_path / "work",
         binary=binary,
+        launcher=launcher,
     )
     return result, json.loads(seen.read_text()), storage
 
@@ -224,3 +254,36 @@ def test_an_order_carries_no_secret_value() -> None:
         PluginOrder.model_validate(
             {**_order("cas:x/y", CredentialKind.SIGNIN).model_dump(), "secret": "x"}
         )
+
+
+async def test_the_cli_runs_in_a_sandbox_holding_only_its_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sandbox do` gets egress, HOME mounted at the same path and set as the workdir,
+    and an explicit env; nothing from this trusted process's environment crosses."""
+    monkeypatch.setenv("GE_PARENT_ONLY", "trusted-side")
+
+    _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    home = seen["home"]
+    assert flags[:6] == [
+        "do",
+        "--allow-egress",
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        home,
+    ]
+    assert f"HOME={home}" in flags and "PATH=/usr/local/bin:/usr/bin:/bin" in flags
+    assert seen["leaked"] is None
+    assert not any("GE_PARENT_ONLY" in flag for flag in flags)
+
+
+async def test_an_api_key_never_appears_in_the_sandbox_command(tmp_path: Path) -> None:
+    """The key reaches the CLI through a 0600 file in HOME, not argv or `--env`."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.API_KEY)
+
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    assert seen["api_key"] == "sk-x"
+    assert not any("sk-x" in flag for flag in flags)

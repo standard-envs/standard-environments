@@ -1,5 +1,5 @@
-"""Run one in-app plugin once inside the `ge-plugin-run` container: a pinned CLI with
-the plugin's skill installed, no Harbor; the outcome lands at `result_name(id)`."""
+"""Run one in-app plugin once in the `ge-plugin-run` container: the CLI runs inside a
+Cloud Run sandbox holding only the run's HOME; this trusted side keeps cloud access."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -34,8 +35,14 @@ logger = logging.getLogger(__name__)
 ORDER_ENV = "GE_PLUGIN_ORDER"
 #: How much of the CLI's stderr a failed run keeps.
 ERROR_TAIL_BYTES = 4096
-_STDOUT = ".plugin-stdout.jsonl"
-_STDERR = ".plugin-stderr.txt"
+#: Cloud Run's sandbox launcher (gen2, `--sandbox-launcher`); egress needs it as root.
+SANDBOX = Path("/usr/local/gcp/bin/sandbox")
+#: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
+SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
+#: An API key is read from this 0600 file inside the sandbox, never passed in argv.
+_KEY_FILE = ".plugin-api-key"
+#: Exports the key file as the row's env name, then runs the CLI.
+_WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
 
 
 class CredentialKind(StrEnum):
@@ -141,6 +148,24 @@ async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str 
     return manifest.digest
 
 
+def sandboxed(
+    argv: list[str], *, home: Path, env: dict[str, str], launcher: Path
+) -> list[str]:
+    """*argv* as `sandbox do` runs it: egress on, the run's HOME mounted at the same
+    path, and only *env* set (no metadata server, no container environment)."""
+    flags = [
+        "do",
+        "--allow-egress",
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        str(home),
+    ]
+    for key, value in env.items():
+        flags += ["--env", f"{key}={value}"]
+    return [str(launcher), *flags, "--", *argv]
+
+
 async def run_plugin(
     order: PluginOrder,
     *,
@@ -149,8 +174,10 @@ async def run_plugin(
     secret: str,
     work: Path,
     binary: Path,
+    launcher: Path = SANDBOX,
 ) -> PluginResult:
-    """Install the skill in a fresh HOME, run the CLI once and store its report."""
+    """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
+    that HOME, and store its report."""
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
@@ -159,16 +186,24 @@ async def run_plugin(
         raise ValueError(f"not a skill reference: {order.skill!r}")
     signin = secret if order.credential is CredentialKind.SIGNIN else None
     home = make_home(work, row, signin)
+    logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
     try:
         skills = home / row.run.skills_dir
         await storage.materialise_dir(skill[0], skills)
         out = home / found.report.folder
         out.mkdir()
-        env = child_env(row, home)
+        env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+        command = [str(binary)]
         if order.credential is CredentialKind.API_KEY:
             if row.run.api_key_env is None:
                 raise ValueError(f"{order.cli} takes no API key")
-            env[row.run.api_key_env] = secret
+            key = home / _KEY_FILE
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(
+                os.open(key, flags, 0o600), "w", encoding="utf-8"
+            ) as out_key:
+                out_key.write(secret)
+            command = ["/bin/sh", "-c", _WITH_KEY, row.run.api_key_env, str(binary)]
         prompt = found.instruction(
             order.target,
             list(order.target_ids),
@@ -177,23 +212,24 @@ async def run_plugin(
             out=str(out),
         )
         argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
-        with (
-            (home / _STDOUT).open("wb") as stdout,
-            (home / _STDERR).open("wb") as stderr,
-        ):
+        launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
+        # The CLI's output stays outside the mounted HOME, out of the agent's reach.
+        stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
+        with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
             process = await asyncio.create_subprocess_exec(
-                str(binary), *argv, cwd=home, env=env, stdout=stdout, stderr=stderr
+                *launch, stdout=stdout, stderr=stderr
             )
             exit_code = await process.wait()
-        usage = parse_usage(home / _STDOUT)
+        usage = parse_usage(stdout_path)
         if exit_code != 0:
             return PluginResult(
-                exit_code=exit_code, usage=usage, error=_tail(home / _STDERR)
+                exit_code=exit_code, usage=usage, error=_tail(stderr_path)
             )
         report = await store_report(found, out, storage)
         return PluginResult(exit_code=0, report=report, usage=usage)
     finally:
         shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
