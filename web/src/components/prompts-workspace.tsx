@@ -120,13 +120,13 @@ function BenchmarkPromptsWorkspace({
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
-  if (listing.error) {
-    return (
-      <p role="alert" className={cn(PANEL, "text-err")}>
-        {listing.error.message}
-      </p>
-    );
-  }
+  // A failed refetch keeps the cached listing on screen, so open editors keep their drafts.
+  const failed = listing.error ? (
+    <p role="alert" className={cn(PANEL, "text-err")}>
+      {listing.error.message}
+    </p>
+  ) : null;
+  if (!listing.data) return failed;
   const data = listing.data;
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
@@ -143,6 +143,7 @@ function BenchmarkPromptsWorkspace({
 
   return (
     <div>
+      {failed}
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-faint")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}

@@ -365,6 +365,31 @@ it("keeps a remembered editor typed in before this visit's listing arrives", asy
   expect(screen.getByRole("textbox", { name: `Edit ${REMOVED}` })).toHaveValue("# Orchestrator\ndraft");
 });
 
+it("keeps the cached workspace and its drafts when this visit's fetch fails", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
+  let arrive: (response: Response) => void = () => {};
+  stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+  await act(async () => arrive(Response.json({ detail: "unavailable" }, { status: 503 })));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\ndraft");
+});
+
 it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
   const user = userEvent.setup();
   renderWorkspace();
