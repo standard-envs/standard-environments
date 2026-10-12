@@ -51,6 +51,7 @@ export default function CriteriaList({
       .map(([dimension, items]) => ({ dimension, items }));
   }, [visible, config.groupByDimension]);
 
+  const showWeights = config.showWeights && data.criteria.aggregation !== "reported";
   const totalWeight = visible.reduce((sum, c) => sum + c.weight, 0);
 
   return (
@@ -60,7 +61,7 @@ export default function CriteriaList({
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
           {(data.criteria.rubricDocuments?.length ?? 0) > 0 && visible.length === 0 ? "Source rubric" : visible.length} · {aggregationLabel(data.criteria.aggregation)}
-          {config.showWeights && visible.length > 0 ? ` · ${totalWeight} weight` : ""}
+          {showWeights && visible.length > 0 ? ` · ${totalWeight} weight` : ""}
         </span>
       </header>
 
@@ -73,9 +74,9 @@ export default function CriteriaList({
                   {dimension ? `tests/${dimension}/` : "tests/"}
                 </span>
                 <span className="h-px flex-1 bg-border-soft" />
-                <span className="font-mono text-[10.5px] text-faint">
+                {showWeights ? <span className="font-mono text-[10.5px] text-faint">
                   {items.reduce((s, c) => s + c.weight, 0)}w
-                </span>
+                </span> : null}
               </div>
             ) : null}
 
@@ -84,7 +85,7 @@ export default function CriteriaList({
                 key={criterionKey(criterion)}
                 instanceId={instanceId}
                 criterion={criterion}
-                config={config}
+                config={{ ...config, showWeights }}
                 canWrite={capabilities.canWrite && criterion.editable !== false}
                 onWeight={(w) => actions["criteria.setWeight"](criterion.id, w)}
                 onStatement={(statement) =>

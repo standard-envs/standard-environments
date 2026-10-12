@@ -37,6 +37,7 @@ def normalize_retained_grading(
     names: list[str],
     companions: Mapping[str, Mapping[str, Any]],
     companion_errors: Mapping[str, str] | None = None,
+    report_limits: Mapping[str, int] | None = None,
 ) -> RetainedGradingRead:
     """Normalize registered reports through the bounded, scrubbed artifact reader."""
     result = RetainedGradingRead()
@@ -48,7 +49,11 @@ def normalize_retained_grading(
             if name not in names:
                 continue
             result.sources.append(name)
-            artifact = read_artifact(resolved, name)
+            artifact = read_artifact(
+                resolved,
+                name,
+                max_bytes=report_limits.get(name) if report_limits else None,
+            )
             if artifact is None or artifact.truncated:
                 result.errors.append(
                     f"Could not read the complete grading report: {name}"

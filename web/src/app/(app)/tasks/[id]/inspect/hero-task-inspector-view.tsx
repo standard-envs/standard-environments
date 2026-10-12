@@ -234,16 +234,17 @@ function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 
 
 function EvaluationWorkspace({ task }: { task: TaskInspection }) {
   const gate = task.gate;
+  const showWeights = task.criteria.aggregation !== "reported";
   return (
     <div className={styles.workspace}>
-      <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and weighted success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{aggregationLabel(task.criteria.aggregation).replaceAll("_", " ")}</Chip.Label></Chip></div>
+      <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{aggregationLabel(task.criteria.aggregation).replaceAll("_", " ")}</Chip.Label></Chip></div>
       <div className={styles.evaluationGrid}>
         <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateHero}><span className={styles.gateIconIdle}>{gate ? <ShieldCheck /> : <Gauge />}</span><div><small>VALIDITY EVIDENCE</small><h2>{gate ? "Recorded per check" : "Awaiting first check"}</h2><p>{gate ? "Each result belongs to this exact task revision." : "No verifier run is attached to this task version yet."}</p></div></div><div className={styles.gateFacts}>{gate?.checks.map((check) => <GateFact key={check.id} check={check} task={task} />)}</div></Card.Content></Card>
         <QualityReport check={gate?.checks.find((check) => check.id === "check")} />
       </div>
       <section className={styles.criteriaSection}>
-        <div className={styles.criteriaHeading}><div><small>WEIGHTED RUBRIC</small><h3>{task.criteria.criteria.length} success criteria</h3></div><span>Weight</span></div>
-        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterionKey(criterion)} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div><div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div></div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose a weighted evaluation rubric." />}
+        <div className={styles.criteriaHeading}><div><small>{showWeights ? "WEIGHTED RUBRIC" : "VERIFIER RUBRIC"}</small><h3>{task.criteria.criteria.length} success criteria</h3></div>{showWeights ? <span>Weight</span> : null}</div>
+        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterionKey(criterion)} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div>{showWeights ? <div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div> : null}</div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose structured criteria." />}
       </section>
     </div>
   );

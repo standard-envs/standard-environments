@@ -3021,6 +3021,8 @@ def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
     assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0
 
 
+# Retained-grading routes reuse this module’s authorization and storage fixtures.
+# Keeping them here exercises the same security boundary as raw artifact reads.
 @pytest.mark.parametrize("step", [None, "research"])
 @pytest.mark.parametrize("authority", ["invalid", "absent"])
 async def test_native_grading_report_is_readable_without_changing_authority(
@@ -3356,6 +3358,25 @@ async def test_step_companions_share_one_authorized_manifest_read(
         _private(report)
     task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
     await session.flush()
+    import asyncio
+
+    from ge_api.routers import trials
+
+    active = peak = 0
+    read_companion = trials.read_manifest_file
+
+    async def tracked_read(*args, **kwargs):
+        """Independent companion reads should overlap within the request limit."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0)
+            return await read_companion(*args, **kwargs)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(trials, "read_manifest_file", tracked_read)
     manifest_read = AsyncMock(wraps=task_tree.read_manifest)
     monkeypatch.setattr(task_tree, "read_manifest", manifest_read)
     response = await client.get(
@@ -3364,6 +3385,7 @@ async def test_step_companions_share_one_authorized_manifest_read(
     assert response.status_code == 200
     assert response.json()["status"] == "available"
     assert manifest_read.await_count == 1
+    assert peak == 2
     for step in ("research", "delivery"):
         assert (
             response.json()["details"][f"{step}/reward"]["criteria"][0]["description"]
@@ -3542,3 +3564,138 @@ def test_retained_criterion_text_bounds_preserve_errors(tmp_path, as_components)
         **{name: bounded_reward_text(value) for name, value in fields.items()},
     }
     assert result.details["foreign"] == {"custom": [1, 2]}
+
+
+@pytest.mark.parametrize("count_limit,byte_limit", [(1, 10000), (32, 1000)])
+async def test_grading_request_bounds_reports_and_companions(
+    client,
+    session,
+    users,
+    tmp_path,
+    bundle_storage,
+    monkeypatch,
+    count_limit,
+    byte_limit,
+):
+    """A request budgets report and companion payloads before fetching either."""
+    from ge_api.routers import trials
+    from ge_api.services import retained_grading
+
+    task = await _task(
+        session, name="bounded-grading", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    task_root = tmp_path / "bounded-rubrics"
+    for step in ("a", "b", "c"):
+        report = root / "steps" / step / "verifier/grade_details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(
+            json.dumps(
+                {
+                    "verifier_results": [
+                        {"verifier_id": "city", "score": 1, "status": "ok"}
+                    ],
+                    "scoring_results": {"final_score": 1},
+                }
+            )
+            + " " * 200
+        )
+        _private(report)
+        companion = task_root / "steps" / step / "tests/grading_config.json"
+        companion.parent.mkdir(parents=True)
+        companion.write_text(
+            json.dumps(
+                {
+                    "verifiers": [
+                        {
+                            "verifier_id": "city",
+                            "verifier_values": {"criteria": "Retained wording"},
+                        }
+                    ]
+                }
+            )
+            + " " * 200
+        )
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    monkeypatch.setattr(trials, "MAX_GRADING_REPORTS", count_limit, raising=False)
+    monkeypatch.setattr(trials, "MAX_GRADING_READ_BYTES", byte_limit, raising=False)
+    reads = []
+    report_read = retained_grading.read_artifact
+    companion_read = trials.read_manifest_file
+
+    def read_report(resolved, name, **kwargs):
+        """Record report bytes before the actual bounded read."""
+        reads.append(("report", (root / name).stat().st_size))
+        return report_read(resolved, name, **kwargs)
+
+    async def read_companion(storage, entries, path, **kwargs):
+        """Record companion bytes before the actual bounded read."""
+        reads.append(
+            ("companion", next(entry.size for entry in entries if entry.path == path))
+        )
+        return await companion_read(storage, entries, path, **kwargs)
+
+    monkeypatch.setattr(retained_grading, "read_artifact", read_report)
+    monkeypatch.setattr(trials, "read_manifest_file", read_companion)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert sum(size for _, size in reads) <= byte_limit
+    assert sum(kind == "report" for kind, _ in reads) <= count_limit
+    assert response.json()["status"] == "incomplete"
+    assert any("budget" in error for error in response.json()["errors"])
+    assert response.json()["details"]
+
+
+@pytest.mark.parametrize("companion_content", [None, b"not json", b"\xff"])
+async def test_selected_native_report_keeps_text_when_companion_is_unreadable(
+    client, session, users, tmp_path, bundle_storage, companion_content
+):
+    """Unreadable companions preserve report explanations with a diagnostic."""
+    task = await _task(
+        session, name="missing-rubric", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    task_root = tmp_path / "unreadable-rubric"
+    (task_root / "tests").mkdir(parents=True)
+    (task_root / "task.toml").write_text('name = "native"')
+    if companion_content is not None:
+        (task_root / "tests/grading_config.json").write_bytes(companion_content)
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    report = (
+        Path(trial.trial_uri.removeprefix("file://")) / "verifier/grade_details.json"
+    )
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {
+                        "verifier_id": "city",
+                        "score": 1,
+                        "status": "ok",
+                        "verifier_result_values": {
+                            "grade_rationale": "Recorded rationale"
+                        },
+                    }
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert (
+        response.json()["details"]["reward"]["criteria"][0]["reasoning"]
+        == "Recorded rationale"
+    )
+    assert any(
+        "rubric could not be loaded" in error for error in response.json()["errors"]
+    )

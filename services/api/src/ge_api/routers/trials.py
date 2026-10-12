@@ -1085,6 +1085,10 @@ async def get_trial_rewards(
     return [TrialRewardRead.model_validate(row) for row in rewards]
 
 
+MAX_GRADING_REPORTS = 32
+MAX_GRADING_READ_BYTES = 32 * 1024 * 1024
+
+
 @router.get("/{trial_id}/grading-details", response_model=RetainedGradingRead)
 async def get_trial_grading_details(
     principal: CurrentUser,
@@ -1115,7 +1119,28 @@ async def get_trial_grading_details(
     if resolved is None:
         raise HTTPException(status_code=404, detail="No retained trial artifacts")
     try:
-        names = await _run_reader(resolved, list_grading_reports)
+        catalog = await _run_reader(resolved, list_grading_reports)
+        reports: dict[str, int] = {}
+        directories: set[str] = set()
+        budget_errors: list[str] = []
+        remaining = MAX_GRADING_READ_BYTES
+        for name, size in sorted(
+            catalog.items(),
+            key=lambda item: (
+                not item[0].startswith("verifier/"),
+                item[0].rsplit("/", 1)[0],
+            ),
+        ):
+            directory = name.rsplit("/", 1)[0]
+            if directory in directories:
+                continue
+            directories.add(directory)
+            if len(reports) >= MAX_GRADING_REPORTS or size > remaining:
+                budget_errors.append("Grading read budget omitted report: " + name)
+                continue
+            reports[name] = size
+            remaining -= size
+        names = list(reports)
         companions: dict[str, Any] = {}
         companion_errors: dict[str, str] = {}
         paths: set[str] = set()
@@ -1139,21 +1164,46 @@ async def get_trial_grading_details(
             )
         except TaskTreeError:
             entries = ()
+        semaphore = asyncio.Semaphore(4)
+
+        async def read_companion(path: str) -> None:
+            """Read a budgeted companion under the request's concurrency bound."""
+            async with semaphore:
+                try:
+                    file = await read_manifest_file(storage, entries, path)
+                    companion = json.loads(file.content)
+                    if not isinstance(companion, dict):
+                        raise ValueError("rubric must be an object")
+                    companions[path] = companion
+                except (TaskTreeError, ValueError, RecursionError):
+                    companion_errors[path] = (
+                        "The task rubric could not be loaded; "
+                        "report text is shown where available."
+                    )
+
+        selected_paths: list[str] = []
         for path in sorted(paths):
-            try:
-                file = await read_manifest_file(storage, entries, path)
-                companion = json.loads(file.content)
-                if not isinstance(companion, dict):
-                    raise ValueError("rubric must be an object")
-                companions[path] = companion
-            except (TaskTreeError, ValueError, RecursionError):
+            entry = next((entry for entry in entries if entry.path == path), None)
+            size = (entry.size or 0) + 1 if entry is not None else 0
+            if size > remaining:
                 companion_errors[path] = (
-                    "The task rubric could not be loaded; "
-                    "report text is shown where available."
+                    "Grading read budget omitted task rubric: " + path
                 )
+                continue
+            remaining -= size
+            selected_paths.append(path)
+        await asyncio.gather(*(read_companion(path) for path in selected_paths))
         result = await _run_reader(
-            resolved, normalize_retained_grading, names, companions, companion_errors
+            resolved,
+            normalize_retained_grading,
+            names,
+            companions,
+            companion_errors,
+            reports,
         )
+        result.errors.extend(budget_errors)
+        if result.errors:
+            result.status = "incomplete"
         result.evidence_invalid = invalid
         return result
     finally:

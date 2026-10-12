@@ -29,6 +29,15 @@ const criteria: CriteriaSet = {
 };
 
 describe("CriteriaList", () => {
+  it("does not present placeholder weights as native scoring policy", () => {
+    render(<CriteriaList instanceId="native" config={criteriaListConfigSchema.parse({ defaultExpanded: true, groupByDimension: true })}
+      data={{ criteria: { ...criteria, aggregation: "reported" } }}
+      actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+    expect(screen.getByText(/verifier-defined scoring/)).toBeVisible();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/weight|1w|w 1/i);
+  });
+
   it("does not infer invalid grading from an absent structured rubric", () => {
     render(<CriteriaList instanceId="criteria" config={criteriaListConfigSchema.parse({})}
       data={{ criteria: { aggregation: "weighted_mean", criteria: [] } }}

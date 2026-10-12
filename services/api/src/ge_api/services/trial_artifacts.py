@@ -1059,13 +1059,13 @@ def open_output_member_download(
     )
 
 
-def list_grading_reports(resolved: ResolvedTrialArtifacts) -> list[str]:
+def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
     """List registered grading reports without inspecting unrelated output archives."""
-    return [
-        entry.name
+    return {
+        entry.name: found[0]
         for entry in _catalog(resolved)
-        if entry.kind == "reward-details" and _stat_entry(entry) is not None
-    ]
+        if entry.kind == "reward-details" and (found := _stat_entry(entry)) is not None
+    }
 
 
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
@@ -1119,7 +1119,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
 
 
 def read_artifact(
-    resolved: ResolvedTrialArtifacts, name: str
+    resolved: ResolvedTrialArtifacts, name: str, *, max_bytes: int | None = None
 ) -> TrialArtifactContent | None:
     """One named artifact, bounded and scrubbed. Blocking.
 
@@ -1134,6 +1134,8 @@ def read_artifact(
     if opened is None:
         return None
     with opened:
+        if max_bytes is not None and opened.size > max_bytes:
+            return None
         if entry.kind == "output-file" and opened.size > MAX_OUTPUT_MEMBER_BYTES:
             return None
         try:

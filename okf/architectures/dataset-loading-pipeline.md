@@ -53,6 +53,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-07T20:57:02Z"
 verified:
+  - by: "codex/benchmark-grading-request-budget"
+    at: "2026-10-12T15:46:01Z"
+    details: "Grading reads share report and companion byte/count limits with bounded companion concurrency; native task views hide undeclared weights."
+    method: "Dependency-only: searched grading, artifact and output references against the request budget and related note diffs; no full pipeline, workflow or hosted execution audit."
+    status: unknown
   - by: "codex/benchmark-grading-catalog-review"
     at: "2026-10-12T15:37:00Z"
     details: "Grading-detail requests discover registered reports without expanding unrelated output archives."
