@@ -714,8 +714,61 @@ async def test_a_trace_file_named_after_the_runs_token_is_kept_under_a_masked_na
     )
 
     names = list(_kept(tmp_path / "bucket"))
-    assert f"home/{SESSIONS}/rollout-[redacted].jsonl" in names
+    assert any(
+        n.startswith(f"home/{SESSIONS}/rollout-[redacted].jsonl.") for n in names
+    )
     assert not any("at-old" in name for name in names)
+
+
+async def test_two_names_masked_alike_are_both_kept(tmp_path: Path) -> None:
+    """Codex (PR 883): rollouts whose names differ only by a credential mask to the same
+    name; each keeps its own object instead of one overwriting the other."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-at-old.jsonl').write_text('{}\\n')\n"
+        + "(sessions / 'rollout-rt-old.jsonl').write_text('[]\\n')\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    masked = [n for n in kept if "rollout-[redacted].jsonl" in n]
+    assert len(masked) == 2 and sorted(kept[n] for n in masked) == ["[]\n", "{}\n"]
+
+
+async def test_a_line_with_no_newline_is_masked_in_bounded_pieces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 883): an agent printing one huge line is never held whole; it is masked
+    in pieces cut where no credential can be split, and still masked throughout."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1024)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 4096)
+    real = plugin_exec._masked
+    sizes: list[int] = []
+
+    def measured(text: str, material) -> str:  # noqa: ANN001
+        """The real mask, noting how much it was handed."""
+        sizes.append(len(text))
+        return real(text, material)
+
+    monkeypatch.setattr(plugin_exec, "_masked", measured)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then="print(('x' * 44 + ' at-old ') * 400, file=sys.stderr)\n",
+        traces=store,
+    )
+
+    stderr = _kept(tmp_path / "bucket")["cli/stderr.txt"]
+    assert max(sizes) <= 4096 + 1024
+    assert "at-old" not in stderr and stderr.count("[redacted]") == 400
 
 
 async def test_a_rollout_the_agent_turned_into_a_link_is_not_kept(

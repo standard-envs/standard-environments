@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import IO, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -374,6 +374,33 @@ def _masked(text: str, material: Sequence[str]) -> str:
     return text
 
 
+#: How much of a trace is read at a time, and the most held looking for a safe cut.
+TRACE_CHUNK = 1024 * 1024
+TRACE_HOLD = 16 * 1024 * 1024
+#: Where a piece may end when it has no newline: characters no credential holds.
+_CUTS = ' \t",;'
+
+
+def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
+    """Copy *source* to *target* masked, holding at most `TRACE_HOLD`: a piece ends at a
+    newline, else where no credential has a character, else at the hold itself."""
+    carry = ""
+    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
+        text = carry + piece
+        cut = text.rfind("\n")
+        if cut < 0:
+            cut = max(text.rfind(mark) for mark in _CUTS)
+        if cut < 0:
+            if len(text) < TRACE_HOLD:
+                carry = text
+                continue
+            cut = len(text) - 1
+        target.write(_masked(text[: cut + 1], material))
+        carry = text[cut + 1 :]
+    if carry:
+        target.write(_masked(carry, material))
+
+
 async def store_traces(
     analysis_id: UUID,
     *,
@@ -383,14 +410,16 @@ async def store_traces(
     material: Sequence[str],
     store: TraceStore,
 ) -> int:
-    """Keep every trace file of a run, masked line by line, whole and uncapped; how
+    """Keep every trace file of a run, masked in bounded pieces, whole and uncapped; how
     many were kept. One that fails to upload is logged, never the run's failure."""
     masked_dir = Path(tempfile.mkdtemp(prefix="masked-", dir=logs.parent))
     kept = 0
     try:
         for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
             masked = masked_dir / str(index)
-            name = _masked(name, material)  # the agent names the files it writes
+            safe = _masked(name, material)  # the agent names the files it writes
+            # Two names masked alike would overwrite each other; the index parts them.
+            name = safe if safe == name else f"{safe}.{index}"
             try:
                 # Review (2026-10-12), shown invalid: the file opened must be the inode
                 # checked under HOME, and the sandbox sees only HOME, so no outside file
@@ -408,8 +437,7 @@ async def store_traces(
                         (opened.st_dev, opened.st_ino) != identity
                     ):
                         raise ValueError("not the file that was checked")
-                    for line in source:
-                        target.write(_masked(line, material))
+                    _mask_stream(source, target, material)
                 await store.write_file(trace_name(analysis_id, name), masked)
                 kept += 1
             except Exception as exc:
