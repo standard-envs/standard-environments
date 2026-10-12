@@ -924,3 +924,37 @@ async def test_a_task_with_more_runs_than_one_confirmation_takes_refuses(
 
     assert response.status_code == 409, response.text
     assert "this task has 2 runs" in response.json()["detail"]
+
+
+async def test_a_finished_gate_run_goes_with_the_version_and_its_job_stays(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): a completed gate's row cascades with the version,
+    while its job row, with the submitter and spend, stays for the audit."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    gate = JobSubmission(
+        submitted_by=OWNER,
+        kind=GATE_KIND,
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        harbor_job_config={},
+        estimated_usd=0.25,
+    )
+    session.add(gate)
+    await session.flush()
+    session.add(
+        ValidityGateRun(job_id=gate.job_id, task_id=task_id, digest=task.digest)
+    )
+    gate_id = gate.job_id
+    await session.commit()
+
+    deleted = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+    assert await session.get(ValidityGateRun, gate_id) is None
+    kept = await session.get(JobSubmission, gate_id)
+    assert kept is not None and kept.purged_at is None and kept.estimated_usd == 0.25

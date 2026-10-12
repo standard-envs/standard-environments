@@ -560,7 +560,7 @@ function MemberTable({
     setConfirmRemove(null);
     const pending = { taskId, busy: true };
     setDeleting(pending);
-    // Applied only while this request is still the open one: Keep or another row wins.
+    /** Applies this preview's outcome only while it is still the open one: Keep or another row wins. */
     const settle = (next: typeof deleting) =>
       setDeleting((current) => (current === pending ? next : current));
     try {

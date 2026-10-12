@@ -17,7 +17,6 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupTask,
-    RunPurgePreviewToken,
     Task,
     Trial,
     ValidityGateRun,
@@ -30,7 +29,6 @@ from ge_api.services.owned_run_deletion import (
     preview_owned_deletion,
 )
 from ge_api.services.run_outputs import LiveRelayStore
-from ge_api.services.run_purge import _token_sha256
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -292,20 +290,13 @@ async def delete_task(
     if run_ids:
         if preview_token is None:
             raise TaskDeletionRefused("this task has runs; preview the deletion first")
-        previewed = await session.scalar(
-            sa.select(RunPurgePreviewToken.job_ids).where(
-                RunPurgePreviewToken.token_sha256 == _token_sha256(preview_token),
-                RunPurgePreviewToken.owner_id == owner_id,
-            )
-        )
-        if previewed is None or set(previewed) != run_ids:
-            raise TaskDeletionRefused("this task's runs changed; preview again")
         outcome = await delete_owned_runs(
             session,
             owner_id,
             preview_token,
             live_relay_store=live_relay_store,
             data_root=data_root,
+            expected_job_ids=run_ids,
         )
         if outcome["failed_job_ids"]:
             raise TaskDeletionRefused(
