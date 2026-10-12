@@ -630,3 +630,32 @@ async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
 
     assert jobs.cancelled == [EXECUTION]
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_an_execution_the_launch_could_not_record_is_stopped(
+    sessions, store, tmp_path
+) -> None:
+    """Security review (PR 827): when the launch's transaction fails after Cloud Run
+    started the execution, nothing would follow it, so the launch cancels it."""
+    import sqlalchemy as sa
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    started = jobs.run
+
+    async def run_then_lose_the_row(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+        """Start the execution, then drop the row so the launch cannot record it."""
+        name = await started(env, timeout_seconds=timeout_seconds)
+        async with sessions() as other, other.begin():
+            await other.execute(
+                sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+            )
+        return name
+
+    jobs.run = run_then_lose_the_row  # type: ignore[method-assign]
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(Exception):  # noqa: B017 -- the commit's own error
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert jobs.cancelled == [EXECUTION]

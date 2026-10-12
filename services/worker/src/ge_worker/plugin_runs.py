@@ -258,64 +258,73 @@ class PluginRunActivities:
         """Write the admin's credential to the run's secret and start the execution;
         an empty `Launched` when the analysis was cancelled meanwhile."""
         deps = self._ready()
-        async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
-            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
-                return Launched(execution="", secret_version="", secret_ref="")
-            found = _plugin(analysis)
-            # The pick frozen at the click runs, if the launch's rules still allow it.
-            refusal = await queued_run_refusal(session, analysis, found.name)
-            if refusal is not None or not analysis.agent:
-                raise PluginRunUnavailable(refusal or "the run names no CLI")
-            credential = await session.get(UserCredential, analysis.credential_id)
-            if (
-                credential is None
-                or credential.kind not in _KINDS
-                or credential_health(credential) not in RUNNABLE_HEALTH
-            ):
-                raise PluginRunUnavailable("the plugin's credential is not usable")
-            # As principal resolution reads them: suspended or deleted refuses.
-            if not await parties_active(
-                session, analysis.submitted_by, credential.user_id
-            ):
-                raise PluginRunUnavailable("the run's launcher or payer is suspended")
-            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
-                await refresh_subscription_credential_if_due(
-                    session,
-                    deps.store,
-                    credential_id=credential.credential_id,
-                    user_id=credential.user_id,
-                    within=REFRESH_LEAD,
+        execution = ""
+        try:
+            async with deps.sessions() as session, session.begin():
+                analysis = await session.get(Analysis, UUID(analysis_id))
+                if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+                    return Launched(execution="", secret_version="", secret_ref="")
+                found = _plugin(analysis)
+                # The pick frozen at the click runs if the launch's rules still allow.
+                refusal = await queued_run_refusal(session, analysis, found.name)
+                if refusal is not None or not analysis.agent:
+                    raise PluginRunUnavailable(refusal or "the run names no CLI")
+                credential = await session.get(UserCredential, analysis.credential_id)
+                if (
+                    credential is None
+                    or credential.kind not in _KINDS
+                    or credential_health(credential) not in RUNNABLE_HEALTH
+                ):
+                    raise PluginRunUnavailable("the plugin's credential is not usable")
+                # As principal resolution reads them: suspended or deleted refuses.
+                if not await parties_active(
+                    session, analysis.submitted_by, credential.user_id
+                ):
+                    raise PluginRunUnavailable(
+                        "the run's launcher or payer is suspended"
+                    )
+                if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+                    await refresh_subscription_credential_if_due(
+                        session,
+                        deps.store,
+                        credential_id=credential.credential_id,
+                        user_id=credential.user_id,
+                        within=REFRESH_LEAD,
+                    )
+                secret_ref = credential.secret_ref
+                secret = await deps.store.get(secret_ref)
+                version = await deps.secrets.ensure_secret(
+                    f"{SECRET_PREFIX}{analysis_id}",
+                    secret.encode(),
+                    accessor=deps.job_account,
+                    labels={"ge-plugin-run": analysis_id},
+                    allow_version_add=True,
                 )
-            secret_ref = credential.secret_ref
-            secret = await deps.store.get(secret_ref)
-            version = await deps.secrets.ensure_secret(
-                f"{SECRET_PREFIX}{analysis_id}",
-                secret.encode(),
-                accessor=deps.job_account,
-                labels={"ge-plugin-run": analysis_id},
-                allow_version_add=True,
-            )
-            order = PluginOrder(
-                analysis_id=analysis.analysis_id,
-                plugin=found.name,
-                target=analysis.target_kind,
-                target_ids=_target_ids(analysis, await _job_ids(session, analysis)),
-                skill=skill,
-                cli=analysis.agent,
-                model=analysis.picked_model or analysis.model or "",
-                effort=analysis.effort,
-                credential=_KINDS[credential.kind],
-                secret_version=version,
-                cas_bucket=deps.cas_bucket,
-                cas_project=deps.cas_project,
-            )
-            execution = await deps.jobs.run(
-                {ORDER_ENV: order.model_dump_json()},
-                timeout_seconds=found.manifest.agent_timeout_sec,
-            )
-            analysis.execution = execution
-            analysis.started_at = datetime.now(UTC)
+                order = PluginOrder(
+                    analysis_id=analysis.analysis_id,
+                    plugin=found.name,
+                    target=analysis.target_kind,
+                    target_ids=_target_ids(analysis, await _job_ids(session, analysis)),
+                    skill=skill,
+                    cli=analysis.agent,
+                    model=analysis.picked_model or analysis.model or "",
+                    effort=analysis.effort,
+                    credential=_KINDS[credential.kind],
+                    secret_version=version,
+                    cas_bucket=deps.cas_bucket,
+                    cas_project=deps.cas_project,
+                )
+                execution = await deps.jobs.run(
+                    {ORDER_ENV: order.model_dump_json()},
+                    timeout_seconds=found.manifest.agent_timeout_sec,
+                )
+                analysis.execution = execution
+                analysis.started_at = datetime.now(UTC)
+        except BaseException:
+            # A started execution the row could not record would run unseen: stop it.
+            if execution:
+                await deps.jobs.cancel(execution)
+            raise
         return Launched(
             execution=execution, secret_version=version, secret_ref=secret_ref
         )
