@@ -115,7 +115,7 @@ MAX_TOKEN_COUNT = 2**63 - 1
 
 def parse_usage(events: Path) -> dict[str, int] | None:
     """Token counts summed over the `turn.completed` events of a JSONL stream, read
-    line by line; None when the CLI reported none or a valid total."""
+    line by line; None when the CLI reported none or a total overflows the column."""
     totals: dict[str, int] = {}
     with events.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:

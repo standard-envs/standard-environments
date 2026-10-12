@@ -472,6 +472,8 @@ def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:
     # A plugin's agent that could forge it already holds the real refresh token (an
     # accepted exposure), so a forged file adds no reach; at worst the owner signs in
     # again. Size cap and a new refresh token keep listing's own rule.
+    # Review (PR 827), shown invalid: the changed- and missing-account cases are tested,
+    # test_plugin_exec's test_a_sign_in_without_a_new_refresh_token_is_not_handed_back.
     if row.identity_field:
         account = _field(seeded, row.identity_field)
         if not account or _field(after, row.identity_field) != account:
