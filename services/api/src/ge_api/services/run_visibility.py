@@ -6,6 +6,8 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
+from typing import Any
+
 import sqlalchemy as sa
 from sqlalchemy.orm import aliased
 
@@ -81,6 +83,16 @@ def task_versions(
         sa.select(version.task_id)
         .where(version.org == org, version.name == name)
         .correlate_except(version)
+    )
+
+
+def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
+    """Whether the `Task` row *pinned* is *ran*'s task at the same version or a newer
+    one: a dataset pinning *pinned* counts runs of *ran*."""
+    return sa.and_(
+        pinned.org == ran.org,
+        pinned.name == ran.name,
+        pinned.version >= ran.version,
     )
 
 

@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-12T10:08:33Z"
+timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -417,7 +417,10 @@ benchmark, pools rounds by group id, and finds a trial's group through its linea
 job, because `run_group_jobs` holds only each task's initial job and an agent retry job
 is not a member. Only the owner's (or an admin's view of the owner's) groups count. A
 trial counts in a slot when its digest is the member's pinned one or the draft revision
-that same group recorded for the slot, so a draft trial never joins another group.
+that same group recorded for the slot, so a draft trial never joins another group. This
+scope stays exact on purpose, unlike the public leaderboard's version-based match
+(2026-10-12): a private group pins one revision per slot, so an older version's run is
+not part of its attempt.
 The denominator is the group's `selected_task_count`; a round with tasks still unscored
 is returned with `complete = false` and shown "in progress".
 
