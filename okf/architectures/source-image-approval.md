@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - supply-chain
-timestamp: "2026-10-09T00:55:00Z"
+timestamp: "2026-10-12T09:05:46Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -17,6 +17,16 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:05:46Z"
+    details: "Task storage unreachable (PR 846 review, 2026-10-12): the trust receipt sentence says POST /tasks/{task_id}/trust answers 503 with the retry message and records nothing when the task store cannot be reached."
+    method: "Read the sentence against owner_trust.trust_task (its admission_view under task_storage_reachable) and main._task_storage_unreachable; the owner-trust route test for the 503 passes. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:34:30Z"
+    details: "Attestation only (task storage unreachable, 2026-10-12): owner_trust.trust_task opens its admission view under task_storage_reachable, so an unreachable store answers 503; what the trust receipt records and requires is unchanged."
+    method: "Read the trust-receipt sentence (POST /tasks/{task_id}/trust records the local gate's scores) against owner_trust.trust_task; test_trust_answers_503_when_task_storage_cannot_be_reached red then green."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
@@ -58,7 +68,9 @@ way, with no receipt, once it passes the server schema check: admission binds th
 the source approval and the isolated builder carry the safety, and it stops while the version holds
 any wider visibility. Anyone the version is visible to may run it through the isolated builder. A
 trust receipt (`POST /tasks/{task_id}/trust`, `ge push --trust`) only records the author's local
-gate scores (nop 0.0, oracle 1.0) and admits nothing more. An admin benchmark import both publishes and accepts: `benchmark_reference`
+gate scores (nop 0.0, oracle 1.0) and admits nothing more; when the task store cannot be reached
+as it reads the version's view, the route answers 503 "Can't reach task storage right now; retry in
+a moment." and records nothing. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
 An environment-image catalog row cannot approve or replace a dependency.
 

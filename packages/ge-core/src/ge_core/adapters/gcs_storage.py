@@ -35,7 +35,7 @@ from google.api_core.exceptions import (
     TooManyRequests,
 )
 from google.auth.credentials import Credentials
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
@@ -66,21 +66,32 @@ _logger = logging.getLogger(__name__)
 _StagingDelete = Literal["deleted", "gone", "refused"]
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
-#: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying;
-#: a replayed upload stays `if_generation_match=0`, so a lost reply settles by metadata.
-_TRANSIENT = (
+#: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying
+#: (a token refresh's included); a replayed upload settles by metadata (generation 0).
+TRANSIENT_ERRORS = (
     BadGateway,
     DeadlineExceeded,
     GatewayTimeout,
     InternalServerError,
     ServiceUnavailable,
     TooManyRequests,
+    TransportError,
     ConnectionError,
     requests.exceptions.ConnectionError,
     requests.exceptions.ChunkedEncodingError,
     requests.exceptions.Timeout,
 )
 _T = TypeVar("_T")
+
+
+def _transient(error: BaseException) -> bool:
+    """One of `TRANSIENT_ERRORS`, or a token refresh that failed on one: compute-engine
+    credentials wrap the metadata server's `TransportError` in `RefreshError`."""
+    if isinstance(error, TRANSIENT_ERRORS):
+        return True
+    return isinstance(error, RefreshError) and isinstance(
+        error.__cause__, TRANSIENT_ERRORS
+    )
 
 
 def _key_for(digest: str) -> str:
@@ -285,6 +296,10 @@ class GcsStorage:
     async def close(self) -> None:
         await asyncio.to_thread(self._client.close)
 
+    def is_transient(self, error: BaseException) -> bool:
+        """A provider 5xx/429 or transport failure, the set `_call` retries."""
+        return _transient(error)
+
     def _validate_bucket(self) -> None:
         for attempt in range(_MAX_ATTEMPTS):
             try:
@@ -299,8 +314,8 @@ class GcsStorage:
                 return
             except NotFound as exc:
                 raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
-            except _TRANSIENT:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
 
@@ -311,8 +326,8 @@ class GcsStorage:
             try:
                 async with self._operations:
                     return await asyncio.to_thread(function, *args, **kwargs)
-            except _TRANSIENT:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 await asyncio.sleep(0.05 * (2**attempt))
         raise AssertionError("unreachable retry state")
@@ -846,8 +861,8 @@ class GcsStorage:
                 return b""
             except (NotFound, FileNotFoundError) as exc:
                 raise FileNotFoundError(f"no object for {digest}") from exc
-            except _TRANSIENT:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
         raise AssertionError("unreachable retry state")
@@ -884,6 +899,11 @@ class GcsStorage:
             return await self.put_bytes(data, content_type=content_type)
         staging = self._upload_blob(f"staging/{uuid.uuid4().hex}")
         hashing = HashingReader(reader, md5=True)
+        if self._credentials is not None:
+            # The stream is read once, so the upload is never retried; its token is.
+            await self._call(
+                self._fresh_token, self._credentials, self._credential_refresh
+            )
         try:
             async with self._operations:
                 await asyncio.to_thread(
@@ -1068,6 +1088,17 @@ class GcsStorage:
             page_token = next_page_token
 
     @staticmethod
+    def _fresh_token(credentials: Credentials, refresh_lock: Any) -> str:
+        """A current access token, refreshing expired ADC credentials under the lock."""
+        with refresh_lock:
+            if not credentials.valid:
+                credentials.refresh(Request())
+            access_token = credentials.token
+        if not isinstance(access_token, str) or not access_token:
+            raise RefreshError("ADC credentials did not provide an access token")
+        return access_token
+
+    @staticmethod
     def _generate_signed_url(
         blob: Any,
         credentials: Credentials,
@@ -1075,12 +1106,7 @@ class GcsStorage:
         signing_service_account: str,
         expires_seconds: int,
     ) -> str:
-        with refresh_lock:
-            if not credentials.valid:
-                credentials.refresh(Request())
-            access_token = credentials.token
-        if not isinstance(access_token, str) or not access_token:
-            raise RefreshError("ADC credentials did not provide an access token")
+        access_token = GcsStorage._fresh_token(credentials, refresh_lock)
         return str(
             blob.generate_signed_url(
                 version="v4",

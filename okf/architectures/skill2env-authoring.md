@@ -30,6 +30,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:07:32Z"
+    details: "Task storage unreachable (2026-10-12): the receipt-gated execution paragraph says a store outage while a launch reads the creation receipt (skill2env.runnable_generated_tasks, under task_storage_reachable) answers 503 with a retry message."
+    method: "Read that sentence against skill2env.runnable_generated_tasks, services/task_storage.py and main._task_storage_unreachable. Searched the rest of the body for admission_view, 503 and TransportError; the one other 503 hit is Skill2Env's own upstream limit, unrelated. The rest of the note was not re-read."
   - by: "claude/runs-across-versions"
     at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run_visibility.py adds task_versions, and task_graded_run_count counts the runs of every version sharing the task's org/name; job_visible_to is unchanged."
@@ -374,7 +378,9 @@ Local Docker conversions and real solver trials have been exercised; the
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
-on Docker and GCP Batch. The task remains private and draft; execution does not approve
+on Docker and GCP Batch. When the task store cannot be reached as a launch reads the creation
+receipt (`skill2env.runnable_generated_tasks`), the launch answers 503 with a retry message
+instead of a 500 (`services/task_storage.py`). The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation. A generated task's org is
 `skill2env-` plus a hash of its owner, and its first mint claims that org for the
 owner (`task-orgs.md`).

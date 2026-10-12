@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-11T16:46:01.265834+00:00"
+timestamp: "2026-10-12T09:31:16Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:31:16Z"
+    details: "Task storage unreachable (2026-10-12): the evidence-read sentence says the batch aborts on OSError, TimeoutError or what the store's ObjectStorage.is_transient calls transient."
+    method: "Read that sentence against controlled_taxonomy_backfill's except clause at this head (OSError, TimeoutError, storage.is_transient) and test_task_taxonomy_backfill.py's evidence-storage case. The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence mapping run_readiness into CorpusTask.runReadiness still holds."
@@ -275,8 +280,8 @@ extractor takes a `TaskPath`: for a stored task it reads the manifest tree's fil
 each fetched under its cap and held in memory, with the same leading-bytes limit
 (`taxonomy_evidence._regular_prefix`), instead of a materialised copy. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
-metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry. A rate limit from either classifier route aborts the batch
+metadata alone; transient storage and filesystem failures (`OSError`, `TimeoutError`, or
+whatever the store's `ObjectStorage.is_transient` calls transient) abort the batch so the operator can retry. A rate limit from either classifier route aborts the batch
 without recording a task-level unresolved result and returns temporary-failure
 exit status 75. A transport failure with unknown provider cost records an
 accounting error and blocks new scheduling until the named batch is reconciled.

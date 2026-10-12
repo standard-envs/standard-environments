@@ -8,6 +8,7 @@ from typing import Any
 
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
+from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_core.bundle import read_bundle_files
 from ge_core.ports.storage import ObjectStorage
 
@@ -59,10 +60,14 @@ async def stored_task_regrade_reasons(
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     try:
-        files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
+        with task_storage_reachable(storage):
+            files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
         if "task.toml" not in files:
             return ["task bundle has no task.toml"]
         return task_regrade_reasons(files["task.toml"].decode("utf-8"))
+    except TaskStorageUnreachable:
+        # An outage, not an ineligible task: a submit answers 503 to retry.
+        raise
     except Exception as exc:
         raise RegradeEligibilityUnavailable(
             "stored task regrade eligibility is unavailable"
