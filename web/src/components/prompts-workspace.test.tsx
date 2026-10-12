@@ -181,6 +181,28 @@ it("drops a remembered file the benchmark no longer lists", async () => {
   );
 });
 
+it("restores each benchmark's own open files when the workspace switches benchmark", async () => {
+  const user = userEvent.setup();
+  const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = (benchmarkId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(BENCHMARK));
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+
+  rerender(view(OTHER));
+
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${OTHER}`) ?? "[]")).toEqual([]);
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+  rerender(view(BENCHMARK));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
+});
+
 it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
   const user = userEvent.setup();
   renderWorkspace();

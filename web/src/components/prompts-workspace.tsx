@@ -96,14 +96,24 @@ export function PromptsWorkspace({
   // Remembered files the benchmark no longer lists are dropped once, at the first
   // listing; later listings leave open editors, and any unsaved draft, alone.
   const [pruned, setPruned] = useState(false);
-  if (listing.data && !pruned) {
+  const [openFor, setOpenFor] = useState(benchmarkId);
+  if (openFor !== benchmarkId) {
+    // Another benchmark in the same mounted workspace: its own files, pruned anew.
+    setOpenFor(benchmarkId);
+    setOpen(readOpen(benchmarkId));
+    setPruned(false);
+  } else if (listing.data && !pruned) {
     const listed = openablePaths(listing.data);
     setPruned(true);
     setOpen((paths) => paths.filter((path) => listed.has(path)));
   }
-  useEffect(() => {
-    if (pruned) writeOpen(benchmarkId, open);
-  }, [benchmarkId, open, pruned]);
+  useEffect(
+    /** Saves the open files under their benchmark once its listing has pruned them. */
+    () => {
+      if (pruned && openFor === benchmarkId) writeOpen(benchmarkId, open);
+    },
+    [benchmarkId, open, openFor, pruned],
+  );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
   if (listing.error) {
