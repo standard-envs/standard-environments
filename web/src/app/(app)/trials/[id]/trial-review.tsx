@@ -22,13 +22,15 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
+import { AnalyzeControl } from "@/components/analyze-control";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
-import { isApiTrialId } from "@/data/client";
+import { fetchJob, isApiTrialId } from "@/data/client";
 import {
+  queryKeys,
   transcriptFromAtif,
   useTrialAssociation,
   useWorkspace,
@@ -43,6 +45,7 @@ import {
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
+import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -71,13 +74,31 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
+/** GE analyze for the finished run (job) this trial belongs to, beside Harbor's Analyze; its
+ *  read 404s, hiding it, for any viewer but the run's submitter or an admin, as analysis does. */
+export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUserId: string }) {
+  const links = useTrialAssociation(trialId, devUserId, true);
+  const jobId = links.data?.jobId;
+  const run = useQuery({
+    queryKey: queryKeys.job(jobId ?? "", devUserId),
+    queryFn: () => fetchJob(jobId as string),
+    enabled: Boolean(jobId),
+    // A live run is re-read until it ends, past a failed read; a run never read (404) is not.
+    refetchInterval: (query) =>
+      query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
+  });
+  return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
+    <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} />
+  ) : null;
+}
+
 /** Present trial identity, retained evidence and grading without conflating access. */
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
-  const associatedTaskId = apiTrial ? association.data ?? undefined : TASK_ID;
+  const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
 
   const intents = useMemo(
     () => ({
@@ -182,6 +203,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             model={transcript.model}
           />
         ) : null}
+        {apiTrial ? <TrialRunAnalyze trialId={trialId} devUserId={identity.userId} /> : null}
         {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
           <DownloadTrace
             trialId={trialId}

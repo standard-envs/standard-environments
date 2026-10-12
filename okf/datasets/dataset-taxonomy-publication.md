@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "GE analyze (2026-10-12): the round button's label is GE analyze."
+    method: "Read the sentence against benchmarks-index.tsx (AnalyzeButton, default label). The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:41Z"
     details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
@@ -646,5 +651,5 @@ wait time is now recorded separately from SQL execution.
 ## Round analyses on the benchmark page (2026-10-11)
 
 A benchmark card's community round links its newest analysis and, for a contributor or
-admin, offers Analyze, which launches an in-app analysis of that round unless an admin has
+admin, offers GE analyze, which launches an in-app analysis of that round unless an admin has
 switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).
