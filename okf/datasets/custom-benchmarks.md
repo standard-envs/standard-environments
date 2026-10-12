@@ -69,6 +69,10 @@ verified:
     at: "2026-10-11T11:23:39Z"
     details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
     method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
+    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
@@ -322,7 +326,9 @@ share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private.
+group's own 404, so a private benchmark's reports stay private. The benchmark card's
+"Analyze latest run" launches an in-app analysis of its newest run group, finished or not
+(2026-10-11; `okf/architectures/run-submission.md`, In-app plugin runs).
 
 A launch may name `task_drafts`, a map from member task id to the caller's draft of
 that task and its expected current revision (`with_task_drafts` in

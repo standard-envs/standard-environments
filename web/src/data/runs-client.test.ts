@@ -6,6 +6,7 @@ import {
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
+  FINISHED_RUN_STATUSES,
   runQueryString,
 } from "./runs-client";
 
@@ -61,6 +62,11 @@ afterEach(() => {
 });
 
 describe("runQueryString", () => {
+  it("sends a status list as one repeated status parameter per value", () => {
+    const params = new URLSearchParams(runQueryString({ status: FINISHED_RUN_STATUSES }));
+    expect(params.getAll("status")).toEqual(["succeeded", "failed", "cancelled"]);
+  });
+
   it("requests complete grades only when explicitly enabled", () => {
     expect(new URLSearchParams(runQueryString({ gradedOnly: true })).get("graded_only")).toBe("true");
     expect(new URLSearchParams(runQueryString({ gradedOnly: false })).has("graded_only")).toBe(false);

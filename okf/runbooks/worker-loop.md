@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-11T20:02:21.091000+00:00"
+timestamp: "2026-10-12T03:00:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -47,6 +47,10 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the 'Plugin runs' section is rewritten for the redesign: no job kind or lane, PluginRunWorkflow on the control worker, the Cloud Run job and the two settings it needs."
+    method: "Read the section against ge_worker.plugin_runs (dispatch_start_plugin_runs, _ready's refusal), workflows/plugin_run.py and WorkerSettings.plugin_run_*; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:00:00Z"
@@ -935,3 +939,14 @@ The API now reports SQL and leaderboard admission timings separately through
 [`Server-Timing`](../architectures/gcp-control-plane.md#measuring-api-read-latency-2026-10-11).
 Use those measurements to distinguish page-query latency from worker dispatch
 latency before changing the worker count.
+
+## Plugin runs (2026-10-11)
+
+A plugin analysis is no job, so no lane claims it. The control worker's dispatcher pass
+`dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis
+(`ge_worker.plugin_runs`). It stages the inputs, writes the run's secret, runs one execution
+of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
+30 s, and always files the result and deletes the secret. A slow staging (a whole round's
+files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
+`GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
+launch saying the deployment has no plugin run job.

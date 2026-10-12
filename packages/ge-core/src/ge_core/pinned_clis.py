@@ -7,7 +7,9 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -43,6 +45,8 @@ INHERITED_ENV = (
     "no_proxy",
 )
 _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
+#: A model or effort id: it lands in argv and in `-c key=value`, so never a flag.
+_PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
 
 Fetch = Callable[[str, Path], None]
 
@@ -76,11 +80,40 @@ class RunsInHome(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Artifact:
-    """One platform's release archive: its url, its digest, and the binary inside."""
+    """One platform's release archive: its url, its digest, the binary inside, and
+    other members the binary needs beside it."""
 
     url: str
     digest: str
     member: str
+    helpers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PluginRun:
+    """How a CLI runs one in-app plugin once: where its skills go, its one-shot argv
+    (`{prompt}`, `{model}`, `{effort_args}`), and the env name an API key takes."""
+
+    skills_dir: str
+    argv: tuple[str, ...]
+    effort: tuple[str, ...] = ()
+    api_key_env: str | None = None
+
+    def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
+        """The argv after the binary, effort flags dropped when no effort is picked."""
+        for value in (model, effort or "x"):
+            if _PLAIN_ID.fullmatch(value) is None:
+                raise ValueError(f"{value!r} is not a plain model or effort id")
+        rendered: list[str] = []
+        for part in self.argv:
+            if part == "{effort_args}":
+                if effort:
+                    rendered += [
+                        flag.replace("{effort}", effort) for flag in self.effort
+                    ]
+                continue
+            rendered.append(part.replace("{model}", model).replace("{prompt}", prompt))
+        return rendered
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +128,8 @@ class PinnedCli:
     signin_file: str | None = None
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
+    #: How the CLI runs an in-app plugin; None when it cannot yet.
+    run: PluginRun | None = None
 
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
@@ -107,10 +142,37 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         c in "0123456789abcdef" for c in hexdigest
     ):
         raise ValueError(f"{cli} {target}: digest must be sha256:<hex> or sha512:<hex>")
-    parts = PurePosixPath(member).parts
-    if not member or member.startswith("/") or ".." in parts:
-        raise ValueError(f"{cli} {target}: member must be a path inside the archive")
-    return Artifact(url=url, digest=digest, member=member)
+    helpers = raw.get("helpers", [])
+    if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
+        raise ValueError(f"{cli} {target}: helpers must be a list of members")
+    for path in (member, *helpers):
+        parts = PurePosixPath(path).parts
+        if not path or path.startswith("/") or ".." in parts:
+            raise ValueError(
+                f"{cli} {target}: member must be a path inside the archive"
+            )
+    return Artifact(url=url, digest=digest, member=member, helpers=tuple(helpers))
+
+
+def _run(cli: str, raw: object) -> PluginRun | None:
+    """Check one `[cli.run]` table: skills stay inside HOME, argv takes the prompt."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{cli}: run must be a table")
+    skills = PurePosixPath(str(raw.get("skills_dir", "")))
+    if not str(skills) or skills.is_absolute() or ".." in skills.parts:
+        raise ValueError(f"{cli}: run.skills_dir must stay inside HOME")
+    argv = tuple(str(part) for part in raw.get("argv") or ())
+    if not any("{prompt}" in part for part in argv):
+        raise ValueError(f"{cli}: run.argv must pass the {{prompt}}")
+    key = raw.get("api_key_env")
+    return PluginRun(
+        skills_dir=str(skills),
+        argv=argv,
+        effort=tuple(str(part) for part in raw.get("effort") or ()),
+        api_key_env=None if key is None else str(key),
+    )
 
 
 def _row(raw: Mapping[str, object]) -> PinnedCli:
@@ -142,6 +204,7 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
         env=MappingProxyType({str(k): str(v) for k, v in env.items()}),
         signin_file=None if signin is None else str(signin),
         signin_refusal=None if refusal is None else str(refusal),
+        run=_run(name, raw.get("run")),
     )
 
 
@@ -229,23 +292,35 @@ def install(
         binary, marker = dest / row.name, dest / f".{row.name}.digest"
         recorded = marker.read_text().split() if marker.is_file() else []
         current = recorded[:1] == [artifact.digest] and len(recorded) == 2
-        if current and _matches(binary, f"sha256:{recorded[1]}"):
+        helpers = [dest / PurePosixPath(h).name for h in artifact.helpers]
+        if (
+            current
+            and _matches(binary, f"sha256:{recorded[1]}")
+            and all(h.is_file() for h in helpers)
+        ):
             installed.append(binary)
             continue
         archive = _archive(artifact, cache, fetch)
-        partial = dest / f".{row.name}.part"
         with tarfile.open(archive, "r:gz") as tar:
-            member = tar.getmember(artifact.member)
-            source = tar.extractfile(member) if member.isfile() else None
-            if source is None:
-                raise DigestMismatch(f"{artifact.member} is not a file in the archive")
-            with source, partial.open("wb") as out:
-                shutil.copyfileobj(source, out, 1024 * 1024)
-        partial.chmod(0o755)
-        partial.replace(binary)
+            for helper, path in zip(artifact.helpers, helpers, strict=True):
+                _extract(tar, helper, path)
+            _extract(tar, artifact.member, binary)
         marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
         installed.append(binary)
     return installed
+
+
+def _extract(tar: tarfile.TarFile, name: str, path: Path) -> None:
+    """Write the regular file *name* of *tar* to *path* at 0755, via a partial file."""
+    member = tar.getmember(name)
+    source = tar.extractfile(member) if member.isfile() else None
+    if source is None:
+        raise DigestMismatch(f"{name} is not a file in the archive")
+    partial = path.with_name(f".{path.name}.part")
+    with source, partial.open("wb") as out:
+        shutil.copyfileobj(source, out, 1024 * 1024)
+    partial.chmod(0o755)
+    partial.replace(path)
 
 
 def _mkdir_private(path: Path) -> None:
@@ -276,6 +351,21 @@ def make_home(root: Path, cli: RunsInHome, secret: str | None = None) -> Path:
         shutil.rmtree(home, ignore_errors=True)
         raise
     return home
+
+
+def plain_file(root: Path, path: Path) -> bool:
+    """Whether *path* is a regular file under *root* reached through no link, so a
+    trusted reader never follows a link a CLI or its agent left in its home."""
+    try:
+        info = path.lstat()
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(info.st_mode)
+        and resolved == path
+        and resolved.is_relative_to(root)
+    )
 
 
 def child_env(cli: RunsInHome, home: Path) -> dict[str, str]:

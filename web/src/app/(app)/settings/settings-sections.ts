@@ -11,6 +11,7 @@ export const SETTINGS_SECTIONS = [
   { id: "organizations", label: "Organizations", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
+  { id: "plugins", label: "Plugins", audience: "admin" },
   { id: "people", label: "People", audience: "owner" },
 ] as const satisfies readonly { id: string; label: string; audience: SettingsAudience }[];
 

@@ -1,7 +1,8 @@
 # Control-plane code that may touch a guarded name (SN-U14). Each entry names a
 # module, optionally one function (dotted qualname, covering what it nests), the
 # guarded names it uses, the host it runs on and why. Hosts: EH execution host
-# (Batch VM, Harbor task container, the local Docker lane), BH build host (beast),
+# (Batch VM, Harbor task container, the local Docker lane, the ge-plugin-run Cloud
+# Run job), BH build host (beast),
 # DT developer or operator tooling, CONFIG the setting's own definition, SCRATCH a
 # control-plane writer whose files sit under GE_DATA_DIR (a capped tmpfs on the VM)
 # and are deleted by that writer before its call returns.
@@ -15,6 +16,12 @@ module = "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 names = ["download_as_bytes", "tempfile"]
 host = "EH"
 reason = "materialise_dir, extract_dir and put_dir bodies for execution hosts, and the bounded get_prefix read"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugin_exec.py"
+names = ["tempfile", "materialise_dir"]
+host = "EH"
+reason = "the in-app plugin entrypoint runs in the ge-plugin-run Cloud Run job, never on the control plane; its HOME and logs under /work go when the run ends"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/adapters/local_storage.py"

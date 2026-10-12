@@ -4,13 +4,38 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T09:31:16Z"
+timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:40:00Z"
+    details: "Check skill layout (2026-10-12): the final check's skill copy now holds SKILL.md and VERSION beside the folders, laid out by run_plugins.copy_skill as publish_skill stores it."
+    method: "Read the changed sentence against run_plugins.copy_skill, publish_skill and plugin_exec.final_check; test_the_check_sees_the_skills_entry_and_version_as_the_agent_did fails before the change and passes after."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:20:00Z"
+    details: "Final check review fixes (2026-10-12): the check copies only the skill's folders from the image, the agent stops at its own timeout, and the execution's timeout adds a reserve for the check and upload."
+    method: "Read the changed sentences against plugin_exec.final_check, execution_timeout and run_plugin and ge_worker.plugin_runs.launch; test_the_check_runs_the_skill_folders_without_the_staged_inputs, test_an_agent_past_its_timeout_is_stopped_and_files_no_report and the worker timeout assertion fail on the prior source. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T09:50:00Z"
+    details: "Final check (2026-10-12): the plugin section adds that the entrypoint reruns the plugin's declared check, offline in the sandbox from a fresh skill copy, and fails the run when it refuses."
+    method: "Read the added sentences against plugin_exec.final_check, sandboxed(egress=False), run_plugin and run-analysis plugin.toml; test_the_plugins_own_check_refuses_an_incomplete_report fails with the gate removed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:31:30Z"
     details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens, a token refresh that loses the network included whether as TransportError or a VM's wrapped RefreshError, raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
     method: "Read that sentence against sandbox._enter_view and _admission, main._task_storage_unreachable and gcs_storage._transient; test_a_launch_that_cannot_reach_task_storage_answers_503 and test_a_metadata_refresh_failure_on_gce_is_retried_and_transient pass. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T07:05:00Z"
+    details: "Report names (2026-10-12): the credential-values sentence now says a report file's name, not only its bytes, is matched."
+    method: "Read the changed clause against plugin_exec._report_files; the file-name case of test_a_report_holding_the_runs_credential_is_not_filed fails on the prior source. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T05:58:00Z"
+    details: "Credential values in plugin output (2026-10-12): the plugin section adds that the entrypoint matches the run's own credential values literally, withholding an error tail and refusing a report that holds one."
+    method: "Read the added sentences against plugin_exec.credential_material, _holds_credential, _holds_material, _report_files and run_plugin; test_a_failure_naming_the_runs_own_token_is_withheld and test_a_report_holding_the_runs_credential_is_not_filed fail on the prior source. The rest of the note was not re-read."
     status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T06:11:22Z"
@@ -31,6 +56,10 @@ verified:
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
     method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
     status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T02:10:00Z"
+    details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
+    method: "Read the new paragraph against images/plugin-run/Dockerfile, infra/control-plane/dev/plugin_run.tf, infra/gcpbatch/main.tf (ge-plugin- condition) and deploy.yml. Earlier: Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
@@ -41,10 +70,25 @@ verified:
     details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
     method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
     status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T21:19:24Z"
+    details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
+    method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
     method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T19:05:00Z"
+    details: "PR 827 review (2026-10-11): the 'In-app plugin runs' section adds per-plugin de-dup skipping cancelled runs, the launch's credential-fit, catalog and ceiling checks with the stored estimate, the round revision and plugin version taken at recording, jobs_not_run, and the filed report's credential check."
+    method: "Read the changed sentences against plugin_runs.launch_plugin_run/_active_launch, plugin_inputs.prepare_plugin_run/bind_recorded_round, ra_fetch.build_index and plugin_results.file_plugin_run/_copied, with each fix's test in test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job and test_fetch. Not re-read otherwise."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
+    method: "Read the new section against run_plugins.py, plugin_runs.launch_plugin_run, plugin_inputs.prepare_plugin_run/record_inputs, plugin_results.file_plugin_run/end_unfiled and their tests (test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job); the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
@@ -1545,8 +1589,12 @@ The import records that store's scope beside its private snapshot digest; the co
   `clients.tree_cas`, since U9 in #620), the run folders local lanes ship
   (`run_outputs.ship_run_folder`, into the app's storage), and uploaded skill
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
-  bundles. New code writes these through the CAS client,
-  never through `batch_cas`.
+  bundles. A plugin run's skill folder lands here too, with its staged inputs inside
+  (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
+  responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
+  layer; its result document is the bucket's one named object,
+  `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
+  these through the CAS client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2009,3 +2057,60 @@ in one statement. Retained metric reads select only
 `harbor_payload.stats.evals`, rather than each job's full Harbor document.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
+
+## In-app plugin runs (2026-10-11)
+
+A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
+loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,
+report folder and files, instruction template and agent time. The control-plane image
+ships the folder at `/app/packages/plugins`. A second plugin is a second folder. A plugin
+run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
+
+An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
+row carries run instructions (`pinned_clis.toml` `[cli.run]`, codex today) are offered, on
+the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
+are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
+health, a live probe and the model against its catalog, then queues an analysis (status
+`queued`, no execution). A second launch of the same plugin on the same target while one is
+queued returns it. Cancel marks the analysis `cancelled`.
+
+The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
+(`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
+(`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
+download, scrubbed, inside the published skill folder. It writes the admin's credential to a
+per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
+and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
+when the analysis was cancelled, then files the result and deletes the secret whatever
+happened.
+
+In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
+the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
+environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
+entrypoint reads back only link-free regular files: it stores the report files the manifest
+records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
+the same account, as model listing decides) as a new secret version, and writes
+`plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+Before keeping either, it matches the run's own credential values literally (an API key
+whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
+token fits no credential shape. An error tail holding one is replaced by a fixed message,
+and a report file whose name or bytes hold one stores no report and fails the run, for every plugin and
+target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
+When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
+`plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
+this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VERSION` included
+(`run_plugins.copy_skill`; never the staged inputs, nor the copy the agent ran).
+A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
+problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
+`agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
+(`plugin_exec.execution_timeout`).
+`plugin_results.file_plugin_result` files that under the upload's limits and credential
+check, records the token counts, and ends the analysis ready, failed or cancelled; the
+analysis page shows the counts.
+
+The job runs the `plugin-run` image, this release's control-plane image as root, since
+`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
+creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
+`staging/`, no secret role of its own) and the worker's run, read and cancel rights;
+each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).

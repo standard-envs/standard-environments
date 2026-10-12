@@ -70,3 +70,8 @@ output "main_vm_egress_ip" {
   description = "The main VM's fixed egress address."
   value       = one([for address in google_compute_address.main_vm_egress : address.address])
 }
+
+# The worker's GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT: the one reader of each run's secret.
+output "plugin_run_service_account" {
+  value = google_service_account.plugin_run.email
+}

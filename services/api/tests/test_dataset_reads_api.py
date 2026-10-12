@@ -4748,3 +4748,41 @@ async def test_the_generic_analyses_route_takes_a_round_target(
     )
     ids = [[row["analysis_id"] for row in page.json()] for page in (generic, own)]
     assert ids == [[body["analysis_id"]], [body["analysis_id"]]]
+
+
+async def test_the_leaderboard_links_the_newest_ready_analysis_past_a_failed_one(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """A newer launch that failed or was cancelled leaves the row on the last ready
+    report, since only a ready analysis has one to open."""
+    from ge_api.analysis_targets import AnalysisStatus
+    from ge_api.db.tables import Analysis
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis%400.2.0",
+        content=_report(tmp_path / "report"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    assert published.status_code == 201, published.text
+    ready = await session.get(Analysis, UUID(published.json()["analysis_id"]))
+    assert ready is not None
+    session.add(
+        Analysis(
+            target_kind=ready.target_kind,
+            round_id=ready.round_id,
+            round_revision=ready.round_revision,
+            producer="run-analysis@0.3.0",
+            submitted_by=ready.submitted_by,
+            status=AnalysisStatus.FAILED,
+            error="the agent stopped",
+            created_at=ready.created_at + timedelta(minutes=5),
+        )
+    )
+    await session.flush()
+
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+
+    assert board.json()["items"][0]["latest_analysis_id"] == str(ready.analysis_id)

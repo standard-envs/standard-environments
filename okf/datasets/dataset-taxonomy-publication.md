@@ -49,6 +49,10 @@ verified:
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
     method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new section on the benchmark card's round Analyze."
+    method: "Read it against CompleteSnapshotLeaderboard in benchmarks-index.tsx (canWrite gate, AnalyzeButton hidden by the launch switch) and benchmarks-index.test.tsx; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:49:50Z"
@@ -629,3 +633,9 @@ they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 The one-per-principal and four-per-process admission limits still apply; their
 wait time is now recorded separately from SQL execution.
+
+## Round analyses on the benchmark page (2026-10-11)
+
+A benchmark card's community round links its newest analysis and, for a contributor or
+admin, offers Analyze, which launches an in-app analysis of that round unless an admin has
+switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).

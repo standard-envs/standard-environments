@@ -1,11 +1,11 @@
-import { RoundAnalysisView } from "./round-analysis-view";
+import { AnalysisView } from "./analysis-view";
 
-/** One published round analysis, by its id. */
-export default async function RoundAnalysisPage({
+/** One analysis of a round, run group or chosen task runs, by its id. */
+export default async function AnalysisPage({
   params,
 }: {
   params: Promise<{ analysisId: string }>;
 }) {
   const { analysisId } = await params;
-  return <RoundAnalysisView analysisId={analysisId} />;
+  return <AnalysisView analysisId={analysisId} />;
 }

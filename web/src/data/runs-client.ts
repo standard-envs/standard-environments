@@ -105,6 +105,11 @@ export function isActiveRunStatus(status: RunStatus): boolean {
   return ACTIVE_RUN_STATUSES.has(status);
 }
 
+/** Every status a run ends in. */
+export const FINISHED_RUN_STATUSES: readonly RunStatus[] = RUN_STATUSES.filter(
+  (status) => !isActiveRunStatus(status),
+);
+
 /** The server's sort keys (`routers/runs.py`); the first sorted list we serve. */
 export type RunSort = "submitted_at" | "status" | "reward";
 export type RunSortOrder = "asc" | "desc";
@@ -343,7 +348,7 @@ export interface TaskRunBatchPage {
 }
 
 export interface RunQuery {
-  readonly status?: RunStatus;
+  readonly status?: RunStatus | readonly RunStatus[];
   readonly taskId?: string;
   /** With `taskId`: the runs of every version of that task. */
   readonly allVersions?: boolean;
@@ -488,7 +493,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
 /** Exported so the page and its tests build the same string the server reads. */
 export function runQueryString(query: RunQuery): string {
   const params = new URLSearchParams();
-  if (query.status) params.set(RUN_PARAM.status, query.status);
+  for (const status of [query.status ?? []].flat()) params.append(RUN_PARAM.status, status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
   if (query.taskId && query.allVersions) params.set(RUN_PARAM.allVersions, "true");
   if (query.dataset) params.set(RUN_PARAM.dataset, query.dataset);

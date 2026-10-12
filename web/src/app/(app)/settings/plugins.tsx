@@ -1,0 +1,164 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { AgentSelector } from "@/components/agent-selector";
+import { useTargetPick } from "@/components/run-setup";
+import { Button } from "@/components/ui/button";
+import type { RunTargetSelection } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
+import { useVault } from "@/data/hooks";
+import {
+  fetchPluginSettings,
+  pickFromRequest,
+  routeRefusal,
+  savePluginSettings,
+  selectionOf,
+  type PluginLaunch,
+  type PluginPick,
+  type PluginSettings,
+} from "@/data/plugin-settings-client";
+import { configuredRunRequest } from "@/data/run-setup";
+import { useIdentity } from "@/lib/identity";
+import { formatViewerDate } from "@/lib/utils";
+
+const PLUGINS_KEY = ["settings", "plugins"] as const;
+
+/** A save with nothing picked: the plugin waits until an admin picks. */
+const UNSET: PluginPick = {
+  agent: null,
+  model: null,
+  credentialId: null,
+  agentOptions: {},
+  pickedModel: null,
+};
+
+const LAUNCH_LABEL: Record<PluginLaunch, string> = {
+  everyone: "Everyone",
+  admins: "Admins only",
+  off: "Off",
+};
+
+/** The in-app plugins, each with who may launch it and the agent, model and credential
+ *  its runs use. */
+export function Plugins() {
+  const plugins = useQuery({ queryKey: PLUGINS_KEY, queryFn: ({ signal }) => fetchPluginSettings(signal) });
+  return (
+    <div className="mx-auto max-w-4xl space-y-4 p-4">
+      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
+        Plugins ship with the app and run on their own: one CLI with the plugin installed, in a
+        container of its own, with no benchmark job. Choose who may launch each one, and the CLI,
+        model and credential its runs use: one of your own sign-ins or API keys. Each run&apos;s agent
+        holds the credential while it reads the run&apos;s files, which their launcher wrote.
+      </p>
+      {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
+      {plugins.data?.map((plugin) => (
+        <PluginForm key={plugin.plugin} plugin={plugin} />
+      ))}
+    </div>
+  );
+}
+
+/** One plugin's settings form: who may launch it, and the run form's own picker for
+ *  how its runs are made. */
+function PluginForm({ plugin }: { plugin: PluginSettings }) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  const vault = useVault(identity.userId);
+  const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
+  const [chosen, setChosen] = useState<readonly RunTargetSelection[] | null>(() => {
+    const saved = selectionOf(plugin);
+    return saved ? [saved] : null;
+  });
+  const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
+  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials);
+  const request = configuredRunRequest({
+    roster: pick.roster,
+    selectedTargets: pick.selectedTargets,
+    judgeSources: [],
+    judgeBackend: "",
+    judgeModel: "",
+    judgeEffort: "",
+    judgeCredentialId: "",
+    sandboxProvider: "gcpbatch",
+  });
+  const first = pick.selectedTargets[0];
+  const refusal = pick.pickRefusal ?? (request ? routeRefusal(request) : null);
+  const saved = request && first && !refusal ? pickFromRequest(request, first) : null;
+  const agents = pick.picker.agents.filter((agent) => plugin.clis.includes(agent.name));
+  const save = useMutation({
+    mutationFn: () => savePluginSettings(plugin.plugin, { launch, ...(saved ?? UNSET) }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY }),
+  });
+  const setUp = Boolean(plugin.agent && plugin.model && plugin.credentialId);
+
+  return (
+    <section aria-label={plugin.title} className="surface-card space-y-3 p-4">
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-[13px] font-medium">{plugin.title}</h2>
+        <span className="font-mono text-[11px] text-faint">
+          {plugin.plugin} {plugin.version}
+        </span>
+      </div>
+      <p className="text-[12.5px] text-muted">{plugin.description}</p>
+      <form
+        className="flex flex-col items-start gap-3 text-[12px]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save.mutate();
+        }}
+      >
+        <label className="grid max-w-[340px] gap-1 font-mono text-[10.5px] text-faint">
+          who can launch it
+          <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
+            {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
+              <option key={value} value={value}>
+                {LAUNCH_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <fieldset className="grid min-w-0 max-w-[340px] gap-3">
+          <legend className="mb-2 font-mono text-[10.5px] text-faint">how its runs are made</legend>
+          <AgentSelector
+            agents={agents}
+            rows={pick.picker.rows}
+            rowErrors={pick.picker.rowErrors}
+            unreadable={pick.picker.unreadable}
+            targets={chosen ?? []}
+            onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
+            isLoading={pick.agents.isPending}
+            devUserId={identity.userId}
+            credentials={vault.resources.credentials}
+            endpoints={vault.resources.endpoints}
+            maxTargets={1}
+            onCredentialListingsChange={setListings}
+            onLoadAgentModels={pick.agents.loadAgentModels}
+            onRelist={pick.agents.relist}
+          />
+          {refusal && first ? (
+            <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
+          ) : null}
+          <span className="font-mono text-[11px] text-faint">
+            Runs with {plugin.clis.join(", ")}; other CLIs cannot run plugins yet.
+          </span>
+        </fieldset>
+        <div className="flex items-center gap-3 sm:col-span-2">
+          {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
+          <Button type="submit" variant="primary" disabled={save.isPending || (chosen !== null && !saved && launch !== "off")}>
+            {save.isPending ? "Saving…" : "Save"}
+          </Button>
+          {!setUp ? (
+            <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
+          ) : null}
+          {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
+          {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
+          {plugin.updatedAt ? (
+            <span className="ml-auto font-mono text-[11px] text-faint">updated {formatViewerDate(plugin.updatedAt)}</span>
+          ) : null}
+        </div>
+      </form>
+    </section>
+  );
+}

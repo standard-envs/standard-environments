@@ -46,6 +46,10 @@ verified:
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
     method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
     status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T02:40:00Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): harness_releases.py adds helper members to codex's release row; the stores-nothing allowlist gains the plugin entrypoint; test_migrations lists plugin_settings.agent_options; pyproject's comment names run-analysis. Nothing this note describes changed."
+    method: "Searched the body for harness release, allowlist, migration, codex and pyproject: Skill2Env reads codex's pinned row and listing, not the release artifact, and names none of these."
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."

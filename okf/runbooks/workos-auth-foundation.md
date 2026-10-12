@@ -3,13 +3,18 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-11T12:00:00Z"
+timestamp: "2026-10-11T17:37:40Z"
 tags: [workos, identity, sessions, security]
 verified:
   - by: "claude/runs-across-versions"
     at: "2026-10-12T03:55:07Z"
     details: "Attestation only (runs across versions, 2026-10-12): runs-client.ts adds the all_versions query parameter and the task_version field; GET /runs and POST /runs/by-tasks keep the same principal and visibility predicate."
     method: "Read the Benchmark task-run batch reads paragraph; the change touches no session, cookie, API-key or role code. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; POST /analyses/launch takes a JSON body and no upload slot, and runs-client gains no auth change."
+    method: "Read the upload-slot line naming /analyses; publishing an analysis still takes the slot and the launch route does not. Not re-read otherwise."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"

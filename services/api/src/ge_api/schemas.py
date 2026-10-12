@@ -45,7 +45,12 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ge_api.analysis_targets import AnalysisTarget
+from ge_api.analysis_targets import (
+    ANALYZE_PLUGIN,
+    AnalysisStatus,
+    AnalysisTarget,
+    PluginLaunch,
+)
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -3754,12 +3759,75 @@ class AnalysisRead(BaseModel):
     )
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
-    file_count: int = Field(ge=1)
-    unpacked_bytes: int = Field(ge=0)
+    file_count: int | None = Field(default=None, ge=1)
+    unpacked_bytes: int | None = Field(default=None, ge=0)
     producer: str
     model: str | None = None
+    status: AnalysisStatus = AnalysisStatus.READY
+    agent: str | None = None
+    error: str | None = None
+    #: Whether the caller may cancel this queued run: its launcher or an admin.
+    can_cancel: bool = False
+    #: Token counts the plugin run's CLI reported; null for an upload or none reported.
+    input_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    output_tokens: int | None = None
     author: str = Field(description="`contributor_label` of the publisher, never an id")
     created_at: datetime
+
+
+class PluginRunLaunch(BaseModel):
+    """Run an in-app plugin over exactly one target."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin: str = Field(default=ANALYZE_PLUGIN, min_length=1, max_length=63)
+    round_id: UUID | None = None
+    group_id: UUID | None = None
+    job_ids: list[UUID] = Field(default_factory=list)
+
+
+class PluginLaunchOptionsRead(BaseModel):
+    """Whether the caller may launch a plugin, and on which target kinds."""
+
+    plugin: str
+    version: str
+    targets: list[AnalysisTarget]
+    refusal: str | None = Field(
+        default=None, description="off, admins_only or not_set_up; null to launch."
+    )
+
+
+class PluginSettingsWrite(BaseModel):
+    """An admin's settings for one plugin: who may launch it, and how it runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    launch: PluginLaunch = PluginLaunch.EVERYONE
+    #: The CLI and model id its runs use; `picked_model` reopens the picker on it.
+    agent: str | None = Field(default=None, min_length=1, max_length=200)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    picked_model: str | None = Field(default=None, min_length=1, max_length=200)
+    #: One of the admin's own sign-ins or API keys; gateway routes are not offered.
+    credential_id: UUID | None = None
+    agent_options: dict[str, LaunchOptionValue] = Field(
+        default_factory=dict, max_length=16
+    )
+
+
+class PluginSettingsRead(PluginSettingsWrite):
+    """One shipped plugin with its admin settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    plugin: str
+    title: str
+    version: str
+    description: str
+    targets: list[AnalysisTarget]
+    #: The CLIs that can run a plugin (pinned rows with run instructions).
+    clis: list[str]
+    updated_at: datetime | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

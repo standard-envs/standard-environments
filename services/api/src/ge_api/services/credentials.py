@@ -41,7 +41,9 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     native_agent_definitions,
 )
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
+    Analysis,
     GatewayLoginModel,
     JobGatewayRoute,
     JobLogRedactionContext,
@@ -1622,6 +1624,15 @@ async def revoke_credential(
     credential.revoked_at = revoked_at
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
+    # A plugin run spending it stops too: the worker's next look cancels its execution.
+    await session.execute(
+        sa.update(Analysis)
+        .where(
+            Analysis.credential_id == credential_id,
+            Analysis.status == AnalysisStatus.QUEUED,
+        )
+        .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
+    )
     await drop_credential_listings(
         session, user_id=user_id, credential_id=credential_id
     )

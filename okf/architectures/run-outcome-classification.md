@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-11T16:46:01.265834+00:00"
+timestamp: "2026-10-12T09:20:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T09:20:00Z"
+    details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is its launcher's own (analyses.public_inputs); one that read another member's run, as an admin's launch can, is read and listed only by admins and its launcher."
+    method: "Read the changed sentence against analyses.analysis_facts and list_analyses, plugin_inputs.public_inputs and ge_worker.plugin_runs.stage; test_a_round_report_that_read_a_private_run_is_for_admins_and_its_launcher, test_a_private_round_report_never_hides_an_older_public_one and test_inputs_are_public_only_when_every_run_read_is_the_launchers fail on the prior source. The rest of the note was not re-read."
+    status: pass
   - by: "claude/runs-across-versions"
     at: "2026-10-12T03:55:07Z"
     details: "Runs across versions (2026-10-12): the by-tasks paragraph says the batch read covers every version sharing the requested task's org/name, and later pages use the task-filtered runs read with all_versions=true."
@@ -45,6 +50,10 @@ verified:
     at: "2026-10-11T16:46:01Z"
     details: "Attestation only (selection runs, 2026-10-11): web/src/data/dataset-client.ts adds fetchOwnTaskPage and hooks.ts adds useOwnTaskRows, the paged My tasks reads; nothing this note describes changed."
     method: "Read the dataset-client.ts and hooks.ts diff against origin/main; both add one read for the caller's own task versions and change no existing function."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): new 'Analyses on a run' section on the workbench's Analyze run and suggestions, and the runs list launching over unfinished groups."
+    method: "Read it against workbench.tsx, task-suggestions.tsx (indexedReportPath on tasks[<id>].report, else the summary) and run-groups-table.tsx with their tests; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
@@ -938,7 +947,11 @@ none or several kinds is a 422) and takes the same body and limits; `POST /round
 is that route for a round. The `analyses` table keeps the target kind, `round_id` and
 `round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
 jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the
-target: a round analysis stays open to every signed-in member, while a run-group or jobs
+target: a round analysis is open to every signed-in member while every run it read is its
+launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
+a job's row and files go only to its owner and admins). An admin's launch reads every member,
+and a report that read another member's run is read and listed only by admins and its launcher
+(`analysis_facts`, and `list_analyses` before its limit). A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
@@ -1301,3 +1314,12 @@ replays the overlay so a round keyed on one is filled by runs of it.
 Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.
 
 The transcript read model retains the API's task name for trial-page orientation. This label is trial context, not a score or validity assertion.
+
+## Analyses on a run (2026-10-11)
+
+A task's finished run offers "Analyze run" in its workbench, and the run's newest ready
+analysis shows that task's suggestions beside its outputs: the file the report's own
+`run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
+the plugin's folder layout stays its own. The runs list's
+opened run group offers Analyze while some of its runs still go: an analysis reads what the
+group has (`okf/architectures/run-submission.md`, In-app plugin runs).
