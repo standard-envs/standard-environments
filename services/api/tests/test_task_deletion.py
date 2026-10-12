@@ -958,3 +958,33 @@ async def test_a_finished_gate_run_goes_with_the_version_and_its_job_stays(
     assert await session.get(ValidityGateRun, gate_id) is None
     kept = await session.get(JobSubmission, gate_id)
     assert kept is not None and kept.purged_at is None and kept.estimated_usd == 0.25
+
+
+async def test_a_regrade_linked_by_its_retried_trial_deletes_with_its_source(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): a regrade may name its source only by the trial it
+    retried; the purge still orders it first so both go in one confirmation."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    original = await _run(session, task)
+    regrade = await _run(session, task)
+    source_trial = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == original.job_id)
+    )
+    regrade.retry_of_trial_id = source_trial
+    original_id, regrade_id = original.job_id, regrade.job_id
+    await session.commit()
+
+    preview = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/tasks/{task_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    assert set(deleted.json()["deleted_job_ids"]) == {str(original_id), str(regrade_id)}
