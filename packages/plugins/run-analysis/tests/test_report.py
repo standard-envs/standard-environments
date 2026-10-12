@@ -354,3 +354,21 @@ def test_a_new_round_revision_rebuilds_the_master_summary(api, out, capsys):
     (out / ra_common.INDEX_NAME).write_text(json.dumps(index))
 
     assert ra_report.Run(out).master_fingerprint() != before
+
+
+def test_a_round_report_says_how_many_members_it_left_out(api, out, capsys):
+    """Codex (PR 827): another contributor's private member is not in the numbers, so
+    the scope every report level carries says how many were left out."""
+    from test_fetch import ROUND, TRIAL_RERUN_JOB, round_world
+
+    round_world(api)
+    api.world[f"/jobs/{TRIAL_RERUN_JOB}"] = {"__status__": 404}
+    assert ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    index = ra_common.load_index(out)
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+    write_all_reports(out, capsys)
+
+    text = (out / "briefs" / "master.md").read_text()
+    assert "1 members are other contributors' runs this key cannot read, left out" in text

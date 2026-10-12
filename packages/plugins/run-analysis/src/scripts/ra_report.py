@@ -213,10 +213,15 @@ class Run:
         """What was analyzed: the run groups, or the round and the revision of its membership."""
         found = self.index.get("round")
         if found:
-            return (
+            scope = (
                 f"round {found['round_id'][:8]} (round {found['round_number']} of its configuration,"
                 f" revision {found['revision']})"
             )
+            # Members this key cannot read are not in the numbers; the scope says so.
+            hidden = len(self.index.get("members_unreadable") or [])
+            if hidden:
+                scope += f"; {hidden} members are other contributors' runs this key cannot read, left out"
+            return scope
         if self.index["mode"] == "job":
             return "jobs " + ", ".join(job_id[:8] for job_id in self.index.get("job_ids") or [])
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
