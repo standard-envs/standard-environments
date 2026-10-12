@@ -114,14 +114,19 @@ def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
     return found
 
 
+def run_files(analysis_id: UUID) -> str:
+    """The CAS bucket's named-object prefix holding everything a run kept."""
+    return f"plugin-runs/{analysis_id}/"
+
+
 def result_name(analysis_id: UUID) -> str:
     """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
-    return f"plugin-runs/{analysis_id}/result.json"
+    return f"{run_files(analysis_id)}result.json"
 
 
 def trace_name(analysis_id: UUID, path: str) -> str:
     """Where one of a run's trace files is kept, beside its result."""
-    return f"plugin-runs/{analysis_id}/traces/{path}"
+    return f"{run_files(analysis_id)}traces/{path}"
 
 
 class TraceStore(Protocol):

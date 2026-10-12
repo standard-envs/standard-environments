@@ -10,6 +10,9 @@ import type { RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import {
+  fetchPluginRunFile,
+  fetchPluginRunFiles,
+  fetchPluginRuns,
   fetchPluginSettings,
   pickFromRequest,
   routeRefusal,
@@ -17,9 +20,11 @@ import {
   selectionOf,
   type PluginLaunch,
   type PluginPick,
+  type PluginRun,
   type PluginSettings,
 } from "@/data/plugin-settings-client";
 import { configuredRunRequest } from "@/data/run-setup";
+import { saveBlob } from "@/lib/download";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -45,7 +50,7 @@ const LAUNCH_LABEL: Record<PluginLaunch, string> = {
 export function Plugins() {
   const plugins = useQuery({ queryKey: PLUGINS_KEY, queryFn: ({ signal }) => fetchPluginSettings(signal) });
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-4">
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Plugins ship with the app and run on their own: one CLI with the plugin installed, in a
         container of its own, with no benchmark job. Choose who may launch each one, and the CLI,
@@ -102,6 +107,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
         </span>
       </div>
       <p className="text-[12.5px] text-muted">{plugin.description}</p>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <form
         className="flex flex-col items-start gap-3 text-[12px]"
         onSubmit={(event) => {
@@ -159,6 +165,81 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
           ) : null}
         </div>
       </form>
+      <PluginRuns plugin={plugin.plugin} />
+      </div>
     </section>
+  );
+}
+
+/** A plugin's recent runs, each opening to the files it kept: its result and every
+ *  trace, downloadable one by one. */
+function PluginRuns({ plugin }: { plugin: string }) {
+  const runs = useQuery({
+    queryKey: [...PLUGINS_KEY, plugin, "runs"],
+    queryFn: ({ signal }) => fetchPluginRuns(plugin, signal),
+  });
+  return (
+    <section aria-label="Recent runs" className="min-w-0 space-y-2">
+      <h3 className="font-mono text-[10.5px] text-faint">recent runs</h3>
+      {runs.isError ? <p role="alert" className="text-[12px] text-err">Could not read the runs.</p> : null}
+      {runs.data?.length === 0 ? <p className="text-[12px] text-muted">No runs yet.</p> : null}
+      <ul className="space-y-1">
+        {runs.data?.map((run) => (
+          <RunFiles key={run.analysisId} run={run} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** One run's line; opening it lists the run's kept files with a download for each. */
+function RunFiles({ run }: { run: PluginRun }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const files = useQuery({
+    queryKey: [...PLUGINS_KEY, "run-files", run.analysisId],
+    queryFn: ({ signal }) => fetchPluginRunFiles(run.analysisId, signal),
+    enabled: open,
+  });
+  const download = async (path: string) => {
+    setFailed(null);
+    try {
+      const { filename, blob } = await fetchPluginRunFile(run.analysisId, path);
+      saveBlob(filename, blob);
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : "Download failed.");
+    }
+  };
+  return (
+    <li className="rounded border border-border px-2 py-1.5 text-[12px]">
+      <button type="button" className="flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="font-mono text-[11px] text-faint">{formatViewerDate(run.createdAt)}</span>
+        <span>{run.targetKind.replace("_", " ")}</span>
+        <span className="font-mono text-[11px] text-muted">{run.model ?? run.producer}</span>
+        <span className="ml-auto font-mono text-[11px]">{run.status}</span>
+      </button>
+      {open ? (
+        <div className="mt-1.5 space-y-1">
+          <a className="font-mono text-[11px] text-accent hover:underline" href={`/benchmarks/analyses/${run.analysisId}`}>
+            open the report
+          </a>
+          {files.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
+          {files.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
+          {files.data?.length === 0 ? (
+            <p className="font-mono text-[11px] text-faint">Nothing kept yet; files appear when the run ends.</p>
+          ) : null}
+          <ul className="space-y-0.5">
+            {files.data?.map((path) => (
+              <li key={path}>
+                <button type="button" className="break-all text-left font-mono text-[11px] text-accent hover:underline" onClick={() => void download(path)}>
+                  {path}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {failed ? <p role="alert" className="text-err">{failed}</p> : null}
+        </div>
+      ) : null}
+    </li>
   );
 }

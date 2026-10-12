@@ -3,6 +3,7 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import UUID
 
 import pytest
@@ -987,3 +988,89 @@ async def test_a_private_round_report_never_hides_an_older_public_one(
     assert [item["analysis_id"] for item in page.json()] == [
         older.json()["analysis_id"]
     ]
+
+
+@pytest.fixture
+def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
+    """The bucket's named objects as a local folder, for the run-files routes."""
+    from ge_api.routers.settings import plugin_run_files
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    async def local():  # noqa: ANN202
+        """The local folder, in place of the CAS bucket."""
+        yield store
+
+    api_app.dependency_overrides[plugin_run_files] = local
+    yield store
+    api_app.dependency_overrides.pop(plugin_run_files, None)
+
+
+async def test_admins_list_a_plugins_runs_newest_first(client, session, users) -> None:
+    """Principal (PR 883): Settings lists every run of a plugin for admins, whoever
+    launched it; a contributor is refused."""
+    await _set_up(client)
+    first = (
+        await _launch(
+            client, group_id=(await _custom_run_group(session, OWNER)).group_id
+        )
+    ).json()
+    second = (
+        await _launch(
+            client, group_id=(await _custom_run_group(session, OWNER)).group_id
+        )
+    ).json()
+
+    earlier = await session.get(Analysis, UUID(first["analysis_id"]))
+    assert earlier is not None
+    earlier.created_at -= timedelta(minutes=5)
+    await session.flush()
+
+    listed = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(ADMIN)
+    )
+    refused = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [run["analysis_id"] for run in listed.json()] == [
+        second["analysis_id"],
+        first["analysis_id"],
+    ]
+    assert listed.json()[0]["model"] == "openai/gpt-6-luna"
+    assert refused.status_code == 403
+
+
+async def test_admins_list_and_download_a_runs_kept_files(
+    client, session, users, run_files
+) -> None:
+    """Principal (PR 883): an admin lists a run's result and traces and downloads one,
+    streamed as an attachment; a contributor, a path out of the folder and a missing
+    file are refused."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    folder = f"plugin-runs/{analysis_id}/"
+    await run_files.write(folder + "result.json", b'{"exit_code": 0}')
+    with run_files.open_write(folder + "traces/cli/stdout.jsonl") as target:
+        target.write('{"type": "turn.completed"}\n')
+    base = f"/settings/plugins/runs/{analysis_id}/files"
+
+    listed = await client.get(base, headers=as_user(ADMIN))
+    got = await client.get(f"{base}/traces/cli/stdout.jsonl", headers=as_user(ADMIN))
+    stranger = await client.get(f"{base}/result.json", headers=as_user(OWNER))
+    escaping = await client.get(
+        f"{base}/traces/../../other/result.json", headers=as_user(ADMIN)
+    )
+    missing = await client.get(f"{base}/traces/none.jsonl", headers=as_user(ADMIN))
+
+    assert listed.json() == ["result.json", "traces/cli/stdout.jsonl"]
+    assert got.status_code == 200 and got.text == '{"type": "turn.completed"}\n'
+    assert got.headers["content-disposition"].endswith(f"{analysis_id}-stdout.jsonl")
+    assert (stranger.status_code, escaping.status_code, missing.status_code) == (
+        403,
+        404,
+        404,
+    )

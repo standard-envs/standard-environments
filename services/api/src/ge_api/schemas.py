@@ -3851,6 +3851,18 @@ class AnalysisRead(BaseModel):
     created_at: datetime
 
 
+class PluginRunRead(BaseModel):
+    """One run of an in-app plugin, for the admin's list of its recent runs."""
+
+    analysis_id: UUID
+    target_kind: AnalysisTarget
+    status: AnalysisStatus
+    producer: str
+    model: str | None = None
+    error: str | None = None
+    created_at: datetime
+
+
 class PluginRunLaunch(BaseModel):
     """Run an in-app plugin over exactly one target."""
 

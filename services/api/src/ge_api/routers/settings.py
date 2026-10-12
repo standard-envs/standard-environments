@@ -24,15 +24,21 @@ import contextlib
 import logging
 import time
 from collections import OrderedDict, deque
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from pathlib import PurePosixPath
+from typing import IO, Annotated, Protocol
+from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
-from ge_api.db.tables import PluginSettings, User, UserCredential
+from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
@@ -55,6 +61,7 @@ from ge_api.schemas import (
     CredentialModelsRead,
     CredentialModelsRefreshRead,
     CredentialOptionRead,
+    PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
     SpendLimitRead,
@@ -100,6 +107,7 @@ from ge_api.services.plugin_runs import (
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
+from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectMissing
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -116,6 +124,7 @@ from ge_core.models.model_providers import (
     DeliveryMode,
     gateway_only_credential_providers,
 )
+from ge_core.plugin_exec import run_files
 from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import Plugin
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
@@ -910,6 +919,126 @@ async def list_plugin_settings(
     """Admins only: who may launch each plugin, and its agent, model and credential."""
     found = await plugin_settings(session)
     return [_plugin_read(item, row) for item, row in found]
+
+
+class RunFiles(Protocol):
+    """The part of a named store that lists and streams a plugin run's files."""
+
+    def names(self, prefix: str) -> AsyncIterator[str]:
+        """Object names under *prefix*, in name order."""
+        ...
+
+    def open_read(self, name: str) -> IO[bytes]:
+        """A reader over the object *name*; `NamedObjectMissing` when there is none."""
+        ...
+
+
+async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | None]:
+    """The CAS bucket's named objects, where plugin runs keep their result and traces;
+    None where the app stores files locally, since plugin runs need GCS."""
+    storage = services.settings.storage
+    if not (storage.bucket and storage.project):
+        yield None
+        return
+    store = GcsNamedObjectStore(storage.bucket, project=storage.project)
+    try:
+        yield store
+    finally:
+        await store.close()
+
+
+PluginRunFiles = Annotated[RunFiles | None, Depends(plugin_run_files)]
+
+
+async def _plugin_run(session: AsyncSession, analysis_id: UUID) -> Analysis:
+    """The plugin run *analysis_id* names; 404 for an upload or a missing one."""
+    row = await session.get(Analysis, analysis_id)
+    if row is None or row.agent is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
+    return row
+
+
+@router.get(
+    "/plugins/{name}/runs",
+    response_model=list[PluginRunRead],
+    summary="A plugin's recent runs, newest first",
+)
+async def list_plugin_runs(
+    principal: Admin,
+    session: DbSession,
+    name: str,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[PluginRunRead]:
+    """Admins only: every launched run of the plugin, whoever launched it."""
+    rows = await session.scalars(
+        sa.select(Analysis)
+        .where(Analysis.producer.like(f"{name}@%"), Analysis.agent.is_not(None))
+        .order_by(Analysis.created_at.desc(), Analysis.analysis_id)
+        .limit(limit)
+    )
+    return [
+        PluginRunRead(
+            analysis_id=row.analysis_id,
+            target_kind=row.target_kind,
+            status=row.status,
+            producer=row.producer,
+            model=row.model,
+            error=row.error,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.get(
+    "/plugins/runs/{analysis_id}/files",
+    response_model=list[str],
+    summary="The files a plugin run kept: its result and every trace",
+)
+async def list_plugin_run_files(
+    principal: Admin, session: DbSession, files: PluginRunFiles, analysis_id: UUID
+) -> list[str]:
+    """Admins only: paths under the run's folder, in name order; none before it ends."""
+    await _plugin_run(session, analysis_id)
+    if files is None:
+        return []
+    prefix = run_files(analysis_id)
+    return [name.removeprefix(prefix) async for name in files.names(prefix)]
+
+
+@router.get(
+    "/plugins/runs/{analysis_id}/files/{path:path}",
+    summary="Download one file a plugin run kept",
+    response_class=StreamingResponse,
+)
+async def download_plugin_run_file(
+    principal: Admin,
+    session: DbSession,
+    files: PluginRunFiles,
+    analysis_id: UUID,
+    path: str,
+) -> StreamingResponse:
+    """Admins only: the file streamed as an attachment, never read whole."""
+    await _plugin_run(session, analysis_id)
+    parts = PurePosixPath(path).parts
+    if files is None or not parts or path.startswith("/") or ".." in parts:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    try:
+        handle = await asyncio.to_thread(files.open_read, run_files(analysis_id) + path)
+    except NamedObjectMissing as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file") from exc
+
+    def chunks() -> Iterator[bytes]:
+        """The file 1 MiB at a time, closed once read."""
+        with handle:
+            yield from iter(lambda: handle.read(1024 * 1024), b"")
+
+    filename = quote(f"{analysis_id}-{parts[-1]}")
+    return StreamingResponse(
+        iterate_in_threadpool(chunks()),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
 
 
 @router.put(

@@ -2281,13 +2281,25 @@ container killed during that upload still leaves the result the run is filed fro
 - `cli/`: the CLI's stdout events, its stderr and the check's output;
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
-  each subagent; the sign-in file never matches.
+  each subagent; the sign-in file never matches. A file reached again by another hard link
+  is kept once.
+- `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
+  agent writes from it. The row's `harbor_agent` names the agent and `harbor_logs` the place
+  in its logs folder it reads from (Codex: `sessions/run`). `plugin_exec.harbor_trajectory`
+  links the file there and calls the agent's `populate_context_post_run`, so no converter is
+  copied into this repo. A conversion that fails or writes nothing is logged and skipped.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
-and never through one of the run's own values. It streams straight into its object, with no
-second copy in the job's memory-backed `/work`, and nothing is refused. A name masking
-changed, or one already taken, gets the file's index so no two collide. A file that fails to upload is logged and never fails the run. Nothing reads
-these traces back yet.
+and never through one of the run's own values. A private-key block is held until its END
+line, so the key shape matches it whole. Each file streams straight into its object, with
+no second copy in the job's memory-backed `/work`, and nothing is refused. A name that
+masking changed, or one already taken, gets the file's index so no two collide. A file that
+fails to upload is logged and never fails the run.
+Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
+plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
+`plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
+an attachment, never read whole. Each is admin-only, returns 404 for an upload or a path
+that leaves the folder, and reads the CAS bucket with the API's own account.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

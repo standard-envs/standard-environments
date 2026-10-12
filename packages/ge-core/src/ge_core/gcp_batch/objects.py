@@ -75,6 +75,13 @@ class LocalNamedObjectStore:
         tmp.write_bytes(data)
         tmp.replace(path)
 
+    def open_read(self, name: str) -> IO[bytes]:
+        """The object at *name*, read as it streams."""
+        path = self._path(name)
+        if not path.is_file():
+            raise NamedObjectMissing(name)
+        return path.open("rb")
+
     def open_write(self, name: str) -> IO[str]:
         """A text file at *name*, written as it streams."""
         target = self._path(name)
@@ -150,6 +157,14 @@ class GcsNamedObjectStore:
         await asyncio.to_thread(
             blob.upload_from_string, data, content_type="application/json"
         )
+
+    def open_read(self, name: str) -> IO[bytes]:
+        """A reader downloading *name* in chunks; never the whole object at once."""
+        blob = self._bucket.blob(name)
+        if not blob.exists():
+            raise NamedObjectMissing(name)
+        reader: IO[bytes] = blob.open("rb")
+        return reader
 
     def open_write(self, name: str) -> IO[str]:
         """A text writer uploading *name* in resumable chunks; closing it finishes."""
