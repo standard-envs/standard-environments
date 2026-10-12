@@ -293,10 +293,10 @@ async def test_runs_must_be_previewed_and_the_token_must_be_this_tasks(
     assert await session.get(Task, task_id) is not None
 
 
-async def test_only_the_owner_deletes_and_only_a_private_or_shared_version(
+async def test_only_the_owner_deletes_and_only_a_private_version(
     client, session, users
 ) -> None:
-    """Another user, or a benchmark-visible version, refuses before anything goes."""
+    """Another user, or a version others can see, refuses before anything goes."""
     task = await _imported_task(session)
     public = await _imported_task(session, visibility=TaskVisibility.BENCHMARK)
     await session.commit()
@@ -311,7 +311,38 @@ async def test_only_the_owner_deletes_and_only_a_private_or_shared_version(
     assert stranger.status_code == 409
     assert "of yours" in stranger.json()["detail"]
     assert benchmark.status_code == 409
-    assert "only a private or shared version" in benchmark.json()["detail"]
+    assert "only a private version" in benchmark.json()["detail"]
+
+
+async def test_a_shared_version_or_another_persons_run_group_refuses(
+    client, session, users
+) -> None:
+    """Review (security, PR task-delete): a shared version may hold other people's
+    runs, and another person's run group pinning a private one is theirs to keep."""
+    shared = await _imported_task(session, visibility=TaskVisibility.SHARED)
+    pinned = await _imported_task(session)
+    group = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(RunGroupTask.task_id == pinned.task_id)
+    )
+    group.submitted_by = STRANGER
+    shared_id, pinned_id = shared.task_id, pinned.task_id
+    await session.commit()
+
+    refused_shared = await client.post(
+        f"/tasks/{shared_id}/delete/preview", headers=as_user(OWNER)
+    )
+    refused_pinned = await client.post(
+        f"/tasks/{pinned_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert refused_shared.status_code == 409
+    assert "only a private version" in refused_shared.json()["detail"]
+    assert refused_pinned.status_code == 409
+    assert "1 of other people's run groups" in refused_pinned.json()["detail"]
+    session.expire_all()
+    assert await session.get(Task, pinned_id) is not None
 
 
 def test_what_refuses_a_delete_is_read_from_the_schema() -> None:

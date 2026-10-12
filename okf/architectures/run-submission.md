@@ -932,7 +932,8 @@ projected-transcript reads reject its tombstone before reading cached text. The 
 ## Deleting a task version with its runs (2026-10-12)
 
 `POST /tasks/{id}/delete/preview` and `POST /tasks/{id}/delete`
-(`services/task_deletion.py`) let the owner delete one private or shared version.
+(`services/task_deletion.py`) let the owner delete one private version (a shared one
+may hold other people's runs, so it refuses).
 The preview counts its runs, trials, benchmarks and run groups. Its runs go through
 `preview_owned_deletion` and `delete_owned_runs` above (same files, same tombstones),
 and the delete accepts only a token that previewed exactly this version's runs. Then
@@ -940,8 +941,9 @@ it removes the version's `custom_benchmark_tasks`, `run_group_tasks` (cascading 
 slots and executions) and `repo_import_tasks` rows, and the `tasks` row; jobs and
 trials keep their tombstones with `task_id` nulled. Any other reference that would
 block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
-it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, and
-a queued or running run. Removing the import row means the next import reads the
+it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
+queued or running run, and any job, trial, benchmark, run group or import of another
+person (`_others`). The confirm takes the task-identity lock before its last check. Removing the import row means the next import reads the
 folder again and makes a fresh version. Tests: `services/api/tests/test_task_deletion.py`.
 
 ## Admission reads the small files, never the bundle (2026-09-29)

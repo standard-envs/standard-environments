@@ -11,14 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
+    CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
+    RunGroup,
     RunGroupTask,
     RunPurgePreviewToken,
     Task,
     Trial,
 )
-from ge_api.db.tables.repo_sources import RepoImportTask
+from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
     delete_owned_runs,
@@ -29,8 +31,8 @@ from ge_api.services.run_purge import _token_sha256
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
-#: Visibilities nobody else holds; a collaborative, benchmark or listed one refuses.
-DELETABLE = frozenset({TaskVisibility.PRIVATE, TaskVisibility.SHARED})
+#: Only a version nobody else can see: a shared one may hold other people's runs.
+DELETABLE = frozenset({TaskVisibility.PRIVATE})
 #: Rows the delete removes itself: its benchmark, run group and import entries.
 CLEARED = (CustomBenchmarkTask, RunGroupTask, RepoImportTask)
 #: Cascading rows that mean someone else holds the version, so they refuse, not cascade.
@@ -62,13 +64,13 @@ def _blocking_columns() -> list[tuple[sa.Table, sa.Column, str]]:
 
 async def _owned_task(session: AsyncSession, owner_id: str, task_id: UUID) -> Task:
     """The caller's own deletable version, or a refusal naming why it is not."""
-    task = await session.get(Task, task_id)
+    task = await session.get(Task, task_id, populate_existing=True)
     if task is None or task.contributor_id != owner_id:
         raise TaskDeletionRefused(f"no task {task_id} of yours to delete")
     if task.visibility not in DELETABLE:
         raise TaskDeletionRefused(
             f"task {task.org}/{task.name} v{task.version} is {task.visibility.value}; "
-            "only a private or shared version is deleted"
+            "only a private version is deleted"
         )
     return task
 
@@ -92,6 +94,40 @@ async def _blockers(session: AsyncSession, task: Task) -> list[str]:
         if count:
             held.append(f"{table.name} ({count})")
     return sorted(set(held))
+
+
+async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[str]:
+    """What other people hold of this version: their runs, trials, benchmarks, run
+    groups or imports. The delete never removes or orphans another person's rows."""
+    checks: dict[str, sa.Select] = {
+        "runs": sa.select(JobSubmission.job_id).where(
+            JobSubmission.task_id == task_id, JobSubmission.submitted_by != owner_id
+        ),
+        "trials": sa.select(Trial.trial_id).where(
+            Trial.task_id == task_id, Trial.submitted_by != owner_id
+        ),
+        "benchmarks": sa.select(CustomBenchmarkTask.benchmark_id)
+        .join(CustomBenchmark)
+        .where(
+            CustomBenchmarkTask.task_id == task_id,
+            CustomBenchmark.owner_id != owner_id,
+        ),
+        "run groups": sa.select(RunGroupTask.group_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(RunGroupTask.task_id == task_id, RunGroup.submitted_by != owner_id),
+        "imports": sa.select(RepoImportTask.path)
+        .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+        .join(RepoSource, RepoSource.source_id == RepoImport.source_id)
+        .where(RepoImportTask.task_id == task_id, RepoSource.owner_id != owner_id),
+    }
+    held = []
+    for label, query in checks.items():
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(query.subquery())
+        )
+        if count:
+            held.append(f"{count} of other people's {label}")
+    return held
 
 
 async def _runs(session: AsyncSession, task_id: UUID) -> list[JobSubmission]:
@@ -118,7 +154,7 @@ async def _admit(
 ) -> tuple[Task, list[JobSubmission]]:
     """The owned version and its runs, refused while held or a run is live."""
     task = await _owned_task(session, owner_id, task_id)
-    held = await _blockers(session, task)
+    held = await _blockers(session, task) + await _others(session, task_id, owner_id)
     if held:
         raise TaskDeletionRefused(
             f"task {task.org}/{task.name} v{task.version} is still used by "
@@ -181,7 +217,8 @@ async def delete_task(
     data_root: Path,
 ) -> dict:
     """Delete this version's previewed runs, then the version itself."""
-    _task, runs = await _admit(session, owner_id, task_id)
+    first, runs = await _admit(session, owner_id, task_id)
+    org, name = first.org, first.name
     run_ids = {run.job_id for run in runs}
     deleted: list[UUID] = []
     if run_ids:
@@ -208,10 +245,11 @@ async def delete_task(
                 "the task was kept, so deleting again retries them"
             )
         deleted = list(outcome["deleted_job_ids"])
+    # Lock the identity first, then check again, so nothing lands between the two.
+    await lock_task_identity(session, org, name)
     task, remaining = await _admit(session, owner_id, task_id)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
-    await lock_task_identity(session, task.org, task.name)
     await session.execute(
         sa.delete(CustomBenchmarkTask).where(CustomBenchmarkTask.task_id == task_id)
     )
