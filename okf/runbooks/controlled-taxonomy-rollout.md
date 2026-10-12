@@ -17,9 +17,9 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
 verified:
   by: "claude/storage-unreachable-503"
-  at: "2026-10-12T04:34:30Z"
-  method: "Searched the body for retryable, evidence-storage and transient; the sentence on an evidence-storage failure still holds. Earlier: Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
-  details: "Attestation only (task storage unreachable, 2026-10-12): controlled_taxonomy_backfill reads the GCS adapter's TRANSIENT_ERRORS instead of its own copy of the list; an evidence-storage failure still aborts the batch as retryable. Earlier: Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
+  at: "2026-10-12T09:31:16Z"
+  details: "Attestation only (task storage unreachable, 2026-10-12): controlled_taxonomy_backfill asks the store's ObjectStorage.is_transient instead of keeping its own list of GCS exceptions; an evidence-storage failure still aborts the batch as retryable. Earlier: Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
+  method: "Searched the body for retryable, evidence-storage and transient against controlled_taxonomy_backfill's except clause at this head; the sentence on an evidence-storage failure still holds. Earlier: Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:

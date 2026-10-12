@@ -84,6 +84,16 @@ TRANSIENT_ERRORS = (
 _T = TypeVar("_T")
 
 
+def _transient(error: BaseException) -> bool:
+    """One of `TRANSIENT_ERRORS`, or a token refresh that failed on one: compute-engine
+    credentials wrap the metadata server's `TransportError` in `RefreshError`."""
+    if isinstance(error, TRANSIENT_ERRORS):
+        return True
+    return isinstance(error, RefreshError) and isinstance(
+        error.__cause__, TRANSIENT_ERRORS
+    )
+
+
 def _key_for(digest: str) -> str:
     algorithm, separator, hexdigest = digest.partition(":")
     if (
@@ -288,7 +298,7 @@ class GcsStorage:
 
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""
-        return isinstance(error, TRANSIENT_ERRORS)
+        return _transient(error)
 
     def _validate_bucket(self) -> None:
         for attempt in range(_MAX_ATTEMPTS):
@@ -304,8 +314,8 @@ class GcsStorage:
                 return
             except NotFound as exc:
                 raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
-            except TRANSIENT_ERRORS:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
 
@@ -316,8 +326,8 @@ class GcsStorage:
             try:
                 async with self._operations:
                     return await asyncio.to_thread(function, *args, **kwargs)
-            except TRANSIENT_ERRORS:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 await asyncio.sleep(0.05 * (2**attempt))
         raise AssertionError("unreachable retry state")
@@ -851,8 +861,8 @@ class GcsStorage:
                 return b""
             except (NotFound, FileNotFoundError) as exc:
                 raise FileNotFoundError(f"no object for {digest}") from exc
-            except TRANSIENT_ERRORS:
-                if attempt + 1 == _MAX_ATTEMPTS:
+            except Exception as exc:
+                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
         raise AssertionError("unreachable retry state")

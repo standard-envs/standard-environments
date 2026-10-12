@@ -1541,3 +1541,30 @@ async def test_a_streamed_upload_retries_a_token_refresh_that_loses_the_network(
 
     assert stored.digest == digest_of(data)
     assert client.bucket(BUCKET).bytes_for(stored.digest) == data
+
+
+def _metadata_refresh_failure() -> RefreshError:
+    """What compute-engine credentials raise when the metadata server is unreachable."""
+    from google.auth.exceptions import TransportError
+
+    try:
+        try:
+            raise TransportError("No route to host")
+        except TransportError as caught:
+            raise RefreshError(caught) from caught
+    except RefreshError as wrapped:
+        return wrapped
+
+
+async def test_a_metadata_refresh_failure_on_gce_is_retried_and_transient() -> None:
+    """Review (PR 846): google-auth's compute credentials wrap the transport failure in
+    RefreshError, so the VM's outage was neither retried nor answered with a 503."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"task bundle bytes")
+    bucket.failures["reload"] = [_metadata_refresh_failure()]
+
+    assert await storage.get_prefix(stored.digest, 4) == b"task"
+    assert storage.is_transient(_metadata_refresh_failure())
+    assert not storage.is_transient(RefreshError("invalid_grant"))

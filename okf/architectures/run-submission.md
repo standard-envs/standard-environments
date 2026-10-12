@@ -4,13 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T06:11:22Z"
+timestamp: "2026-10-12T09:31:16Z"
 status: stable
 verified:
   - by: "claude/storage-unreachable-503"
-    at: "2026-10-12T04:34:30Z"
-    details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
-    method: "Read that sentence against sandbox._enter_view and _admission, _docker_frozen_images, main._task_storage_unreachable and gcs_storage.TRANSIENT_ERRORS; test_a_launch_that_cannot_reach_task_storage_answers_503 failed with TransportError before and passes after. The rest of the note was not re-read."
+    at: "2026-10-12T09:31:30Z"
+    details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens, a token refresh that loses the network included whether as TransportError or a VM's wrapped RefreshError, raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
+    method: "Read that sentence against sandbox._enter_view and _admission, main._task_storage_unreachable and gcs_storage._transient; test_a_launch_that_cannot_reach_task_storage_answers_503 and test_a_metadata_refresh_failure_on_gce_is_retried_and_transient pass. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T06:11:22Z"
     details: "Task delete review (PR 844, 2026-10-12): the delete section's lock sentence now says identity, then benchmarks by id, then the task row and groups, and why that meets both a version save and a launch."
@@ -1015,8 +1016,8 @@ reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. When the store cannot be reached as a view opens (the GCS
-adapter's `TRANSIENT_ERRORS` after its retries, a token refresh's `TransportError`
-included), the read raises `TaskStorageUnreachable` (`services/task_storage.py`, which
+adapter's transient failures after its retries, a token refresh that loses the network
+included, whether as `TransportError` or the `RefreshError` a VM's credentials wrap it in), the read raises `TaskStorageUnreachable` (`services/task_storage.py`, which
 asks the store's own `ObjectStorage.is_transient`, so no service names a backend's
 exceptions), and
 the API answers 503 "Can't reach task storage right now; retry in a moment." instead
