@@ -1033,6 +1033,30 @@ it("lists the runs of every version of a member, each marked with its version", 
   );
 });
 
+it("keeps asking for every version on later pages", async () => {
+  const first = { ...member(1), runCount: 25 };
+  serve([first, member(2)]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
+    total: 25,
+    limit: 20,
+    offset: 0,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "25 graded runs" }));
+  await user.click(await screen.findByRole("button", { name: "Next graded runs" }));
+
+  await waitFor(() =>
+    expect(fetchRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: first.task.id, allVersions: true, offset: 20 }),
+      expect.anything(),
+    ),
+  );
+});
+
 it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);

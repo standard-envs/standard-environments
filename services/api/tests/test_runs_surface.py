@@ -2148,7 +2148,7 @@ async def test_a_hidden_version_id_never_reads_its_familys_runs(
 
 
 async def test_asking_for_several_versions_reads_the_family_once(
-    session: AsyncSession, corpus
+    client, session: AsyncSession, corpus
 ) -> None:
     """Review (PR 845): runs are materialized per task family, not once per asked
     version, so many versions of one task cannot multiply the batch's work."""
@@ -2156,8 +2156,7 @@ async def test_asking_for_several_versions_reads_the_family_once(
     versions = [first]
     for _ in range(3):
         versions.append(await _version(session, versions[-1], owner=RUNNER))
-    for version in versions:
-        await _graded(session, version, by=RUNNER)
+    graded = [await _graded(session, version, by=RUNNER) for version in versions]
     statement = runs_service._graded_runs_by_tasks_statement(
         Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
         task_ids=[version.task_id for version in versions],
@@ -2183,3 +2182,17 @@ async def test_asking_for_several_versions_reads_the_family_once(
         ]
 
     assert materialized(plan[0]["Plan"]) == [4]
+    # Each asked version still gets the whole family, paged under its own id.
+    batch = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(version.task_id) for version in versions], "limit": 3},
+    )
+    assert batch.status_code == 200, batch.text
+    family = {str(job.job_id) for job in graded}
+    pages = {page["task_id"]: page for page in batch.json()["tasks"]}
+    assert set(pages) == {str(version.task_id) for version in versions}
+    for page in pages.values():
+        assert page["has_more"] is True
+        assert len(page["items"]) == 3
+        assert {row["job_id"] for row in page["items"]} <= family
