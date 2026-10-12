@@ -62,21 +62,30 @@ function openablePaths(listing: PromptListing): Set<string> {
 const BUTTON =
   "rounded border border-border-soft px-2 py-1 text-[11px] text-muted hover:bg-elev disabled:opacity-50";
 
-/** A repository benchmark's prompts: tick files to edit them side by side, edit many
- * instructions at once, and run the edits against the committed prompts. */
-export function PromptsWorkspace({
-  benchmarkId,
-  devUserId,
-  onLaunched,
-  readOnly = false,
-}: {
+interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
   readonly devUserId: string;
   /** Told when the comparison launched, so the page can open Run scores. */
   readonly onLaunched: () => void;
   /** An archived benchmark, or a caller without write access: prompts read only. */
   readonly readOnly?: boolean;
-}) {
+}
+
+/** A repository benchmark's prompts: tick files to edit them side by side, edit many
+ * instructions at once, and run the edits against the committed prompts. */
+export function PromptsWorkspace(props: PromptsWorkspaceProps) {
+  // Keyed by benchmark: another benchmark remounts it, so no open file, draft or
+  // selection carries over from the last one.
+  return <BenchmarkPromptsWorkspace key={props.benchmarkId} {...props} />;
+}
+
+/** One benchmark's workspace, mounted afresh for each benchmark. */
+function BenchmarkPromptsWorkspace({
+  benchmarkId,
+  devUserId,
+  onLaunched,
+  readOnly = false,
+}: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
   // Remembered per benchmark, so the prompts picked to edit stay open on the next visit.
   const [open, setOpen] = useState<readonly string[]>(() => readOpen(benchmarkId));
@@ -93,26 +102,23 @@ export function PromptsWorkspace({
   }, []);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
-  // Remembered files the benchmark no longer lists are dropped once, at the first
-  // listing; later listings leave open editors, and any unsaved draft, alone.
+  // Remembered files the benchmark no longer lists are dropped once, against the first
+  // listing fetched on this visit; later listings leave open editors and drafts alone.
   const [pruned, setPruned] = useState(false);
-  const [openFor, setOpenFor] = useState(benchmarkId);
-  if (openFor !== benchmarkId) {
-    // Another benchmark in the same mounted workspace: its own files, pruned anew.
-    setOpenFor(benchmarkId);
-    setOpen(readOpen(benchmarkId));
-    setPruned(false);
-  } else if (listing.data && !pruned) {
+  if (listing.data && listing.isFetchedAfterMount && !pruned) {
     const listed = openablePaths(listing.data);
     setPruned(true);
-    setOpen((paths) => paths.filter((path) => listed.has(path)));
+    setOpen(
+      /** Keeps only the remembered paths the fresh listing still has. */
+      (paths) => paths.filter((path) => listed.has(path)),
+    );
   }
   useEffect(
-    /** Saves the open files under their benchmark once its listing has pruned them. */
+    /** Saves the open files once the fresh listing has pruned them. */
     () => {
-      if (pruned && openFor === benchmarkId) writeOpen(benchmarkId, open);
+      if (pruned) writeOpen(benchmarkId, open);
     },
-    [benchmarkId, open, openFor, pruned],
+    [benchmarkId, open, pruned],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;

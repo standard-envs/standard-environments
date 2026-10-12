@@ -13,6 +13,9 @@ import {
   listingWire,
 } from "@/data/prompt-workspaces.test-support";
 
+import { fetchPromptListing } from "@/data/prompt-workspaces-client";
+import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
+
 import { PromptsWorkspace } from "./prompts-workspace";
 
 const launched: ComponentProps<typeof BenchmarkRunLauncher>[] = [];
@@ -201,6 +204,61 @@ it("restores each benchmark's own open files when the workspace switches benchma
   expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
   rerender(view(BENCHMARK));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
+});
+
+it("never carries an unsaved draft into another benchmark", async () => {
+  const user = userEvent.setup();
+  const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
+  window.localStorage.setItem(`ge.prompts.open.${OTHER}`, JSON.stringify([SKILL]));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The other benchmark was visited before, so its listing renders at once.
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", OTHER),
+    queryFn: () => fetchPromptListing(OTHER),
+  });
+  const view = (benchmarkId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(BENCHMARK));
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+
+  rerender(view(OTHER));
+
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\n"),
+  );
+});
+
+it("prunes remembered files against the fresh listing, not a cached one", async () => {
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [skill] = twoTasks().skills;
+  listing = listingWire({
+    skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
+    tasks: twoTasks().tasks,
+  });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  listing = twoTasks();
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+  expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull();
 });
 
 it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
