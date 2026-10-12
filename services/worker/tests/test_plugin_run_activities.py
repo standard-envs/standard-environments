@@ -1,0 +1,339 @@
+"""`PluginRunActivities` over the test database: a launch hands the job only an order
+and a per-run secret, a cancel stops the execution, and a finish files the run, hands a
+refreshed sign-in back, and deletes the secret whatever happened."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_cli_model_listing import SALT, _access_expiry, _codex_auth
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.services.credentials import register_credential
+from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
+from ge_core.plugin_exec import ORDER_ENV, PluginOrder, PluginResult, result_name
+from ge_worker.plugin_runs import (
+    Launched,
+    PluginRunActivities,
+    PluginRunDeps,
+    Seen,
+)
+
+ADMIN = "plugin-admin"
+LAUNCHER = "plugin-launcher"
+JOB_ACCOUNT = "ge-plugin-run@p.iam.gserviceaccount.com"
+EXECUTION = (
+    "projects/p/locations/us-east1/jobs/ge-plugin-run/executions/ge-plugin-run-x1"
+)
+OPENAI_KEY = "sk-proj-" + "Lb4Rt8v" * 7
+
+
+class FakeJobs:
+    """Cloud Run as the adapter sees it: records each run's env and each cancel."""
+
+    def __init__(self, state: ExecutionState = ExecutionState.RUNNING) -> None:
+        """An execution that stands at *state*."""
+        self.state = state
+        self.runs: list[tuple[dict[str, str], int]] = []
+        self.cancelled: list[str] = []
+
+    async def run(self, env: dict[str, str], *, timeout_seconds: int) -> str:
+        """Start one execution."""
+        self.runs.append((env, timeout_seconds))
+        return EXECUTION
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """The execution as it stands."""
+        return ExecutionView(name, self.state)
+
+    async def cancel(self, name: str) -> None:
+        """Stop the execution."""
+        self.cancelled.append(name)
+
+
+class FakeSecrets:
+    """Secret Manager as the run uses it: versions by secret, and who may read them."""
+
+    def __init__(self) -> None:
+        """No secrets yet."""
+        self.versions: dict[str, list[bytes]] = {}
+        self.readers: dict[str, str] = {}
+        self.deleted: list[str] = []
+
+    async def ensure_secret(
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
+    ) -> str:
+        """Create the secret with its first version."""
+        self.versions[secret_id] = [payload]
+        self.readers[secret_id] = accessor
+        return f"projects/p/secrets/{secret_id}/versions/1"
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """One version, `latest` the newest."""
+        secret_id, version = name.split("/secrets/")[1].split("/versions/")
+        versions = self.versions[secret_id]
+        return versions[-1] if version == "latest" else versions[int(version) - 1]
+
+    async def delete_secret(self, secret_id: str) -> None:
+        """Remove the secret."""
+        self.deleted.append(secret_id)
+        self.versions.pop(secret_id, None)
+
+
+@pytest.fixture
+def sessions(isolated_engine):
+    """Sessions on the isolated test database."""
+    return async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def store(tmp_path) -> LocalFileSecretStore:
+    """A file secret store under the test directory."""
+    return LocalFileSecretStore(tmp_path / "vault")
+
+
+def _deps(sessions, store, tmp_path: Path, jobs: FakeJobs, secrets: FakeSecrets):  # noqa: ANN001, ANN202
+    """The run's deps over the test database, with the fakes for Google."""
+    return PluginRunDeps(
+        sessions=sessions,
+        reads=None,  # type: ignore[arg-type]  -- staging is not exercised here
+        store=store,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        jobs=jobs,
+        secrets=secrets,
+        named=LocalNamedObjectStore(tmp_path / "named"),
+        job_account=JOB_ACCOUNT,
+        cas_bucket="cas-bucket",
+        cas_project="p",
+        secret_project="p",
+    )
+
+
+async def _seed(
+    sessions,  # noqa: ANN001
+    store,  # noqa: ANN001
+    *,
+    kind: CredentialKind = CredentialKind.API_KEY,
+    secret: str = OPENAI_KEY,
+    status: AnalysisStatus = AnalysisStatus.QUEUED,
+) -> UUID:
+    """The admin's codex settings on their own credential, and one queued launch."""
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                User(user_id=ADMIN, role=Role.ADMIN, is_active=True),
+                User(user_id=LAUNCHER, role=Role.CONTRIBUTOR, is_active=True),
+            ]
+        )
+        await session.flush()
+        credential = await register_credential(
+            session,
+            store,
+            user_id=ADMIN,
+            provider=CredentialProvider.OPENAI,
+            kind=kind,
+            secret=secret,
+            salt=SALT,
+            label="analysis",
+            expires_at=_access_expiry(secret),
+        )
+        session.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.EVERYONE,
+                agent="codex",
+                model="openai/gpt-6-luna",
+                picked_model="gpt-6-luna",
+                agent_options={"reasoning_effort": "high"},
+                credential_id=credential.credential_id,
+            )
+        )
+        analysis = Analysis(
+            target_kind=AnalysisTarget.JOBS,
+            producer="run-analysis@0.3.0",
+            submitted_by=LAUNCHER,
+            status=status,
+            agent="codex",
+            model="openai/gpt-6-luna",
+        )
+        session.add(analysis)
+        await session.flush()
+        return analysis.analysis_id
+
+
+async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
+    sessions, store, tmp_path
+) -> None:
+    """The secret holds the admin's key and names the job's account as its reader; the
+    job's env carries the order alone, with the CLI's own model id and effort."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    skill = "cas:sha256:" + "b" * 64 + "/analyze-runs"
+
+    launched = await activities.launch(str(analysis_id), skill)
+
+    secret_id = f"ge-plugin-{analysis_id}"
+    assert secrets.versions[secret_id] == [OPENAI_KEY.encode()]
+    assert secrets.readers[secret_id] == JOB_ACCOUNT
+    ((env, timeout),) = jobs.runs
+    assert list(env) == [ORDER_ENV] and OPENAI_KEY not in env[ORDER_ENV]
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert (order.cli, order.model, order.effort, order.credential) == (
+        "codex",
+        "gpt-6-luna",
+        "high",
+        "api_key",
+    )
+    assert (order.skill, order.secret_version) == (skill, launched.secret_version)
+    assert timeout == 21600
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+    assert row is not None and (row.execution, launched.execution) == (
+        EXECUTION,
+        EXECUTION,
+    )
+    assert row.started_at is not None
+
+
+async def test_a_launch_after_a_cancel_starts_nothing(
+    sessions, store, tmp_path
+) -> None:
+    """An analysis cancelled before launch gets no secret and no execution."""
+    analysis_id = await _seed(sessions, store, status=AnalysisStatus.CANCELLED)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert launched.execution == ""
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_a_poll_stops_an_execution_its_launcher_cancelled(
+    sessions, store, tmp_path
+) -> None:
+    """Cancel marks the row; the next look cancels the running execution."""
+    analysis_id = await _seed(sessions, store, status=AnalysisStatus.CANCELLED)
+    jobs = FakeJobs(ExecutionState.RUNNING)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    seen = await activities.poll(str(analysis_id), EXECUTION)
+
+    assert seen.state is ExecutionState.RUNNING
+    assert jobs.cancelled == [EXECUTION]
+
+
+async def test_a_finish_files_the_result_and_deletes_the_secret(
+    sessions, store, tmp_path
+) -> None:
+    """A result document with exit 0 but no report files the analysis failed, and the
+    run's secret is gone either way."""
+    analysis_id = await _seed(sessions, store)
+    secrets = FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    await deps.named.write(
+        result_name(analysis_id),
+        PluginResult(exit_code=0, usage={"output_tokens": 9})
+        .model_dump_json()
+        .encode(),
+    )
+    activities = PluginRunActivities(deps)
+
+    await activities.finish(str(analysis_id), Seen(state=ExecutionState.SUCCEEDED))
+
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+    assert row is not None
+    assert (row.status, row.error, row.output_tokens) == (
+        AnalysisStatus.FAILED,
+        "report folder missing",
+        9,
+    )
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_a_finish_without_a_result_keeps_cloud_runs_reason(
+    sessions, store, tmp_path
+) -> None:
+    """An execution that died before writing a result is filed with its own reason."""
+    analysis_id = await _seed(sessions, store)
+    secrets = FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit code: 137")
+    )
+
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+    assert row is not None and (row.status, row.error) == (
+        AnalysisStatus.FAILED,
+        "exit code: 137",
+    )
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_a_sign_in_the_run_refreshed_is_stored_on_the_credential(
+    sessions, store, tmp_path
+) -> None:
+    """A newer version of the run's secret than the one it was handed is the CLI's
+    refresh, published back as model listing publishes one."""
+    signed_in = _codex_auth("rt-seeded")
+    analysis_id = await _seed(
+        sessions, store, kind=CredentialKind.OAUTH_SUBSCRIPTION, secret=signed_in
+    )
+    secrets = FakeSecrets()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    )
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    refreshed = _codex_auth("rt-rotated-by-cli")
+    secrets.versions[f"ge-plugin-{analysis_id}"].append(refreshed.encode())
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+
+    async with sessions() as session:
+        settings = await session.get(PluginSettings, "run-analysis")
+        assert settings is not None and settings.credential_id is not None
+        credential = await session.get(UserCredential, settings.credential_id)
+    assert credential is not None and credential.secret_ref != launched.secret_ref
+    stored = json.loads(await store.get(credential.secret_ref))
+    assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
+
+
+async def test_no_plugin_job_configured_fails_the_run_saying_so() -> None:
+    """A deployment that names no plugin job refuses to launch with the setting."""
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    with pytest.raises(PluginRunUnavailable, match="GE_WORKER_PLUGIN_RUN_PROJECT"):
+        await PluginRunActivities(None).launch("a1", "cas:x/y")
+
+
+def test_launched_round_trips_as_the_workflow_carries_it() -> None:
+    """The launch's record crosses Temporal as JSON and back unchanged."""
+    launched = Launched(execution=EXECUTION, secret_version="v", secret_ref="r")
+
+    assert Launched.model_validate_json(launched.model_dump_json()) == launched

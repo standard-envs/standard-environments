@@ -24,6 +24,8 @@ PASS_ACTIVITIES = (
     "dispatch_deliver_cancellations",
     "dispatch_admit",
 )
+#: Added after dispatchers were running: behind a patch, so their histories replay.
+PLUGIN_RUN_PASS = "dispatch_start_plugin_runs"
 
 
 @workflow.defn(name="JobDispatcherWorkflow")
@@ -40,7 +42,10 @@ class JobDispatcherWorkflow:
     async def run(self, request: DispatcherInput) -> None:
         while True:
             self._woken = False
-            for name in PASS_ACTIVITIES:
+            names = list(PASS_ACTIVITIES)
+            if workflow.patched("plugin-run-pass"):
+                names.append(PLUGIN_RUN_PASS)
+            for name in names:
                 await workflow.execute_activity(
                     name,
                     start_to_close_timeout=_PASS_TIMEOUT,
@@ -56,4 +61,4 @@ class JobDispatcherWorkflow:
                 )
 
 
-__all__ = ["PASS_ACTIVITIES", "JobDispatcherWorkflow"]
+__all__ = ["PASS_ACTIVITIES", "PLUGIN_RUN_PASS", "JobDispatcherWorkflow"]

@@ -458,6 +458,10 @@ def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
         or after_value == before_value
     ):
         return None
+    # Review note: the account field is the file's own claim, not a verified identity.
+    # A plugin's agent that could forge it already holds the real refresh token (an
+    # accepted exposure), so a forged file adds no reach; at worst the owner signs in
+    # again. Size cap and a new refresh token keep listing's own rule.
     if row.identity_field:
         account = _field(seeded, row.identity_field)
         if not account or _field(after, row.identity_field) != account:

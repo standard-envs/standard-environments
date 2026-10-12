@@ -294,6 +294,11 @@ class FakeDispatch:
         self.passes.append("admit")
         return 0
 
+    @activity.defn(name="dispatch_start_plugin_runs")
+    async def plugin_runs(self) -> int:
+        self.passes.append("plugins")
+        return 0
+
 
 async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> None:
     fake = FakeDispatch()
@@ -303,7 +308,12 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
             env.client,
             task_queue=queue,
             workflows=[JobDispatcherWorkflow],
-            activities=[fake.start_workflows, fake.deliver_cancellations, fake.admit],
+            activities=[
+                fake.start_workflows,
+                fake.deliver_cancellations,
+                fake.admit,
+                fake.plugin_runs,
+            ],
         ):
             handle = await env.client.start_workflow(
                 JobDispatcherWorkflow.run,
@@ -315,11 +325,11 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
             await handle.signal(JobDispatcherWorkflow.wake)
             await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    assert len(fake.passes) >= 9
-    assert fake.passes[:3] == ["start", "cancel", "admit"]
+    each = ["start", "cancel", "admit", "plugins"]
+    assert len(fake.passes) >= 3 * len(each)
     assert all(
-        fake.passes[i : i + 3] == ["start", "cancel", "admit"]
-        for i in range(0, len(fake.passes) - 2, 3)
+        fake.passes[i : i + len(each)] == each
+        for i in range(0, len(fake.passes) - len(each) + 1, len(each))
     )
 
 

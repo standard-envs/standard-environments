@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
+from ge_api.db.tables import Analysis, AnalysisJob, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
 # recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
@@ -44,15 +44,14 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
-    PLUGIN_RUN_CONFIG_KEY,
     Plugin,
-    plugin,
-    plugins_root,
     publish_skill,
 )
 
 #: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
 RESPONSES_FILE = "responses.json"
+#: A trial's files stream into the CAS this many at a time (each read once to size it).
+STAGE_CONCURRENCY = 16
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
 
@@ -222,11 +221,21 @@ async def _stage_trial(
     try:
         listing = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
         recorder.responses[f"/trials/{trial_id}/files"] = listing
-        for row in listing["files"]:
-            path = row["path"]
-            if not row["downloadable"] or _omitted(path, omit_suffixes):
-                continue
-            entry = await _stage_file(reads.services.storage, resolved, path)
+        paths = [
+            row["path"]
+            for row in listing["files"]
+            if row["downloadable"] and not _omitted(row["path"], omit_suffixes)
+        ]
+        pool = asyncio.Semaphore(STAGE_CONCURRENCY)
+
+        async def stage(path: str) -> LayerEntry | None:
+            """One file into the CAS, at most `STAGE_CONCURRENCY` at a time."""
+            async with pool:
+                return await _stage_file(reads.services.storage, resolved, path)
+
+        for path, entry in zip(
+            paths, await asyncio.gather(*(stage(path) for path in paths)), strict=True
+        ):
             if entry is not None:
                 entries.append(
                     LayerEntry(f"files/{trial_id}/{path}", entry.digest, entry.size)
@@ -344,23 +353,16 @@ def recording_principal(kind: AnalysisTarget, user_id: str, role: Role) -> Princ
     return Principal(user_id=user_id, role=role)
 
 
-async def prepare_plugin_run(
+async def stage_plugin_run(
     session: AsyncSession,
-    job: JobSubmission,
+    analysis: Analysis,
+    found: Plugin,
     *,
     sessionmaker: async_sessionmaker[AsyncSession],
     reads: RunReads,
-) -> None:
-    """At launch, record *job*'s analysis target as its launcher and publish the
-    plugin's skill with those inputs inside; the job's agent then names that skill."""
-    analysis = await session.scalar(
-        sa.select(Analysis).where(Analysis.job_id == job.job_id)
-    )
-    named = (job.harbor_job_config or {}).get(PLUGIN_RUN_CONFIG_KEY) or {}
-    root = plugins_root()
-    if analysis is None or root is None:
-        raise ValueError(f"plugin run {job.job_id} writes no analysis here")
-    found = plugin(str(named.get("plugin")), root)
+) -> str:
+    """Record *analysis*'s target as its launcher and publish *found*'s skill with
+    those inputs inside; returns the skill's `cas:<digest>/<folder>` reference."""
     job_ids = await session.scalars(
         sa.select(AnalysisJob.job_id)
         .where(AnalysisJob.analysis_id == analysis.analysis_id)
@@ -384,16 +386,6 @@ async def prepare_plugin_run(
             reading, reads, principal, spec, found, seen=recorded
         )
     bind_recorded_round(analysis, recorded)
-    reference = await publish_skill(found, reads.services.storage, entries)
-    config = dict(job.harbor_job_config)
-    # Review (Codex, PR 827), shown edge-case: the task made at the click is kept; its
-    # instruction, folders and timeout have not changed across versions, and a version
-    # that changes them ships with that change. A deploy since the click may ship a
-    # newer plugin, so the job names the version that runs.
-    config[PLUGIN_RUN_CONFIG_KEY] = {"plugin": found.name, "version": found.version}
     analysis.producer = f"{found.name}@{found.version}"
-    config["agents"] = [
-        {**agent, "skills": [reference]} for agent in config.get("agents") or []
-    ]
-    job.harbor_job_config = config
     await session.flush()
+    return await publish_skill(found, reads.services.storage, entries)

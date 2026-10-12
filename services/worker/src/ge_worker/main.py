@@ -27,6 +27,7 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
+from ge_api.plugin_inputs import run_reads
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
@@ -48,6 +49,7 @@ from ge_worker.activities import (
 )
 from ge_worker.control_lease import ControlLease, acquire_control_lease
 from ge_worker.instance_lock import acquire_instance_locks
+from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
@@ -58,6 +60,7 @@ from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
+from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
 
 logger = logging.getLogger("ge_worker")
@@ -126,8 +129,26 @@ async def run() -> None:
             github_app_config(get_api_settings()),
             services.settings.identity.api_key_prefix,
         )
+        plugin_runs = PluginRunActivities(
+            await build_plugin_run_deps(
+                settings,
+                services,
+                run_reads(services, get_api_settings()),
+                sessionmaker,
+            ),
+            client,
+            temporal.control_task_queue,
+        )
         workers = [
-            _worker(client, scope, queue, activities, settings, imports.all())
+            _worker(
+                client,
+                scope,
+                queue,
+                activities,
+                settings,
+                imports.all(),
+                plugin_runs.all(),
+            )
             for scope, queue in queues.items()
         ]
         if "control" in queues:
@@ -237,9 +258,10 @@ def _worker(
     activities: JobActivities,
     settings: WorkerSettings,
     imports: Sequence[Callable[..., Any]] = (),
+    plugin_runs: Sequence[Callable[..., Any]] = (),
 ) -> Worker:
     """A worker for *scope*'s queue; *imports* are the repository import activities,
-    which the imports worker runs on its own capped slots."""
+    which the imports worker runs on its own slots; *plugin_runs* run on control."""
     job, control = split_activities(activities.all())
     # A stop lets a launch or build in flight finish; a poll loop is cancelled after.
     grace = timedelta(seconds=settings.activity_heartbeat_seconds)
@@ -257,8 +279,13 @@ def _worker(
         return Worker(
             client,
             task_queue=queue,
-            workflows=[JobDispatcherWorkflow, HousekeepingWorkflow, RepoImportWorkflow],
-            activities=[*control, *imports],
+            workflows=[
+                JobDispatcherWorkflow,
+                HousekeepingWorkflow,
+                RepoImportWorkflow,
+                PluginRunWorkflow,
+            ],
+            activities=[*control, *imports, *plugin_runs],
             graceful_shutdown_timeout=grace,
         )
     return Worker(

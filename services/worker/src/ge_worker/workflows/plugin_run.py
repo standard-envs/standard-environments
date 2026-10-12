@@ -1,0 +1,81 @@
+"""One in-app plugin run: stage its inputs, start its Cloud Run execution, look at it
+every 30 seconds until it ends, then file it and delete its secret whatever happened."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.plugin_runs import Launched, Seen
+
+#: Staging reads every trial's files; a run of a whole round takes minutes.
+_STAGE_TIMEOUT = timedelta(hours=1)
+_STEP_TIMEOUT = timedelta(minutes=5)
+_LOOK_EVERY = timedelta(seconds=30)
+#: A step that keeps failing ends the run failed rather than retrying for ever.
+_RETRY = RetryPolicy(maximum_attempts=3)
+
+
+@workflow.defn(name="PluginRunWorkflow")
+class PluginRunWorkflow:
+    """Runs the plugin a queued analysis names; the dispatcher starts one per run."""
+
+    @workflow.run
+    async def run(self, analysis_id: str) -> None:
+        """Stage, launch, follow and file one run."""
+        launched: Launched | None = None
+        seen = Seen(state=ExecutionState.FAILED, message="the plugin run did not start")
+        try:
+            skill: str = await workflow.execute_activity(
+                "plugin_run_stage",
+                analysis_id,
+                start_to_close_timeout=_STAGE_TIMEOUT,
+                retry_policy=_RETRY,
+                result_type=str,
+            )
+            if not skill:
+                seen = Seen(state=ExecutionState.CANCELLED)
+                return
+            launched = await workflow.execute_activity(
+                "plugin_run_launch",
+                args=[analysis_id, skill],
+                start_to_close_timeout=_STEP_TIMEOUT,
+                retry_policy=RetryPolicy(maximum_attempts=1),
+                result_type=Launched,
+            )
+            if not launched.execution:
+                seen = Seen(state=ExecutionState.CANCELLED)
+                return
+            while True:
+                seen = await workflow.execute_activity(
+                    "plugin_run_poll",
+                    args=[analysis_id, launched.execution],
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                    retry_policy=_RETRY,
+                    result_type=Seen,
+                )
+                if seen.state is not ExecutionState.RUNNING:
+                    return
+                await workflow.sleep(_LOOK_EVERY)
+        except ActivityError as exc:
+            seen = Seen(state=ExecutionState.FAILED, message=_reason(exc))
+        finally:
+            await workflow.execute_activity(
+                "plugin_run_finish",
+                args=[analysis_id, seen, launched],
+                start_to_close_timeout=_STEP_TIMEOUT,
+            )
+
+
+def _reason(exc: ActivityError) -> str:
+    """The failing step's own message, as the analysis shows it."""
+    cause = exc.cause
+    return str(getattr(cause, "message", None) or cause or exc)
+
+
+__all__ = ["PluginRunWorkflow"]
