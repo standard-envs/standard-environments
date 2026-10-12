@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   appendOwnedTasks,
   CustomBenchmarkRequestError,
+  deleteTask,
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
@@ -10,6 +11,7 @@ import {
   findExactBenchmark,
   forkInChunks,
   prefillTaxonomy,
+  previewTaskDeletion,
   setCustomBenchmarkOrder,
   type CustomBenchmarkFields,
 } from "./custom-benchmarks-client";
@@ -399,3 +401,47 @@ it("appends exact owned versions in order", async () => {
   ]);
 });
 
+
+it("previews a task deletion and maps its counts and token", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    json(200, {
+      task_id: taskId(1),
+      name: "code-review-team/ge-d02",
+      version: 2,
+      run_count: 3,
+      trial_count: 4,
+      benchmark_count: 1,
+      run_group_count: 2,
+      preview_token: null,
+      expires_at: null,
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const preview = await previewTaskDeletion(taskId(1));
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe(apiUrl(`/tasks/${taskId(1)}/delete/preview`));
+  expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+  expect(preview).toEqual({
+    name: "code-review-team/ge-d02",
+    version: 2,
+    runCount: 3,
+    trialCount: 4,
+    benchmarkCount: 1,
+    runGroupCount: 2,
+    previewToken: null,
+  });
+});
+
+it("confirms a task deletion with the preview's token, or none", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockImplementation(async () => json(200, { task_id: taskId(1), deleted_job_ids: [] }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await deleteTask(taskId(1), "token-1");
+  await deleteTask(taskId(1), null);
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe(apiUrl(`/tasks/${taskId(1)}/delete`));
+  expect(sentBodies(fetchMock)).toEqual([{ preview_token: "token-1" }, { preview_token: null }]);
+});
