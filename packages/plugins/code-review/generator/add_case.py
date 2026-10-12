@@ -279,6 +279,8 @@ def publish(
     """
     if repo == GE_REPO or is_private(repo):
         raise CaseError(f"{repo} is private: its cases are never published")
+    if public.resolve() == private.resolve():
+        raise CaseError(f"--public {public} is the private checkout")
     registered = registered_case(private, slug)
     if registered is None:
         raise CaseError(f"{slug} is not registered in {REGISTRY}")

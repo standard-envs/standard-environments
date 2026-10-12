@@ -277,6 +277,19 @@ def test_write_refuses_a_slug_whose_bundle_row_is_another_pull_request(tmp_path)
     assert not (tmp_path / "ge").exists()
 
 
+def test_publish_refuses_the_private_checkout_as_the_public_one(tmp_path):
+    """--public naming the private checkout would delete each task before copying it."""
+    root = _private_root(tmp_path)
+    sources = _public_source(tmp_path, root)
+    for evals in ADD.EVAL_FOLDERS:
+        (root / evals / "vo-x9").mkdir(parents=True)
+        (root / evals / "vo-x9" / "task.toml").write_text("x\n")
+    with pytest.raises(ADD.CaseError, match="is the private checkout"):
+        ADD.publish("owner/voiceover", 9, "vo-x9", root, root / ".", lambda _: False, sources)
+    for evals in ADD.EVAL_FOLDERS:
+        assert (root / evals / "vo-x9" / "task.toml").read_text() == "x\n"
+
+
 def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
     """A typo in --repo or a signed-out gh refuses publish with exit 2, as every other refusal."""
     import subprocess
