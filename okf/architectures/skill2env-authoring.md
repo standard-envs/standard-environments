@@ -34,6 +34,10 @@ verified:
     at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run_visibility.py adds task_versions, and task_graded_run_count counts the runs of every version sharing the task's org/name; job_visible_to is unchanged."
     method: "Searched the body for visible, run_visibility, graded run and run count; the one hit (history reads remain visible) is about revalidation, and no passage describes the graded-run count."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
+    method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"

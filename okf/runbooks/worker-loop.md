@@ -21,6 +21,10 @@ verified:
     at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions; the worker loop is unchanged."
     method: "Searched this note for runs.py, list_runs, GET /runs and versions; it describes the worker, not run listing reads."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs, so launches now produce the GPU-and-CPU groups this note's placement paragraph already describes."
+    method: "Read the group sizing paragraph (mixed GPU and CPU siblings) against the change; it needs no edit. The rest of the note was not re-read."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"
