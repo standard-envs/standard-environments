@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi==0.136.3",
-    "litellm[proxy]==1.99.4",
+    "litellm[proxy]==1.100.4",
     "prisma==0.15.0",
     "starlette==1.3.1",
 ]
@@ -14,6 +14,8 @@ package = false
 exclude-newer = "2 weeks"
 
 [tool.uv.exclude-newer-package]
+# AIKIDO-2026-775316 / GHSA-7hp6-4w63-5g45 (Critical); principal approved 1.100.4 on 2026-10-12.
+litellm = "2026-09-29T23:05:00Z"
 # Aikido 48897217; principal approved a fixed security-release cutoff.
 oauthlib = "2026-09-28T06:10:00Z"
 azure-storage-blob = "2026-08-30T15:53:00Z"

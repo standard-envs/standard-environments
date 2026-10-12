@@ -111,7 +111,7 @@ already in `main.tf`:
 Mirroring a new LiteLLM version:
 
 ```bash
-V=1.99.4
+V=1.100.4
 docker pull --platform linux/amd64 ghcr.io/berriai/litellm-database:v$V
 docker tag ghcr.io/berriai/litellm-database:v$V us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V
 docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V
