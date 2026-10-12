@@ -54,7 +54,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## OKF
 
 1. Every PR updates the OKF notes its diff touches, and the text must say what actually changed.
-2. Do not cheat the OKF checks: stamping a note as re-verified without reading it against the code is a false attestation.
+2. Do not cheat the OKF checks: stamping a note as re-verified without reading it against the code is a false attestation; an entry for a note the impact check names only because something it depends on changed is its own `verified` list entry with `status: unknown` and a `Dependency-only:` method saying what was searched and what was not read, and is not a re-verification claim.
 3. A rule that hides, refuses or relabels a result a user expects to see is stated in the note for the page or API that enforces it, naming the lanes it affects.
 
 ## Plans

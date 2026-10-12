@@ -357,7 +357,7 @@ class FreshnessAuditor:
             if node.status == "stable" and trust_val == "unverified":
                 msg = (
                     "Concept is marked 'status: stable' but contains "
-                    "zero verification assertions"
+                    "no passing verification assertion"
                 )
                 items.append(
                     StalenessItem(

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-12T10:01:40Z"
+timestamp: "2026-10-12T11:52:40.731656+00:00"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -21,6 +21,11 @@ verified:
     at: "2026-10-12T00:14:55Z"
     details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."
     method: "Compared run-submission.md with main: only its frontmatter stamp and timestamp differ. Not re-read otherwise."
+    status: pass
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:52:40Z"
+    details: "Attestation only (target reads, 2026-10-12): run-submission.md, which this note depends on, gained a sentence on how a target read releases its session row before signing and takes a target-read slot; the worker loop reads no upload session."
+    method: "Searched the note for upload_slot, UploadSlot, target_slot, target read, upload session and /targets; the hits are signed v2 receipts and signing authorities, which are unrelated. The rest of the note was not re-read."
     status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T17:58:09Z"

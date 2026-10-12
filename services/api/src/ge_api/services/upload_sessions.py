@@ -343,8 +343,8 @@ async def upload_targets(
     start: int,
     limit: int = TARGET_PAGE,
 ) -> UploadTargetPage:
-    """Signed targets for up to *limit* needed files from ordinal *start*; a client
-    mid-upload reads one to show it is still going."""
+    """Signed targets for up to *limit* needed files from ordinal *start*; the row is
+    locked only to check the session, and committed before any URL is signed."""
     row = await _owned_session(session, principal, session_id)
     if row.finalized_at is not None:
         # A finalized upload takes no more files, so nothing is signed for it.
@@ -362,29 +362,29 @@ async def upload_targets(
             .limit(limit + 1)
         )
     )
-    page = files[:limit]
+    # Plain values, so the page outlives the commit that releases the row.
+    page = [(file.ordinal, file.path, file.size) for file in files[:limit]]
+    next_start = files[limit].ordinal if len(files) > limit else None
+    uploading = row.session_id
+    await session.commit()
     urls = await asyncio.gather(
         *(
-            storage.upload_url(staged_name(row.session_id, f.ordinal), size=f.size)
-            for f in page
+            storage.upload_url(staged_name(uploading, ordinal), size=size)
+            for ordinal, _path, size in page
         )
     )
     return UploadTargetPage(
         items=[
             UploadTargetRead(
-                ordinal=file.ordinal,
-                path=file.path,
-                size=file.size,
+                ordinal=ordinal,
+                path=path,
+                size=size,
                 protocol="put" if url is None else "signed-put",
-                url=(
-                    f"/uploads/{row.session_id}/files/{file.ordinal}"
-                    if url is None
-                    else url
-                ),
+                url=f"/uploads/{uploading}/files/{ordinal}" if url is None else url,
             )
-            for file, url in zip(page, urls, strict=True)
+            for (ordinal, path, size), url in zip(page, urls, strict=True)
         ],
-        next_start=files[limit].ordinal if len(files) > limit else None,
+        next_start=next_start,
     )
 
 

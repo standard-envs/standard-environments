@@ -39,8 +39,8 @@ def test_retry_backoff_rejects_values_above_one_day(
 
 
 def test_the_plugin_run_job_defaults_are_the_ones_terraform_creates() -> None:
-    """The job name and region are not passed to the VM, so the defaults must be
-    what infra/control-plane/dev creates."""
+    """The defaults an empty VM value falls back to must be what
+    infra/control-plane/dev creates."""
     import re
     from pathlib import Path
 

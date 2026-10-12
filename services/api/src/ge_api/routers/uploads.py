@@ -10,7 +10,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, status
 
-from ge_api.deps import Contributor, CoreServices, DbSession, Storage, UploadSlot
+from ge_api.deps import (
+    Contributor,
+    CoreServices,
+    DbSession,
+    Storage,
+    TargetSlot,
+    UploadSlot,
+)
 from ge_api.routers.bundles import ingest_refusals, ingest_response
 from ge_api.schemas import (
     BundleIngestResponse,
@@ -98,13 +105,14 @@ async def create_upload(
     "/{session_id}/targets",
     response_model=UploadTargetPage,
     summary="Where to send the upload's missing files",
-    responses=_refusals(404),
+    responses=_refusals(404, 429),
 )
 async def list_targets(
     session_id: UUID,
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    _slot: TargetSlot,
     start: Annotated[int, Query(ge=0, le=MAX_BUNDLE_ENTRIES)] = 0,
     limit: Annotated[int, Query(ge=1, le=TARGET_PAGE)] = TARGET_PAGE,
 ) -> UploadTargetPage:

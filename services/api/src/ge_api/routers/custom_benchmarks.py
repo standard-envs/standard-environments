@@ -1,5 +1,5 @@
 """Custom benchmarks, owner-only: another user's answers like a missing one.
-Members arrive through forks or exact owned-version append; reorder adds none."""
+Members arrive through forks, exact owned versions on create or append; reorder adds none."""
 
 from __future__ import annotations
 

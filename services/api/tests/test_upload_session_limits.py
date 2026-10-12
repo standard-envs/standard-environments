@@ -12,7 +12,7 @@ from test_upload_sessions import OTHER, OWNER, TOKEN, _files, _open, _send
 
 import ge_api.services.upload_sessions as sessions
 from ge_api.db.tables import UploadSession, UploadSessionFile
-from ge_api.deps import upload_slot
+from ge_api.deps import target_slot, upload_slot
 from ge_api.services.upload_sessions import staged_name
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
@@ -255,6 +255,52 @@ async def test_opening_an_upload_holds_one_of_the_callers_upload_slots(
     assert refused.status_code == 429, refused.text
     assert "uploads at once" in refused.json()["detail"]
     assert admitted.status_code == 201, admitted.text
+
+
+async def test_reading_targets_holds_one_of_the_callers_target_slots(
+    client, session, users, tmp_path: Path
+) -> None:
+    """With the caller's two target slots held a read is refused (429); it is admitted
+    once one is free."""
+    opened = await _open(client, write_bundle(tmp_path / "bundle"))
+    path = f"/uploads/{opened.json()['session_id']}/targets"
+    caller = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    held = [target_slot(caller), target_slot(caller)]
+    for slot in held:
+        await anext(slot)
+
+    refused = await client.get(path, headers=as_user(OWNER))
+    await held[0].aclose()
+    admitted = await client.get(path, headers=as_user(OWNER))
+    await held[1].aclose()
+
+    assert refused.status_code == 429, refused.text
+    assert "target reads at once" in refused.json()["detail"]
+    assert admitted.status_code == 200, admitted.text
+
+
+async def test_target_urls_are_signed_after_the_session_row_is_released(
+    client, session, users, bundle_storage, monkeypatch, tmp_path: Path
+) -> None:
+    """Signing is a call to IAM per file; it happens with no transaction open, so the
+    row lock a read takes is not held across it and other reads do not queue on it."""
+    opened = await _open(client, write_bundle(tmp_path / "bundle"))
+    open_while_signing: list[bool] = []
+    upload_url = bundle_storage.upload_url
+
+    async def signing(name: str, *, size: int, **kwargs):
+        """Note whether the request's transaction is still open, then sign."""
+        open_while_signing.append(session.in_transaction())
+        return await upload_url(name, size=size, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "upload_url", signing)
+
+    page = await client.get(
+        f"/uploads/{opened.json()['session_id']}/targets", headers=as_user(OWNER)
+    )
+
+    assert page.status_code == 200, page.text
+    assert open_while_signing and not any(open_while_signing)
 
 
 @pytest.mark.parametrize(
