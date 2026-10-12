@@ -1,0 +1,80 @@
+{
+  "source": "codex rollout 01a1308b-4119-78b1-9376-4cf2237c10d0 (trial 15514d03, CAS sha256:19693f30...7760); long texts trimmed, keys and order as recorded",
+  "items": [
+    {
+      "type": "message",
+      "id": "msg_01a1308b-4161-7dc2-b557-d754a61d93e3",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "# Review a change before it is merged\n\nThe git repository at `/workspace/repo` has two commits: `12998e404b8d505056221802db4756d39adbd5a0` (base) and `b27e76080c69c9fe7eb127e1db7f1f9ae692088a` (head)."
+        }
+      ],
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4",
+        "create_time": 1791815795.04182,
+        "content_item_kinds": [
+          "user.text"
+        ]
+      }
+    },
+    {
+      "type": "function_call",
+      "id": "call_00_ET_43et6AojdZ1eBJqbwOXq1402",
+      "name": "exec_command",
+      "arguments": "{\"cmd\": \"cd /workspace && ls -la && wc -l change.diff && cd repo && git log --oneline -5\"}",
+      "call_id": "call_00_ET_43et6AojdZ1eBJqbwOXq1402",
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4"
+      }
+    },
+    {
+      "type": "function_call",
+      "id": "call_01_ET_aC8alZQDw1qoZCt3MBKG0087",
+      "name": "exec_command",
+      "arguments": "{\"cmd\": \"cd /workspace && sed -n '1,200p' change.diff\"}",
+      "call_id": "call_01_ET_aC8alZQDw1qoZCt3MBKG0087",
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4"
+      }
+    },
+    {
+      "type": "message",
+      "id": "msg_7402fcfb-df37-4fee-8dfc-a585d14017e5",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "I'll start by exploring the repository structure and the change diff."
+        }
+      ],
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4",
+        "content_item_kinds": [
+          "unknown"
+        ]
+      }
+    },
+    {
+      "type": "function_call_output",
+      "id": "fco_01a1308b-610e-7a53-9353-c24cd13e0aff",
+      "call_id": "call_00_ET_43et6AojdZ1eBJqbwOXq1402",
+      "output": "Chunk ID: 5fbc4e\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 83\nOutput:\ntotal 40\ndrwxr-xr-x 1 reviewer reviewer  4096 Oct 12 14:35 .\ndrwxr-xr-x 1 root     root      4096",
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4",
+        "create_time": 1791815803.1503603
+      }
+    },
+    {
+      "type": "function_call_output",
+      "id": "fco_01a1308b-610f-7182-adb6-f043885520ec",
+      "call_id": "call_01_ET_aC8alZQDw1qoZCt3MBKG0087",
+      "output": "Chunk ID: 61ae50\nWall time: 0.0000 seconds\nProcess exited with code 0\nOriginal token count: 1606\nOutput:\ndiff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json\nindex 7e",
+      "internal_chat_message_metadata_passthrough": {
+        "turn_id": "01a1308b-412d-7c80-a0c9-378258f730a4",
+        "create_time": 1791815803.1510167
+      }
+    }
+  ]
+}
