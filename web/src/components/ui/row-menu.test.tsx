@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 
 import { RowMenu } from "./row-menu";
 
-/** A menu with one plain action and one disabled danger action. */
+/** A menu with one plain and one danger action, then a control after it, as a row has. */
 function renderMenu() {
   const archive = vi.fn();
   const remove = vi.fn();
@@ -18,6 +18,7 @@ function renderMenu() {
         ]}
       />
       <p>Elsewhere</p>
+      <button type="button">Next row</button>
     </>,
   );
   return { archive, remove };
@@ -66,4 +67,41 @@ it("closes on a press outside it without running anything", async () => {
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(archive).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
+});
+
+it("closes when focus leaves it", async () => {
+  // Review (row menu): a keyboard user who Tabbed out left it open and Escape-less.
+  renderMenu();
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  await user.tab();
+  await user.tab();
+
+  expect(screen.getByRole("button", { name: "Next row" })).toHaveFocus();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("closes when it becomes disabled, so a lock reaches an open menu", async () => {
+  // Review (row menu): a menu opened before a save kept Delete reachable while saving.
+  const items = [{ label: "Delete task…", onSelect: vi.fn(), tone: "danger" as const }];
+  const { rerender } = render(<RowMenu label="Actions for ge-d02" items={items} />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  rerender(<RowMenu label="Actions for ge-d02" items={items} disabled />);
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("leaves the arrow keys alone while the menu is closed", async () => {
+  // Review (row menu): arrows on the closed trigger were swallowed, so the page never scrolled.
+  renderMenu();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  trigger.focus();
+
+  const event = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  trigger.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(false);
 });

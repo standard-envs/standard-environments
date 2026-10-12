@@ -24,6 +24,12 @@ export function RowMenu({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // A lock that arrives while the menu is open closes it, so no action outlives it.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+    if (disabled) setOpen(false);
+  }
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -37,12 +43,16 @@ export function RowMenu({
   useEffect(() => {
     if (!open) return;
     enabledItems()[0]?.focus();
-    /** Closes the menu on a press anywhere outside it. */
-    const outside = (event: MouseEvent) => {
+    /** Closes the menu on a press or a focus anywhere outside it (Tab included). */
+    const outside = (event: Event) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", outside);
-    return () => document.removeEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
+    };
   }, [open]);
 
   /** Arrow keys walk the items; Escape closes and returns focus to the button. */
@@ -52,7 +62,7 @@ export function RowMenu({
       trigger.current?.focus();
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
     event.preventDefault();
     const list = enabledItems();
     const at = list.indexOf(document.activeElement as HTMLButtonElement);

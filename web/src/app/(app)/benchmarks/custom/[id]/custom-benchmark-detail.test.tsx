@@ -1139,7 +1139,6 @@ it("says so when the benchmark is not the caller's", async () => {
   );
 });
 
-/** A finished graded run of a member task, as the runs API returns it. */
 /** Opens a member row's `⋯` menu and picks one of its actions. */
 async function chooseRowAction(user: ReturnType<typeof userEvent.setup>, task: string, action: string) {
   await user.click(await screen.findByRole("button", { name: `Actions for ${task}` }));
@@ -1152,6 +1151,7 @@ async function deleteItem(user: ReturnType<typeof userEvent.setup>, task: string
   return screen.getByRole("menuitem", { name: "Delete task…" });
 }
 
+/** A finished graded run of a member task, as the runs API returns it. */
 function gradedRun(taskId: string): Run {
   return {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
