@@ -23,6 +23,11 @@ verified:
     details: "Attestation only (Version column, 2026-10-12): run-submission.md, which this note depends on, now says the runs table's Version column carries no mark for the row's own version; this note describes no runs table."
     method: "Searched the body for version column, this version, task_version and CompletedRunsTable; the only hits (worker-loop.md) are about installing a version of the API, unrelated. The rest of the note was not re-read."
     status: pass
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
+    method: "Diffed run-submission.md against origin/main: the only change is one verified entry; nothing this note cites from it moved. Not re-read otherwise."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:46:08Z"
     details: "Attestation only: dataset-loading-pipeline.md, which this note depends on, gained only an attestation (the trial detail's regrade-eligibility outage handling). No workflow or schedule changes."

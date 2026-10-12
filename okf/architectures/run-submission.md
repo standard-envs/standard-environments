@@ -4,13 +4,18 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T10:01:10Z"
+timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
   - by: "claude/drop-this-version-marker"
     at: "2026-10-12T10:01:10Z"
     details: "Version column (2026-10-12): the runs-across-versions paragraph says the expansion table's Version column names each run's version with no mark for the row's own version."
     method: "Read that sentence against CompletedRunsTable's showVersion column and task-graded-runs.tsx; the page test 'lists the runs of every version of a member' asserts no 'this version' text, failing before the change and passing after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T10:40:00Z"
