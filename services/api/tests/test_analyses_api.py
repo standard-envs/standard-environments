@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
 )
+from ge_api.services.analyses import MAX_ANALYSIS_JOBS
 from ge_api.testing import as_user, recorded_disk_writes
 from ge_core.ports.runner import RunStatus
 
@@ -401,10 +402,13 @@ def test_a_jobs_target_holds_at_most_200_distinct_jobs() -> None:
 
 
 async def test_the_jobs_cap_answers_422_on_the_wire(client, users) -> None:
-    """The route maps the refusal to 422 before reading any job or the body."""
+    """The upload maps the refusal to 422 before reading any job or the body; reads
+    take any number (PR 827), since a launch does."""
     query = "&".join(f"job_id={uuid4()}" for _ in range(201))
 
-    response = await client.get(f"/analyses?{query}", headers=as_user(OWNER))
+    response = await client.post(
+        f"/analyses?{query}&producer=p", content=b"", headers={**as_user(OWNER), **GZIP}
+    )
 
     assert response.status_code == 422
 
@@ -484,6 +488,30 @@ async def test_a_jobs_analysis_stays_listed_while_its_job_is_retried(
     assert [row["analysis_id"] for row in listed.json()] == [
         published.json()["analysis_id"]
     ]
+
+
+async def test_a_jobs_list_reads_as_many_jobs_as_a_launch_takes(
+    client, session, users
+) -> None:
+    """Codex (PR 827): a launch takes any number of jobs, so the analysis page's list
+    of that same target must not answer 422 past the upload cap."""
+    jobs = [
+        JobSubmission(
+            harbor_job_config={}, submitted_by=OWNER, status=RunStatus.SUCCEEDED
+        )
+        for _ in range(MAX_ANALYSIS_JOBS + 1)
+    ]
+    session.add_all(jobs)
+    await session.commit()
+
+    listed = await client.get(
+        "/analyses",
+        params=[("job_id", str(job.job_id)) for job in jobs],
+        headers=as_user(OWNER),
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == []
 
 
 async def test_a_revision_names_only_a_round(

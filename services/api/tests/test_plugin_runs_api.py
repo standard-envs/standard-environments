@@ -630,6 +630,49 @@ async def test_the_legacy_round_route_lists_only_published_analyses(
     assert listed.json() == []
 
 
+async def test_the_legacy_round_route_limits_published_reports_not_launches(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """`limit` counts published reports: a newer queued launch does not push an older
+    ready report off a page of one."""
+    from datetime import timedelta
+
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    queued = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert queued is not None
+    ready = Analysis(
+        target_kind=queued.target_kind,
+        round_id=queued.round_id,
+        round_revision=queued.round_revision,
+        membership_digest=queued.membership_digest,
+        manifest_digest="sha256:" + "a" * 64,
+        file_count=1,
+        unpacked_bytes=1,
+        producer="run-analysis@1",
+        submitted_by=OWNER,
+        created_at=queued.created_at - timedelta(hours=1),
+    )
+    session.add(ready)
+    await session.commit()
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses",
+        params={"limit": 1},
+        headers=as_user(OWNER),
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [row["analysis_id"] for row in listed.json()] == [str(ready.analysis_id)]
+
+
 async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
     client, session, users
 ) -> None:

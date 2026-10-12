@@ -322,13 +322,20 @@ async def analysis_facts(
 
 
 async def list_analyses(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    limit: int,
+    only: AnalysisStatus | None = None,
 ) -> list[tuple[Analysis, str | None]]:
-    """The target's newest *limit* analyses with publishers' names; for a job, only
-    `jobs` analyses naming the caller's jobs alone (any, for an admin)."""
+    """The target's newest *limit* analyses (of status *only* if given) with publishers'
+    names; for a job, `jobs` analyses of only the caller's jobs (any, for admins)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
+    if only is not None:
+        query = query.where(Analysis.status == only)
     if spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
     elif spec.kind is AnalysisTarget.RUN_GROUP:

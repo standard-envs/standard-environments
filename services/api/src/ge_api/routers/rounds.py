@@ -112,5 +112,6 @@ async def list_round_analyses(
     """Every signed-in member reads every round analysis, as the leaderboard; this route
     predates in-app runs, so it lists published reports only, each with its files."""
     spec = target_spec(round_id=round_id, group_id=None, job_ids=[])
-    rows = await readable_analyses(session, spec, principal, limit)
-    return [row for row in rows if row.status == AnalysisStatus.READY]
+    return await readable_analyses(
+        session, spec, principal, limit, only=AnalysisStatus.READY
+    )

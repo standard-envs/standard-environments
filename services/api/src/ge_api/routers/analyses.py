@@ -10,7 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from ge_api.analysis_targets import ANALYZE_PLUGIN
+from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     ApiConfig,
@@ -233,11 +233,15 @@ async def publish(
 
 
 async def readable_analyses(
-    session: DbSession, spec: AnalysisTargetSpec, principal: Principal, limit: int
+    session: DbSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    limit: int,
+    only: AnalysisStatus | None = None,
 ) -> list[AnalysisRead]:
-    """The target's newest analyses the caller may read, newest first."""
+    """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, principal, limit=limit)
+    listed = await list_analyses(session, spec, principal, limit=limit, only=only)
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
@@ -302,9 +306,9 @@ async def list_target_analyses(
     # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AnalysisRead]:
-    """The newest *limit* analyses of one target; for jobs, every analysis that read
-    any of them, and only those the caller may read."""
-    spec = _spec(round_id, group_id, job_ids)
+    """The newest *limit* analyses of one target the caller may read; for jobs, every
+    analysis that read any of them, uncapped since a launch takes any number."""
+    spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(session, spec, principal, limit)
 
 
