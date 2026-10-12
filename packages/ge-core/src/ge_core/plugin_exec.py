@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -354,7 +355,10 @@ def _trace_files(
         ]
     files = []
     for name, path in found:
-        info = path.lstat()
+        try:
+            info = path.lstat()
+        except OSError:
+            continue  # gone since the check: nothing to keep
         files.append((name, path, (info.st_dev, info.st_ino)))
     return files
 
@@ -387,7 +391,7 @@ async def store_traces(
             try:
                 # An agent outliving a timeout may swap a link in after the check: the
                 # file opened must be the one checked, or it is not kept.
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
                 with (
                     open(
                         os.open(path, flags), encoding="utf-8", errors="replace"
@@ -395,7 +399,9 @@ async def store_traces(
                     masked.open("w", encoding="utf-8") as target,
                 ):
                     opened = os.fstat(source.fileno())
-                    if (opened.st_dev, opened.st_ino) != identity:
+                    if not stat.S_ISREG(opened.st_mode) or (
+                        (opened.st_dev, opened.st_ino) != identity
+                    ):
                         raise ValueError("not the file that was checked")
                     for line in source:
                         target.write(_masked(line, material))
@@ -608,14 +614,18 @@ async def run_plugin(
             return PluginResult(exit_code=0, report=report, usage=usage, error=error)
         finally:
             if traces is not None:
-                await store_traces(
-                    order.analysis_id,
-                    home=home,
-                    logs=logs,
-                    globs=row.run.traces,
-                    material=material,
-                    store=traces,
-                )
+                try:
+                    await store_traces(
+                        order.analysis_id,
+                        home=home,
+                        logs=logs,
+                        globs=row.run.traces,
+                        material=material,
+                        store=traces,
+                    )
+                except Exception as exc:
+                    # Lost traces cost the trace; never the run's result.
+                    logger.warning("traces not kept: %s", type(exc).__name__)
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)
