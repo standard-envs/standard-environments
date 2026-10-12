@@ -1,0 +1,80 @@
+---
+type: architecture
+title: "The code-review plugin and its evals"
+description: "The review team general-environments runs on its own pull requests (a GitHub Action over seven Codex reviewers and a validator), and the multi-step Harbor evals that measure it."
+status: draft
+tags: [code-review, ci, evals, multi-step, rewardkit]
+sources:
+  - resource: "packages/plugins/code-review/README.md"
+  - resource: "packages/plugins/code-review/ACTION.md"
+  - resource: ".github/workflows/code-review.yml"
+  - resource: ".github/workflows/code-review-base-change.yml"
+verified:
+  by: "claude/okf-code-review-plugin"
+  at: "2026-10-12T04:30:00Z"
+  method: "Covers narrowed to code (2026-10-12, PR 851): the covers list now matches the coverage policy's required code paths, so a .md prompt template maps to no note; test_okf_requires_the_code_review_plugins_code_but_not_its_prompts failed with the wider covers and passes. New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review rounds on PR 847 corrected the validator and reviewer-independence sentences, the reviewer-step check (read against the generator's reviewer check script) and dropped the case count. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
+  status: pass
+stale_after: "2027-04-01"
+related:
+  - "okf/architectures/prompt-workspaces.md"
+  - "okf/architectures/repo-sources.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/schemas/ctrf-test-results.md"
+depends_on: []
+# Code only, the same paths okf/coverage-policy.json requires. The prompts (skills and .md templates)
+# and the generated evals are left out on purpose: a prompt edit (often from the Prompts tab) changes
+# no architecture, and covering them would make every prompt edit need an OKF update.
+covers:
+  - "packages/plugins/code-review/action.yml"
+  - "packages/plugins/code-review/run-review.sh"
+  - "packages/plugins/code-review/ge.toml"
+  - "packages/plugins/code-review/src/review_core/**/*.py"
+  - "packages/plugins/code-review/src/review_core/**/*.toml"
+  - "packages/plugins/code-review/src/review_core/**/*.json"
+  - "packages/plugins/code-review/generator/*.py"
+  - "packages/plugins/code-review/generator/*.toml"
+  - "packages/plugins/code-review/generator/rubric/*.py"
+  - "packages/plugins/code-review/generator/rubric/*.sh"
+  - "packages/plugins/code-review/generator/team/*.py"
+  - ".github/workflows/code-review.yml"
+  - ".github/workflows/code-review-base-change.yml"
+---
+
+`packages/plugins/code-review` is the pull-request review general-environments runs on itself, and the evals that measure that review. The workflow runs this folder as its action, so a pull request that edits a prompt here is reviewed by the edited prompt. General-environments maintains this copy. `davidbzyk/code_review` (public) and `code_review_private` are where it started, and changes there are ported here by hand.
+
+## The review team
+
+Nine skills in `src/plugin/skills/` make up the team:
+
+- An orchestrator starts seven reviewers in parallel: security, tests, correctness, architecture, code quality, compliance and language. Each reviewer writes `findings.<reviewer>.json`.
+- The orchestrator gives every reviewer the same fixed message and adds nothing else, so the message never passes on what another reviewer found. That is a prompt rule, not isolation: the reviewers share the checkout and the findings folder, so one could read a file a peer already wrote. Guidance meant for the reviewers belongs in their skills or in that message, not in the orchestrator's own text.
+- `review_core/aggregator` (`aggregate.py first-pass` and `finalize`) merges, de-duplicates and ranks the findings.
+- The validator skill checks only P0 and P1 findings (`VALIDATED_SEVERITIES` in `aggregator/validate.py`). `finalize` drops the ones it declines and keeps every other finding. A P0 or P1 left without an upheld verdict (no `validation.json`, a broken one, or a skipped finding) stays in and marks the run partial.
+
+## How a pull request is reviewed (CI)
+
+- **Triggers.** `.github/workflows/code-review.yml` runs on `opened`, `synchronize`, `reopened` and `ready_for_review`.
+- **What is skipped.** Drafts, forks and Dependabot are skipped by the job's `if:`. Forks and Dependabot get no secrets anyway.
+- **Concurrency.** The `review` job has a job-level concurrency group, `code-review-<pr>`, so a newer push cancels the older review.
+- **Base-branch changes.** `.github/workflows/code-review-base-change.yml` is the only workflow that listens for `edited`. Its `rereview` job calls `code-review.yml` (`workflow_call`, `secrets: inherit`) only when `github.event.changes.base` is set, for example when Graphite moves a stacked PR onto main. A title or body edit therefore skips only `rereview`. It can't cancel a running review (PR 837) or post a skipped `review` check over the real one (PR 842).
+- **Running the review.** The job checks out the PR head without persisting the token. `action.yml` installs the pinned Codex CLI and runs `run-review.sh`, which:
+  - copies the tool outside the checkout;
+  - reviews the files changed since the merge base, skipping files `.gitattributes` marks `linguist-generated` or `linguist-vendored` (read from the base), so the generated evals are never reviewed;
+  - runs the team with the GitHub token removed from its environment;
+  - posts one review with inline comments, plus a summary comment that is updated on every push, through `review_core.ci.github`. That step refuses to post text containing the Codex login, the API key or the token.
+- **Signing in.** `CODE_REVIEW_AUTH` (a repository variable) picks how Codex signs in: the ChatGPT subscription (the `CODEX_AUTH_JSON_B64` secret) or an API key (`OPENAI_API_KEY`).
+
+## The evals
+
+`evals/team-tasks/<case>/` holds one multi-step Harbor task per case under `generator/cases/`. Each case is a general-environments PR with accepted review comments (`generator/cases/<slug>/golden.json`).
+
+- **Steps.** Each task has seven reviewer steps (each a fresh agent session given the orchestrator's message) and then a validator step. `multi_step_reward_strategy = "final"`, so the trial's reward is the validator step's.
+- **Reviewer steps.** Their checks run in the shared container and only confirm that the reviewer wrote a JSON object with a `findings` list. The entries are not validated there, so a step can score 1.0 on output the aggregator later rejects. The step rewards don't count toward the trial's reward, which is the validator step's.
+- **Validator step.** It has a separate verifier, built from `steps/validator/tests/`, so the rubric never exists in the agent's container. Its `finish.py` runs Reward Kit with one binary judge criterion per golden issue, and the weighted mean is the recall reward. `REWARDKIT_JUDGE` and `REWARDKIT_MODEL` pick the judge, which should come from a different model family than the reviewers.
+- **Grader output.** `finish.py` writes Reward Kit's `reward-details.json` unwrapped, in the shape `okf/schemas/ctrf-test-results.md` documents, so the platform lists each criterion. When no judge ran (no findings file, or an empty list), it writes `{"recall": {"score": 0, "criteria": [], "note": …}}` (PR 841).
+- **Where they run.** On GCP Batch these tasks run as one phase, graded on the agent VM, because Harbor can't regrade a multi-step task from recorded artifacts (PR 840, `okf/architectures/two-vm-gcp-batch.md`).
+- **Regenerating.** The tasks are generated and never edited by hand. `python3 packages/plugins/code-review/generator/generate.py` rewrites all of them from the skills and the case folders, and a second run changes nothing. `tests/test_generator.py::test_the_committed_evals_match_a_fresh_regeneration` fails when the committed tasks differ from a fresh run, so a prompt edit that skipped regeneration is red before it is pushed.
+- **What the platform reads.** `ge.toml` names three things:
+  - the generate command and its output folder;
+  - the pipeline digest, which moves when the plugin, `review_core` or the generator changes;
+  - the prompt folders. `[prompts].mirrors` makes the Prompts tab write an edited skill into every task's baked copy too (`okf/architectures/prompt-workspaces.md`).

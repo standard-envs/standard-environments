@@ -127,23 +127,23 @@ export function runSkillOverlayLabel(run: Run): string | null {
   return run.skillOverlay ? `prompts: ${skillOverlayName(run.skillOverlay)}` : null;
 }
 
-/** Completed runs as a table; with `currentTaskId`, a Version column marks each run's version. */
+/** Completed runs as a table; with `showVersion`, a Version column names each run's version. */
 export function CompletedRunsTable({
   runs,
   ariaLabel,
   showTask = false,
-  currentTaskId,
+  showVersion = false,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
   showTask?: boolean;
   /** Set for one task's runs across its versions: each row names the version it ran. */
-  currentTaskId?: string;
+  showVersion?: boolean;
 }) {
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
-    ...(currentTaskId ? ["Version"] : []),
+    ...(showVersion ? ["Version"] : []),
     "Runtime",
     "Model",
     "Harness",
@@ -196,12 +196,9 @@ export function CompletedRunsTable({
                     ) : run.taskName ?? "—"}
                   </td>
                 ) : null}
-                {currentTaskId ? (
+                {showVersion ? (
                   <td className="whitespace-nowrap px-3 py-2">
                     {run.taskVersion === null ? "—" : `v${run.taskVersion}`}
-                    {run.taskId === currentTaskId ? (
-                      <span className="text-faint"> · this version</span>
-                    ) : null}
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">{runtime}</td>

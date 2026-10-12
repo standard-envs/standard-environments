@@ -7,6 +7,16 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
+  - by: "claude/drop-this-version-marker"
+    at: "2026-10-12T10:01:10Z"
+    details: "Version column (2026-10-12): the runs-across-versions paragraph says the expansion table's Version column names each run's version with no mark for the row's own version."
+    method: "Read that sentence against CompletedRunsTable's showVersion column and task-graded-runs.tsx; the page test 'lists the runs of every version of a member' asserts no 'this version' text, failing before the change and passing after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T10:40:00Z"
     details: "Check skill layout (2026-10-12): the final check's skill copy now holds SKILL.md and VERSION beside the folders, laid out by run_plugins.copy_skill as publish_skill stores it."
@@ -1239,8 +1249,8 @@ version still shows the earlier versions' scores. Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes
 nothing, and an asked id resolves to its family only when the caller can see that task
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
-runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it,
-marking the asked version "this version". Plain `GET /runs?task_id=` still reads one version.
+runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
+(`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 
 ## Custom benchmark runs
 
