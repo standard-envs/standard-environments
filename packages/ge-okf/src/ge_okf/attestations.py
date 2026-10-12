@@ -91,6 +91,8 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         )
     if kind == "reread" and status not in CONFIRMING:
         faults.append("a reread record has `status: pass` or `warning`")
+    if kind == "reread" and method.startswith(DEPENDENCY_PREFIX):
+        faults.append(f"a reread record's method does not start `{DEPENDENCY_PREFIX}`")
     return faults
 
 
@@ -135,7 +137,14 @@ def load_attestations(
     """Valid records of the bundle's attestation files, and the faults in the rest."""
     records: list[AttestationRecord] = []
     problems: list[AttestationProblem] = []
-    for path in sorted((okf_dir / ATTESTATIONS_DIR).glob("*.yaml")):
+    folder = okf_dir / ATTESTATIONS_DIR
+    if folder.is_symlink() or (
+        folder.exists() and folder.resolve().parent != okf_dir.resolve()
+    ):
+        # Nothing is listed or read through a link that leaves the bundle.
+        source = folder.relative_to(okf_dir.parent).as_posix()
+        return records, [AttestationProblem(source, "is a symlink and is not read")]
+    for path in sorted(folder.glob("*.yaml")):
         source = path.relative_to(okf_dir.parent).as_posix()
         if path.is_symlink():
             # Never read through a planted link: its contents could reach a report.

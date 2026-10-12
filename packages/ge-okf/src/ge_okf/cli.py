@@ -360,6 +360,12 @@ def attest_cmd(
     text = method
     if dependency_only and not method.startswith(DEPENDENCY_PREFIX):
         text = f"{DEPENDENCY_PREFIX} {method}"
+    if not dependency_only and method.startswith(DEPENDENCY_PREFIX):
+        err_console.print(
+            f"[bold red]error:[/bold red] a re-read method does not start "
+            f"{DEPENDENCY_PREFIX!r}; use --dependency-only."
+        )
+        raise typer.Exit(code=2)
     if not method.removeprefix(DEPENDENCY_PREFIX).strip():
         err_console.print("[bold red]error:[/bold red] --method says nothing.")
         raise typer.Exit(code=2)

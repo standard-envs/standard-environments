@@ -588,3 +588,35 @@ def test_a_non_yaml_file_under_the_attestation_folder_is_still_a_source_change(
     report = check_impact(repository / "okf", base=base, workspace_root=repository)
 
     assert "okf/attestations/notes.txt" in report.unmapped_paths
+
+
+def test_a_symlinked_attestation_folder_is_not_listed_or_read(tmp_path: Path) -> None:
+    """A link in place of the folder is reported once; nothing behind it is opened."""
+    okf = _bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.yaml").write_text(PASS, encoding="utf-8")
+    (okf / "attestations").symlink_to(outside)
+
+    records, problems = load_attestations(okf)
+
+    assert records == [] and "symlink" in problems[0].message
+
+
+def test_a_reread_record_cannot_carry_the_dependency_only_prefix(
+    tmp_path: Path,
+) -> None:
+    """The prefix marks a record that read nothing; a re-read may not borrow it."""
+    okf = _bundle(tmp_path)
+    prefixed = PASS.replace("Read the passage", "Dependency-only: Read the passage")
+    _attest(okf, prefixed)
+
+    records, problems = load_attestations(okf)
+    result = runner.invoke(
+        app,
+        ["attest", str(tmp_path / NOTE), "--by", "b", "--name", "n"]
+        + ["--method", "Dependency-only: searched", "--okf", str(okf)],
+    )
+
+    assert records == [] and "does not start" in problems[0].message
+    assert result.exit_code == 2

@@ -47,3 +47,10 @@
   status: pass
   method: "Read the Attestation files section against attestations.py (attestation_path reuse, symlink skip) and impact.py (_base_records over every attestation file at the merge base, yaml-only exclusion); four new test_attestations tests fail on fcc2d173c and pass here. Passages outside that section were not re-read."
   details: "Review round 3: impact compares against all base records; symlinked attestation files are not read; a branch keeps one file."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/lane5"
+  at: "2026-10-12T14:52:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attestations.py (_faults prefix rule, load_attestations folder check) and cli.py attest_cmd; two new test_attestations tests fail on d05be467e and pass here. The rest of the note was not re-read."
+  details: "Review round 4: a symlinked attestations folder is not read; a reread method may not start Dependency-only:."

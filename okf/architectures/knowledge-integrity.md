@@ -46,7 +46,7 @@ branches whose names slug alike in files of their own),
 written with `uv run ge-okf attest` and never in a note's `verified:` block, so two PRs
 never edit the same lines. Each record names a note (`note`), `by`, `at`, a `kind` and a
 `method`. A `reread` record says the note was read against the code and has `status:
-pass` or `warning`. A `dependency-only` record is for a note the impact check names only
+pass` or `warning` and a `method` that never starts `Dependency-only:`. A symlinked attestations folder or file is reported (ATT-001) and not read. A `dependency-only` record is for a note the impact check names only
 because something it depends on changed: `status: unknown`, and a `method` starting
 `Dependency-only:` that says what was searched and what was not read. It claims no
 re-verification.
