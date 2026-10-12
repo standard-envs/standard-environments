@@ -124,4 +124,11 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
   expect(fetchFile).toHaveBeenCalledWith(analysisId, "traces/home/.codex/sessions/rollout-a.jsonl.trajectory.json");
   expect(saved).toHaveBeenCalledWith("x.json", blob);
   expect(screen.getByRole("link", { name: "open the report" })).toHaveAttribute("href", `/benchmarks/analyses/${analysisId}`);
+
+  const zip = new Blob(["PK"]);
+  const fetchAll = vi.spyOn(pluginsApi, "fetchPluginRunArchive").mockResolvedValue({ filename: "run.zip", blob: zip });
+  await user.click(screen.getByRole("button", { name: "download all (.zip)" }));
+
+  expect(fetchAll).toHaveBeenCalledWith(analysisId);
+  expect(saved).toHaveBeenCalledWith("run.zip", zip);
 });

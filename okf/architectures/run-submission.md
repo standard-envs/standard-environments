@@ -2313,8 +2313,10 @@ fails to upload is logged and never fails the run.
 Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
 plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
 `plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
-an attachment, never read whole. Each is admin-only, returns 404 for an upload or a path
-that leaves the folder, and reads the CAS bucket with the API's own account.
+an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` streams the whole
+folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
+and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
+or a path that leaves the folder, and reads the CAS bucket with the API's own account.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

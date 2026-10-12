@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-archive"
+  at: "2026-10-12T23:21:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings \u2192 Plugins run-files paragraph against routers/settings.py (list, per-file download and the new archive route with zipped_run_files)."
+  details: "Adds GET /settings/plugins/runs/{id}/archive, a streamed zip of the run folder."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/plugin-run-archive"
+  at: "2026-10-12T23:21:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin, archive and the plugin-run routes: no mention in either body, only in earlier attestation records in their frontmatter. Did not re-read their API-key and harness sections, which this change does not touch."
+  details: "settings.py gained only the plugin-run archive route and its zip helper."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/plugin-run-archive"
+  at: "2026-10-12T23:21:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin, archive and the plugin-run routes: no mention in either body, only in earlier attestation records in their frontmatter. Did not re-read their API-key and harness sections, which this change does not touch."
+  details: "settings.py gained only the plugin-run archive route and its zip helper."

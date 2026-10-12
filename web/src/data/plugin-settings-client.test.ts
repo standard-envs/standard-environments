@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
   fetchPluginRuns,
@@ -129,5 +130,16 @@ describe("plugin run reads", () => {
 
     stubFetch(new Response("no", { status: 404 }));
     await expect(fetchPluginRunFile(ANALYSIS, "result.json")).rejects.toThrow("Download failed (404).");
+  });
+
+  it("downloads the whole run as one zip named for it, and fails on an error", async () => {
+    const urls = stubFetch(new Response("PK"));
+    const got = await fetchPluginRunArchive(ANALYSIS);
+
+    expect(urls).toEqual([`/api/ge/settings/plugins/runs/${ANALYSIS}/archive`]);
+    expect(got.filename).toBe(`plugin-run-${ANALYSIS}.zip`);
+
+    stubFetch(new Response("nothing kept yet", { status: 404 }));
+    await expect(fetchPluginRunArchive(ANALYSIS)).rejects.toThrow("Download failed (404).");
   });
 });
