@@ -20,10 +20,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  - by: "claude/benchmark-row-menu"
-    at: "2026-10-12T10:08:33Z"
-    details: "Row menu (2026-10-12): the member-table bullet says a row shows move and a ⋯ menu (RowMenu, actions given as a list) holding Remove from benchmark and Delete task…, instead of × and Delete buttons."
-    method: "Read the bullet against custom-benchmark-detail.tsx's actions cell and components/ui/row-menu.tsx; the page test 'keeps a row's destructive actions in its menu, not on the row' fails on main's page and passes after, and row-menu.test.tsx covers open, arrows, Escape and outside press. The rest of the note was not re-read."
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T23:14:12Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a first launch under a rerun's key is a 409 also when it repeats the rerun's launch exactly."
+    method: "Read against services/run_group_reruns.require_rerun_of and its two calls in routers/run_group_reruns; test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_either covers it. The rest of the note was not re-read."
     status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T05:47:05Z"
@@ -39,6 +39,15 @@ verified:
     at: "2026-10-12T04:55:51Z"
     details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says the page rereads the task list, the repository import views and every run and run-group read after a delete."
     method: "Read the sentence against refreshAfterDelete in custom-benchmark-detail.tsx; the page test 'deletes a task version only after a preview' fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
+    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
@@ -74,10 +83,6 @@ verified:
     at: "2026-10-11T11:23:39Z"
     details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
     method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
-  - by: "claude/in-app-plugins"
-    at: "2026-10-11T17:37:40Z"
-    details: "In-app plugins (2026-10-11): the Runs paragraph says the card's Analyze latest run launches over the newest run group, finished or not."
-    method: "Read the sentence against AnalyzeBenchmark in analyze-control.tsx and its test; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T07:11:58Z"
@@ -368,7 +373,9 @@ answers with that rerun before anything else is read, the same key on another ru
 reruns that run, and a key a first launch used never answers with that launch. A rerun's
 stored launch carries `rerun_of` (the run or comparison it reran), which only the server
 writes, and only a group carrying it replays: a first launch that happens to sit under a
-rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
+rerun's stored key is a key conflict (409), never passed off as the rerun, also when it
+repeats the rerun's launch exactly (the rerun route checks the mark on what its submit
+answered with). A launch
 that selected all of its source runs all of it again, members added since included;
 a dataset subset runs the same task ids; a custom benchmark subset, even one that
 named every member, runs one member per task it ran: that version while it is still

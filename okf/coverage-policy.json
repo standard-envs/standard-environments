@@ -31,6 +31,7 @@
     "packages/plugins/code-review/ge.toml",
     "packages/plugins/code-review/generator/*.py",
     "packages/plugins/code-review/generator/*.toml",
+    "packages/plugins/code-review/generator/exclude.txt",
     "packages/plugins/code-review/generator/rubric/*.py",
     "packages/plugins/code-review/generator/rubric/*.sh",
     "packages/plugins/code-review/generator/team/*.py",
