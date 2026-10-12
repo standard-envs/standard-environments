@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 import type { LaunchOptions, RunTargetSelection } from "@/contracts";
+import type { AnalysisStatus, AnalysisTargetKind } from "@/data/analyses-client";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -132,8 +133,8 @@ export async function savePluginSettings(plugin: string, write: PluginSettingsWr
 /** One launched run of a plugin, as the admin's list of recent runs shows it. */
 export interface PluginRun {
   readonly analysisId: string;
-  readonly targetKind: string;
-  readonly status: string;
+  readonly targetKind: AnalysisTargetKind;
+  readonly status: AnalysisStatus;
   readonly producer: string;
   readonly model: string | null;
   readonly error: string | null;
@@ -142,8 +143,8 @@ export interface PluginRun {
 
 const pluginRunWireSchema = z.object({
   analysis_id: z.string(),
-  target_kind: z.string(),
-  status: z.string(),
+  target_kind: z.enum(["round", "run_group", "jobs"]),
+  status: z.enum(["queued", "ready", "failed", "cancelled"]),
   producer: z.string(),
   model: z.string().nullable(),
   error: z.string().nullable(),
@@ -170,6 +171,7 @@ export async function fetchPluginRuns(plugin: string, signal?: AbortSignal): Pro
     }));
 }
 
+/** The API path of the folder a run's kept files sit in. */
 function runFilesPath(analysisId: string): string {
   return `${API_BASE_URL}/settings/plugins/runs/${encodeURIComponent(analysisId)}/files`;
 }

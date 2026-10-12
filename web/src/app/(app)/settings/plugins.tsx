@@ -201,6 +201,7 @@ function RunFiles({ run }: { run: PluginRun }) {
     queryFn: ({ signal }) => fetchPluginRunFiles(run.analysisId, signal),
     enabled: open,
   });
+  /** Save one kept file under its run's name, or show why it could not be read. */
   const download = async (path: string) => {
     setFailed(null);
     try {

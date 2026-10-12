@@ -461,6 +461,9 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
         end = text.find(_KEY_END, begin) if begin >= 0 else -1
         if begin >= 0 and (end < 0 or text.find("\n", end) < 0):
             cut = min(cut, text.rfind("\n", 0, begin))  # a key block is masked whole
+        # Every read without a newline checks the hold below, so a line that ends in one
+        # was already cut within it (Codex, PR 883, shown invalid): no carry passes
+        # TRACE_HOLD + TRACE_CHUNK.
         if cut < 0:
             if len(text) < TRACE_HOLD:
                 carry = text  # a shape can span spaces and quotes: mask the line whole

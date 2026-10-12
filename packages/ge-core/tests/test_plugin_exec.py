@@ -1215,6 +1215,34 @@ async def test_a_hard_link_to_a_kept_rollout_is_not_kept_again(tmp_path: Path) -
     assert len(rollouts) == 2
 
 
+def test_a_long_line_ending_in_a_newline_is_still_cut_within_the_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 883, shown invalid): each read without a newline checks the hold, so a
+    long line is cut before its newline arrives; no write passes hold plus one read."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 16)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    writes: list[int] = []
+
+    class _Sizes(io.StringIO):
+        """A target recording the size of each write."""
+
+        def write(self, text: str) -> int:
+            """Record *text*'s length, then keep it."""
+            writes.append(len(text))
+            return super().write(text)
+
+    target = _Sizes()
+    line = ("word " * 200) + "\n"
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+
+    assert target.getvalue() == line and max(writes) <= 64 + 16
+
+
 def test_a_key_block_crossing_a_read_is_masked_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

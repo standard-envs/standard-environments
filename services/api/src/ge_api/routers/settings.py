@@ -124,6 +124,9 @@ from ge_core.models.model_providers import (
     DeliveryMode,
     gateway_only_credential_providers,
 )
+
+# Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
+# already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
 from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import Plugin
