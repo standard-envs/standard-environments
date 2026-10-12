@@ -187,13 +187,18 @@ def write_ge_case(slug: str, pr: int, case: dict, golden: dict, intent: str,
     folder = cases / slug
     if folder.exists():
         raise CaseError(f"{folder} already exists")
+    files = {  # every file's text is built first, so a bad input leaves no folder behind
+        "case.toml": f'pr = {pr}\nset = "dev"\nbase = "{case["base"]}"\nhead = "{case["head"]}"\n',
+        "golden.json": json.dumps(golden, indent=2) + "\n",
+        "intent.md": intent.rstrip("\n") + "\n",
+    }
     folder.mkdir(parents=True)
-    (folder / "case.toml").write_text(
-        f'pr = {pr}\nset = "dev"\nbase = "{case["base"]}"\nhead = "{case["head"]}"\n',
-        encoding="utf-8",
-    )
-    (folder / "golden.json").write_text(json.dumps(golden, indent=2) + "\n", encoding="utf-8")
-    (folder / "intent.md").write_text(intent.rstrip("\n") + "\n", encoding="utf-8")
+    try:
+        for name, text in files.items():
+            (folder / name).write_text(text, encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return folder
 
 

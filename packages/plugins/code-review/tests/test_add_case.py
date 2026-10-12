@@ -396,6 +396,22 @@ def test_republishing_replaces_the_public_tasks_with_no_stale_file_left(tmp_path
         assert (public / evals / "vo-x9" / "task.toml").read_text() == "new\n"
 
 
+def test_a_ge_case_that_fails_to_write_leaves_no_folder_and_can_be_retried(tmp_path):
+    """A case.json without its head commit refuses before any file exists; a fixed retry works."""
+    cases = tmp_path / "cases"
+    golden = json.loads((GE_D02 / "golden.json").read_text(encoding="utf-8"))
+    case = {"base": "a" * 40}
+    with pytest.raises((ADD.CaseError, KeyError)):
+        ADD.write_ge_case("ge-x1", 1, case, golden, "Intent.\n", cases)
+    assert not (cases / "ge-x1").exists()
+    ADD.write_ge_case("ge-x1", 1, {**case, "head": "b" * 40}, golden, "Intent.\n", cases)
+    assert sorted(p.name for p in (cases / "ge-x1").iterdir()) == [
+        "case.toml",
+        "golden.json",
+        "intent.md",
+    ]
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""
