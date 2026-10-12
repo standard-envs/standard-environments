@@ -889,6 +889,11 @@ class GcsStorage:
             return await self.put_bytes(data, content_type=content_type)
         staging = self._upload_blob(f"staging/{uuid.uuid4().hex}")
         hashing = HashingReader(reader, md5=True)
+        if self._credentials is not None:
+            # The stream is read once, so the upload is never retried; its token is.
+            await self._call(
+                self._fresh_token, self._credentials, self._credential_refresh
+            )
         try:
             async with self._operations:
                 await asyncio.to_thread(
@@ -1073,6 +1078,17 @@ class GcsStorage:
             page_token = next_page_token
 
     @staticmethod
+    def _fresh_token(credentials: Credentials, refresh_lock: Any) -> str:
+        """A current access token, refreshing expired ADC credentials under the lock."""
+        with refresh_lock:
+            if not credentials.valid:
+                credentials.refresh(Request())
+            access_token = credentials.token
+        if not isinstance(access_token, str) or not access_token:
+            raise RefreshError("ADC credentials did not provide an access token")
+        return access_token
+
+    @staticmethod
     def _generate_signed_url(
         blob: Any,
         credentials: Credentials,
@@ -1080,12 +1096,7 @@ class GcsStorage:
         signing_service_account: str,
         expires_seconds: int,
     ) -> str:
-        with refresh_lock:
-            if not credentials.valid:
-                credentials.refresh(Request())
-            access_token = credentials.token
-        if not isinstance(access_token, str) or not access_token:
-            raise RefreshError("ADC credentials did not provide an access token")
+        access_token = GcsStorage._fresh_token(credentials, refresh_lock)
         return str(
             blob.generate_signed_url(
                 version="v4",

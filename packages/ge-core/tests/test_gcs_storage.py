@@ -1499,3 +1499,45 @@ def test_fake_blob_delete_takes_the_real_parameters() -> None:
 
     real = list(inspect.signature(Blob.delete).parameters)
     assert list(inspect.signature(FakeBlob.delete).parameters) == real
+
+
+async def test_a_streamed_upload_retries_a_token_refresh_that_loses_the_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 846): a stream over 2 MiB is read once, so its upload is never
+    retried; an expired token's refresh is retried before the upload starts."""
+    import io
+
+    from gcs_test_support import FakeBlob
+    from google.auth.exceptions import TransportError
+
+    class FlakyRefresh(AdcLikeCredentials):
+        """Expired credentials whose first refresh loses its route."""
+
+        def refresh(self, request: object) -> None:
+            """Raises on the first call, then refreshes as ADC does."""
+            if not self.refresh_requests:
+                self.refresh_requests.append(request)
+                raise TransportError("No route to host")
+            super().refresh(request)
+
+    credentials = FlakyRefresh(valid=False)
+    upload = FakeBlob.upload_from_file
+
+    def refreshing_upload(self, file_obj, **kwargs):
+        """google-cloud refreshes an expired token inside the upload itself."""
+        if not credentials.valid:
+            credentials.refresh(object())
+        return upload(self, file_obj, **kwargs)
+
+    monkeypatch.setattr(FakeBlob, "upload_from_file", refreshing_upload)
+    client = FakeStorageClient()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, credentials=credentials
+    )
+    data = b"x" * (3 * 1024 * 1024)
+
+    stored = await storage.put_stream(io.BytesIO(data), size=len(data))
+
+    assert stored.digest == digest_of(data)
+    assert client.bucket(BUCKET).bytes_for(stored.digest) == data
