@@ -85,6 +85,24 @@ def test_a_python_import_in_a_dockerfile_heredoc_is_not_an_image(tmp_path) -> No
     assert local_image_references(tmp_path) == ["python:3.12-slim"]
 
 
+def test_dockerfile_froms_are_read_by_instruction(tmp_path) -> None:
+    """A heredoc's SQL `FROM users;` is no image; a continued FROM still is one; a
+    Dockerfile that will not parse is still read line by line."""
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(BASE + "[environment]\n")
+    dockerfile = tmp_path / "environment" / "Dockerfile"
+    dockerfile.write_text(
+        "FROM ubuntu:24.04 \\\n  AS base\n"
+        "RUN psql <<'SQL'\nSELECT *\nFROM users;\nSQL\n"
+    )
+    assert local_image_references(tmp_path) == ["ubuntu:24.04"]
+
+    dockerfile.write_text("FROM alpine:3.22\nRUN cat <<'EOF'\nunterminated\n")
+    assert local_image_references(tmp_path) == ["alpine:3.22"]
+
+
 def test_a_prebuilt_docker_image_skips_its_roles_dockerfile(tmp_path) -> None:
     """Harbor pulls `docker_image` and never builds that role's Dockerfile."""
     from ge_api.services.sandbox import local_image_references
