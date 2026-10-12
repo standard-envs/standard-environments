@@ -1062,7 +1062,7 @@ async def test_previous_analysis_must_be_ready(client, session, users) -> None:
 
 
 async def test_comparison_pins_sources_and_cancel_keeps_children_running(
-    client, session, users
+    client, session, users, monkeypatch
 ) -> None:
     """Comparison cancellation preserves its source analyses."""
     from ge_api.db.tables import AnalysisSource
@@ -1072,6 +1072,15 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
     second_group = (await _custom_run_group(session, OWNER)).group_id
     first = (await _launch(client, group_id=first_group)).json()["analysis_id"]
     second = (await _launch(client, group_id=second_group)).json()["analysis_id"]
+    validated = []
+    original = plugin_runs.require_comparison_metrics
+
+    async def track_validation(storage, source):
+        """Count source artifact validation independently of authorization."""
+        validated.append(source.analysis_id)
+        await original(storage, source)
+
+    monkeypatch.setattr(plugin_runs, "require_comparison_metrics", track_validation)
     comparison = await _launch(
         client, analysis_ids=[first, second], baseline_analysis_id=first
     )
@@ -1084,6 +1093,7 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
         client, analysis_ids=[second, first], baseline_analysis_id=first
     )
     assert repeated.json()["analysis_id"] == comparison_id
+    assert len(validated) == 2
     sources = list(
         await session.scalars(
             sa.select(AnalysisSource.source_analysis_id).where(
@@ -1378,3 +1388,92 @@ async def test_previous_recommendations_refused_before_queue(
     assert response.status_code == 404, response.text
     assert "recommendations" in response.json()["detail"]["message"]
     assert await _counts(session) == before
+
+
+async def test_comparison_admission_caps_metadata_before_metric_reads(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Oversized source sets are refused before any metrics body is decoded."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    await _set_up(client)
+    storage = api_app.state.services.storage
+    blob = await storage.put_bytes(b"{}")
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(
+            [LayerEntry("metrics.json", blob.digest, 12 * 1024 * 1024)]
+        )
+    )
+    sources = []
+    for _ in range(3):
+        source = Analysis(
+            target_kind="run_group",
+            group_id=(await _custom_run_group(session, OWNER)).group_id,
+            submitted_by=OWNER,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=1,
+            unpacked_bytes=12 * 1024 * 1024,
+        )
+        session.add(source)
+        await session.flush()
+        sources.append(str(source.analysis_id))
+    await session.commit()
+    validated = []
+
+    async def track_validation(storage, source):
+        """Record body validation, which the metadata budget must precede."""
+        validated.append(source.analysis_id)
+
+    monkeypatch.setattr(plugin_runs, "require_comparison_metrics", track_validation)
+    response = await _launch(
+        client, analysis_ids=sources, baseline_analysis_id=sources[0]
+    )
+    assert response.status_code == 404, response.text
+    assert "32 MiB" in response.json()["detail"]["message"]
+    assert validated == []
+
+
+async def test_comparison_admission_bounds_concurrent_metric_validations(
+    monkeypatch,
+) -> None:
+    """Independent source sets share two expensive admission slots per API loop."""
+    import asyncio
+    from types import SimpleNamespace
+
+    active = 0
+    peak = 0
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def tree(storage, source):
+        """Supply metadata without performing blob reads."""
+        return []
+
+    async def validate(storage, source):
+        """Hold a body validation open so concurrent admission is measurable."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == 2:
+            entered.set()
+        await release.wait()
+        active -= 1
+
+    monkeypatch.setattr(plugin_runs, "read_analysis_tree", tree)
+    monkeypatch.setattr(plugin_runs, "require_comparison_metrics", validate)
+    sources = [SimpleNamespace(status="ready")]
+    tasks = [
+        asyncio.create_task(plugin_runs._validate_comparison(None, sources))
+        for _ in range(5)
+    ]
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.sleep(0)
+        assert peak == 2
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert peak == 2

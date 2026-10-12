@@ -163,6 +163,7 @@ async def resolve_target(
         facts = await analysis_facts(session, sources, principal)
         if len(sources) != len(spec.analysis_ids) or any(
             row.analysis_id not in facts.readable
+            or not may_read_analysis_metrics(row, principal)
             or row.target_kind == AnalysisTarget.COMPARISON
             for row in sources
         ):
@@ -320,11 +321,18 @@ def may_cancel(analysis: Analysis, principal: Principal) -> bool:
     return principal.is_admin or analysis.submitted_by == principal.user_id
 
 
+def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
+    """Public round summaries do not expose private execution metrics."""
+    return analysis.target_kind != AnalysisTarget.ROUND or may_cancel(
+        analysis, principal
+    )
+
+
 async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
     """Each row's jobs, its round's current revision and whether the caller may read
-    it; reads follow the target, and a round analysis of its launcher's runs is open."""
+    it; reads follow the target, while round summaries can be public."""
     ids = [row.analysis_id for row in rows]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
@@ -399,7 +407,11 @@ async def analysis_facts(
                 bool(sources)
                 and (principal.is_admin or row.submitted_by == principal.user_id)
                 and source_facts is not None
-                and all(s.analysis_id in source_facts.readable for s in sources)
+                and all(
+                    s.analysis_id in source_facts.readable
+                    and may_read_analysis_metrics(s, principal)
+                    for s in sources
+                )
             )
         if row.target_kind == AnalysisTarget.ROUND:
             # A report that read only its launcher's runs is open to all; one that read

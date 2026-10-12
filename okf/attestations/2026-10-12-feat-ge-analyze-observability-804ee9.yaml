@@ -201,3 +201,17 @@
   status: pass
   method: "Scoped reread of the implementation note against same-file workspace extraction and the large-metrics publication assertion; unrelated sections and hosted execution not reverified."
   details: "Document focused renderers and proof that the large metrics artifact reaches storage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:03:08Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of public round and comparison paragraphs against file listing/content guards, source authorization, shared byte limits and admission dedup; unrelated note sections and hosted behavior not reverified."
+  details: "Document private round metrics with public summaries, preserved group access, API comparison budget/two slots and authorized duplicate reuse."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:03:08Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of public round and comparison paragraphs against file listing/content guards, source authorization, shared byte limits and admission dedup; unrelated note sections and hosted behavior not reverified."
+  details: "Document private round metrics with public summaries, preserved group access, API comparison budget/two slots and authorized duplicate reuse."

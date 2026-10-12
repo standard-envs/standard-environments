@@ -267,3 +267,9 @@ The Analyze selector, metrics workspace and report workspace render separately i
 the same module; query, mutation and URL state retain one owner. The large-metrics
 publication regression checks the saved manifest entry, byte count and stored bytes,
 so omitting `metrics.json` from the published report fails the test.
+
+Public round summaries remain shared, while the metrics file's execution costs,
+usage and rubric details require launcher/admin access. File listings, direct reads
+and comparison source access enforce the same rule. Existing private group access
+is unchanged. API comparison admission now applies the 32 MiB source budget and
+two validation slots before decoding; authorized queued duplicates skip rereads.

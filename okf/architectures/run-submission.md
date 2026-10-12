@@ -2272,11 +2272,20 @@ verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons 
 the named target, and each response identifies its sources and baseline. A follow-up
 cannot reuse its source run group as evidence of changes. Structured `metrics.json`
 uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
-whole report at 64 MiB. Comparison staging checks a 32 MiB aggregate source-file
-budget from verified manifests before loading report contents, rechecks actual UTF-8
-bytes, and shares two materialization slots per worker. Missing or non-object previous
+whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
+source-file budget, checked from verified manifests before decoding metrics. API
+admission has two validation slots per process/event loop; an authorized identical
+queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
+bytes and shares two materialization slots per worker. Missing or non-object previous
 recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
 reports in a sole-member group before deleting any of that task's runs.
+
+A public round report's summary remains readable to signed-in viewers, but its
+`metrics.json` is listed and served only to its launcher and admins, including on
+legacy `/round-analyses` routes. Comparison launch, staging and saved-report reads
+require that same access to every round source's metrics. Run-group and jobs reports
+retain their existing target permissions; a group owner can still read a report
+published by an admin when those permissions allow it.
 
 The shared Analyze tab on private and standard benchmarks selects groups or public
 registered rounds and launches each master. A separate action compares ready reports;

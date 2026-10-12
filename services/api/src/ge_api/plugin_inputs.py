@@ -18,6 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
+from ge_api.comparison_limits import COMPARISON_FILES, MAX_COMPARISON_INPUT_BYTES
 from ge_api.db.tables import Analysis, AnalysisJob, AnalysisSource, JobSubmission, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
@@ -62,10 +63,8 @@ RESPONSES_FILE = "responses.json"
 STAGE_CONCURRENCY = 16
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
-#: Bound source text retained by a comparison and simultaneous staging per worker.
-MAX_COMPARISON_INPUT_BYTES = 32 * 1024 * 1024
+#: Bound simultaneous comparison staging per worker.
 COMPARISON_STAGE_CONCURRENCY = 2
-COMPARISON_FILES = ("SUMMARY.md", "metrics.json", "recommendations.json")
 
 
 @dataclass(frozen=True)
