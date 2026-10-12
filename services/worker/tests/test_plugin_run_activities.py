@@ -469,3 +469,22 @@ async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
         await activities.launch(str(analysis_id), "cas:x/y")
 
     assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_a_worker_with_no_plugin_job_fails_queued_runs_saying_why(
+    sessions, store
+) -> None:
+    """Codex (PR 827): with no plugin job configured, a queued launch is failed with
+    the missing setting instead of staying queued forever."""
+    analysis_id = await _seed(sessions, store)
+
+    started = await PluginRunActivities(None, sessions=sessions).start_workflows()
+
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+    assert started == 0
+    assert analysis is not None and analysis.status == AnalysisStatus.FAILED
+    assert (
+        analysis.error is not None and "GE_WORKER_PLUGIN_RUN_PROJECT" in analysis.error
+    )
+    assert analysis.ended_at is not None

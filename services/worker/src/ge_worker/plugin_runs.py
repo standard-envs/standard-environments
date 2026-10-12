@@ -56,6 +56,14 @@ REFRESH_LEAD = timedelta(hours=1)
 MAX_RESULT_BYTES = 64 * 1024
 #: Queued plugin analyses the dispatcher starts per pass.
 _PASS_LIMIT = 200
+#: Why a run fails on a worker that names no plugin job.
+_NO_JOB = "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
+#: A launched plugin analysis no workflow has started yet.
+_UNSTARTED = (
+    Analysis.status == AnalysisStatus.QUEUED,
+    Analysis.agent.is_not(None),
+    Analysis.execution.is_(None),
+)
 _KINDS = {
     CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
     CredentialKind.API_KEY: RunCredential.API_KEY,
@@ -148,35 +156,35 @@ class PluginRunActivities:
         deps: PluginRunDeps | None,
         client: Client | None = None,
         task_queue: str | None = None,
+        sessions: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
-        """*deps* is None when the deployment names no plugin job; runs then fail."""
+        """*deps* is None when the deployment names no plugin job; queued runs are then
+        failed through *sessions* with the setting that is missing."""
         self._deps = deps
         self._client = client
         self._task_queue = task_queue
+        self._sessions = sessions
 
     def _ready(self) -> PluginRunDeps:
         """The deps, or the reason a run cannot start here."""
         if self._deps is None:
-            raise PluginRunUnavailable(
-                "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
-            )
+            raise PluginRunUnavailable(_NO_JOB)
         return self._deps
 
     @activity.defn(name="dispatch_start_plugin_runs")
     async def start_workflows(self) -> int:
         """Start a workflow for each queued plugin analysis not yet started; a repeat
         start finds the one already running."""
-        if self._client is None or self._deps is None:
+        if self._deps is None:
+            await self._fail_unrunnable()
+            return 0
+        if self._client is None:
             return 0
         async with self._deps.sessions() as session:
             ids = list(
                 await session.scalars(
                     sa.select(Analysis.analysis_id)
-                    .where(
-                        Analysis.status == AnalysisStatus.QUEUED,
-                        Analysis.agent.is_not(None),
-                        Analysis.execution.is_(None),
-                    )
+                    .where(*_UNSTARTED)
                     .order_by(Analysis.created_at)
                     .limit(_PASS_LIMIT)
                 )
@@ -197,6 +205,21 @@ class PluginRunActivities:
                     "start plugin run %s failed: %s", analysis_id, scrub(str(exc))
                 )
         return started
+
+    async def _fail_unrunnable(self) -> None:
+        """Fail every unstarted plugin analysis: this deployment cannot run one."""
+        if self._sessions is None:
+            return
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                sa.update(Analysis)
+                .where(*_UNSTARTED)
+                .values(
+                    status=AnalysisStatus.FAILED,
+                    error=_NO_JOB,
+                    ended_at=datetime.now(UTC),
+                )
+            )
 
     @activity.defn(name="plugin_run_stage")
     async def stage(self, analysis_id: str) -> str:

@@ -138,6 +138,7 @@ async def run() -> None:
             ),
             client,
             temporal.control_task_queue,
+            sessionmaker,
         )
         workers = [
             _worker(
