@@ -31,7 +31,7 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/runs-across-versions"
-    at: "2026-10-12T08:10:00Z"
+    at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run_visibility.py adds task_versions, and task_graded_run_count counts the runs of every version sharing the task's org/name; job_visible_to is unchanged."
     method: "Searched the body for visible, run_visibility, graded run and run count; the one hit (history reads remain visible) is about revalidation, and no passage describes the graded-run count."
     status: pass

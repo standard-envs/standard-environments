@@ -18,7 +18,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
   - by: "claude/runs-across-versions"
-    at: "2026-10-12T08:10:00Z"
+    at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions; the worker loop is unchanged."
     method: "Searched this note for runs.py, list_runs, GET /runs and versions; it describes the worker, not run listing reads."
     status: pass

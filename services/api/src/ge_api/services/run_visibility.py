@@ -76,7 +76,12 @@ def task_versions(
     """Every version's `task_id` sharing this `org/name`: one task, tracked across
     the versions an import or a fork review writes."""
     version = aliased(Task)
-    return sa.select(version.task_id).where(version.org == org, version.name == name)
+    # Correlated: an outer `Task` passed in stays the enclosing row, never a new FROM.
+    return (
+        sa.select(version.task_id)
+        .where(version.org == org, version.name == name)
+        .correlate_except(version)
+    )
 
 
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:

@@ -32,7 +32,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
   - by: "claude/runs-across-versions"
-    at: "2026-10-12T08:10:00Z"
+    at: "2026-10-12T03:55:07Z"
     details: "Runs across versions (2026-10-12): the by-tasks paragraph says the batch read covers every version sharing the requested task's org/name, and later pages use the task-filtered runs read with all_versions=true."
     method: "Read the Benchmark task-run batch paragraph against runs._graded_runs_by_tasks_statement (requested_versions CTE), list_runs (all_versions) and task-graded-runs.tsx (allVersions); test_runs_surface red then green. The rest of the note was not re-read."
     status: pass

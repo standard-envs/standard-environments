@@ -2055,6 +2055,9 @@ async def test_a_task_row_lists_and_counts_the_runs_of_every_version(
     second = await _version(session, first, owner=RUNNER)
     latest = await _graded(session, second, by=RUNNER)
     earlier = corpus["private_succeeded"]
+    # Review (PR runs-across-versions): another task's graded run never counts here.
+    other = await _task(session, name="other-task", visibility=TaskVisibility.PRIVATE)
+    await _graded(session, other, by=RUNNER)
 
     batch = await client.post(
         "/runs/by-tasks",
