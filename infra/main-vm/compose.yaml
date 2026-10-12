@@ -65,6 +65,13 @@ services:
       # No host queue: its marker, lock and run trees would sit on this worker's disk.
       # Set here so it arrives with the tmpfs, not at the next secret write.
       GE_WORKER_SERVES: '["shared","control","imports"]'
+      # From Terraform through deploy.env; empty, plugin runs fail saying so.
+      # Review (PR 854): the job hands the admin's credential to an egress sandbox; that is
+      # the principal's accepted risk TM-30 (okf/architectures/security-threat-model.md).
+      GE_WORKER_PLUGIN_RUN_PROJECT: ${GE_PLUGIN_RUN_PROJECT:-}
+      GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT: ${GE_PLUGIN_RUN_SERVICE_ACCOUNT:-}
+      GE_WORKER_PLUGIN_RUN_JOB: ${GE_PLUGIN_RUN_JOB:-}
+      GE_WORKER_PLUGIN_RUN_REGION: ${GE_PLUGIN_RUN_REGION:-}
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
