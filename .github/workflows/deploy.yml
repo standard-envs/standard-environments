@@ -218,6 +218,9 @@ jobs:
           registry="${control%/control-plane@*}"
           [[ "$control" == "$registry/control-plane@"* && "$image" =~ ^"$registry"/plugin-run@sha256:[0-9a-f]{64}$ ]] \
             || { echo "plugin_run is not a plugin-run digest in $registry: $image" >&2; exit 1; }
+          # Review note (Codex, PR 827): no launch fence. A run started in the seconds between the
+          # VM release and this update uses the previous image; the order is the same model, and a
+          # failed update fails this deploy, whose rerun sets the image.
           gcloud beta run jobs update ge-plugin-run --region us-east1 \
             --image "$image" --sandbox-launcher --quiet
 

@@ -94,6 +94,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop launched analyses that never filed a report, then the launch columns."""
+    # Review note (Codex, PR 827): no refusal while runs are active. A rollback is an
+    # operator act; an execution it orphans stops at the job's task timeout, and its
+    # per-run secret is readable only by the job's account.
     op.drop_table("plugin_settings")
     for name, _ in CHECKS:
         op.drop_constraint(op.f(f"ck_analyses_{name}"), "analyses", type_="check")
