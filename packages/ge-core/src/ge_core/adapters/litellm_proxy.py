@@ -705,7 +705,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_key_response(response: httpx.Response) -> bool:
-        # Pinned LiteLLM 1.100.4 contract: key_management_endpoints.py's "No keys found".
+        # Pinned LiteLLM 1.100.4 contract: key_management_endpoints' "No keys found".
         if response.status_code != 404:
             return False
         try:
