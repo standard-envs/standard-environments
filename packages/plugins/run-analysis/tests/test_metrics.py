@@ -4,8 +4,7 @@ import json
 
 import ra_metrics
 import ra_report
-
-from .conftest import EARLY, fetch
+from ra_test_support import EARLY, fetch
 
 
 def test_inclusive_totals_and_zero_are_preserved():

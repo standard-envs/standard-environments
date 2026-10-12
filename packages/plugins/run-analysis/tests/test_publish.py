@@ -11,9 +11,8 @@ import pytest
 import ra_fetch
 import ra_publish
 from ra_common import Fatal
-
-from .conftest import EARLY, LATE, request_key
-from .test_fetch import ROUND, round_world
+from ra_test_support import EARLY, LATE, request_key
+from test_fetch import ROUND, round_world
 
 
 def test_a_round_report_posts_only_the_report_against_its_revision(api, out, capsys):

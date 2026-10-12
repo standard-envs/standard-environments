@@ -7,8 +7,7 @@ import json
 import pytest
 import ra_common
 import ra_fetch
-
-from .conftest import (
+from ra_test_support import (
     DATASET,
     EARLY,
     LATE,

@@ -11,8 +11,7 @@ import ra_common
 import ra_fetch
 import ra_plan
 import ra_report
-
-from .conftest import (
+from ra_test_support import (
     EARLY,
     LATE,
     RERUN,
