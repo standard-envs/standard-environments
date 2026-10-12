@@ -261,6 +261,28 @@ it("prunes remembered files against the fresh listing, not a cached one", async 
   expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull();
 });
 
+it("prunes on a return visit while the cached listing is still fresh", async () => {
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  // The app's QueryClient keeps a listing fresh for 30 seconds (providers.tsx).
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  listing = twoTasks();
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+});
+
 it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
   const user = userEvent.setup();
   renderWorkspace();
