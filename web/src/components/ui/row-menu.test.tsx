@@ -75,7 +75,7 @@ it("closes when focus leaves it", async () => {
   const user = userEvent.setup();
 
   await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
-  await user.tab();
+  // Review (PR 850): one Tab leaves a menu; its items are reached by the arrows only.
   await user.tab();
 
   expect(screen.getByRole("button", { name: "Next row" })).toHaveFocus();

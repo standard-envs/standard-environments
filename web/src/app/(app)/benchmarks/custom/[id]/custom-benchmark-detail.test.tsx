@@ -142,6 +142,23 @@ it("keeps a row's destructive actions in its menu, not on the row", async () => 
   ]);
 });
 
+it("puts focus on Keep when a menu choice turns the row into a confirm", async () => {
+  // Review (PR 850): the chosen menu item vanished with the menu, so focus fell to the page.
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
+  await user.keyboard("{ArrowDown}{Enter}");
+
+  expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+});
+
 it("deletes a task version only after a preview that counts what goes", async () => {
   serve([member(1), member(2)]);
   const preview = vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({

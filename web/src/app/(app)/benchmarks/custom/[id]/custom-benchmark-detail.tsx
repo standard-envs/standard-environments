@@ -451,7 +451,14 @@ function TaskDeleteConfirm({
           {busy ? "Deleting…" : "Delete task"}
         </Button>
       ) : null}
-      <Button size="sm" variant="ghost" disabled={busy && preview !== undefined} onClick={onKeep}>
+      {/* Focus lands on the safe choice when a menu choice turns the row into this confirm. */}
+      <Button
+        size="sm"
+        variant="ghost"
+        autoFocus
+        disabled={busy && preview !== undefined}
+        onClick={onKeep}
+      >
         Keep
       </Button>
     </span>
@@ -807,7 +814,7 @@ function MemberTable({
                   <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
                     Remove {task.name}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
+                  <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
                     Keep
                   </Button>
                 </span>

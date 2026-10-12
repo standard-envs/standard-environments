@@ -97,6 +97,7 @@ export function RowMenu({
               key={item.label}
               type="button"
               role="menuitem"
+              tabIndex={-1}
               disabled={item.disabled}
               className={cn(
                 "px-3 py-1.5 text-left text-xs hover:bg-elev focus:bg-elev focus:outline-none disabled:opacity-40",
