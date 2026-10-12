@@ -207,6 +207,10 @@ async def _children_first(
             steps, seen, current = steps + 1, seen | {current}, parent.get(current)
         return steps
 
+    # Review (PR 844) raised a regrade cycle: none can be written, since a regrade's
+    # lineage is set once at insert to an existing job or trial (jobs.py,
+    # run_group_retries.py) and never reassigned; `depth` still stops on a hand-made
+    # cycle, so it fails cleanly rather than looping.
     return sorted(selected, key=lambda job_id: (-depth(job_id), str(job_id)))
 
 
