@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -1382,3 +1383,67 @@ def test_catalog_registry_uses_only_current_gcp_runner_configuration() -> None:
     )
     registry = "us-east1-docker.pkg.dev/p/datasets"
     assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
+class _StallingShell:
+    """Times out the first `stalls` commands, then answers with `result`."""
+
+    def __init__(self, stalls: int, result: ShellResult) -> None:
+        self.stalls, self.result = stalls, result
+        self.timeouts: list[float] = []
+
+    async def run(self, command: str, *, timeout: float = 600) -> ShellResult:
+        self.timeouts.append(timeout)
+        if len(self.timeouts) <= self.stalls:
+            raise ImagePublishError("command_timeout", command[:60])
+        return self.result
+
+
+async def test_a_registry_lookup_that_stalls_is_cut_short_and_tried_again() -> None:
+    """A lookup the registry never answers is retried, each try capped at 25 s."""
+    digest = "sha256:" + "a" * 64
+    shell = _StallingShell(1, ShellResult(0, digest + "\n", ""))
+
+    found = await publisher(FakeShell(), shell).registry_digest(f"{REGISTRY}/ds-env:1")
+
+    assert found == digest
+    assert shell.timeouts == [25, 25]
+
+
+async def test_a_lookup_that_keeps_stalling_ends_in_command_timeout() -> None:
+    """The retries are bounded: three stalls in a row raise the same coded error."""
+    shell = _StallingShell(99, ShellResult(0, "", ""))
+
+    with pytest.raises(ImagePublishError) as exc:
+        await publisher(FakeShell(), shell).registry_digest(f"{REGISTRY}/ds-env:1")
+
+    assert exc.value.code == "command_timeout"
+    assert len(shell.timeouts) == 3
+
+
+async def test_a_lookup_answer_is_never_retried() -> None:
+    """Not found, unreachable and a missing docker answer at once, tried once."""
+    for answer in (
+        MISSING,
+        ShellResult(1, "", "unauthorized"),
+        ShellResult(127, "", ""),
+    ):
+        shell = _StallingShell(0, answer)
+        with contextlib.suppress(ImagePublishError):
+            await publisher(FakeShell(), shell).registry_digest(f"{REGISTRY}/ds-env:1")
+        assert len(shell.timeouts) == 1
+
+
+async def test_the_submit_time_probe_makes_one_attempt_and_fails_open(
+    monkeypatch,
+) -> None:
+    """A submit-time probe makes one capped attempt, then fails open."""
+    shell = _StallingShell(99, ShellResult(0, "", ""))
+    monkeypatch.setattr(di, "LocalShell", lambda: shell)
+    api = ApiSettings(image_liveness_check=True, image_registry=REGISTRY)
+
+    probe = di.image_liveness_from_settings(api, Settings())
+
+    assert probe is not None
+    assert await probe({f"{REGISTRY}/ds-env:1"}) == set()
+    assert shell.timeouts == [25]

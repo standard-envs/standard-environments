@@ -60,6 +60,10 @@ CONNECTIVITY_ERRORS = frozenset(
         "build_host_unreachable",
     }
 )
+#: One registry lookup is cut off at this many seconds and tried again: a lookup that
+#: gets no reply from the registry never returns on its own, and buildx has no timeout.
+_LOOKUP_TIMEOUT = 25
+_LOOKUP_ATTEMPTS = 3
 # `cat portfolio.toml` failed: only a confirmed missing file is "no portfolio".
 # Any other failure (permission denied, not-a-directory, symlink loop) must not
 # read as absent and become vacuously ready (179; PR 230 review).
@@ -265,19 +269,32 @@ class DatasetImagePublisher:
         build_shell: Shell,
         registry_shell: Shell | None = None,
         build_timeout: float = 3 * 3600,
+        lookup_attempts: int = _LOOKUP_ATTEMPTS,
     ) -> None:
         self._registry = registry
         self._catalog_root = catalog_root
         self._build = build_shell
         self._registry_shell = registry_shell or LocalShell()
         self._build_timeout = build_timeout
+        self._lookup_attempts = lookup_attempts
 
     async def registry_digest(self, registry_ref: str) -> str | None:
-        result = await self._registry_shell.run(
+        """The ref's registry digest, None when the registry lacks it; a timed-out
+        lookup is tried again `lookup_attempts` times in all, then `command_timeout`."""
+        command = (
             "docker buildx imagetools inspect "
-            f"{shlex.quote(registry_ref)} --format '{{{{.Manifest.Digest}}}}'",
-            timeout=120,
+            f"{shlex.quote(registry_ref)} --format '{{{{.Manifest.Digest}}}}'"
         )
+        for attempt in range(1, self._lookup_attempts + 1):
+            try:
+                result = await self._registry_shell.run(
+                    command, timeout=_LOOKUP_TIMEOUT
+                )
+            except ImagePublishError as exc:
+                if exc.code != "command_timeout" or attempt == self._lookup_attempts:
+                    raise
+            else:
+                break
         if result.ok:
             digest = result.stdout.strip()
             if not digest.startswith("sha256:"):
@@ -864,6 +881,8 @@ def image_liveness_from_settings(
             catalog_root=PurePosixPath(api.dataset_catalog_root),
             build_shell=shell,
             registry_shell=shell,
+            # One capped attempt: a submit-time probe fails open and must not wait.
+            lookup_attempts=1,
         )
     except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
         return None
