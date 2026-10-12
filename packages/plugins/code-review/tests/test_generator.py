@@ -285,6 +285,30 @@ def test_findings_too_long_for_one_argument_are_left_in_the_file(made, tmp_path)
     assert "y" * 150_000 in file
 
 
+def test_an_api_judge_gets_findings_too_long_to_paste_as_a_file(made, tmp_path):
+    """Past the paste limit an API judge, which cannot open files, gets findings.json listed as
+    its judge files so Reward Kit sends it as user content."""
+    import tomllib
+
+    task, _, _ = made
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"title": "t", "body": "y" * 150_000}]))
+    seen = []
+
+    def judge(rubric, workspace, output):
+        """Record the judge config and the findings path, then fail so no reward is written."""
+        config = tomllib.loads((rubric / "recall" / "judge.toml").read_text())["judge"]
+        seen.append((config, workspace / "findings.json"))
+        raise OSError("stop after reading the config")
+
+    tests = task / "steps/validator/tests"
+    FINISH.finish(artifacts, tests, tmp_path / "v", tmp_path / "w", judge=judge)
+    config, findings_file = seen[0]
+    assert config["files"] == [str(findings_file)]
+    assert "y" * 150_000 in findings_file.read_text()
+
+
 def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
     """reward-details.json is Reward Kit's own document, so the platform lists each criterion."""
     task, _, _ = made

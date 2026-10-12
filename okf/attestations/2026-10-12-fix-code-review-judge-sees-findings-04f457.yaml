@@ -3,5 +3,5 @@
   at: "2026-10-12T21:59:40Z"
   kind: reread
   status: pass
-  method: "Read the Validator step bullet against generator/rubric/finish.py (rubric_with_findings, INERT, MAX_PASTE) and rubric/prompt.md's {findings} slot. A codex judge on vo-x4 had answered without opening findings.json; test_the_judge_gets_the_findings_in_its_prompt, test_a_finding_cannot_pull_the_known_issues_into_itself, test_a_finding_with_a_code_fence_stays_inside_the_findings_block and test_findings_too_long_for_one_argument_are_left_in_the_file each failed before the change and pass after. Only that bullet was re-read."
+  method: "Read the Validator step bullet against generator/rubric/finish.py (rubric_with_findings, INERT, MAX_PASTE, give_api_judges_the_file) and rubric/prompt.md's {findings} slot. A codex judge on vo-x4 had answered without opening findings.json; test_the_judge_gets_the_findings_in_its_prompt, test_a_finding_cannot_pull_the_known_issues_into_itself, test_a_finding_with_a_code_fence_stays_inside_the_findings_block test_findings_too_long_for_one_argument_are_left_in_the_file and test_an_api_judge_gets_findings_too_long_to_paste_as_a_file each failed before the change and pass after. Only that bullet was re-read."
   details: "Validator step: the judge's prompt carries the findings (escaped, and only up to 100 KB); the reward stays recall alone."
