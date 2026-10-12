@@ -31,6 +31,7 @@ from ge_core.pinned_clis import (
     child_env,
     make_home,
     pinned_cli,
+    plain_file,
 )
 from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
@@ -436,12 +437,13 @@ def _field(text: str, path: Sequence[str]) -> object:
     return value
 
 
-def _rotated(row: ListingRow, home: Path, seeded: str) -> str | None:
-    """The sign-in file as the CLI left it, when its rotation field changed."""
+def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
+    """The sign-in file as the CLI left it, when its rotation field changed; a link
+    or an oversized file is never read."""
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
-    if not path.is_file() or path.stat().st_size > MAX_SIGNIN_BYTES:
+    if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
         return None
     after = path.read_text(encoding="utf-8")
     before_value = _field(seeded, row.rotation_field)
@@ -481,7 +483,7 @@ async def list_with_cli(
         if seeded is None or kind is not CredentialKind.OAUTH_SUBSCRIPTION:
             return None
         try:
-            return _rotated(row, home, seeded)
+            return rotated_signin(row, home, seeded)
         except (OSError, UnicodeDecodeError):
             return None
 

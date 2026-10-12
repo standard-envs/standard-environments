@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -330,6 +331,21 @@ def make_home(root: Path, cli: RunsInHome, secret: str | None = None) -> Path:
         shutil.rmtree(home, ignore_errors=True)
         raise
     return home
+
+
+def plain_file(root: Path, path: Path) -> bool:
+    """Whether *path* is a regular file under *root* reached through no link, so a
+    trusted reader never follows a link a CLI or its agent left in its home."""
+    try:
+        info = path.lstat()
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(info.st_mode)
+        and resolved == path
+        and resolved.is_relative_to(root)
+    )
 
 
 def child_env(cli: RunsInHome, home: Path) -> dict[str, str]:

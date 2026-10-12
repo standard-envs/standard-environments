@@ -21,6 +21,10 @@ from ge_core.plugin_exec import (
 )
 from ge_core.run_plugins import Plugin, plugin, plugins_root, publish_skill
 
+#: A codex sign-in as the vault holds it, and as codex leaves it after a refresh.
+SIGNED_IN = '{"tokens": {"refresh_token": "rt-old", "access_token": "at-old"}}'
+REFRESHED = '{"tokens": {"refresh_token": "rt-new", "access_token": "at-new"}}'
+
 #: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
 CODEX_EVENTS = [
     {"type": "thread.started", "thread_id": "t1"},
@@ -63,7 +67,7 @@ def _fake_codex(
         "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
         "}))\n"
-        + ('auth.write_text(\'{"tokens": "refreshed"}\')\n' if rotate else "")
+        + (f"auth.write_text({REFRESHED!r})\n" if rotate else "")
         + "(out / 'sections').mkdir()\n"
         "(out / 'raw').mkdir()\n"
         "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
@@ -161,9 +165,7 @@ async def _run(
         _order(skill, credential),
         found=found,
         storage=storage,
-        secret='{"tokens": "signed-in"}'
-        if credential is CredentialKind.SIGNIN
-        else "sk-x",
+        secret=SIGNED_IN if credential is CredentialKind.SIGNIN else "sk-x",
         work=tmp_path / "work",
         binary=binary,
         launcher=launcher,
@@ -225,7 +227,7 @@ async def test_a_signin_is_a_private_file_in_home_and_never_in_the_report(
     result, seen, storage = await _run(tmp_path, CredentialKind.SIGNIN)
 
     assert (seen["auth"], seen["auth_mode"], seen["api_key"]) == (
-        '{"tokens": "signed-in"}',
+        SIGNED_IN,
         0o600,
         None,
     )
@@ -315,7 +317,7 @@ async def test_a_sign_in_the_cli_refreshed_is_handed_back(tmp_path: Path) -> Non
     await _run(tmp_path / "a", CredentialKind.SIGNIN, rotate=True, rotations=refreshed)
     await _run(tmp_path / "b", CredentialKind.SIGNIN, rotations=untouched)
 
-    assert refreshed == ['{"tokens": "refreshed"}']
+    assert refreshed == [REFRESHED]
     assert untouched == []
 
 
@@ -347,4 +349,29 @@ async def test_links_the_agent_plants_are_never_read_back(tmp_path: Path) -> Non
         "SUMMARY.md",
         "sections/task-a.md",
     ]
+    assert rotations == []
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        '{"tokens": {"refresh_token": "rt-old", "access_token": "swapped"}}',
+        "not json at all",
+        '{"tokens": {"refresh_token": ""}}',
+    ],
+)
+async def test_a_sign_in_without_a_new_refresh_token_is_not_handed_back(
+    tmp_path: Path, rewrite: str
+) -> None:
+    """Only a new non-empty refresh token is a refresh, as model listing decides; an
+    agent rewriting the file any other way changes nothing stored."""
+    rotations: list[str] = []
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotations=rotations,
+        then=f"auth.write_text({rewrite!r})\n",
+    )
+
     assert rotations == []

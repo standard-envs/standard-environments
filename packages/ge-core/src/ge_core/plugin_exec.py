@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import shutil
-import stat
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -20,8 +19,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.bundle import skill_reference_parts
+from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
-from ge_core.pinned_clis import child_env, make_home, pinned_cli
+from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, file_entry, plugin, plugins_root
 
@@ -112,27 +112,14 @@ def _tail(path: Path) -> str:
         return handle.read().decode("utf-8", errors="replace").strip()
 
 
-def _plain_file(root: Path, path: Path) -> bool:
-    """Whether *path* is a regular file under *root* reached through no link: the
-    agent wrote this tree, and the trusted side must never read through its links."""
-    try:
-        info = path.lstat()
-        resolved = path.resolve(strict=True)
-    except OSError:
-        return False
-    return (
-        stat.S_ISREG(info.st_mode)
-        and resolved == path
-        and resolved.is_relative_to(root)
-    )
-
-
 async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
     """The files *found* records from *out*, stored as one layer; None when none."""
+    # Review note: no race here. `sandbox do` deletes the sandbox when its command
+    # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
     files = []
     for path in sorted(out.rglob("*")):  # never descends a linked folder
         relative = path.relative_to(out).as_posix()
-        if found.records(relative) and _plain_file(out, path):
+        if found.records(relative) and plain_file(out, path):
             files.append(file_entry(relative, path))
     if not files:
         return None
@@ -229,14 +216,12 @@ async def run_plugin(
                 *launch, stdout=stdout, stderr=stderr
             )
             exit_code = await process.wait()
-        if signin is not None and row.signin_file and on_rotation is not None:
-            # The CLI may have refreshed its sign-in; the worker publishes it back.
-            path = home / row.signin_file
-            current = (
-                path.read_text(encoding="utf-8") if _plain_file(home, path) else signin
-            )
-            if current != signin:
-                await on_rotation(current)
+        listing = listing_row(order.cli)
+        if signin is not None and listing is not None and on_rotation is not None:
+            # A refresh the CLI made, judged as model listing judges one, goes back.
+            rotated = rotated_signin(listing, home, signin)
+            if rotated is not None:
+                await on_rotation(rotated)
         usage = parse_usage(stdout_path)
         if exit_code != 0:
             return PluginResult(
