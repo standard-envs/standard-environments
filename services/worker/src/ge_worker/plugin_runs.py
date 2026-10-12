@@ -231,6 +231,10 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return ""
             found = _plugin(analysis)
+            # Staging reads the target as its launcher: the same rules as launch apply.
+            refusal = await queued_run_refusal(session, analysis, found.name)
+            if refusal is not None:
+                raise PluginRunUnavailable(refusal)
             return await stage_plugin_run(
                 session, analysis, found, sessionmaker=deps.sessions, reads=deps.reads
             )

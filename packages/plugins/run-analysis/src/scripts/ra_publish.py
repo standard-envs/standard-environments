@@ -42,6 +42,9 @@ def version() -> str:
 
 def pack(out: Path) -> Path:
     """Write the report files into one `.tar.gz` beside them; returns its path."""
+    # Review note (Codex, PR 827): no second `finish` run here. SKILL.md step 8 publishes only
+    # after step 7 found no problems, in-app runs never publish, and a person who publishes a
+    # failed folder by hand posts to a target they can already read.
     missing = [name for name in REPORT_FILES if not _regular(out / name)]
     if missing:
         raise Fatal(f"{out} has no {', '.join(missing)}: run ra_check.py and ra_report.py finish first")

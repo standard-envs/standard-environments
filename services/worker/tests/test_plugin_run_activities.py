@@ -550,3 +550,23 @@ async def test_the_party_check_holds_no_lock_a_deletion_would_wait_on(
                 .with_for_update(nowait=True)
             )
             assert sorted(locked.scalars()) == sorted([LAUNCHER, ADMIN])
+
+
+async def test_staging_obeys_the_launch_rules_before_it_reads_the_target(
+    sessions, store, tmp_path
+) -> None:
+    """Security review (PR 827): staging reads the target's files as its launcher, so a
+    plugin switched off since the click stops it before any read."""
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        settings = await session.get(PluginSettings, "run-analysis")
+        assert settings is not None
+        settings.launch = PluginLaunch.OFF
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable):
+        await activities.stage(str(analysis_id))
