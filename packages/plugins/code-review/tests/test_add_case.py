@@ -349,6 +349,21 @@ def test_a_non_ge_pr_whose_first_mine_failed_can_be_mined_again(tmp_path):
     assert golden["comments"]
 
 
+def test_a_ge_case_refused_for_its_destination_writes_nothing_anywhere(tmp_path):
+    """No --ge, or a case folder already there: refused before the private registry is touched."""
+    root, run = _miner(tmp_path)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
+    registry, bundle = (root / ADD.REGISTRY).read_bytes(), (root / ADD.BUNDLE).read_bytes()
+    with pytest.raises(ADD.CaseError, match="pass --ge"):
+        ADD.write(720, GE_REPO, "ge-x720", root, None, run=run)
+    ge = tmp_path / "ge"
+    (ge / "packages/plugins/code-review/generator/cases/ge-x720").mkdir(parents=True)
+    with pytest.raises(ADD.CaseError, match="already exists"):
+        ADD.write(720, GE_REPO, "ge-x720", root, ge, run=run)
+    assert (root / ADD.REGISTRY).read_bytes() == registry
+    assert (root / ADD.BUNDLE).read_bytes() == bundle
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""

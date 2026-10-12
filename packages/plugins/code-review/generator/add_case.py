@@ -215,6 +215,14 @@ def write(
     golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
     if case.get("slug") != slug or not golden.get("comments"):
         raise CaseError(f"pr-{pr} is not a mined case named {slug}: run mine first")
+    # Every destination is checked before anything is written, so a refusal leaves both repos alone.
+    cases = None
+    if row.get("ge"):
+        if ge is None:
+            raise CaseError(f"{repo} cases are also written to general-environments: pass --ge")
+        cases = ge / "packages/plugins/code-review/generator/cases"
+        if (cases / slug).exists():
+            raise CaseError(f"{cases / slug} already exists")
     done: list[str] = []
     registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
     registered = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
@@ -229,11 +237,8 @@ def write(
             raise CaseError(f"slug {slug} is already registered to {where}")
     if _append_bundle_row(private, slug, row["source"], pr):
         done.append(f"added {slug} to {BUNDLE}")
-    if row.get("ge"):
-        if ge is None:
-            raise CaseError(f"{repo} cases are also written to general-environments: pass --ge")
+    if cases is not None:
         intent = (private / INTENTS / f"{slug}.md").read_text(encoding="utf-8")
-        cases = ge / "packages/plugins/code-review/generator/cases"
         done.append(f"wrote {write_ge_case(slug, pr, case, golden, intent, cases)}")
     return done
 
