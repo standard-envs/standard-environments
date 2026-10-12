@@ -48,6 +48,7 @@ from ge_api.deps import (
     LaneOutputs,
     LiveRelays,
     OriginalArtifactStorage,
+    Storage,
 )
 from ge_api.schemas import (
     GradingRetryRead,
@@ -86,6 +87,10 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
+from ge_api.services.retained_grading import (
+    RetainedGradingRead,
+    normalize_retained_grading,
+)
 from ge_api.services.run_outputs import (
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -93,6 +98,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.task_tree import TaskTreeError, read_task_file
 from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -140,6 +146,7 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -1071,6 +1078,72 @@ async def get_trial_rewards(
         .order_by(TrialReward.dimension)
     )
     return [TrialRewardRead.model_validate(row) for row in rewards]
+
+
+@router.get("/{trial_id}/grading-details", response_model=RetainedGradingRead)
+async def get_trial_grading_details(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    trial_id: UUID,
+) -> RetainedGradingRead:
+    """Read retained reports under artifact visibility without certifying scores."""
+    trial = await _get_visible_trial(session, principal, trial_id)
+    task_id = trial.task_id
+    invalid = (trial.harbor_payload or {}).get("_ge_evidence_authority") == "invalid"
+    resolved = await _resolve_trial_artifacts(
+        session,
+        principal,
+        artifact_storage,
+        original_artifact_storage,
+        trial_id,
+        lane_outputs=lane_outputs,
+    )
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="No retained trial artifacts")
+    try:
+        artifacts = await _run_reader(resolved, list_artifacts)
+        names = [item.name for item in artifacts if item.kind == "reward-details"]
+        companions: dict[str, Any] = {}
+        errors: list[str] = []
+        for name in names:
+            row = next(
+                row
+                for row in VERIFIER_DETAIL_FORMATS
+                if name.endswith("/" + row.filename)
+            )
+            if row.companion is None or task_id is None:
+                continue
+            parts = name.split("/")
+            path = (
+                f"steps/{parts[1]}/{row.companion}"
+                if parts[0] == "steps"
+                else row.companion
+            )
+            try:
+                file = await read_task_file(session, storage, principal, task_id, path)
+                companion = json.loads(file.content)
+                if not isinstance(companion, dict):
+                    raise ValueError("rubric must be an object")
+                companions[path] = companion
+            except (TaskTreeError, ValueError):
+                errors.append(
+                    "The task rubric could not be loaded; "
+                    "report text is shown where available."
+                )
+        result = await _run_reader(
+            resolved, normalize_retained_grading, names, companions
+        )
+        result.evidence_invalid = invalid
+        result.errors.extend(dict.fromkeys(errors))
+        if result.errors:
+            result.status = "incomplete"
+        return result
+    finally:
+        await resolved.aclose()
 
 
 @router.get(

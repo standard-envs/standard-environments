@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "The shared verifier panel now displays retained explanations and explicit report-read errors while preserving scalar scores and validity distinctions."
+    method: "Dependency-only: read Normal Harbor runs and output collection against the verifier panel changes; conversion and hosted workflows were not re-verified."
+    status: unknown
   - by: "claude/main-suite-red"
     at: "2026-10-12T11:00:31Z"
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."

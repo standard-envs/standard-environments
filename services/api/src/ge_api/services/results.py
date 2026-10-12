@@ -605,6 +605,11 @@ async def _task_trees(
     if job is None or storage is None:
         return {}
     trees: dict[str, TaskPath] = {}
+    patterns = [
+        pattern
+        for path in TASK_COMPANION_FILES
+        for pattern in (path, f"steps/*/{path}")
+    ]
     for task in job.harbor_job_config.get("tasks") or []:
         path = task.get("path") if isinstance(task, Mapping) else None
         digest = task_reference_digest(path) if isinstance(path, str) else None
@@ -614,8 +619,8 @@ async def _task_trees(
             tree = await load_manifest_tree(
                 storage,
                 digest,
-                TASK_COMPANION_FILES,
-                caps=dict.fromkeys(TASK_COMPANION_FILES, MAX_COMPANION_BYTES),
+                patterns,
+                caps=dict.fromkeys(patterns, MAX_COMPANION_BYTES),
             )
         except (OSError, ValueError, LayerManifestError) as exc:
             logger.warning("task %s unreadable for details: %s", digest, exc)
@@ -666,15 +671,18 @@ def _collect_reward_details[P: TaskPath](
     found = False
     collected: dict[str, Any] = {}
     for verifier in verifiers:
+        prefix = None if verifier.parent == trial_dir else verifier.parent.name
+        companion_root = (
+            task_dir / "steps" / prefix if task_dir is not None and prefix else task_dir
+        )
         try:
-            document = collect_verifier_details(verifier, task_dir=task_dir)
+            document = collect_verifier_details(verifier, task_dir=companion_root)
         except InvalidVerifierDetails:
             logger.warning("invalid verifier details at %s", verifier)
             return {}
         if document is None:
             continue
         found = True
-        prefix = None if verifier.parent == trial_dir else verifier.parent.name
         try:
             merge_reward_detail_document(collected, document, prefix)
         except InvalidRewardDetails:

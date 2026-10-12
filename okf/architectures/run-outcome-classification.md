@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "Historical repair fills absent criterion descriptions and reasoning without replacing scores or admitting invalid evidence."
+    method: "Read the amended verifier-details-backfill paragraph against the repair selection, immutable companion loader and idempotence tests; no full outcome audit."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T09:20:00Z"
     details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is its launcher's own (analyses.public_inputs); one that read another member's run, as an admin's launch can, is read and listed only by admins and its launcher."
@@ -1230,7 +1235,7 @@ same document from the stored criterion rows the trial read already carries
 criterion that errored was never judged: it becomes the dimension's note, not a failed criterion.
 
 `ge-ingest verifier-details-backfill [--job-id] [--limit] [--after] [--dry-run]` stores criteria for
-attested, non-failed trials that have none. A worker-local tree is re-attested before and
+attested, non-failed trials that have none or lack criterion descriptions or reasoning. It loads task companions from immutable object storage, adds missing rows, and fills missing text only when the recorded score and error agree; existing scores and text stay unchanged. A worker-local tree is re-attested before and
 after the read, as the no-answer repair does. A tree the API fetched from the lane bucket
 cannot be re-attested that way, because the batch attestation inspects the worker's two-phase
 layout and the API holds one phase tree. It is trusted by content address instead: it was

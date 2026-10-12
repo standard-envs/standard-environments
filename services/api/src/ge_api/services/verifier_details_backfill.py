@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Job, JobSubmission, Trial, TrialCriterionResult
+from ge_api.db.tables import Job, JobSubmission, Task, Trial, TrialCriterionResult
 from ge_api.services.attempt_outcome_backfill import (
     ATTESTED_AUTHORITIES,
     retained_evidence_validator,
@@ -20,14 +20,20 @@ from ge_api.services.attempt_outcome_backfill import (
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.results import (
     _collect_reward_details,
-    _ingest_criterion_results,
+    _task_trees,
     storable_criterion_rows,
 )
 from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
+from ge_core.harbor.verifier_details import (
+    MAX_COMPANION_BYTES,
+    MAX_DETAILS_BYTES,
+    TASK_COMPANION_FILES,
+    VERIFIER_DETAIL_FORMATS,
+)
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub as shape_scrub
-from ge_core.task_tree import load_manifest_tree
+from ge_core.task_tree import TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
@@ -48,18 +54,23 @@ def _retained_details(
     resolved: ResolvedTrialArtifacts,
     task_bundle_root: Path | None,
     still_attested: Callable[[], bool],
+    task_trees: Mapping[str, TaskPath] | None = None,
 ) -> dict[str, object] | None:
     """Details read between two attestations of a tree on this host. Blocking."""
     if not still_attested():
         return None
     details = _collect_reward_details(
-        Path(resolved.trial_dir), task_bundle_root=task_bundle_root
+        Path(resolved.trial_dir),
+        task_bundle_root=task_bundle_root,
+        task_trees=task_trees,
     )
     return details if details and still_attested() else None
 
 
 async def _stored_details(
-    resolved: ResolvedTrialArtifacts, task_bundle_root: Path | None
+    resolved: ResolvedTrialArtifacts,
+    task_bundle_root: Path | None,
+    task_trees: Mapping[str, TaskPath] | None = None,
 ) -> dict[str, object] | None:
     """Details read from a stored tree: only the registered detail files and the
     trial config are fetched, each checked against its content address."""
@@ -84,9 +95,40 @@ async def _stored_details(
     except (FileNotFoundError, ValueError):  # TooLarge and CorruptObject alike
         return None
     collected = await asyncio.to_thread(
-        _collect_reward_details, view.root / trial, task_bundle_root=task_bundle_root
+        _collect_reward_details,
+        view.root / trial,
+        task_bundle_root=task_bundle_root,
+        task_trees=task_trees,
     )
     return collected or None
+
+
+async def _trial_task_trees(
+    session: AsyncSession,
+    trial: Trial,
+    storage: ObjectStorage | None,
+) -> Mapping[str, TaskPath]:
+    """Load this trial's rubric companions without fetching the job's whole dataset."""
+    if storage is None or trial.job_id is None:
+        return {}
+    task = await session.get(Task, trial.task_id) if trial.task_id else None
+    if task is None or task.archive_digest is None:
+        return await _task_trees(session, trial.job_id, storage)
+    patterns = [
+        pattern
+        for path in TASK_COMPANION_FILES
+        for pattern in (path, f"steps/*/{path}")
+    ]
+    try:
+        tree = await load_manifest_tree(
+            storage,
+            task.archive_digest,
+            patterns,
+            caps=dict.fromkeys(patterns, MAX_COMPANION_BYTES),
+        )
+    except (OSError, ValueError):
+        return {}
+    return {task.archive_digest: tree.root}
 
 
 async def _backfill_one(
@@ -96,12 +138,14 @@ async def _backfill_one(
     *,
     task_bundle_root: Path | None,
     dry_run: bool,
+    task_storage: ObjectStorage | None = None,
 ) -> bool:
     """Store one trial's criteria; False when it holds nothing storable."""
     job = await session.get(Job, trial.job_id)
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
         return False  # its stored tree is the private original: never public criteria
+    task_trees = await _trial_task_trees(session, trial, task_storage)
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
         return False
@@ -109,30 +153,46 @@ async def _backfill_one(
     try:
         if resolved.tree is None:
             details = await asyncio.to_thread(
-                _retained_details, resolved, task_bundle_root, still_attested
+                _retained_details,
+                resolved,
+                task_bundle_root,
+                still_attested,
+                task_trees,
             )
         elif still_attested():
-            details = await _stored_details(resolved, task_bundle_root)
+            details = await _stored_details(resolved, task_bundle_root, task_trees)
         else:
             details = None
     finally:
         await resolved.aclose()
-    # The same check the write applies, so a dry run counts what a run stores.
-    if details is None or not await storable_criterion_rows(
+    rows = await storable_criterion_rows(
         session, trial.trial_id, details, scrub=shape_scrub
-    ):
-        return False
-    if not dry_run:
-        await _ingest_criterion_results(
-            session,
-            trial.trial_id,
-            dict(trial.harbor_payload or {}),
-            reward_details=details,
-            has_sidecar=True,
-            exception_type=None,
-            scrub=shape_scrub,
+    )
+    existing = {
+        (row.dimension, row.criterion_id): row
+        for row in await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
         )
-    return True
+    }
+    changed = False
+    for row in rows:
+        previous = existing.get((row.dimension, row.criterion_id))
+        if previous is None:
+            changed = True
+            if not dry_run:
+                values = asdict(row)
+                values["status"] = row.status.value
+                session.add(TrialCriterionResult(trial_id=trial.trial_id, **values))
+        elif previous.score == row.score and previous.error == row.error:
+            for field_name in ("description", "reasoning", "raw", "criterion_name"):
+                value = getattr(row, field_name)
+                if getattr(previous, field_name) is None and value is not None:
+                    changed = True
+                    if not dry_run:
+                        setattr(previous, field_name, value)
+    return changed
 
 
 async def backfill_verifier_details(
@@ -144,6 +204,7 @@ async def backfill_verifier_details(
     limit: int | None = None,
     after: UUID | None = None,
     dry_run: bool = False,
+    task_storage: ObjectStorage | None = None,
 ) -> VerifierDetailsBackfillReport:
     """Give attested, scored trials with no criterion rows the ones their files hold.
 
@@ -156,7 +217,16 @@ async def backfill_verifier_details(
             authority.in_(sorted(ATTESTED_AUTHORITIES)),
             sa.func.coalesce(Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext, "")
             != "failed",
-            ~sa.exists().where(TrialCriterionResult.trial_id == Trial.trial_id),
+            sa.or_(
+                ~sa.exists().where(TrialCriterionResult.trial_id == Trial.trial_id),
+                sa.exists().where(
+                    TrialCriterionResult.trial_id == Trial.trial_id,
+                    sa.or_(
+                        TrialCriterionResult.description.is_(None),
+                        TrialCriterionResult.reasoning.is_(None),
+                    ),
+                ),
+            ),
         )
         .order_by(Trial.trial_id)
     )
@@ -183,6 +253,7 @@ async def backfill_verifier_details(
                 trial,
                 task_bundle_root=task_bundle_root,
                 dry_run=dry_run,
+                task_storage=task_storage,
             )
             await session.commit()
         except Exception:

@@ -27,7 +27,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 type Aggregation = Literal[
-    "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass"
+    "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass", "reported"
 ]
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
 
@@ -54,6 +54,15 @@ class CriterionProjection:
     weight: float
     rubric: JudgeRubricProjection | None = None
     shared: bool = False
+    editable: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class RubricDocument:
+    """A declared rubric whose native layout is preserved for reading."""
+
+    path: str
+    content: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,12 +70,14 @@ class DraftCriteriaProjection:
     revision_id: UUID
     aggregation: Aggregation
     criteria: tuple[CriterionProjection, ...]
+    rubric_documents: tuple[RubricDocument, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class CriteriaProjection:
     aggregation: Aggregation
     criteria: tuple[CriterionProjection, ...]
+    rubric_documents: tuple[RubricDocument, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +490,18 @@ def criteria_dimensions(directories: Iterable[str]) -> dict[str, set[str]]:
     return found
 
 
+RUBRIC_DOCUMENT_NAMES = tuple(
+    f"{stem}.{suffix}"
+    for stem in ("rubric", "rubrics")
+    for suffix in ("json", "md", "yaml", "yml")
+)
+
+
+def _is_rubric_document(name: str) -> bool:
+    """Recognize declared prose or data rubrics independently of their grader."""
+    return name in RUBRIC_DOCUMENT_NAMES
+
+
 def is_criteria_source(path: str, dimensions: Mapping[str, Collection[str]]) -> bool:
     """Whether a file under a tests/ root is one RewardKit reads for criteria: a Python
     check, reward.toml, or a dimension folder TOML under tests/ or a rubric folder."""
@@ -486,6 +509,10 @@ def is_criteria_source(path: str, dimensions: Mapping[str, Collection[str]]) -> 
     if root is None:
         return False
     step, relative = root
+    if _is_rubric_document(relative.name):
+        return True
+    if relative.as_posix() in NATIVE_RUBRIC_READERS:
+        return True
     parts = relative.parts
     folders = dimensions.get(step, ())
     if path.endswith(".py"):
@@ -501,12 +528,59 @@ def _dimension(path: str, folder: str) -> str:
     return f"{root[0]}/{folder}" if root and root[0] else folder
 
 
+def _native_grading_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
+    """Project the native verifier configuration without running grader code."""
+    raw = json.loads(source)
+    if not isinstance(raw, dict) or not isinstance(raw.get("verifiers"), list):
+        raise ValueError("native rubric must contain verifiers")
+    projected = []
+    scoring = raw.get("scoring_config") or {}
+    if not isinstance(scoring, dict):
+        raise ValueError("invalid native scoring policy")
+    for item in raw["verifiers"]:
+        if not isinstance(item, dict):
+            raise ValueError("invalid native verifier")
+        values = item.get("verifier_values") or {}
+        if not isinstance(values, dict):
+            raise ValueError("invalid native criterion values")
+        identifier = item.get("verifier_id")
+        statement = values.get("criteria")
+        if not isinstance(identifier, str) or not isinstance(statement, str):
+            raise ValueError("native criterion needs an id and wording")
+        config = dict(values)
+        config["scoring_policy"] = scoring.get(
+            "scoring_config_name", "Verifier-defined"
+        )
+        projected.append(
+            CriterionProjection(
+                id=identifier,
+                statement=statement,
+                kind="judge",
+                path=path,
+                dimension=_dimension(path, "reward"),
+                function=item.get("eval_config_id", "verifier"),
+                config=config,
+                weight=1.0,
+                editable=False,
+            )
+        )
+    return tuple(projected)
+
+
+NATIVE_RUBRIC_READERS = {"tests/grading_config.json": _native_grading_criteria}
+
+
 def project_criteria_sources(
     sources: list[tuple[str, str]],
 ) -> CriteriaProjection:
+    """Read declared rubric formats into the shared task and draft projection."""
     criteria: list[CriterionProjection] = []
     try:
         for path, source in sources:
+            root = tests_root(path)
+            reader = NATIVE_RUBRIC_READERS.get(root[1].as_posix()) if root else None
+            if reader is not None:
+                criteria.extend(reader(source, path))
             # RewardKit parses every TOML and keeps those with [judge] and criteria.
             if path.endswith(".toml"):
                 criteria.extend(_judge_criteria(source, path))
@@ -522,7 +596,17 @@ def project_criteria_sources(
         ]
         if len(criterion_keys) != len(set(criterion_keys)):
             raise ValueError("criterion id appears more than once")
-        aggregation = _overall_aggregation(dict(sources))
+        aggregation = (
+            "reported"
+            if any(not item.editable for item in criteria)
+            or (
+                not criteria
+                and any(
+                    _is_rubric_document(PurePosixPath(path).name) for path, _ in sources
+                )
+            )
+            else _overall_aggregation(dict(sources))
+        )
     except (
         MemoryError,
         OverflowError,
@@ -533,7 +617,15 @@ def project_criteria_sources(
         ValueError,
     ):
         raise AuthoringValidationError("criteria projection is invalid") from None
-    return CriteriaProjection(aggregation=aggregation, criteria=tuple(criteria))
+    return CriteriaProjection(
+        aggregation=aggregation,
+        criteria=tuple(criteria),
+        rubric_documents=tuple(
+            RubricDocument(path, source)
+            for path, source in sources
+            if _is_rubric_document(PurePosixPath(path).name)
+        ),
+    )
 
 
 async def read_draft_criteria(
@@ -562,6 +654,7 @@ async def read_draft_criteria(
         revision_id=draft.current_revision_id,
         aggregation=projection.aggregation,
         criteria=projection.criteria,
+        rubric_documents=projection.rubric_documents,
     )
 
 
@@ -691,6 +784,8 @@ async def update_draft_criterion(
     criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
+    if not criterion.editable:
+        raise AuthoringValidationError("native rubric criteria are read-only")
     source = await read_draft_file(
         session, storage, principal, draft_id, criterion.path
     )
@@ -763,6 +858,8 @@ async def remove_draft_criterion(
     criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
+    if not criterion.editable:
+        raise AuthoringValidationError("native rubric criteria are read-only")
     if criterion.kind == "programmatic":
         source = await read_draft_file(
             session, storage, principal, draft_id, criterion.path

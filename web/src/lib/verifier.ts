@@ -117,6 +117,19 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
 /** RewardKit's list form (one detail per retry) is one dimension with pooled
  *  criteria, as reward_details.py reads it; its score is the summary's (Codex P2, PR 415 r5). */
 function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimension | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const raw = value as Record<string, unknown>;
+    if (Array.isArray(raw.criteria)) {
+      const errors = raw.criteria.filter((item) => item && typeof item === "object" && typeof item.error === "string" && item.error.trim());
+      if (errors.length) {
+        const notes = errors.map((item) => `${typeof item.name === "string" ? item.name : "Criterion"} errored: ${item.error}`);
+        return normalizedDimension({ ...raw,
+          criteria: raw.criteria.filter((item) => !errors.includes(item)),
+          note: [typeof raw.note === "string" ? raw.note : "", ...notes].filter(Boolean).join("; "),
+        }, summaryScore);
+      }
+    }
+  }
   if (isDimensionShaped(value)) return value;
   // A list item without `criteria` is a task's own record (pi's case_outcomes), not a retry.
   const judged = (item: unknown): item is RewardDimension =>
@@ -249,6 +262,36 @@ export function rewardDetailsFromCriteria(
     };
   }
   return Object.keys(details).length > 0 ? details : null;
+}
+
+/** Retain indexed criteria when a report omits a dimension or individual result. */
+export function mergeRewardDetails(
+  report: RewardDetails | null,
+  stored: RewardDetails | null,
+): RewardDetails | null {
+  if (!stored) return report;
+  if (!report) return stored;
+  const merged: Record<string, unknown> = { ...stored, ...report };
+  for (const [name, value] of Object.entries(stored)) {
+    const indexed = normalizedDimension(value, undefined);
+    const recorded = normalizedDimension(report[name], undefined);
+    if (!indexed) continue;
+    if (!recorded) {
+      merged[name] = indexed;
+      continue;
+    }
+    const criteria = new Map((indexed.criteria ?? []).map((item) => [item.id, item]));
+    for (const item of recorded.criteria ?? []) {
+      const previous = criteria.get(item.id);
+      criteria.set(item.id, {
+        ...previous, ...item,
+        description: item.description ?? previous?.description,
+        reasoning: item.reasoning ?? previous?.reasoning,
+      });
+    }
+    merged[name] = { ...indexed, ...recorded, criteria: [...criteria.values()] };
+  }
+  return merged as RewardDetails;
 }
 
 /**

@@ -546,6 +546,7 @@ describe("trial traces", () => {
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
+      if (routes[path] instanceof Response) return Promise.resolve(routes[path]);
       return Promise.resolve(
         new Response(JSON.stringify(routes[path]), {
           status: 200,
@@ -1225,5 +1226,30 @@ describe("trial traces", () => {
     // for a graded one, and an empty map would make it print the zero.
     expect(verifier?.reward).toBeNull();
     expect(verifier?.exceptionType).toBe("VerifierError");
+  });
+
+
+  it("reads native reports even without indexed criteria", async () => {
+    const details = { reward: { score: 1, criteria: [{ id: "city", name: "city", value: 1, weight: 1, description: "States RMS is 1.00", reasoning: "The table states 1.00." }] } };
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 1, status: "scored" }],
+      [`/trials/${TRIAL}`]: { exception_type: null, criterion_results: [] },
+      [`/trials/${TRIAL}/grading-details`]: { details, errors: [], evidence_invalid: true },
+    }));
+    const result = await fetchTrialVerifier(TRIAL);
+    expect(result?.rewardDetails).toEqual(details);
+    expect(result?.evidenceInvalid).toBe(true);
+    expect(result?.reward).toEqual({ reward: 1 });
+  });
+
+  it("keeps the score visible during a report read failure", async () => {
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 1, status: "scored" }],
+      [`/trials/${TRIAL}`]: { exception_type: null },
+      [`/trials/${TRIAL}/grading-details`]: new Response("unavailable", { status: 503 }),
+    }));
+    const result = await fetchTrialVerifier(TRIAL);
+    expect(result?.reward).toEqual({ reward: 1 });
+    expect(result?.detailsError).toBeTruthy();
   });
 });

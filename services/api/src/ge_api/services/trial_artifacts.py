@@ -70,6 +70,7 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
 from ge_core.live_trajectory import (
@@ -653,15 +654,33 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             filename="harbor.log",
             tree=resolved.tree,
         ),
+    ]
+    directories = {"verifier"}
+    if resolved.tree is not None:
+        prefix = f"{resolved.trial_dir.as_posix()}/steps/"
+        for path in resolved.tree.entries:
+            if path.startswith(prefix):
+                parts = path[len(prefix) :].split("/")
+                if len(parts) == 3 and parts[1] == "verifier":
+                    directories.add(f"steps/{parts[0]}/verifier")
+    else:
+        steps = Path(resolved.trial_dir) / "steps"
+        if steps.is_dir() and not steps.is_symlink():
+            for step in steps.iterdir():
+                if step.is_dir() and not step.is_symlink():
+                    directories.add(f"steps/{step.name}/verifier")
+    entries.extend(
         _Entry(
-            name="verifier/reward-details.json",
+            name=f"{directory}/{row.filename}",
             kind="reward-details",
             root=resolved.trial_dir,
-            segments=("verifier",),
-            filename="reward-details.json",
+            segments=tuple(directory.split("/")),
+            filename=row.filename,
             tree=resolved.tree,
-        ),
-    ]
+        )
+        for directory in sorted(directories)
+        for row in VERIFIER_DETAIL_FORMATS
+    )
     entries.extend(
         [
             _Entry(

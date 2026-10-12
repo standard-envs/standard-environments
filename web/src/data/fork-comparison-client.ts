@@ -321,6 +321,7 @@ const criterionFieldRenderers = {
   fn: (criterion: Criterion) => criterion.fn,
   config: (criterion: Criterion) => stableJson(criterion.config),
   rubric: (criterion: Criterion) => stableJson(criterion.rubric),
+  editable: (criterion: Criterion) => String(criterion.editable ?? true),
   shared: (criterion: Criterion) => stableJson(criterion.shared),
 } satisfies Record<
   CriterionFieldDiff["field"],

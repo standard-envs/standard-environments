@@ -438,3 +438,55 @@ async def test_a_rollback_that_itself_fails_stops_the_run_where_it_can_resume(
     assert trial_id in report.failed_trial_ids
     assert later not in report.failed_trial_ids + report.backfilled_trial_ids
     assert report.last_trial_id == trial_id and report.page_exhausted is False
+
+
+async def test_backfill_hydrates_immutable_rubric_and_repairs_missing_text(
+    session, users, tmp_path, attested
+):
+    """Companion text comes from CAS even after the local task directory is gone."""
+    import shutil
+
+    trial = await _stored_trial(session)
+    resolve = _resolver(tmp_path, trial)
+    storage = LocalFileStorage(tmp_path / "cas")
+    bundle = await storage.put_dir_layered(tmp_path / "bundles" / BUNDLE)
+    submission = await session.get(JobSubmission, trial.job_id)
+    submission.harbor_job_config = {"tasks": [{"path": f"cas:{bundle.digest}"}]}
+    trial_dir = tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234"
+    (trial_dir / "config.json").write_text(
+        json.dumps({"task": {"path": f"cas:{bundle.digest}"}})
+    )
+    shutil.rmtree(tmp_path / "bundles")
+    await session.flush()
+    report = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    (row,) = await _criteria(session, trial)
+    assert row.description == "States the impact is $7.1M"
+    assert row.reasoning == "## Evidence\nA different figure."
+    row.description = None
+    await session.commit()
+    repaired = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert repaired.backfilled_trial_ids == [trial.trial_id]
+    (row,) = await _criteria(session, trial)
+    assert row.description == "States the impact is $7.1M"
+    assert row.score == 0.0
+    again = await backfill_verifier_details(
+        session,
+        resolve,
+        task_bundle_root=None,
+        task_storage=storage,
+        job_id=trial.job_id,
+    )
+    assert again.backfilled_trial_ids == []

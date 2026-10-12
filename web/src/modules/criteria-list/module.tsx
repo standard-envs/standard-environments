@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import type { Criterion, JsonValue } from "@/contracts";
+import { Markdown } from "@/components/ui/markdown";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { criterionKey } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
@@ -58,8 +59,8 @@ export default function CriteriaList({
         <span className="section-label">Criteria</span>
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
-          {visible.length} · {data.criteria.aggregation}
-          {config.showWeights ? ` · ${totalWeight} weight` : ""}
+          {(data.criteria.rubricDocuments?.length ?? 0) > 0 && visible.length === 0 ? "Source rubric" : visible.length} · {data.criteria.aggregation === "reported" ? "verifier-defined scoring" : data.criteria.aggregation}
+          {config.showWeights && visible.length > 0 ? ` · ${totalWeight} weight` : ""}
         </span>
       </header>
 
@@ -84,7 +85,7 @@ export default function CriteriaList({
                 instanceId={instanceId}
                 criterion={criterion}
                 config={config}
-                canWrite={capabilities.canWrite}
+                canWrite={capabilities.canWrite && criterion.editable !== false}
                 onWeight={(w) => actions["criteria.setWeight"](criterion.id, w)}
                 onStatement={(statement) =>
                   actions["criteria.setStatement"](criterion.id, statement)
@@ -96,7 +97,18 @@ export default function CriteriaList({
           </div>
         ))}
 
-        {visible.length === 0 ? (
+        {data.criteria.rubricDocuments?.map((document) => (
+          <details key={document.path} className="rounded border border-border p-3" open={visible.length === 0}>
+            <summary className="cursor-pointer text-xs text-muted">Rubric · {document.path}</summary>
+            {document.path.endsWith(".md") ? (
+              <Markdown images={false}>{document.content}</Markdown>
+            ) : (
+              <pre className="mt-2 max-h-[32rem] overflow-auto whitespace-pre-wrap text-xs">{document.content}</pre>
+            )}
+          </details>
+        ))}
+
+        {visible.length === 0 && !data.criteria.rubricDocuments?.length ? (
           <p className="py-4 text-center text-[12.5px] text-faint">
             {data.criteria.criteria.length > 0
               ? "No criteria match this view."

@@ -22,6 +22,8 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
 )
 from ge_api.services.authoring_criteria import (
+    NATIVE_RUBRIC_READERS,
+    RUBRIC_DOCUMENT_NAMES,
     CriteriaProjection,
     criteria_dimensions,
     is_criteria_source,
@@ -175,6 +177,16 @@ WORKSPACE_FILES: tuple[str, ...] = (
     "steps/*/tests/reward.toml",
     "steps/*/tests/*/*.toml",
     "steps/*/tests/*/*/*.toml",
+    *(
+        pattern
+        for path in NATIVE_RUBRIC_READERS
+        for pattern in (path, f"steps/*/{path}")
+    ),
+    *(
+        f"{prefix}/{name}"
+        for prefix in ("tests", "tests/**", "steps/*/tests", "steps/*/tests/**")
+        for name in RUBRIC_DOCUMENT_NAMES
+    ),
     *DIGEST_FILES,
 )
 

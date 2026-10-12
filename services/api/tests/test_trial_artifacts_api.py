@@ -3019,3 +3019,61 @@ def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
     path.write_text("{}")
 
     assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0
+
+
+@pytest.mark.parametrize("step", [None, "research"])
+async def test_native_grading_report_is_readable_without_changing_authority(
+    client, session, users, tmp_path, step
+):
+    """Retained native explanations are readable even when indexing refused evidence."""
+    task = await _task(session, name="native-report", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.harbor_payload = {"_ge_evidence_authority": "invalid"}
+    await session.flush()
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    directory = root / "steps" / step / "verifier" if step else root / "verifier"
+    directory.mkdir(parents=True, exist_ok=True)
+    report = directory / "grade_details.json"
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {
+                        "verifier_id": "ver_city",
+                        "score": 1.0,
+                        "status": "ok",
+                        "verifier_result_values": {
+                            "grade_rationale": "The table states 1.00.",
+                            "judge_grade": "pass",
+                        },
+                    }
+                ],
+                "scoring_results": {"final_score": 1.0},
+            }
+        )
+    )
+    _private(report)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    dimension = f"{step}/reward" if step else "reward"
+    assert (
+        data["details"][dimension]["criteria"][0]["reasoning"]
+        == "The table states 1.00."
+    )
+    assert data["evidence_invalid"] is True
+    assert data["sources"] == [report.relative_to(root).as_posix()]
+    denied = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(STRANGER)
+    )
+    assert denied.status_code == 404
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    assert report.relative_to(root).as_posix() in [
+        item["name"] for item in listing.json()
+    ]
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_evidence_authority"] == "invalid"

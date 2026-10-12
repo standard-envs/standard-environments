@@ -419,3 +419,11 @@ describe("task-specific reward details (419)", () => {
     expect(screen.getByText(/reward-details\.json · task-specific report/)).toBeInTheDocument();
   });
 });
+
+it("shows evidence read failures without claiming explanations were not recorded", () => {
+  renderPanel({ trialId: "failed-read", reward: { reward: 1 }, rewardDetails: null, exceptionType: null,
+    detailsError: "Grading details could not be loaded. Refresh to retry." }, null);
+  expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
+  expect(screen.queryByText(/without separate criterion results/)).toBeNull();
+});

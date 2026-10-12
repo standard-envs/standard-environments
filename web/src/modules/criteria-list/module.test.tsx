@@ -174,3 +174,19 @@ describe("CriteriaList", () => {
     );
   });
 });
+
+it("shows an unstructured source rubric instead of an empty criteria message", () => {
+  render(<CriteriaList instanceId="source" config={criteriaListConfigSchema.parse({})}
+    data={{ criteria: { aggregation: "reported", criteria: [], rubricDocuments: [{ path: "tests/rubric.md", content: "# Quality\nExplain the calculation." }] } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+  expect(screen.getByText("Explain the calculation.")).toBeVisible();
+  expect(screen.queryByText(/No structured criteria/)).toBeNull();
+});
+
+it("keeps native criteria read-only for a writer", () => {
+  render(<CriteriaList instanceId="native" config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+    data={{ criteria: { ...criteria, criteria: criteria.criteria.map((item) => ({ ...item, editable: false })) } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
+  expect(screen.queryByRole("button", { name: "remove" })).toBeNull();
+  expect(screen.getByRole("spinbutton")).toBeDisabled();
+});

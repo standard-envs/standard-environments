@@ -53,6 +53,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-07T20:57:02Z"
 verified:
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "The grading-details read endpoint uses existing retained artifact resolution; snapshot retention and import authority are unchanged."
+    method: "Dependency-only: searched grading, verifier, rubric and criterion passages and read the retained snapshot section; no full pipeline audit."
+    status: unknown
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:41Z"
     details: "Attestation only (target reads, 2026-10-12): deps.py, which this note lists as a source, gains target_slot and a shared _hold_slot (upload_slot keeps its behaviour); nothing this note describes changed."

@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 
+import { Markdown } from "@/components/ui/markdown";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import {
@@ -47,8 +48,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
   // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
   const detailedNames = new Set(verdict.dimensions.map((dimension) => dimension.name));
+  const criterionIds = new Set(verdict.dimensions.flatMap((dimension) => dimension.criteria.map((criterion) => criterion.id)));
   const reportedDimensions = Object.entries(data.verifier.reward ?? {}).filter(
-    ([name]) => name !== "reward" && !detailedNames.has(name),
+    ([name]) => name !== "reward" && !detailedNames.has(name) && !criterionIds.has(name),
   );
   const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
 
@@ -122,6 +124,15 @@ export default function VerifierPanel({ config, data, actions }: Props) {
           )}
         </div>
       </header>
+
+      {data.verifier.detailsError ? (
+        <p role="alert" className="border-b border-border-soft px-3.5 py-3 text-xs text-warn">{data.verifier.detailsError}</p>
+      ) : null}
+      {data.verifier.evidenceInvalid ? (
+        <p className="border-b border-border-soft px-3.5 py-3 text-xs text-warn">
+          Retained grader report. This trial’s evidence validation failed; displaying the report does not change that status.
+        </p>
+      ) : null}
 
       {config.showGate ? (
         <section className="border-b border-border-soft px-3.5 py-3">
@@ -205,7 +216,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         </dl>
       ) : null}
 
-      {!verdict.hasDetails && graded ? (
+      {!verdict.hasDetails && graded && !data.verifier.detailsError ? (
         <p className="px-3.5 py-4 text-[12.5px] leading-relaxed text-muted">
           {verdict.foreignDetails
             ? "task-specific reward details (download reward-details.json)"
@@ -366,9 +377,9 @@ function Criterion({
       </button>
 
       {expandable && open ? (
-        <p className="border-l-2 border-border-soft px-3.5 py-2 pl-[46px] text-[12px] leading-relaxed text-muted">
-          {criterion.reasoning}
-        </p>
+        <div className="border-l-2 border-border-soft px-3.5 py-2 pl-[46px] text-[12px] leading-relaxed text-muted">
+          <Markdown images={false}>{criterion.reasoning ?? ""}</Markdown>
+        </div>
       ) : null}
     </div>
   );

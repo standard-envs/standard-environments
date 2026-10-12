@@ -13,7 +13,7 @@ import {
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
-import { rewardDetailsFromCriteria } from "@/lib/verifier";
+import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
 import { readTaskGradingType } from "@/lib/task-toml";
 import { fetchTaskFile } from "@/data/dataset-client";
 
@@ -1263,6 +1263,31 @@ export async function retryTrialGrading(
  * a scored trial with no detail file renders as a number with nothing behind
  * it, which is exactly what it is.
  */
+async function fetchRecordedGrading(trialId: string): Promise<{
+  details: RewardDetails | null; error: string | null; invalid: boolean;
+}> {
+  try {
+    const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/grading-details`);
+    if (payload !== null) {
+      const report = z.object({
+        details: z.record(z.string(), z.unknown()).nullable(),
+        errors: z.array(z.string()).default([]),
+        evidence_invalid: z.boolean().default(false),
+      }).parse(payload);
+      return { details: report.details as RewardDetails | null,
+        error: report.errors.join(" ") || null, invalid: report.evidence_invalid };
+    }
+    const legacy = await fetchTrialTrace(trialId, "verifier/reward-details.json");
+    const details = legacy && !legacy.truncated ? safeJson(legacy.text) as RewardDetails | null : null;
+    return { details, invalid: false,
+      error: legacy && !details ? "The grading report could not be read completely." : null };
+  } catch {
+    return { details: null, invalid: false,
+      error: "Grading details could not be loaded. Refresh to retry." };
+  }
+}
+
+/** Load recorded grading without hiding scores when an evidence read fails. */
 export async function fetchTrialVerifier(
   trialId: string,
 ): Promise<VerifierArtifacts | null> {
@@ -1277,7 +1302,7 @@ export async function fetchTrialVerifier(
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
   const [details, gradingType] = await Promise.all([
-    fetchTrialTrace(trialId, "verifier/reward-details.json"),
+    fetchRecordedGrading(trialId),
     taskId
       ? fetchTaskFile(taskId, "task.toml")
         .then((file) => readTaskGradingType(file.content))
@@ -1295,15 +1320,14 @@ export async function fetchTrialVerifier(
     trialId,
     gradingType,
     reward,
-    // 451: a grader with its own details format has no such file; its criteria
-    // were stored at ingest, and the panel draws the same document from them.
-    rewardDetails:
-      details === null || details.truncated
-        ? rewardDetailsFromCriteria(
-            storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [],
-            reward,
-          )
-        : (safeJson(details.text) as RewardDetails | null),
+    rewardDetails: mergeRewardDetails(
+      details.details,
+      rewardDetailsFromCriteria(
+        storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
+      ),
+    ),
+    detailsError: details.error,
+    evidenceInvalid: details.invalid,
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
     scoreReason:
