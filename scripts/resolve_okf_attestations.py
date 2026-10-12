@@ -3,14 +3,14 @@ after `git merge origin/main` stops; it exits 1 naming each file left for a pers
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
+from datetime import datetime
 from typing import Any
 
 import yaml
 
-_START, _MIDDLE, _END = "<<<<<<< ", "=======", ">>>>>>> "
+_START, _BASE, _MIDDLE, _END = "<<<<<<< ", "||||||| ", "=======", ">>>>>>> "
 _EARLIER = " Earlier: "
 
 
@@ -60,7 +60,11 @@ def _ours_in_hunks(text: str) -> str:
         stop = next(j for j in range(middle, len(lines)) if lines[j].startswith(_END))
         if stop > end:
             raise ValueError(f"a conflict at line {index + 1} is in the note's text")
-        out.extend(lines[index + 1 : middle])
+        # diff3 and zdiff3 put the base lines between our side and "=======".
+        ours_end = next(
+            (j for j in range(index + 1, middle) if lines[j].startswith(_BASE)), middle
+        )
+        out.extend(lines[index + 1 : ours_end])
         index = stop + 1
     return "\n".join(out)
 
@@ -123,6 +127,8 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     theirs' new entries; for one mapping, ours with theirs chained in as "Earlier:"."""
     mine, other = _meta(ours).get("verified"), _meta(theirs).get("verified")
     if isinstance(mine, dict) and isinstance(other, dict):
+        if mine.get("status") != other.get("status"):
+            raise ValueError("the sides' attestations disagree on `status`")
         held = _meta(base).get("verified") if base else None
         start = held if isinstance(held, dict) else {}
         merged = dict(mine)
@@ -137,8 +143,10 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     if not (isinstance(mine, list) and isinstance(other, list)):
         raise ValueError("the sides disagree on the shape of `verified:`")
     base_verified = _meta(base).get("verified") if base else None
-    # A note first attested as one mapping holds it as its oldest entry, in the
-    # one-item-list shape `_parsed` gives each list entry.
+    # A note first attested as one mapping holds it as its oldest entry. `_parsed` of
+    # a list entry ("  - by: ...") is a one-item list, so the base is wrapped twice
+    # to compare equal; test_okf_resolver_keeps_a_note_first_attested_as_one_mapping
+    # pins the order ours, theirs, then this entry.
     held = (
         [_parsed(entry) for entry in _entries(base)]
         if isinstance(base_verified, list)
@@ -154,15 +162,23 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     return [line for entry in new_ours + added + kept for line in entry]
 
 
+def _instant(line: str) -> datetime:
+    """A `timestamp:` line's value as an instant; refuses one without a UTC offset."""
+    value = datetime.fromisoformat(line.partition(":")[2].strip().strip("'\""))
+    if value.tzinfo is None:
+        raise ValueError(f"{line!r} names no UTC offset")
+    return value
+
+
 def _timestamp(ours: str, theirs: str) -> str | None:
-    """The later of the two sides' frontmatter `timestamp:` lines, by their digits."""
+    """The later of the two sides' frontmatter `timestamp:` lines, as instants."""
     stamps = [
         line
         for text in (ours, theirs)
         for line in _split(text)[0].split("\n")
         if line.startswith("timestamp:")
     ]
-    return max(stamps, key=lambda line: re.sub(r"[^0-9]", "", line)) if stamps else None
+    return max(stamps, key=_instant) if stamps else None
 
 
 def _expected(base: Any, ours: Any, theirs: Any) -> Any:
@@ -190,10 +206,13 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
         wanted = mine + [entry for entry in other if entry not in mine]
         if sorted(map(repr, got.get("verified") or [])) != sorted(map(repr, wanted)):
             raise ValueError("the attestations are not both sides' entries")
-    elif isinstance(mine, dict) and (got.get("verified") or {}).get("by") != mine.get(
-        "by"
-    ):
-        raise ValueError("the attestation is not ours")
+    elif isinstance(mine, dict) and isinstance(other, dict):
+        kept = got.get("verified") or {}
+        if (kept.get("by"), kept.get("status")) != (
+            mine.get("by"),
+            other.get("status"),
+        ):
+            raise ValueError("the attestation is not ours, or hides their status")
 
 
 def resolve(path: str) -> str:
@@ -220,7 +239,9 @@ def resolve(path: str) -> str:
 def main() -> int:
     """Resolve and stage every conflicted OKF note; list what is left."""
     left = []
-    for path in _git("diff", "--name-only", "--diff-filter=U").split():
+    for path in filter(
+        None, _git("diff", "--name-only", "-z", "--diff-filter=U").split("\0")
+    ):
         if not (path.startswith("okf/") and path.endswith(".md")):
             left.append(f"{path}: not an OKF note")
             continue

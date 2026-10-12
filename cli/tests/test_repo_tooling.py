@@ -2928,8 +2928,17 @@ def _entry(by: str, at: str) -> str:
     )
 
 
-def _conflicted_note(tmp_path: Path, base: str, ours: str, theirs: str) -> Path:
-    """A repository whose merge of `theirs` into `ours` stops on okf/note.md."""
+def _conflicted_note(
+    tmp_path: Path,
+    base: str,
+    ours: str,
+    theirs: str,
+    *,
+    name: str = "note.md",
+    style: str = "merge",
+) -> Path:
+    """A repository whose merge of `theirs` into `ours` stops on okf/<name>, with
+    git's `merge.conflictStyle` set to *style*."""
 
     def git(*args: str) -> None:
         """One git command in the test repository."""
@@ -2938,7 +2947,8 @@ def _conflicted_note(tmp_path: Path, base: str, ours: str, theirs: str) -> Path:
     git("init", "-q", "-b", "main")
     git("config", "user.email", "t@example.com")
     git("config", "user.name", "t")
-    note = tmp_path / "okf" / "note.md"
+    git("config", "merge.conflictStyle", style)
+    note = tmp_path / "okf" / name
     note.parent.mkdir()
     note.write_text(base)
     git("add", ".")
@@ -3215,3 +3225,109 @@ def test_okf_resolver_leaves_files_outside_okf_and_deleted_notes(
     left = capsys.readouterr().err
     assert "README.md: not an OKF note" in left
     assert "okf/note.md: one side deleted the note" in left
+
+
+def test_okf_resolver_takes_our_side_under_diff3_conflicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): diff3 hunks kept base lines as ours, failing every note."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+        style="diff3",
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    meta = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])
+    assert [entry["by"] for entry in meta["verified"]] == [
+        "claude/ours",
+        "claude/theirs",
+        "claude/older",
+    ]
+
+
+def test_okf_resolver_never_folds_a_failed_attestation_into_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): their failed mapping was chained under our `status: pass`."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First.",
+                "Read ours. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: First.",
+                "Read theirs. Earlier: Read first.",
+            ).replace("status: pass", "status: fail"),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+
+
+def test_okf_resolver_orders_timestamps_by_instant_across_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): `+10:00` digits outranked a later `Z` instant."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T00:00:00Z") + shared,
+            timestamp="2026-10-12T10:00:00+10:00",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    assert yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["timestamp"] == (
+        "2026-10-12T05:00:00Z"
+    )
+
+
+def test_okf_resolver_resolves_a_note_with_a_space_in_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): the conflicted path list was split on spaces."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+        name="worker loop.md",
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
