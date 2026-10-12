@@ -134,7 +134,7 @@ async def create_custom_benchmark(
         taxonomy_version=TAXONOMY_REGISTRY.version,
         tags=list(valid.tags),
     )
-    # One outer savepoint makes the row and its fill atomic: a refused fill takes the row.
+    # The outer savepoint makes the row and its fill atomic; a refusal takes both.
     async with session.begin_nested():
         session.add(benchmark)
         await _flush_named(session)
