@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import timedelta
 from uuid import uuid4
 
@@ -157,6 +158,7 @@ class SlowFolders(FakeImport):
         super().__init__()
         self.in_flight = 0
         self.peak = 0
+        self.full = asyncio.Event()
 
     @activity.defn(name="repo_import_pending")
     async def pending(
@@ -167,10 +169,14 @@ class SlowFolders(FakeImport):
 
     @activity.defn(name="repo_import_task")
     async def task(self, import_id: str, path: str) -> None:
-        """Hold the read open long enough for others to overlap it."""
+        """Hold the read until the bound's worth is in flight, so overlap does not
+        hang on timing; a run that never fills the bound waits out the timeout."""
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
-        await asyncio.sleep(0.3)
+        if self.in_flight == FOLDERS_IN_FLIGHT:
+            self.full.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.full.wait(), timeout=2)
         self.in_flight -= 1
         self.calls.append(("task", path))
 
