@@ -393,3 +393,28 @@ async def test_a_sign_in_without_a_new_refresh_token_is_not_handed_back(
     )
 
     assert rotations == []
+
+
+def test_the_work_dir_is_one_the_sandbox_will_mount() -> None:
+    """`sandbox do` refuses bind sources under /root, /home or /var/lib (2026-10-12);
+    the image runs as root, so a HOME-relative default never starts the CLI."""
+    import os
+    import subprocess
+
+    found = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from ge_core.plugin_exec import WORK_DIR; print(WORK_DIR)",
+        ],
+        env={**os.environ, "HOME": "/root"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert found.startswith("/")
+    assert not any(
+        Path(found).is_relative_to(refused)
+        for refused in ("/root", "/home", "/var/lib")
+    ), found

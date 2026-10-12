@@ -289,6 +289,7 @@ async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
     assert stranger.status_code == 404
     assert cancelled.status_code == 202, cancelled.text
     assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["can_cancel"] is False
     assert row is not None and row.ended_at is not None
     assert again.json()["detail"]["code"] == "not_running"
 

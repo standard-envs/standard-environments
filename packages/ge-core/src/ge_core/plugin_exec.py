@@ -35,6 +35,9 @@ ERROR_TAIL_BYTES = 4096
 SANDBOX = Path("/usr/local/gcp/bin/sandbox")
 #: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
+#: Where a run's HOME and logs go: the sandbox refuses to bind-mount `/root`, `/home`
+#: and `/var/lib` sources, and takes `/work` (probed 2026-10-12).
+WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
 #: Exports the key file as the row's env name, then runs the CLI.
@@ -237,7 +240,7 @@ async def run_plugin(
 def main(argv: list[str] | None = None) -> int:
     """`python -m ge_core.plugin_exec`: read the order, run it, write the result."""
     parser = argparse.ArgumentParser(prog="ge-plugin-run")
-    parser.add_argument("--work", type=Path, default=Path.home() / "plugin-run")
+    parser.add_argument("--work", type=Path, default=WORK_DIR)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 

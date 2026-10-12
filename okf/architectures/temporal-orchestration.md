@@ -122,7 +122,7 @@ cancellation, and admits capacity. Its start pass skips any row on a lane the de
 (`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules.
 The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import-<import_id>`), which the API
 starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`).
-It also serves `PluginRunWorkflow` (id `plugin-run-<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
+It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis. It stages, launches the Cloud Run job, polls
 every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). The

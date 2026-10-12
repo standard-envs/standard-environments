@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -453,6 +454,8 @@ async def cancel_analysis(
         await cancel_plugin_run(session, row, principal)
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
+    # The facts were read before the cancel; the analysis can no longer be cancelled.
+    facts = replace(facts, cancellable=facts.cancellable - {row.analysis_id})
     return analysis_read(row, await _author(session, row), facts)
 
 

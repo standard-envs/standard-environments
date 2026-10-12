@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -331,6 +331,70 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
         fake.passes[i : i + len(each)] == each
         for i in range(0, len(fake.passes) - len(each) + 1, len(each))
     )
+
+
+@workflow.defn(name="JobDispatcherWorkflow", sandboxed=False)
+class _DispatcherBeforePlugins:
+    """The dispatcher as deployed before the plugin-run pass existed."""
+
+    @workflow.run
+    async def run(self, request: DispatcherInput) -> None:
+        """Start, cancel and admit each pass, then wait."""
+        while True:
+            for name in (
+                "dispatch_start_workflows",
+                "dispatch_deliver_cancellations",
+                "dispatch_admit",
+            ):
+                await workflow.execute_activity(
+                    name, start_to_close_timeout=timedelta(seconds=30)
+                )
+            await workflow.sleep(timedelta(seconds=request.pass_seconds))
+
+
+async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None:
+    """`workflow.patched` is decided once per run, so a dispatcher running when the pass
+    shipped must continue-as-new to reach it, not wait for its history to fill."""
+    import asyncio
+
+    fake = FakeDispatch()
+    activities = [
+        fake.start_workflows,
+        fake.deliver_cancellations,
+        fake.admit,
+        fake.plugin_runs,
+    ]
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"dispatch-upgrade-{uuid4()}"
+        workflow_id = f"job-dispatcher-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[_DispatcherBeforePlugins],
+            activities=activities,
+        ):
+            await env.client.start_workflow(
+                "JobDispatcherWorkflow",
+                DispatcherInput(pass_seconds=1),
+                id=workflow_id,
+                task_queue=queue,
+            )
+            while fake.passes.count("admit") < 2:
+                await asyncio.sleep(0.1)
+        assert "plugins" not in fake.passes
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=activities,
+            max_cached_workflows=0,
+        ):
+            for _ in range(100):
+                if "plugins" in fake.passes:
+                    break
+                await asyncio.sleep(0.1)
+            await env.client.get_workflow_handle(workflow_id).terminate()
+    assert "plugins" in fake.passes
 
 
 async def test_a_recorded_history_still_replays() -> None:

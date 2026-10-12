@@ -45,6 +45,10 @@ class JobDispatcherWorkflow:
             names = list(PASS_ACTIVITIES)
             if workflow.patched("plugin-run-pass"):
                 names.append(PLUGIN_RUN_PASS)
+            elif not workflow.unsafe.is_replaying():
+                # A run begun before the pass decided `patched` once, on replay; only a
+                # new run takes it up. A replayed history adds no command here.
+                workflow.continue_as_new(request)
             for name in names:
                 await workflow.execute_activity(
                     name,
