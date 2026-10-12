@@ -19,6 +19,8 @@ from run_groups_api_support import (
     _retry_policy,
     _retry_state,
     _RetryGatewayLifecycle,
+    create_run_group_attempt_replacement,
+    schedule_automatic_run_group_retries,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -41,9 +43,7 @@ from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
     AutomaticRetryBatchResult,
     RunGroupRetryPending,
-    create_run_group_attempt_replacement,
     read_run_group_attempt_execution_history,
-    schedule_automatic_run_group_retries,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,

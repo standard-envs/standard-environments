@@ -16,13 +16,13 @@ from run_groups_api_support import (
     _comparison,
     _request,
     _retry_policy,
+    create_run_group_attempt_replacement,
 )
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptSlot, SkillOverlay
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
-from ge_api.services.run_group_retries import create_run_group_attempt_replacement
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.skill_overlays import overlay_record
 from ge_api.services.skill_overlays import overlay_skills as overlay_skills_for

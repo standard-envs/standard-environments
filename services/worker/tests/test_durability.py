@@ -5477,6 +5477,7 @@ async def test_gcp_preparation_pause_is_committed_in_the_job_handle(
         handle = await h.runner.submit(h.spec(job.job_id))
         job.environment = "gcpbatch"
         job.external_ref = handle.external_ref
+        await session.flush()
         monkeypatch.setattr(
             service, "_prepare_runner_image", AsyncMock(return_value=10)
         )

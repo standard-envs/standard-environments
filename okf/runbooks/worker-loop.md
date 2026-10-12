@@ -22,6 +22,11 @@ verified:
     details: "Import archives (2026-10-12): named only because run-submission.md changed; that change adds one sentence on repository imports and nested archives."
     method: "Dependency-only: searched the body for archive, nested, credential check, check_upload_secrets and repo.tar; the archive hits are about deployment files, image archives or phase archives, not the upload credential check. The note was not otherwise re-read."
     status: unknown
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:55Z"
+    details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."
+    method: "Compared run-submission.md with main: only its frontmatter stamp and timestamp differ. Not re-read otherwise."
+    status: pass
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:40Z"
     details: "Attestation only (target reads, 2026-10-12): run-submission.md, which this note depends on, gained a sentence on how a target read releases its session row before signing and takes a target-read slot; the worker loop reads no upload session."

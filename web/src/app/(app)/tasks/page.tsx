@@ -107,7 +107,7 @@ function IdentityTasksPage({
   const runnablePicks = [...picked]
     .map(([id, task]) => live.get(id) ?? task)
     .filter(isSelectable);
-  // Frozen from the start of a create, append or launch until the picks next change: a
+  // Frozen from the start of a create or launch until the picks next change: a
   // refetch would remount the run section, dropping the request or its shown result.
   const [held, setHeld] = useState<{
     readonly picks: readonly CorpusTask[];
@@ -179,7 +179,7 @@ function IdentityTasksPage({
   // Set when the benchmark exists but its repository link or import did not start.
   const [createdId, setCreatedId] = useState<string>();
   // One create at a time: each navigates when it lands, so two would race.
-  // A selection's benchmark create counts too, so no create navigates away mid-append.
+  // A selection's benchmark create counts too, so no create navigates away from it.
   const creatingAny = isCreating || benchmarkBusy || selectionHeld;
 
   /** Creates a custom benchmark and opens it; a refusal shows under the form. */

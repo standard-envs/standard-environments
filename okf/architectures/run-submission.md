@@ -12,6 +12,11 @@ verified:
     details: "Import archives (2026-10-12): the credential-check paragraph says a repository import does not count a nested archive as a finding."
     method: "Read the added sentence against upload_secrets._reasons/check_upload_secrets and repo_imports.import_task; test_a_folder_holding_a_code_snapshot_imports red then green, the upload-secret suite unchanged and passing. The rest of the note was not re-read."
     status: pass
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
+    status: pass
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:46:02Z"
     details: "Target reads (2026-10-12): the session passage says a target read locks the session row only to check it and note activity, commits before signing, and holds one of two target-read slots."

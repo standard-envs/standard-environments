@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-10-10T21:49:51.291255+00:00"
+timestamp: "2026-10-12T00:14:40.051020+00:00"
 status: stable
 sources:
   - "services/api/openapi.json"
@@ -19,6 +19,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Create with tasks (2026-10-12): the custom benchmark paragraph says the export's create body is CustomBenchmarkCreate, which may carry tasks. Nothing about the agent roster changed."
+    method: "Read the added sentence against routers/custom_benchmarks.CustomBenchmarkCreate and the regenerated services/api/openapi.json. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:49:51Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
@@ -445,4 +450,4 @@ A non-owner outside `local` also gets `gateway_models: null`: the launcher offer
 `custom_benchmark_id` on run groups. The agent roster's schemas and routes in the
 export are unchanged.
 
-The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`.
+The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`. Since 2026-10-12 the create body is `CustomBenchmarkCreate`, which may carry `tasks`, a list of `OwnedTaskReference`.
