@@ -370,6 +370,39 @@ def test_programmatic_checks_sharing_a_name_keep_the_judge_rows() -> None:
     ]
 
 
+@pytest.mark.parametrize("named_first", [True, False])
+def test_a_check_named_like_an_explicit_id_yields_in_either_order(
+    named_first: bool,
+) -> None:
+    """A name-only check whose name is another criterion's explicit id is skipped,
+    whichever comes first, instead of failing the whole document in one order."""
+    named = {"name": "g01", "value": 0.0}
+    explicit = {"id": "g01", "name": "Finds the bug", "value": 1.0}
+    criteria = [named, explicit] if named_first else [explicit, named]
+    rows = _parse_reward_details(
+        {"recall": {"score": 1.0, "criteria": criteria, "kind": "agent"}},
+        scrub=Scrubber(),
+    )
+
+    assert [(row.criterion_id, row.score) for row in rows] == [("g01", 1.0)]
+
+
+def test_a_non_text_criterion_name_is_rejected_beside_an_explicit_id() -> None:
+    """A list name beside an explicit id still gets the bounded error, not a TypeError."""
+    with pytest.raises(ValueError, match="criterion id must be a non-empty string"):
+        _parse_reward_details(
+            {
+                "recall": {
+                    "criteria": [
+                        {"id": "g01", "value": 1.0},
+                        {"name": ["g01"], "value": 0.0},
+                    ]
+                }
+            },
+            scrub=Scrubber(),
+        )
+
+
 def test_an_explicit_empty_criterion_id_is_rejected_not_renamed() -> None:
     """RewardKit writes `id = ""` as given; only a missing id falls back to the name."""
     with pytest.raises(ValueError, match="criterion id must be a non-empty string"):
