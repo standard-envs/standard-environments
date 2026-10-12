@@ -590,12 +590,20 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
 
+    rotations: list[str] = []
+
     result, _, _ = await _run(
-        tmp_path, CredentialKind.SIGNIN, then="import time; time.sleep(30)\n"
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotate=True,
+        rotations=rotations,
+        then="import time; time.sleep(30)\n",
     )
 
     assert (result.exit_code, result.report) == (-1, None)
     assert result.error == "the agent did not finish in 1s"
+    # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
+    assert rotations == [REFRESHED]
 
 
 def test_an_order_carries_no_secret_value() -> None:

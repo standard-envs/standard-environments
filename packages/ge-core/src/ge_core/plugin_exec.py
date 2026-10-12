@@ -458,16 +458,14 @@ async def run_plugin(
                 *launch, stdout=stdout, stderr=stderr
             )
             timeout = found.manifest.agent_timeout_sec
+            timed_out = False
             try:
                 exit_code = await asyncio.wait_for(process.wait(), timeout)
             except TimeoutError:
+                # Stopped, not returned: a refresh it made still goes back below.
                 process.kill()
                 await process.wait()
-                return PluginResult(
-                    exit_code=-1,
-                    usage=parse_usage(stdout_path),
-                    error=f"the agent did not finish in {timeout}s",
-                )
+                exit_code, timed_out = -1, True
         listing = listing_row(order.cli)
         rotated = (
             rotated_signin(listing, home, signin)
@@ -488,6 +486,12 @@ async def run_plugin(
                     "refreshed sign-in not handed back: %s", type(exc).__name__
                 )
         usage = parse_usage(stdout_path)
+        if timed_out:
+            return PluginResult(
+                exit_code=-1,
+                usage=usage,
+                error=f"the agent did not finish in {timeout}s",
+            )
         if exit_code != 0:
             return PluginResult(
                 exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
