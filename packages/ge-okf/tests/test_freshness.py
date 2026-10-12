@@ -505,3 +505,37 @@ def test_freshness_includes_canonical_reserved_index(tmp_path: Path):
     )
 
     assert report.total_concepts_evaluated == 2
+
+
+def test_a_stable_note_with_only_a_dependency_only_record_is_flagged_frs004(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    """A stable note with no passing record draws FRS-004, as one with none does."""
+    note = temp_okf_workspace / "architectures" / "never-read.md"
+    note.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Never Read
+        description: Stable, and its only record says nothing was re-read.
+        status: stable
+        timestamp: 2026-08-01T00:00:00Z
+        verified:
+          - by: claude/a
+            at: 2026-08-02T00:00:00Z
+            method: "Dependency-only: searched, not read."
+            status: unknown
+        ---
+        # Never Read
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace, as_of="2026-08-29T16:00:00Z", workspace_root=tmp_path
+    )
+
+    assert any(
+        it.rule_id == "FRS-004" and it.concept_id.endswith("never-read.md")
+        for it in report.items
+    )
