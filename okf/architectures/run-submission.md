@@ -4,13 +4,27 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T21:23:41.500723+00:00"
+timestamp: "2026-10-12T06:11:22Z"
 status: stable
 verified:
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:34:30Z"
     details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
     method: "Read that sentence against sandbox._enter_view and _admission, _docker_frozen_images, main._task_storage_unreachable and gcs_storage.TRANSIENT_ERRORS; test_a_launch_that_cannot_reach_task_storage_answers_503 failed with TransportError before and passes after. The rest of the note was not re-read."
+  - by: "claude/task-delete"
+    at: "2026-10-12T06:11:22Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section's lock sentence now says identity, then benchmarks by id, then the task row and groups, and why that meets both a version save and a launch."
+    method: "Read the sentence against task_deletion.delete_task, private_versions.save_private_version (identity, task NO KEY UPDATE, benchmarks by id) and run_groups._select_custom_tasks (benchmark FOR SHARE); test_a_delete_locks_identity_then_benchmarks_then_the_task fails on the previous order and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T05:47:05Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section says the confirm locks the version's custom benchmarks before the identity lock and the task row, the order launches, forks and imports use."
+    method: "Read the sentence against task_deletion.delete_task, run_groups._select_custom_tasks (benchmark FOR SHARE) and forks.fork_for_user (benchmark FOR UPDATE, then identity locks); test_a_delete_locks_its_benchmarks_before_the_task_like_a_launch fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T04:55:51Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section now says an archived benchmark loses the member too, a predecessor is pointed at the deleted version's successor, and a version deleted mid-admission answers 404."
+    method: "Read those sentences against task_deletion.delete_task (the superseded_by_task_id update and the archived-membership note) and _blockers (one_or_none to TaskDeletionNotFound); test_deleting_a_middle_version_keeps_one_current_version and test_a_version_deleted_during_admission_is_not_found fail before the change and pass after. The rest of the note was not re-read."
   - by: "claude/batch-gpus-per-task"
     at: "2026-10-12T03:53:57Z"
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
@@ -921,9 +935,12 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 ## Owner-selected run deletion
 
 `POST /runs/delete/preview` and `POST /runs/delete` operate on an owner's exact
-selected terminal Harbor runs, including successful runs. The durable preview is
+selected terminal Harbor runs, including successful runs, at most 200 per confirmation
+(`MAX_SELECTED_RUNS`). The durable preview is
 owner-bound and consumed once. Pending sharing requests, active regrades, retained replacement trials and
-pending or running trial analyses keep their source runs ineligible. Public
+pending or running trial analyses keep their source runs ineligible; a retained regrade
+selected in the same deletion does not, and confirmation purges each regrade before
+the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
 canonical graded runs and recoverable group results are also excluded. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
 
@@ -937,6 +954,46 @@ operation never deletes shared CAS objects or task bundles directly. A purged
 CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
 [Skill2Env portfolio API](skill2env-authoring.md).
+
+## Deleting a task version with its runs (2026-10-12)
+
+`POST /tasks/{id}/delete/preview` and `POST /tasks/{id}/delete`
+(`services/task_deletion.py`) let the owner delete one private version (a shared one
+may hold other people's runs, so it refuses).
+The preview counts its runs, trials, benchmarks and run groups. Its runs go through
+`preview_owned_deletion` and `delete_owned_runs` above (same files, same tombstones),
+and the delete accepts only a token that previewed exactly this version's runs. Then
+it removes the version's `custom_benchmark_tasks`, `run_group_tasks` (cascading to
+slots and executions) and `repo_import_tasks` rows, and the `tasks` row; jobs and
+trials keep their tombstones with `task_id` nulled. Any other reference that would
+block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
+it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
+queued or running run, and any job, trial, benchmark, run group, import or MCP intake
+of another person (`_others`). Rows a cascade would take are read from
+`CASCADE_OWNERS` (table to the column naming whose row it is and its scope column:
+`mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
+`run_group_operator_retry_requests` by a group the delete removes), and another
+person's row there refuses too; a row whose author was deleted (NULL) counts as
+another person's. A version with more runs than one confirmation takes
+(`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
+completed validity gate run's row goes with the version; the gate job's own row, with
+its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
+its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
+the member has its `updated_at` touched, as the other membership paths do; an archived benchmark loses the member too, since no route unarchives one and a refusal would keep the version for good. A predecessor whose `superseded_by_task_id` named the version is pointed at the version's own successor, so deleting v2 of v1, v2, v3 leaves v3 the one current version. A version deleted by another confirmation mid-admission answers 404. The owner's own `task_shares` grants and
+`task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
+from `tasks` and `run_groups` at any depth and fails on a table naming a person that
+is in neither. A job that also ran another task's trial refuses too, since run
+deletion purges whole jobs. Each owned run group pinning the version drops it from
+`selected_task_count` and `planned_trial_count`; a group whose only member it was is
+deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
+save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
+before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
+reference that still lands answers 409 "preview again". An unknown task, or another
+person's, answers 404 as the other task routes do. A failed run purge keeps the task
+and asks for a fresh preview, which the page fetches itself. Removing the import row
+means the next import reads the folder again and makes a fresh version. Tests:
+`services/api/tests/test_task_deletion.py`.
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 

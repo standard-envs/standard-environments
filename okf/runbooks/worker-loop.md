@@ -21,6 +21,9 @@ verified:
     at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission; the worker's held-job remap through admission_view is unchanged."
     method: "Read the held-job remap sentence (admission_view); the worker does not call _admission or _enter_view."
+  - by: "claude/task-delete"
+    at: "2026-10-12T03:59:31Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs; no worker, queue or claim behavior changes. Searched this body for delete: its matches are worker cleanup paths this change does not touch."
   - by: "claude/batch-gpus-per-task"
     at: "2026-10-12T03:53:57Z"
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs, so launches now produce the GPU-and-CPU groups this note's placement paragraph already describes."
@@ -890,8 +893,8 @@ For the initial rollout, migrate and restart evaluation workers predating this p
 
 The worker executes benchmarks populated through [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks) through the same run-group path.
 
-Owner-confirmed run deletion refuses retained regrade sources, recoverable group
-results and public canonical scores. A purged imported snapshot cannot supply
+Owner-confirmed run deletion refuses retained regrade sources (unless the regrade is
+selected too, then purged first), recoverable group results and public canonical scores. A purged imported snapshot cannot supply
 agent evidence for a later retry. See [run deletion](../architectures/run-submission.md).
 
 ## Skill2Env integration (2026-10-01)
