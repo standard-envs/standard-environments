@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T05:58:00Z"
+timestamp: "2026-10-12T07:05:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T07:05:00Z"
+    details: "Report names (2026-10-12): the credential-values sentence now says a report file's name, not only its bytes, is matched."
+    method: "Read the changed clause against plugin_exec._report_files; the file-name case of test_a_report_holding_the_runs_credential_is_not_filed fails on the prior source. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T05:58:00Z"
     details: "Credential values in plugin output (2026-10-12): the plugin section adds that the entrypoint matches the run's own credential values literally, withholding an error tail and refusing a report that holds one."
@@ -1985,7 +1990,7 @@ the same account, as model listing decides) as a new secret version, and writes
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,
-and a report file holding one stores no report and fails the run, for every plugin and
+and a report file whose name or bytes hold one stores no report and fails the run, for every plugin and
 target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the

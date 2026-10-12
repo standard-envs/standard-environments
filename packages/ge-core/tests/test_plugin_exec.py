@@ -271,6 +271,11 @@ async def test_a_failure_naming_the_runs_own_token_is_withheld(
             CredentialKind.API_KEY,
             "(out / 'SUMMARY.md').write_text(os.environ['OPENAI_API_KEY'])\n",
         ),
+        (
+            CredentialKind.SIGNIN,
+            "(out / 'sections' / (json.loads(auth.read_text())['tokens']"
+            "['refresh_token'] + '.md')).write_text('x')\n",
+        ),
     ],
 )
 async def test_a_report_holding_the_runs_credential_is_not_filed(

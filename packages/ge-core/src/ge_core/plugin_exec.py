@@ -281,7 +281,9 @@ def _report_files(
             raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
         if total > MAX_REPORT_BYTES:
             raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
-        if material and _holds_material(path, material):
+        # A file's name is shown to readers as well as its bytes.
+        held = any(value in relative for value in material)
+        if material and (held or _holds_material(path, material)):
             raise ReportWithheld(
                 "a report file held the run's credential; none was filed"
             )
