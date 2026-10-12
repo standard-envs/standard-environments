@@ -67,7 +67,7 @@ from ge_api.schemas import (
     SelfHostedReasoningRead,
 )
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
-from ge_api.services.dataset_reads import dataset_membership_filter
+from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
@@ -76,6 +76,7 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_rewar
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
+    pinned_version_of,
     task_versions,
 )
 from ge_api.services.sandbox_stage import sandbox_stage
@@ -478,34 +479,21 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 
 
 def _membership() -> sa.Subquery:
-    """One canonical dataset per task version, as a joinable subquery.
-
-    A task may appear in two publications -- membership is unique per
-    `(dataset_id, ordinal)` and says nothing about a task belonging to one
-    corpus only -- so joining `canonical_dataset_tasks` directly would multiply
-    the run row. `DISTINCT ON` picks one first, which is what a "which
-    benchmark is this?" column on a row needs. Deterministic rather than
-    meaningful: a task in two corpora reports the lowest dataset id, and the
-    `?dataset=` filter (which asks `dataset_membership_filter`, not this) still
-    finds it under both.
-
-    `DISTINCT ON` rather than a `min()`: `dataset_id` is a uuid and Postgres
-    has no `min(uuid)`, so the aggregate form needs a cast to text and a cast
-    back -- two conversions to express "pick one deterministically", which is
-    exactly what `DISTINCT ON` says directly.
-    """
+    """One canonical dataset per task version, as a joinable subquery: the lowest id
+    of the publications pinning that version or a newer one (`dataset_run_filter`)."""
+    pinned = sa.orm.aliased(Task)
+    ran = sa.orm.aliased(Task)
     return (
         sa.select(
-            CanonicalDatasetTask.task_id.label("task_id"),
-            CanonicalDatasetTask.task_digest.label("task_digest"),
+            ran.task_id.label("task_id"),
+            ran.digest.label("task_digest"),
             CanonicalDatasetTask.dataset_id.label("dataset_id"),
         )
-        .distinct(CanonicalDatasetTask.task_id, CanonicalDatasetTask.task_digest)
-        .order_by(
-            CanonicalDatasetTask.task_id,
-            CanonicalDatasetTask.task_digest,
-            CanonicalDatasetTask.dataset_id,
-        )
+        .select_from(CanonicalDatasetTask)
+        .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
+        .join(ran, pinned_version_of(ran, pinned))
+        .distinct(ran.task_id, ran.digest)
+        .order_by(ran.task_id, ran.digest, CanonicalDatasetTask.dataset_id)
         .subquery()
     )
 
@@ -606,16 +594,15 @@ async def list_runs(
     if q:
         conditions.append(text_search(q))
     if dataset_id is not None:
-        # `dataset_membership_filter` is a predicate over `tasks`, so it is
-        # wrapped in the EXISTS that ties this job to its task rather than
-        # re-implemented against `job_submissions`. One statement of what
-        # membership means, used by the dataset routes and by this one.
+        # `dataset_run_filter` is a predicate over `tasks`, so it is wrapped in the
+        # EXISTS that ties this job to its task rather than re-implemented against
+        # `job_submissions`; it takes runs of every version up to the pinned one.
         conditions.append(
             sa.exists()
             .where(
                 sa.and_(
                     Task.task_id == JobSubmission.task_id,
-                    dataset_membership_filter(dataset_id),
+                    dataset_run_filter(dataset_id),
                 )
             )
             .correlate(JobSubmission)

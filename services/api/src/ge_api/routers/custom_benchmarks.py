@@ -1,5 +1,5 @@
 """Custom benchmarks, owner-only: another user's answers like a missing one.
-Members arrive through forks or exact owned-version append; reorder adds none."""
+Members arrive through forks or exact owned versions, on create or append."""
 
 from __future__ import annotations
 
@@ -141,6 +141,19 @@ async def list_custom_benchmarks(
     )
 
 
+class OwnedTaskReference(BaseModel):
+    """An exact portfolio version selected for benchmark membership."""
+
+    task_id: UUID
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class CustomBenchmarkCreate(CustomBenchmarkWrite):
+    """A new benchmark's identity, and the caller's own versions it starts with."""
+
+    tasks: list[OwnedTaskReference] = Field(default_factory=list, max_length=1000)
+
+
 @router.post(
     "",
     response_model=CustomBenchmarkRead,
@@ -149,17 +162,21 @@ async def list_custom_benchmarks(
     summary="Create a private custom benchmark",
 )
 async def create_benchmark(
-    body: CustomBenchmarkWrite, principal: Contributor, session: DbSession
+    body: CustomBenchmarkCreate, principal: Contributor, session: DbSession
 ) -> CustomBenchmarkRead:
-    """Creates an empty private benchmark owned by the caller."""
+    """Creates a private benchmark owned by the caller, empty or holding `tasks` in
+    order; a refused task refuses the create, so no empty benchmark is left."""
     try:
         benchmark = await create_custom_benchmark(
-            session, principal, benchmark_fields(body)
+            session,
+            principal,
+            benchmark_fields(body),
+            [(item.task_id, item.digest) for item in body.tasks],
         )
     except (CustomBenchmarkInvalid, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(benchmark, 0)
+    return benchmark_read(benchmark, len(body.tasks))
 
 
 @router.get(
@@ -323,13 +340,6 @@ async def order_benchmark_tasks(
         raise http_error(exc) from exc
     await session.commit()
     return benchmark_read(row.benchmark, row.task_count)
-
-
-class OwnedTaskReference(BaseModel):
-    """An exact portfolio version selected for benchmark membership."""
-
-    task_id: UUID
-    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class AppendOwnedTasks(BaseModel):
