@@ -74,7 +74,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
           reported_agent_version: trial.reported_agent_version, judge: target?.judge ?? trial.judge },
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
-        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ name: c.criterion_name ?? c.criterion_id, score: c.score })),
+        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score })),
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),

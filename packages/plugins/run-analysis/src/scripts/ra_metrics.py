@@ -176,29 +176,58 @@ def read(path: Path, root: Path) -> tuple[Any, dict[str, Any]]:
         return None, {**evidence, "status": "malformed"}
 
 
-def criterion_scores(details: Any, depth: int = 0) -> list[dict[str, Any]]:
-    """Retain scored criterion labels through RewardKit dimension/component wrappers."""
-    if depth > 16:
-        return []
-    if isinstance(details, list):
-        return [row for child in details for row in criterion_scores(child, depth + 1)]
-    if not isinstance(details, dict):
-        return []
-    if "criteria" not in details:
-        return [row for child in details.values() for row in criterion_scores(child, depth + 1)]
+def criterion_scores(details: Any) -> list[dict[str, Any]]:
+    """Retain dimension/criterion identities separately from scored display labels."""
     rows = []
-    for criterion in objects(details["criteria"]):
-        name = criterion.get("name") or criterion.get("id")
-        score = criterion.get("value")
-        if (
-            isinstance(name, str)
-            and name
-            and finite_number(score)
-            and not criterion.get("error")
-            and criterion.get("status", "scored") == "scored"
-        ):
-            rows.append({"name": name, "score": score})
-    return rows
+    identities: set[tuple[str, str]] = set()
+    ambiguous: set[tuple[str, str]] = set()
+
+    def visit(value: Any, dimension: str | None = None, depth: int = 0) -> None:
+        """Traverse RewardKit components and legacy wrappers without inventing dimensions."""
+        if depth > 16:
+            return
+        if isinstance(value, list):
+            for child in value:
+                visit(child, dimension, depth + 1)
+            return
+        if not isinstance(value, dict):
+            return
+        if "criteria" not in value:
+            for name, child in value.items():
+                visit(child, name if isinstance(name, str) and name else None, depth + 1)
+            return
+        if dimension is None:
+            return
+        criteria = objects(value["criteria"])
+        explicit_ids = {c["id"] for c in criteria if isinstance(c.get("id"), str)}
+        for criterion in criteria:
+            criterion_id = criterion.get("id")
+            if criterion_id is None:
+                criterion_id = criterion.get("name")
+                if isinstance(criterion_id, str) and criterion_id in explicit_ids:
+                    continue
+            if not isinstance(criterion_id, str) or not criterion_id:
+                continue
+            identity = (dimension, criterion_id)
+            if identity in identities:
+                if criterion.get("id") is not None:
+                    ambiguous.add(identity)
+                continue
+            identities.add(identity)
+            name = criterion.get("name")
+            score = criterion.get("value")
+            if finite_number(score) and not criterion.get("error") and criterion.get("status", "scored") == "scored":
+                rows.append(
+                    {
+                        "dimension": dimension,
+                        "criterion_id": criterion_id,
+                        "name": name if isinstance(name, str) and name else criterion_id,
+                        "score": score,
+                    }
+                )
+
+    visit(details)
+    return [row for row in rows if (row["dimension"], row["criterion_id"]) not in ambiguous]
 
 
 def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:

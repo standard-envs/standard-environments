@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -18,7 +18,7 @@ vi.mock("@/data/run-groups-client", () => ({
 vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
 vi.mock("@/data/dataset-client", () => ({ fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
 vi.mock("@/data/analyses-client", () => ({
-  fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", createdAt: "2026-10-12T12:00:00Z" }]),
+  fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
   fetchAnalysis: vi.fn(async () => ({ files: [{ path: "metrics.json" }] })),
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
   launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
@@ -36,8 +36,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Mount the real comparison view with isolated query state. */
-function mount() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} hasPrompts /></QueryClientProvider>);
+function mount(kind: "custom" | "dataset" = "custom") {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
@@ -111,4 +111,37 @@ it("opens the existing Prompts workspace with the displayed report's recommendat
   expect(params.getAll("compare")).toEqual([FIRST, SECOND]);
   expect(params.get("baseline")).toBe(FIRST);
   expect(screen.queryByRole("link", { name: "Edit prompts" })).not.toBeInTheDocument();
+});
+
+
+it("ignores newer uploaded reports when selecting hosted analysis and comparison sources", async () => {
+  vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [
+    { analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" },
+    { analysisId: FIRST, status: "ready", agent: "codex", producer: "run-analysis@0.4.0" },
+  ] as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([FIRST, SECOND], FIRST));
+  expect(fetchAnalysis).not.toHaveBeenCalledWith("uploaded", expect.anything());
+});
+
+it("does not enable comparison from uploaded reports alone", async () => {
+  vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [{ analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" }] as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.");
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+});
+
+it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope", async (kind) => {
+  mount(kind);
+  if (kind === "custom") expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
+  else {
+    expect(screen.getByText(/Indexed trial measurements and saved report metrics/)).toBeInTheDocument();
+    expect(screen.queryByText(/trace behavior load automatically/)).not.toBeInTheDocument();
+  }
 });

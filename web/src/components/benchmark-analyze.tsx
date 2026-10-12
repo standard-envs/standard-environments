@@ -49,9 +49,9 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Read the last successful report, even if a newer analysis failed. */
+/** Select hosted run-analysis reports; uploads remain in the existing report history. */
 async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null) {
-  const analyses = await fetchAnalyses(target, signal);
+  const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.producer.startsWith("run-analysis@"));
   const ready = analyses.find((a) => a.status === "ready");
   const saved = ready ? await client.fetchQuery({
     queryKey: ["analysis-metric-file", userId, ready.analysisId], staleTime: Infinity,
@@ -290,7 +290,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
-    <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
+    <p className="text-sm text-muted">{workspace === "metrics" ? source.kind === "custom" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Indexed trial measurements and saved report metrics load automatically. Compare selected runs below; trace enrichment is available in custom benchmark dashboards." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     <div className="flex flex-wrap items-center gap-3">
       <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>

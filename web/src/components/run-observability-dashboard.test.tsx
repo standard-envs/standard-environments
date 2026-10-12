@@ -15,9 +15,9 @@ function row(id: string, reward: number | null, outcome = "scored"): ExecutionMe
 }
 
 /** Mount with independent query caches for each test. */
-function mount() {
+function mount(criteria: ExecutionMetrics["criteria"] = []) {
   const runs: ObservedRun[] = [
-    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("one", 0), row("two", null, "failed")] } },
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
     { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
   ];
   return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
@@ -51,4 +51,19 @@ it("automatically enriches every selected run and exposes token lines and subcen
   expect(screen.getByRole("img", { name: "output_tokens by agent turn for selected runs" })).toBeInTheDocument();
   expect(screen.getAllByText("$0.000393").length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: /Calculation: Each line is one run/ })).toBeInTheDocument();
+});
+
+
+it("aggregates criteria by dimension and id, leaving identityless legacy scores unavailable", () => {
+  mount([
+    { dimension: "recall", criterion_id: "one", name: "Bug", score: 1 },
+    { dimension: "recall", criterion_id: "two", name: "Bug", score: 0 },
+    { dimension: "precision", criterion_id: "one", name: "Bug", score: 0.5 },
+    { name: "Legacy bug", score: 1 },
+  ]);
+  expect(screen.getByRole("button", { name: "Bug · recall / one 1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bug · recall / two 0" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
+  expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
 });

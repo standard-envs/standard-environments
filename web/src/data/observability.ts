@@ -22,7 +22,7 @@ export const metricsReportSchema = z.object({
       cached_tokens: z.number().nullable(), cost_usd: z.number().nullable(),
     })).optional(),
     trace_metadata: z.object({ schema_version: z.string(), agent: z.string(), version: z.string().nullable(), model: z.string().nullable() }).optional(),
-    criteria: z.array(z.object({ name: z.string(), score: z.number().nullable() })).default([]),
+    criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable() })).default([]),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
     task_name: z.string().nullable(),

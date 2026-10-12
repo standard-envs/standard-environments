@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { configurationKey } from "./observability";
+import { configurationKey, metricsReportSchema } from "./observability";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
 import { fetchRunObservability, loadRunTraces } from "./run-observability";
 
@@ -20,12 +20,14 @@ it("retains a graded timeout and distinguishes missing telemetry from measured z
     started_at: "2026-10-12T12:00:00Z", finished_at: "2026-10-12T12:01:00Z", cost_usd: null,
     n_input_tokens: 0, n_output_tokens: 0, reward: 0.5, attempt_outcome: null,
     rewards: [{ dimension: "reward", value: 0.5, status: "scored", error: null }],
+    criterion_results: [{ dimension: "recall", criterion_id: "bug-1", criterion_name: "Bug", score: 1, status: "scored", weight: 1, passed: true, raw: null, reasoning: null, description: null, error: null, attempts: 1, kind: null, judge_agent: null, judge_model: null }],
   }), { status: 200 })));
   const report = await fetchRunObservability("group", new AbortController().signal);
   expect(report.executions[0]).toMatchObject({ outcome: "scored", reward: 0.5 });
   expect(report.executions[0].metrics.cost_usd).toMatchObject({ value: null, covered: 0 });
   expect(report.executions[0].metrics.input_tokens).toMatchObject({ value: 0, covered: 1 });
   expect(report.executions[0].metrics.wall_seconds.value).toBe(60);
+  expect(metricsReportSchema.parse(report).executions[0].criteria).toEqual([{ dimension: "recall", criterion_id: "bug-1", name: "Bug", score: 1 }]);
 });
 
 vi.mock("./trial-stream", () => ({ fetchRecordedTrajectory: vi.fn(async () => ({ kind: "trajectory", trajectory: {

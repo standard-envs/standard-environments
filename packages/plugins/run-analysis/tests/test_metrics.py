@@ -204,9 +204,9 @@ def test_saved_report_preserves_retained_criterion_performance(tmp_path):
     )
     found = ra_metrics.execution(tmp_path, {"files": {"dir": "raw"}})
     assert found["criteria"] == [
-        {"name": "Known bug", "score": 1},
-        {"name": "bug-b", "score": 0},
-        {"name": "Explanation", "score": 0.75},
+        {"dimension": "recall", "criterion_id": "bug-a", "name": "Known bug", "score": 1},
+        {"dimension": "recall", "criterion_id": "bug-b", "name": "bug-b", "score": 0},
+        {"dimension": "quality", "criterion_id": "Explanation", "name": "Explanation", "score": 0.75},
     ]
 
 
@@ -237,7 +237,69 @@ def test_huge_json_integer_does_not_abort_saved_report(tmp_path, oversized_field
     assert execution["metrics"]["input_tokens"]["covered"] == (0 if oversized_field == "usage" else 1)
     assert execution["metrics"]["output_tokens"]["value"] == 7
     assert execution["metrics"]["cost_usd"]["value"] == 0
-    assert execution["criteria"] == [{"name": "Normal", "score": 0.5}, {"name": "Zero", "score": 0}]
+    assert execution["criteria"] == [
+        {"dimension": "quality", "criterion_id": "Normal", "name": "Normal", "score": 0.5},
+        {"dimension": "quality", "criterion_id": "Zero", "name": "Zero", "score": 0},
+    ]
     assert execution["sources"][0]["status"] == "available"
     assert execution["sources"][3]["status"] == "available"
     json.dumps(report, allow_nan=False)
+
+
+def test_criterion_identity_survives_dimension_and_display_name_collisions():
+    """Dimension and upstream ID distinguish scored rows through legacy/component wrappers."""
+    found = ra_metrics.criterion_scores(
+        {
+            "rubric": {
+                "recall": [
+                    {"criteria": [{"id": "same-id", "name": "Repeated name", "value": 1}]},
+                    {"criteria": [{"id": "other-id", "name": "Repeated name", "value": 0}]},
+                ]
+            },
+            "precision": {"criteria": [{"id": "same-id", "name": "Repeated name", "value": 0.5}]},
+        }
+    )
+    assert found == [
+        {"dimension": "recall", "criterion_id": "same-id", "name": "Repeated name", "score": 1},
+        {"dimension": "recall", "criterion_id": "other-id", "name": "Repeated name", "score": 0},
+        {"dimension": "precision", "criterion_id": "same-id", "name": "Repeated name", "score": 0.5},
+    ]
+
+
+def test_criterion_identity_uses_upstream_fallback_policy_without_invention():
+    """Explicit IDs beat colliding legacy names; absent identities cannot be charted."""
+    assert ra_metrics.criterion_scores({"criteria": [{"name": "Unscoped", "value": 1}]}) == []
+    found = ra_metrics.criterion_scores(
+        {
+            "quality": [
+                {
+                    "criteria": [
+                        {"name": "explicit", "value": 0},
+                        {"id": "explicit", "name": "Display", "value": 1},
+                        {"name": "legacy", "value": 0.5},
+                        {"value": 1},
+                    ]
+                },
+                {"criteria": [{"name": "legacy", "value": 1}]},
+            ]
+        }
+    )
+    assert found == [
+        {"dimension": "quality", "criterion_id": "explicit", "name": "Display", "score": 1},
+        {"dimension": "quality", "criterion_id": "legacy", "name": "legacy", "score": 0.5},
+    ]
+
+
+def test_repeated_explicit_criterion_identity_is_unavailable():
+    """Conflicting explicit IDs cannot become two observations of one criterion."""
+    assert (
+        ra_metrics.criterion_scores(
+            {
+                "recall": [
+                    {"criteria": [{"id": "bug", "name": "First", "value": 1}]},
+                    {"criteria": [{"id": "bug", "name": "Second", "value": 0}]},
+                ]
+            }
+        )
+        == []
+    )

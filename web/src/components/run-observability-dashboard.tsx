@@ -148,10 +148,14 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const tools = Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(e.tools).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, {})).sort((a, b) => b[1] - a[1]);
   const outcomes = [...new Set(own.map((e) => e.outcome))].map((label) => ({ label, value: own.filter((e) => e.outcome === label).length, color: label === "scored" ? COLORS[0] : label === "failed" ? "var(--err)" : COLORS[1] }));
   const errors = [...new Set(own.flatMap((e) => e.findings.error_type ? [e.findings.error_type] : []))].map((label) => ({ label, value: own.filter((e) => e.findings.error_type === label).length, color: "var(--err)" }));
-  const criteria = [...new Set(own.flatMap((e) => e.criteria.map((c) => c.name)))].map((name) => {
-    const values = own.flatMap((e) => e.criteria.filter((c) => c.name === name && c.score != null).map((c) => c.score!));
-    return { label: name, value: values.reduce((a, b) => a + b, 0) / values.length, detail: `${values.length} recorded criterion scores` };
-  }).filter((r) => Number.isFinite(r.value));
+  const recordedCriteria = own.flatMap((e) => e.criteria);
+  const unidentifiedCriteria = recordedCriteria.filter((c) => !c.dimension || !c.criterion_id).length;
+  const identifiedCriteria = recordedCriteria.filter((c) => c.dimension && c.criterion_id && c.score != null);
+  const criteria = [...Map.groupBy(identifiedCriteria, (c) => JSON.stringify([c.dimension, c.criterion_id])).values()].map((values) => {
+    const criterion = values[0];
+    return { label: `${criterion.name} · ${criterion.dimension} / ${criterion.criterion_id}`,
+      value: values.reduce((sum, c) => sum + c.score!, 0) / values.length, detail: `${values.length} recorded criterion scores` };
+  });
   const distribution = Array.from({ length: 5 }, (_, i) => ({ label: `${(i * .2).toFixed(1)}–${((i + 1) * .2).toFixed(1)}`, value: scored.filter((e) => e.reward! >= i * .2 && (i === 4 ? e.reward! <= 1 : e.reward! < (i + 1) * .2)).length }));
   const base = runs.find((r) => r.id === baselineId) ?? runs[0];
   return <section aria-label="Run observability dashboard" className="space-y-5">
@@ -173,7 +177,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
         <Panel title="Token composition" detail={`Input includes cached tokens · input ${input.covered}/${own.length}, cache ${cached.covered}/${own.length}, output ${output.covered}/${own.length} complete`}><Bars rows={[{ label: "Input", value: input.value, color: COLORS[0] }, { label: "Cached input (subset)", value: cached.value, color: COLORS[2] }, { label: "Output", value: output.value, color: COLORS[1] }].flatMap((r) => r.value == null ? [] : [{ ...r, value: r.value }])} /></Panel>
         <Panel title="Cost versus quality" detail="Each point is a scored trial with recorded cost. Click a point for evidence."><Scatter rows={own} metric="cost_usd" label="Reported cost ($)" /></Panel>
         <Panel title="Duration versus quality" detail="Wall duration covers the recorded trial, including setup and grading."><Scatter rows={own} metric="wall_seconds" label="Trial duration (seconds)" /></Panel>
-        <Panel title="Criterion performance" detail="Mean of recorded criterion scores · absent grading details are not zero."><Bars rows={criteria} maximum={Math.max(1, ...criteria.map((r) => r.value))} /></Panel>
+        <Panel title="Criterion performance" detail="Mean by recorded dimension and criterion ID · absent grading details are not zero."><Bars rows={criteria} maximum={Math.max(1, ...criteria.map((r) => r.value))} />{unidentifiedCriteria ? <p className="mt-3 text-xs text-muted">{unidentifiedCriteria} criterion scores lack dimension or criterion ID and are unavailable for aggregation.</p> : null}</Panel>
         <Panel title="Failure patterns" detail="Recorded failure codes or saved analyst classifications, separate from numeric grade."><Bars rows={errors} onSelect={(label) => { setFilter(label); setView("trials"); }} /></Panel>
         <Panel title="Tool activity" detail={`${own.filter((e) => e.trace_status === "available").length}/${own.length} traces available · recorded tool-call frequency`}><button className="mb-4 rounded border border-border-soft px-3 py-2 text-xs text-accent disabled:opacity-50" disabled={traces.isFetching} onClick={() => void traces.refetch()}>{traces.isFetching ? "Reading primary traces…" : "Refresh trace metrics"}</button><Bars rows={tools.slice(0, 12).map(([label, value]) => ({ label, value }))} /><p className="mt-3 text-xs text-muted">{traces.data?.scope}</p></Panel>
         <Panel title="Telemetry coverage" detail="Executions with complete measurements; bars show percent coverage."><Bars rows={["input_tokens", "output_tokens", "cached_tokens", "cost_usd", "wall_seconds", "tool_calls"].map((key) => ({ label: key.replaceAll("_", " "), value: own.length ? metricTotal(own, key).covered / own.length * 100 : 0 }))} maximum={100} /></Panel>

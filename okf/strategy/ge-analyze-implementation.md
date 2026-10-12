@@ -305,3 +305,13 @@ sources still wait in the existing workflow. The API's two comparison request sl
 are acquired before authentication and request-session SQL and held through cleanup,
 so waiting comparisons do not occupy database connections or advisory locks. Ordinary
 analysis launches do not take a comparison slot.
+
+Criterion charts group recorded dimension/criterion IDs and keep display names
+separate. Both indexed and saved projections carry those identities; old scores
+without them remain readable but are excluded from aggregation with an availability
+count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
+so uploaded reports cannot replace its master or enable unsupported comparisons.
+Standard benchmark copy describes indexed and saved metrics; automatic trace
+enrichment and the richer dashboard remain custom-benchmark features. A staging
+regression materializes the published skill and verifies predecessor recommendations
+and the authoritative source report ID; removing that bundle entry fails the test.
