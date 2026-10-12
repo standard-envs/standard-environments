@@ -31,7 +31,7 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/batch-gpus-per-task"
-    at: "2026-10-12T08:40:00Z"
+    at: "2026-10-12T03:53:57Z"
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
     method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
     status: pass

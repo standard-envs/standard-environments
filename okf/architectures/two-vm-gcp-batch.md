@@ -26,9 +26,9 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   - by: "claude/batch-gpus-per-task"
-    at: "2026-10-12T08:40:00Z"
+    at: "2026-10-12T03:53:57Z"
     details: "GPU and CPU in one group (2026-10-12): the GPU tasks section says gpus is a per-task kwarg on the gcpbatch lane row, so a run group launches GPU and CPU tasks together."
-    method: "Read that sentence against run_group_lanes.EXECUTION_LANES (gcpbatch per_task_kwargs), run_groups._resolve_group_sandboxes (the shared-plan comparison) and sandbox._task_gpus; test_a_launch_mixes_gpu_and_cpu_gcpbatch_tasks red (409) then green. The rest of the note was not re-read."
+    method: "Read that sentence against run_group_lanes.EXECUTION_LANES (gcpbatch per_task_kwargs), routers/run_groups._resolve_sandboxes (the shared-plan comparison) and sandbox._task_gpus; test_a_launch_mixes_gpu_and_cpu_gcpbatch_tasks red (409) then green. The rest of the note was not re-read."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:50:47Z"
