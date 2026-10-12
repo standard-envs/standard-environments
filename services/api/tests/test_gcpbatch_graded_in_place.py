@@ -315,3 +315,25 @@ def test_a_run_group_replacement_keeps_grading_in_place() -> None:
     replacement = _build_frozen_replacement(source, slot, 0, None)
 
     assert replacement.sandbox_graded_in_place is True
+
+
+@pytest.mark.parametrize("in_place", [True, False])
+def test_a_grading_failure_in_place_reruns_the_whole_job(in_place: bool) -> None:
+    """Review (Codex, PR 840): an in-place job's verifier error records stage
+    "grader", but Harbor cannot regrade its task, so its retry reruns the job."""
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import HARBOR_RUN_KIND, _is_grader_regrade
+
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        sandbox_graded_in_place=in_place,
+        failure_stage="grader",
+        retained_output_ref="cas:sha256:" + "a" * 64,
+        harbor_job_config={"agents": [{"name": "nop"}], "n_attempts": 1},
+    )
+
+    assert _is_grader_regrade(source) is not in_place

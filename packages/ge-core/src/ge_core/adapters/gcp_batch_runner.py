@@ -1204,6 +1204,10 @@ class GcpBatchRunner:
         config = copy.deepcopy(spec.harbor_job_config)
         for task, digest in zip(config.get("tasks") or [], digests, strict=True):
             task["path"] = f"{TASK_PATH_SCHEME}{digest}"
+        # Review note (PR 840): a shared verifier runs in the agent's container with its
+        # judge credentials, as `harbor run` and the local Docker lane run it. GE runs
+        # what task.toml says; a task that keeps its judge from agent code declares
+        # `environment_mode = "separate"`, which gets its own container even in place.
         if not graded_in_place:
             verifier = dict(config.get("verifier") or {})
             verifier["disable"] = True

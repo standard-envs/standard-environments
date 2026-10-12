@@ -179,9 +179,11 @@ phase's `done.json` lands, and reads the agent tree as the job's output
 (`phase_tree`, `collect`, from `GcpBatchHandle.grading_phase()`). Ingest attests such a job from that one tree: `batch_evidence._job_reason` checks the agent record alone, and each trial needs only its own `result.json` (`batch_grader_incomplete` otherwise), with no source-trial comparison; as on the local lane, that record carries the agent's errors too, so an agent timeout is scored by `attempt_outcome`, not refused at ingest. That is how `harbor run` grades the task on a single
 machine, so the judge role reaches the verifier on the agent VM: inside the agent's
 own container for a shared verifier, where a later step also runs. A failed in-place
-job reports `agent` as its stage, so Retry failed reruns it whole, and the Regrade
-button and `retry-grading` still refuse the task with the same reasons. A launch
-marks each task by its own task.toml, so one benchmark can mix one-phase and
+job is rerun whole on retry, even when only its verifier failed (stage `grader`;
+`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`), and the
+Regrade button and `retry-grading` still refuse the task with the same reasons. A
+launch marks each task by its own task.toml (`graded_in_place` is a per-task kwarg on
+the gcpbatch lane row), so one benchmark can mix one-phase and
 two-phase jobs. A step whose verifier runs separately (the code-review team tasks'
 validator) is built from `steps/<name>/tests`, so that folder is a build role like
 `tests/` (`image_sources.step_verifier_roles`): admission reads its Dockerfile, maps or
