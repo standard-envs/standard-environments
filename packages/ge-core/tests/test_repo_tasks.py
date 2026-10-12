@@ -278,6 +278,35 @@ async def test_a_pack_stopped_at_a_header_closes_every_read_started() -> None:
     assert started and closed == started
 
 
+async def test_a_pack_cancelled_as_a_read_opens_closes_it_at_once() -> None:
+    """Cancelled just after GitHub's first chunk arrives but before the pack resumes,
+    the read is closed then, not later by the garbage collector."""
+    started: set[str] = set()
+    closed: set[str] = set()
+    opened = asyncio.Event()
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte after a round trip, signalling the moment it is ready."""
+        started.add(file.path)
+        try:
+            await asyncio.sleep(0.01)
+            opened.set()
+            yield b"x"
+        finally:
+            closed.add(file.path)
+
+    async def consume() -> None:
+        """Drain the pack."""
+        await _collect(packed([entry("f0")], read))
+
+    task = asyncio.create_task(consume())
+    await opened.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == started == {"f0"}
+
+
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
     """Ten times the folders costs about ten times the time; the old scan cost 100."""
     import time

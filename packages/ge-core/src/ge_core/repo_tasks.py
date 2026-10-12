@@ -146,7 +146,9 @@ async def packed(
                 and (nxt := next(upcoming, None)) is not None
             ):
                 ahead.append(asyncio.ensure_future(_opened(read, nxt)))
-            first, chunks = await ahead.popleft()
+            # Popped only once open, so a cancel while waiting leaves it for _release.
+            first, chunks = await asyncio.shield(ahead[0])
+            ahead.popleft()
             try:
                 info = tarfile.TarInfo(entry.path)
                 info.size = entry.size
