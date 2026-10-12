@@ -176,7 +176,7 @@ kwarg (`regrade.regrade_reasons`, from the bundle's task.toml or the task's inde
 then writes only the agent manifest with its verifier left on, records
 `GcpBatchHandle.graded_in_place` (handle schema 6), settles the job when the agent
 phase's `done.json` lands, and reads the agent tree as the job's output
-(`phase_tree`, `collect`, from `GcpBatchHandle.grading_phase()`). Ingest attests such a job from that one tree: `batch_evidence._job_reason` checks the agent record alone, and each trial must carry its own verifier result (`batch_grader_incomplete` otherwise), with no source-trial comparison. That is how `harbor run` grades the task on a single
+(`phase_tree`, `collect`, from `GcpBatchHandle.grading_phase()`). Ingest attests such a job from that one tree: `batch_evidence._job_reason` checks the agent record alone, and each trial needs only its own `result.json` (`batch_grader_incomplete` otherwise), with no source-trial comparison; as on the local lane, that record carries the agent's errors too, so an agent timeout is scored by `attempt_outcome`, not refused at ingest. That is how `harbor run` grades the task on a single
 machine, so the judge role reaches the verifier on the agent VM: inside the agent's
 own container for a shared verifier, where a later step also runs. A failed in-place
 job reports `agent` as its stage, so Retry failed reruns it whole, and the Regrade

@@ -326,13 +326,9 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
 
 
 def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
-    """Why a trial graded in place has no reward to attest, or None when it has one."""
-    result = _read_json(trial / "result.json")
-    if (
-        result is None
-        or result.get("exception_info")
-        or not isinstance(result.get("verifier_result"), dict)
-    ):
+    """Why a trial graded in place is not attested: only a missing record. Like a
+    local trial, its own record carries agent errors, which attempt_outcome scores."""
+    if _read_json(trial / "result.json") is None:
         return "batch_grader_incomplete"
     return None
 

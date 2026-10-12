@@ -412,14 +412,16 @@ def tree_handle(tree: Tree) -> GcpBatchHandle:
 class InPlaceTree:
     """A job graded in place: one agent phase whose own trial carries the verifier."""
 
-    def __init__(self, tmp_path: Path, *, verified: bool = True) -> None:
+    def __init__(self, tmp_path: Path, *, result: dict | None = None) -> None:
         self.job_id = uuid4()
         self.trial_id = uuid4()
         self.job_dir = tmp_path / str(self.job_id)
         self.agent_out = self.job_dir / "agent" / "jobs" / str(self.job_id)
         trial = _trial(self.agent_out, self.trial_id)
-        if not verified:
-            (trial / "result.json").write_text(json.dumps({"id": str(self.trial_id)}))
+        if result is not None:
+            (trial / "result.json").write_text(
+                json.dumps({"id": str(self.trial_id), **result})
+            )
         (self.agent_out / "result.json").write_text(
             json.dumps({"id": str(self.job_id)})
         )
@@ -463,13 +465,25 @@ def test_a_job_graded_in_place_is_attested_from_its_agent_tree(tmp_path: Path) -
     assert evidence.receipt_digest == tree_digest(tree.job_dir / "agent")
 
 
-def test_an_in_place_trial_without_a_verifier_result_is_not_attested(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "result",
+    [
+        {
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"reward": 0.5}},
+        },
+        {"exception_info": {"exception_type": "AgentTimeoutError"}},
+        {},
+    ],
+    ids=["graded-timeout", "ungraded-timeout", "no-verifier-result"],
+)
+def test_an_in_place_trial_is_attested_and_its_outcome_left_to_scoring(
+    tmp_path: Path, result: dict
 ) -> None:
-    tree = InPlaceTree(tmp_path, verified=False)
-    assert tree.inspect() == FilesystemEvidence(
-        "invalid", "batch_grader_incomplete", False
-    )
+    """Its one record carries the agent's errors too, as a local trial does, so the
+    tree is attested and attempt_outcome decides what an agent timeout scores."""
+    tree = InPlaceTree(tmp_path, result=result)
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
 
 
 def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:
