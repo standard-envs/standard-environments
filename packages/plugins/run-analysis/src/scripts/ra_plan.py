@@ -46,6 +46,11 @@ def read_json(path: Path) -> Any:
         return None
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    """*value* when it is an object, else empty: an interrupted run can leave other JSON."""
+    return value if isinstance(value, dict) else {}
+
+
 def tail(path: Path) -> str:
     """The last bytes of a text file, empty when it is missing."""
     if not path.is_file():
@@ -103,15 +108,15 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         facts["omitted_files"] = execution["files"]["omitted"]
     else:
         trial = next((p for p in sorted(folder.iterdir()) if p.is_dir() and (p / "result.json").is_file()), folder)
-        result = read_json(trial / "result.json") or {}
-        exception = result.get("exception_info") or {}
+        result = _mapping(read_json(trial / "result.json"))
+        exception = _mapping(result.get("exception_info"))
         if exception:
             facts["exception"] = {
                 "type": exception.get("exception_type"),
                 "message": clip(exception.get("exception_message") or "", 400),
             }
             signals.add(exception.get("exception_type"))
-        facts["verifier_rewards"] = (result.get("verifier_result") or {}).get("rewards")
+        facts["verifier_rewards"] = _mapping(result.get("verifier_result")).get("rewards")
         grading = read_json(trial / "verifier" / "grading_details.json")
         if grading is not None:
             facts["grading"] = grading if len(json.dumps(grading)) <= 1500 else clip(grading, 1500)

@@ -322,3 +322,20 @@ def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, caps
     timed_out = facts(out, index, TASK_THREE_FAILURES)["executions"][0]
     assert timed_out["transcript"]["steps"] is None
     assert "outline" not in timed_out["transcript"]
+
+
+def test_result_metadata_that_is_not_an_object_is_read_as_unknown(api, out, capsys):
+    """Codex (PR 827): a result.json, exception_info or verifier_result that is valid
+    JSON but no object is read as unknown, and planning goes on."""
+    index = fetch(out, EARLY, RERUN)
+    written = list((out / "raw").rglob("result.json"))
+    assert written
+    for number, path in enumerate(written):
+        shapes = ["[1, 2]", '{"exception_info": "boom", "verifier_result": [1]}']
+        path.write_text(shapes[number % 2])
+
+    plan(out, capsys)
+
+    timed_out = facts(out, index, TASK_THREE_FAILURES)["executions"][0]
+    assert "exception" not in timed_out
+    assert timed_out["verifier_rewards"] is None
