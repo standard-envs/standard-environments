@@ -113,6 +113,8 @@ export function RowMenu({
     list[(at + step + list.length) % list.length]?.focus();
   }
 
+  // A row with no action for this caller shows no button at all.
+  if (items.length === 0) return null;
   return (
     <span ref={root} className="relative inline-flex" onKeyDown={onKeyDown}>
       <Button

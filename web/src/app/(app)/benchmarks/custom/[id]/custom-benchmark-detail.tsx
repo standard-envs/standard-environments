@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { BenchmarkDeleteConfirm, useBenchmarkDeletion } from "@/components/benchmark-delete";
+import {
+  BenchmarkDeleteConfirm,
+  canDeleteBenchmark,
+  useBenchmarkDeletion,
+} from "@/components/benchmark-delete";
 import { isDeletable, TaskDeleteConfirm, useTaskDeletion } from "@/components/task-delete";
 import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
@@ -231,14 +235,18 @@ function CustomBenchmarkDetailView({
                         },
                       ]
                     : []),
-                  {
-                    label: "Delete…",
-                    tone: "danger" as const,
-                    onSelect: () => {
-                      setActionError(undefined);
-                      void removal.start();
-                    },
-                  },
+                  ...(canDeleteBenchmark(data, capabilities.isAdmin)
+                    ? [
+                        {
+                          label: "Delete…",
+                          tone: "danger" as const,
+                          onSelect: () => {
+                            setActionError(undefined);
+                            void removal.start();
+                          },
+                        },
+                      ]
+                    : []),
                 ]}
               />
             )

@@ -832,6 +832,53 @@ describe("TasksPage", () => {
     expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();
   });
 
+  // Review (PR 890): the API deletes a public benchmark only for an admin.
+  it("offers a contributor no delete on a public benchmark's card", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark({ visibility: "public" }),
+    ]);
+
+    renderPage();
+    await screen.findByRole("link", { name: /Tuning set/ });
+
+    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
+  });
+
+  // Review (PR 890): a kept benchmark changed under the delete, so no retry is offered.
+  it("offers no retry link when a delete kept the benchmark", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 1,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 0,
+      outcome: "kept",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Tuning set/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("link", { name: "Open it to delete again" })).toBeNull();
+  });
+
   // Review (PR 890): a task whose visibility is unknown offers no Delete.
   it("offers no Delete task when a version's visibility is unknown", async () => {
     mockTaskLists(() => ({

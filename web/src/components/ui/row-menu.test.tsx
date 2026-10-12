@@ -168,3 +168,10 @@ it("stays open and follows its button through a scroll or resize", async () => {
   fireEvent(window, new Event("resize"));
   expect(screen.getByRole("menu")).toHaveStyle({ top: "44px", right: "10px" });
 });
+
+it("shows no button when the row has no action", () => {
+  // Review (PR 890): an archived public benchmark left a non-admin an empty menu.
+  render(<RowMenu label="Actions for ge-d02" items={[]} />);
+
+  expect(screen.queryByRole("button", { name: "Actions for ge-d02" })).toBeNull();
+});

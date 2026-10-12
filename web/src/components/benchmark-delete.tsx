@@ -8,9 +8,16 @@ import {
   deleteCustomBenchmark,
   previewBenchmarkDeletion,
   type BenchmarkDeletionPreview,
+  type CustomBenchmark,
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { rereadAfterDelete } from "@/data/delete-reread";
+
+/** Whether the delete API takes this benchmark from this caller: their own private one,
+    or any one for an admin, as `benchmark_deletion.can_delete` decides for the owner. */
+export function canDeleteBenchmark(benchmark: CustomBenchmark, isAdmin: boolean): boolean {
+  return benchmark.visibility === "private" || isAdmin;
+}
 
 /** The message a failed call carries, or *fallback*. */
 function errorText(error: unknown, fallback: string): string {
@@ -62,7 +69,7 @@ export function useBenchmarkDeletion(
   }
 
   /** Deletes the previewed runs, then the benchmark once none is left; returns the
-      follow-up note when the benchmark stays, for a caller that outlives this hook. */
+      follow-up note when it stays archived for another delete, for a caller that outlives this hook. */
   async function confirm(): Promise<string | undefined> {
     if (!preview) return undefined;
     const asked = preview;
@@ -84,7 +91,8 @@ export function useBenchmarkDeletion(
           : remainingNote(asked, result.remaining, result.failed_job_ids.length);
       setNote(left);
       await reread();
-      return left;
+      // Only an archived benchmark can be deleted again; a kept one changed under the delete.
+      return result.outcome === "archived" ? left : undefined;
     } catch (failure) {
       // The confirm spends its preview token, so a refused one needs a fresh preview.
       setPreview(null);
