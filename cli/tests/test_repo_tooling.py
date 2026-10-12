@@ -3607,3 +3607,27 @@ def test_okf_resolver_refuses_a_changeover_that_edited_the_old_record(
 
     assert _run_resolver(tmp_path, monkeypatch) == 1
     assert note.read_text() == before
+
+
+def test_okf_resolver_refuses_a_timestamp_with_no_utc_offset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A timestamp with no offset cannot be ordered; the note is left for a person."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+    assert "names no UTC offset" in capsys.readouterr().err
