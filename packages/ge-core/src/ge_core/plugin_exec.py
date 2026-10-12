@@ -392,16 +392,16 @@ _CUTS = ' \t",;'
 
 
 def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
-    """*cut* moved back until none of the run's own values spans it, so a forced cut
-    through a delimiter-free line never splits one of them."""
+    """*cut* moved back until none of the run's own values spans it, or the whole text
+    when values run back to its start, so a forced cut never splits one of them."""
     moved = True
-    while moved and cut > 0:
+    while moved and cut >= 0:
         moved = False
         for value in material:
             start = text.rfind(value, max(0, cut - len(value) + 1), cut + len(value))
             if 0 <= start <= cut < start + len(value) - 1:
                 cut, moved = start - 1, True
-    return max(cut, 0)
+    return cut if cut >= 0 else len(text) - 1
 
 
 def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:

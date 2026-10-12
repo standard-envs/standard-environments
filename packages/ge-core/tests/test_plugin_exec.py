@@ -1047,6 +1047,16 @@ def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:
     assert cut == 94 and "secret-token-value" in text[cut + 1 :]
 
 
+def test_a_forced_cut_through_values_back_to_the_start_masks_the_whole_text() -> None:
+    """Security review (PR 883): a value matching at every place back to the line's
+    start leaves no clean cut; the whole held text is masked instead of split."""
+    from ge_core import plugin_exec
+
+    text = "a" * 200
+
+    assert plugin_exec._clear_cut(text, 100, ("aaaaaa",)) == len(text) - 1
+
+
 async def test_a_name_that_reads_like_a_masked_one_does_not_overwrite_it(
     tmp_path: Path,
 ) -> None:
