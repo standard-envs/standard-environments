@@ -354,6 +354,21 @@ def test_the_image_ships_the_in_app_plugins_where_settings_find_them(
     assert (app / "packages" / "plugins" / "run-analysis" / "plugin.toml").is_file()
 
 
+def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
+    """Codex (PR 827): a plugin's manifest and `src/` ship; its tests and evals, and a
+    folder with no manifest (code-review, ~140 MB of evals), stay out."""
+    script = _load()
+
+    script._stage_app(tmp_path)
+
+    plugins = tmp_path / "app" / "packages" / "plugins"
+    assert sorted(path.name for path in plugins.iterdir()) == ["run-analysis"]
+    assert sorted(path.name for path in (plugins / "run-analysis").iterdir()) == [
+        "plugin.toml",
+        "src",
+    ]
+
+
 def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
