@@ -113,7 +113,7 @@ it("removes a task only after confirming, then saves without it", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Remove task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Remove from benchmark");
   expect(rowNames()).toEqual(["task-1-fork", "task-2-fork"]);
   await user.click(screen.getByRole("button", { name: "Remove task-1-fork" }));
 
@@ -124,6 +124,22 @@ it("removes a task only after confirming, then saves without it", async () => {
     [member(2).task.id],
     [member(1).task.id, member(2).task.id],
   );
+});
+
+it("keeps a row's destructive actions in its menu, not on the row", async () => {
+  // The principal: a Delete button on every row was too blunt; the row reads ↑ ↓ ⋯.
+  serve([member(1)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await screen.findByRole("button", { name: "Actions for task-1-fork" });
+  expect(screen.queryByRole("button", { name: /^(Delete|Remove) task-1-fork$/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
+
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Remove from benchmark",
+    "Delete task…",
+  ]);
 });
 
 it("deletes a task version only after a preview that counts what goes", async () => {
@@ -142,7 +158,7 @@ it("deletes a task version only after a preview that counts what goes", async ()
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
 
   expect(preview).toHaveBeenCalledWith(member(1).task.id);
   expect(await screen.findByText(/with 2 runs and 2 trials \(scores included\)/)).toBeInTheDocument();
@@ -187,7 +203,7 @@ it("retries a failed delete with a fresh preview, since the first token is spent
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
   await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be deleted");
@@ -217,7 +233,7 @@ it("drops the row when a delete's response was lost but the version is gone", as
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
   serve([member(2)]);
   await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
@@ -247,7 +263,7 @@ it("lets Keep close a failed delete while its fresh preview is still counting", 
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
   await user.click(await screen.findByRole("button", { name: "Delete task" }));
   const keep = await screen.findByRole("button", { name: "Keep" });
   await waitFor(() => expect(keep).toBeEnabled());
@@ -269,7 +285,7 @@ it("keeps a dismissed delete closed when its slow preview arrives", async () => 
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
   await user.click(await screen.findByRole("button", { name: "Keep" }));
   answer({
     name: "dev-contributor/task-1-fork",
@@ -282,8 +298,9 @@ it("keeps a dismissed delete closed when its slow preview arrives", async () => 
   });
 
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled(),
+    expect(screen.queryByRole("button", { name: "Keep" })).not.toBeInTheDocument(),
   );
+  expect(await deleteItem(user, "task-1-fork")).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
 });
 
@@ -299,12 +316,12 @@ it("shows why a task version cannot be deleted, and Keep closes it", async () =>
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await chooseRowAction(user, "task-1-fork", "Delete task…");
 
   expect(await screen.findByRole("alert")).toHaveTextContent("still queued or running");
   expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Keep" }));
-  expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled();
+  expect(await deleteItem(user, "task-1-fork")).toBeEnabled();
   expect(remove).not.toHaveBeenCalled();
 });
 
@@ -677,8 +694,7 @@ it("keeps an order emptied on purpose when the members are read again", async ()
 
   renderDetail();
   for (const index of [1, 2]) {
-    const remove = await screen.findByRole("button", { name: `Remove task-${index}-fork` });
-    await user.click(remove);
+    await chooseRowAction(user, `task-${index}-fork`, "Remove from benchmark");
     await user.click(screen.getByRole("button", { name: `Remove task-${index}-fork` }));
   }
   expect(rowNames()).toEqual([]);
@@ -1070,7 +1086,7 @@ it("holds Keep while an archive is in flight", async () => {
 });
 
 // Code review, PR 577: an edit made while the save was in flight was lost on refetch.
-it("locks move and remove while the order is saving", async () => {
+it("locks move and the row menus while the order is saving", async () => {
   serve([member(1), member(2), member(3)]);
   vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockReturnValue(new Promise(() => {}));
   const user = userEvent.setup();
@@ -1079,7 +1095,7 @@ it("locks move and remove while the order is saving", async () => {
   await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
   await user.click(screen.getByRole("button", { name: "Save order" }));
 
-  for (const name of [/^Move task-/, /^Remove task-/]) {
+  for (const name of [/^Move task-/, /^Actions for task-/]) {
     for (const control of screen.getAllByRole("button", { name })) {
       expect(control).toBeDisabled();
     }
@@ -1124,6 +1140,18 @@ it("says so when the benchmark is not the caller's", async () => {
 });
 
 /** A finished graded run of a member task, as the runs API returns it. */
+/** Opens a member row's `⋯` menu and picks one of its actions. */
+async function chooseRowAction(user: ReturnType<typeof userEvent.setup>, task: string, action: string) {
+  await user.click(await screen.findByRole("button", { name: `Actions for ${task}` }));
+  await user.click(screen.getByRole("menuitem", { name: action }));
+}
+
+/** The row's "Delete task…" item, with the menu left open to read it. */
+async function deleteItem(user: ReturnType<typeof userEvent.setup>, task: string) {
+  await user.click(await screen.findByRole("button", { name: `Actions for ${task}` }));
+  return screen.getByRole("menuitem", { name: "Delete task…" });
+}
+
 function gradedRun(taskId: string): Run {
   return {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",

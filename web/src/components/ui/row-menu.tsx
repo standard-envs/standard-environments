@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+/** One action in a row's menu; a new action is a new item, never a new button. */
+export type RowMenuItem = {
+  readonly label: string;
+  readonly onSelect: () => void;
+  readonly tone?: "danger";
+  readonly disabled?: boolean;
+};
+
+/** A row's `⋯` button opening its actions as a menu: arrows move, Escape closes. */
+export function RowMenu({
+  label,
+  items,
+  disabled = false,
+}: {
+  label: string;
+  items: readonly RowMenuItem[];
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  /** The menu's enabled items, in order, for keyboard focus. */
+  const enabledItems = () =>
+    Array.from(
+      root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [],
+    );
+
+  useEffect(() => {
+    if (!open) return;
+    enabledItems()[0]?.focus();
+    /** Closes the menu on a press anywhere outside it. */
+    const outside = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
+  }, [open]);
+
+  /** Arrow keys walk the items; Escape closes and returns focus to the button. */
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      setOpen(false);
+      trigger.current?.focus();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const list = enabledItems();
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    list[(at + step + list.length) % list.length]?.focus();
+  }
+
+  return (
+    <span ref={root} className="relative inline-flex" onKeyDown={onKeyDown}>
+      <Button
+        ref={trigger}
+        size="sm"
+        variant="ghost"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        disabled={disabled}
+        onClick={() => setOpen((was) => !was)}
+      >
+        ⋯
+      </Button>
+      {open ? (
+        <span
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          className="absolute right-0 top-full z-20 mt-1 flex min-w-44 flex-col border border-border bg-panel py-1 shadow-xl"
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              className={cn(
+                "px-3 py-1.5 text-left text-xs hover:bg-elev focus:bg-elev focus:outline-none disabled:opacity-40",
+                item.tone === "danger" ? "text-err" : "text-text",
+              )}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
