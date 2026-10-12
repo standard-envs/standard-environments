@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-10-12T02:10:00Z"
+timestamp: "2026-10-12T11:52:41.357069+00:00"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -29,6 +29,11 @@ covers:
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
   - "web/src/lib/api-transport.ts"
 verified:
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:52:41Z"
+    details: "Attestation only (target reads, 2026-10-12): deps.py, which this note lists as a source, gains target_slot and a shared _hold_slot (upload_slot keeps its behaviour); nothing this note describes changed."
+    method: "Searched the note for upload_slot, UploadSlot, target_slot, target read, upload session, /targets and deps.py; the hits are the source list and unrelated uses of signed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T23:30:00Z"
     details: "Attestation only (upload sessions, 2026-10-11): main.py mounts the uploads router; nothing this note describes changed."

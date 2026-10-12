@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T10:40:00Z"
+timestamp: "2026-10-12T11:46:02.133107+00:00"
 status: stable
 verified:
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:46:02Z"
+    details: "Target reads (2026-10-12): the session passage says a target read locks the session row only to check it and note activity, commits before signing, and holds one of two target-read slots."
+    method: "Read the added sentences against services/upload_sessions.upload_targets (the commit before asyncio.gather of upload_url), routers/uploads.list_targets (the TargetSlot dependency) and deps.target_slot and _hold_slot; two tests fail when the commit or the slot is removed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-12T00:29:36Z"
     details: "Upload sessions PR round 3 (2026-10-12): the session passage says the pack writes a second hard link as a regular file, the list refuses a member that is not a regular file, and a repeated finalize answers with the archive digest of the session's own file list."
@@ -1193,7 +1198,7 @@ store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which stre
 body to staging and is refused where the store signs (the bridge streams that PUT as an
 upload route, under the same slots, up to the 2 GiB a task may unpack to). While such a
 file arrives its session's activity is refreshed every two minutes, so a long one is never
-taken for an idle upload. A finalized session signs no more targets (404). The CLI sends
+taken for an idle upload. A finalized session signs no more targets (404). The row is locked only to check the session and note its activity, and is committed before any URL is signed (signing is a call to IAM for each file); a target read also holds one of the caller's two target-read slots (`deps.target_slot`, 429 past them), apart from the upload slots. The CLI sends
 each file in one PUT, read 8 MiB at a time, and sends a file again whole after a dropped
 upload or a 408, 429 or 5xx answer from storage, four times at most; the platform key never goes
 to storage. A signed URL lasts 15 minutes, so a file reached more than ten minutes
