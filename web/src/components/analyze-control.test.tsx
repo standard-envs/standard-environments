@@ -31,6 +31,7 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
     agent: null,
     error: null,
     canCancel: true,
+    tokens: null,
     fileCount: 4,
     producer: "run-analysis@0.3.0",
     model: null,

@@ -29,6 +29,7 @@ const DETAIL: analysesApi.AnalysisDetail = {
   agent: null,
   error: null,
   canCancel: true,
+  tokens: null,
   fileCount: 6,
   producer: "run-analysis@0.2.0",
   model: "claude-sonnet-5-5",
@@ -195,6 +196,12 @@ describe("AnalysisView", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("running on claude-code");
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("shows the token counts a plugin run's CLI reported", async () => {
+    renderView({ ...DETAIL, tokens: { input: 12000, cachedInput: 8000, output: 900 } });
+
+    expect(await screen.findByText(/12,000 in · 900 out tokens/)).toBeInTheDocument();
   });
 
   it("says a cancelled analysis has no report", async () => {

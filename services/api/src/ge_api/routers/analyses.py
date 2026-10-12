@@ -158,6 +158,9 @@ def analysis_read(
         can_cancel=row.analysis_id in facts.cancellable,
         agent=row.agent,
         error=row.error,
+        input_tokens=row.input_tokens,
+        cached_input_tokens=row.cached_input_tokens,
+        output_tokens=row.output_tokens,
         # A null publisher is a deleted account.
         author=contributor_label(name, attributed=True),
         created_at=row.created_at,

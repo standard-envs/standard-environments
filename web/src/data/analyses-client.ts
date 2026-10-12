@@ -23,6 +23,13 @@ export type AnalysisTarget =
   | { readonly kind: "run_group"; readonly groupId: string }
   | { readonly kind: "jobs"; readonly jobIds: readonly string[] };
 
+/** A plugin run's token counts, as its CLI reported them. */
+export interface AnalysisTokens {
+  readonly input: number;
+  readonly cachedInput: number;
+  readonly output: number;
+}
+
 export interface Analysis {
   readonly analysisId: string;
   readonly targetKind: AnalysisTargetKind;
@@ -38,6 +45,8 @@ export interface Analysis {
   readonly error: string | null;
   /** Whether the viewer may cancel this queued run: its launcher or an admin. */
   readonly canCancel: boolean;
+  /** Token counts the plugin run's CLI reported; null when it reported none. */
+  readonly tokens: AnalysisTokens | null;
   readonly fileCount: number | null;
   readonly producer: string;
   readonly model: string | null;
@@ -81,6 +90,9 @@ const analysisWireSchema = z.object({
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
+  input_tokens: z.number().int().nullable().optional(),
+  cached_input_tokens: z.number().int().nullable().optional(),
+  output_tokens: z.number().int().nullable().optional(),
   file_count: z.number().int().positive().nullable().optional(),
   producer: z.string().min(1),
   model: z.string().nullable(),
@@ -119,6 +131,14 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     agent: wire.agent ?? null,
     error: wire.error ?? null,
     canCancel: wire.can_cancel ?? false,
+    tokens:
+      wire.input_tokens == null && wire.output_tokens == null
+        ? null
+        : {
+            input: wire.input_tokens ?? 0,
+            cachedInput: wire.cached_input_tokens ?? 0,
+            output: wire.output_tokens ?? 0,
+          },
     fileCount: wire.file_count ?? null,
     producer: wire.producer,
     model: wire.model,

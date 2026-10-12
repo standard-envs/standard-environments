@@ -3751,6 +3751,10 @@ class AnalysisRead(BaseModel):
     error: str | None = None
     #: Whether the caller may cancel this queued run: its launcher or an admin.
     can_cancel: bool = False
+    #: Token counts the plugin run's CLI reported; null for an upload or none reported.
+    input_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    output_tokens: int | None = None
     author: str = Field(description="`contributor_label` of the publisher, never an id")
     created_at: datetime
 

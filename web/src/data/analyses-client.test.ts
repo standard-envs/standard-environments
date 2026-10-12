@@ -55,6 +55,18 @@ it("lists a round whose newest analysis is an in-app launch still running", asyn
   ]);
 });
 
+it("reads a run's token counts, and none for an upload", async () => {
+  const run = wire({ input_tokens: 1200, cached_input_tokens: 800, output_tokens: 90 });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([run, wire({})]), { status: 200 })));
+
+  const analyses = await fetchAnalyses({ kind: "round", roundId: "0f6c8a32-2b41-4c55-9d7e-3a1f2e4b5c6d" });
+
+  expect(analyses.map((analysis) => analysis.tokens)).toEqual([
+    { input: 1200, cachedInput: 800, output: 90 },
+    null,
+  ]);
+});
+
 it("names a jobs target once per job, and a launch posts the target alone", async () => {
   const fetch = vi.fn().mockResolvedValue(
     new Response(JSON.stringify(wire({ target_kind: "jobs", round_id: null, status: "queued" })), {

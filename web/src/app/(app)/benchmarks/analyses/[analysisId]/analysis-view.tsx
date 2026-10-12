@@ -257,6 +257,11 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
               {detail.targetKind === "round" ? (
                 <Chip title={detail.configDigest ?? undefined}>revision {detail.roundRevision}</Chip>
               ) : null}
+              {detail.tokens ? (
+                <Chip title={`${detail.tokens.cachedInput.toLocaleString()} of the input tokens were cached`}>
+                  {detail.tokens.input.toLocaleString()} in · {detail.tokens.output.toLocaleString()} out tokens
+                </Chip>
+              ) : null}
               {detail.stale ? (
                 <Chip tone="warn" title="The round's members changed after this analysis read it">
                   round now at revision {detail.currentRevision}

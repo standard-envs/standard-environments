@@ -42,6 +42,7 @@ function jobsAnalysis(analysisId: string, status: analysesApi.AnalysisStatus): a
     agent: "claude-code",
     error: null,
     canCancel: true,
+    tokens: null,
     fileCount: status === "ready" ? 3 : null,
     producer: "run-analysis@0.3.0",
     model: null,
