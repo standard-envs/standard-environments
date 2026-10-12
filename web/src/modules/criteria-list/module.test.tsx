@@ -59,6 +59,33 @@ describe("CriteriaList", () => {
     expect(document.body).not.toHaveTextContent("[object Object]");
   });
 
+  it("gives two steps that reuse one criterion id their own rows", () => {
+    const [base] = criteria.criteria;
+    const step = (name: string) => ({
+      ...base,
+      id: "g01",
+      path: `steps/${name}/tests/recall/judge.toml`,
+      dimension: `${name}/recall`,
+    });
+    render(
+      <CriteriaList
+        instanceId="criteria"
+        config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+        data={{ criteria: { aggregation: "weighted_mean", criteria: [step("review"), step("validator")] } }}
+        actions={{
+          "criteria.setWeight": vi.fn(async () => {}),
+          "criteria.setStatement": vi.fn(async () => {}),
+          "criteria.remove": vi.fn(async () => {}),
+          "ui.openCriterion": vi.fn(),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    const bodies = [...document.querySelectorAll('[id$="-body"]')].map((body) => body.id);
+    expect(bodies).toEqual(["criteria-review/g01-body", "criteria-validator/g01-body"]);
+  });
+
   it("commits an edited criterion statement through the module action", async () => {
     const user = userEvent.setup();
     const setStatement = vi.fn(async () => {});
