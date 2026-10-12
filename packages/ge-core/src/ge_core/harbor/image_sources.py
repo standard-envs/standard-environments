@@ -131,6 +131,11 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
         yield line
 
 
+def dockerfile_instructions(text: str) -> Iterator[str]:
+    """Each Dockerfile instruction on one line; a heredoc body stays in its RUN."""
+    return _dockerfile_instructions(text)
+
+
 def _leading_flags(rest: str) -> list[str]:
     """Unquote leading RUN flags without parsing the following shell command."""
     flags: list[str] = []

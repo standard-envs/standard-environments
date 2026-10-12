@@ -1327,10 +1327,14 @@ pulls a set `docker_image` and never builds that role's Dockerfile
 not an image to map. FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 `nvidia/cuda`, ...). Tests: `services/api/tests/test_sandbox_preflight.py`
-(fixture `data/frontier-swe-v2-flash-fs`). Admission reads the bundle, but a
+(fixture `data/frontier-swe-v2-flash-fs`). `FROM` lines are read instruction by instruction, so a
+heredoc body's Python `from pkg import name` or SQL `FROM table` is not an image
+(2026-10-12; it once made `vpp-loss-divergence` name a `megatron.core` image no registry holds);
+a Dockerfile that does not parse is read line by line, as before. Admission reads the bundle, but a
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
-`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`. Since
+`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>` (this also clears a
+false heredoc reference). Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed
 `steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
 table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.

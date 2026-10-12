@@ -10,6 +10,8 @@ from typing import Any
 
 from ge_core.bundle import COMPOSE_FILES
 from ge_core.harbor.image_sources import (
+    ImageSourceError,
+    dockerfile_instructions,
     image_policy,
     inspect_image_sources,
     step_verifier_roles,
@@ -103,6 +105,19 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
     return references
 
 
+def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
+    """The `FROM` instructions; a heredoc body's `from pkg import name` or `FROM table`
+    belongs to its RUN, and a Dockerfile that will not parse is read line by line."""
+    try:
+        return [
+            m
+            for line in dockerfile_instructions(dockerfile)
+            if (m := _FROM.match(line))
+        ]
+    except (ImageSourceError, ValueError):
+        return list(_FROM.finditer(dockerfile))
+
+
 def image_references(
     raw: dict[str, Any],
     dockerfiles: Mapping[str, str],
@@ -133,7 +148,7 @@ def image_references(
         # (`should_use_prebuilt_docker_image`; GE never sets force_build).
         if role in prebuilt:
             continue
-        matches = list(_FROM.finditer(dockerfile))
+        matches = _from_instructions(dockerfile)
         stages = {match.group(2).lower() for match in matches if match.group(2)}
         references.extend(
             reference

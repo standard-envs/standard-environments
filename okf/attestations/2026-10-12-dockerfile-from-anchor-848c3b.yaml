@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dockerfile-from-anchor"
+  at: "2026-10-12T16:27:02Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentences against task_runtime._from_instructions and the new tests in test_sandbox_preflight.py; the rest of the note was not re-read."
+  details: "Dockerfile FROM anchor (2026-10-12): the Dockerfile-FROM paragraph says FROM lines are read instruction by instruction (a heredoc body is no image, an unparsable Dockerfile is read by line) and that the existing re-index command clears a false reference."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dockerfile-from-anchor"
+  at: "2026-10-12T16:27:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for FROM, Dockerfile and image_references; no passage was read against the change. The rest of the note was not read."
+  details: "Dockerfile FROM anchor (2026-10-12): task_runtime now reads Dockerfile FROM lines by instruction; this note's own text was not changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dockerfile-from-anchor"
+  at: "2026-10-12T16:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because a note it depends on changed. The note was not re-read."
+  details: "Dockerfile FROM anchor (2026-10-12): run-submission.md gained a sentence about the Dockerfile FROM parser; this note's own text was not changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dockerfile-from-anchor"
+  at: "2026-10-12T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not read against the change; named only because a note it depends on changed. The note was not re-read."
+  details: "Dockerfile FROM anchor (2026-10-12): run-submission.md gained a sentence about the Dockerfile FROM parser; this note's own text was not changed."
