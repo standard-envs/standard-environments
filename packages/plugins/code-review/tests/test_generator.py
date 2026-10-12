@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from ge_core.harbor.reward_details import parse_reward_details
 
 PACKAGE = Path(__file__).resolve().parents[1]
 GENERATOR = PACKAGE / "generator"
@@ -198,6 +199,40 @@ def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_pat
                          judge=lambda *a: called.append(a))  # fmt: skip
     assert code == 0 and not called
     assert json.loads((tmp_path / "v" / "reward.json").read_text())["reward"] == 0.0
+    details = json.loads((tmp_path / "v" / "reward-details.json").read_text())
+    assert details["recall"]["criteria"] == [] and details["recall"]["note"]
+    assert parse_reward_details(details) == []
+
+
+def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
+    """reward-details.json is Reward Kit's own document, so the platform lists each criterion."""
+    task, _, _ = made
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"body": "a bug"}]))
+    criteria = [{"id": "k01", "name": "k01", "value": 1, "raw": "yes", "weight": 2.0,
+                 "reasoning": "same issue"},
+                {"id": "k02", "name": "k02", "value": 0, "raw": "no", "weight": 1.0,
+                 "reasoning": "not found"}]  # fmt: skip
+
+    def judge(_rubric: Path, _workspace: Path, output: Path) -> None:
+        """Write what Reward Kit writes: the scores and the per-criterion details."""
+        output.write_text(json.dumps({"recall": 0.5}))
+        details = {"recall": {"status": "scored", "score": 0.5, "criteria": criteria,
+                              "kind": "agent", "attempts": 1}}  # fmt: skip
+        output.with_name("reward-details.json").write_text(json.dumps(details))
+
+    code = FINISH.finish(artifacts, task / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                         judge=judge)  # fmt: skip
+    assert code == 0
+    details = json.loads((tmp_path / "v" / "reward-details.json").read_text())
+    assert [c["name"] for c in details["recall"]["criteria"]] == ["k01", "k02"]
+    # The platform's own reader ingests it: one row per criterion, nothing wrapped.
+    rows = parse_reward_details(details)
+    assert [(r.dimension, r.criterion_id, r.score) for r in rows] == [
+        ("recall", "k01", 1.0),
+        ("recall", "k02", 0.0),
+    ]
 
 
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
