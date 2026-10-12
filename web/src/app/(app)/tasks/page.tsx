@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { TaskDeleteMenu } from "@/components/task-delete";
 import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
@@ -455,9 +456,9 @@ function IdentityTasksPage({
               {benchmarks.data.length}
             </span>
           </div>
-          {benchmarks.data.length > 0 ? (
-            <CustomBenchmarkCards benchmarks={benchmarks.data} />
-          ) : (
+          {/* Mounted even when empty: it keeps a partial delete's note after the last card goes. */}
+          <CustomBenchmarkCards benchmarks={benchmarks.data} />
+          {benchmarks.data.length > 0 ? null : (
             <p className="px-4 py-3 font-mono text-[11px] text-faint">
               No custom benchmarks yet. Fork tasks from a{" "}
               <Link href="/benchmarks" className="underline">
@@ -534,7 +535,10 @@ function IdentityTasksPage({
             selection={selectionFor(forks.data.items, "Select this page of forks")}
             columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
             actions={({ task }) => (
-              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+              <span className="flex items-center gap-1.5">
+                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} /> : null}
+              </span>
             )}
             ariaLabel="Forks"
           />
@@ -590,7 +594,10 @@ function IdentityTasksPage({
                 : []),
             ]}
             actions={({ task }) => (
-              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+              <span className="flex items-center gap-1.5">
+                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} /> : null}
+              </span>
             )}
             ariaLabel="My tasks"
           />

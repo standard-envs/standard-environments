@@ -419,7 +419,7 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 - Order: the confirm spends and checks its preview token first, so a stale or spent token, or one naming any run outside this benchmark's lineage, is refused (409) before anything changes. Then the runs go, then each run group is cancelled (`run_groups.request_group_cancel`), which stops unstarted and failed runs; a run already under way finishes first.
 - The outcome: `deleted` when nothing is left (the run groups and the benchmark row go; members, its prompt workspace and its repository link cascade); `archived` while any run remains, naming how many, until a later delete, archived benchmarks included; `kept` when the benchmark, re-read under its lock after the runs went, may no longer be deleted by the caller (it went public, say), with the deleted runs still reported.
 
-The detail page shows Delete… to anyone who can write, archived or not. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
+The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu ("Benchmark actions"; Edit and Archive… only while it is not archived), and each card under My benchmarks on `/tasks` has its own `⋯` holding Delete…, both through `components/benchmark-delete.tsx`, for anyone who can write; a card delete that leaves the benchmark archived keeps its note under My benchmarks with a link to the benchmark's page, since the list holds unarchived benchmarks only. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
 
 ## Run scores
 
@@ -491,7 +491,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
   delete committed with its answer lost, so the row goes; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
-  and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
+  and Archive. The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
+  "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
+  same re-preview after a failed delete and the same 404 rule. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
@@ -517,7 +519,7 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   launch settles, so a member turning unrunnable mid-launch keeps the result and its link,
   while the next launch submits only the runnable picks.
   While an order save or a launch is pending in the table, it tells the page
-  (`onPendingChange`) and Edit and Archive are held with the move and remove
+  (`onPendingChange`) and the header's `⋯` menu is held with the move and remove
   controls; an archive in flight also holds Keep, so nothing a request did not
   carry is shown as kept. Only the save's own outcome ends it; a members refetch
   landing meanwhile does not. A field save or an archive refetches the benchmark

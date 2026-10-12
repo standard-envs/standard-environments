@@ -10,6 +10,7 @@ import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import * as identityStore from "@/lib/identity-store";
 
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 
@@ -673,5 +674,103 @@ describe("TasksPage", () => {
     expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
     expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
+  });
+
+  it("deletes a benchmark from its card's menu", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark()]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 4,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    const remove = vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 0,
+      outcome: "deleted",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    expect(await screen.findByText(/Delete it and 4 runs/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(remove).toHaveBeenCalledWith(customBenchmark().benchmarkId, "token");
+  });
+
+  it("deletes a task version from its row's menu, naming what goes first", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-zero",
+      version: 1,
+      runCount: 2,
+      trialCount: 2,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: "task-token",
+    });
+    const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-zero/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    expect(await screen.findByText(/Delete page-zero v1 with 2 runs/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete task" }));
+
+    expect(remove).toHaveBeenCalledWith(expect.any(String), "task-token");
+  });
+
+  it("keeps a partial delete's note and a link back once the archived card leaves the list", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 200,
+      later: 40,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 40,
+      outcome: "archived",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/40 runs still to remove/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open it to delete again" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${customBenchmark().benchmarkId}`,
+    );
+  });
+
+  it("offers no delete menus to a read-only identity", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark()]);
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
 });

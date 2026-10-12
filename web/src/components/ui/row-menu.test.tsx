@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
@@ -130,4 +130,32 @@ it("closes on a second press of its button", async () => {
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   // Review (PR 850): the focused item went with the menu, leaving focus on the page.
   expect(trigger).toHaveFocus();
+});
+
+it("opens outside any container that clips its overflow", async () => {
+  // Browser check, delete menus: a header, card or table with overflow hidden cut it off.
+  render(
+    <div style={{ overflow: "hidden" }} data-testid="clip">
+      <RowMenu label="Actions for ge-d02" items={[{ label: "Delete…", onSelect: vi.fn() }]} />
+    </div>,
+  );
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+
+  const menu = screen.getByRole("menu");
+  expect(screen.getByTestId("clip")).not.toContainElement(menu);
+  expect(menu.parentElement).toBe(document.body);
+});
+
+it("stays open and follows its button through a scroll or resize", async () => {
+  // Browser check, delete menus: a viewport resize closed a menu the reader had just opened.
+  renderMenu();
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  fireEvent.scroll(window);
+  fireEvent(window, new Event("resize"));
+
+  expect(screen.getByRole("menu")).toBeInTheDocument();
 });
