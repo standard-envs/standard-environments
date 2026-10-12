@@ -3455,3 +3455,63 @@ def test_okf_resolver_keeps_non_ascii_attestation_text_as_written(
     assert _run_resolver(tmp_path, monkeypatch) == 0
     assert '"Ours. Earlier: Theirs. Earlier: First — read."' in note.read_text()
     assert "\\u" not in note.read_text()
+
+
+def test_okf_resolver_refuses_a_side_that_rewrote_the_shared_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A side that edited the shared "Earlier:" history is left for a person."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First.",
+                "Read ours. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: Rewritten.",
+                "Read theirs. Earlier: Read first.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+    assert "rewrote the attestation history" in capsys.readouterr().err
+
+
+def test_okf_resolver_merges_a_mapping_field_only_theirs_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An extension field only theirs changed in a mapping attestation is kept."""
+
+    def side(by: str, words: str, kind: str) -> str:
+        """One side's mapping with its own `source:` kind."""
+        return (
+            _single(by, f"{words} Earlier: First.", f"Read {by}. Earlier: Read first.")
+            + f'  source:\n    kind: "{kind}"\n'
+        )
+
+    note = _conflicted_note(
+        tmp_path,
+        _note(
+            _single("claude/first", "First.", "Read first.")
+            + '  source:\n    kind: "a"\n',
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(side("claude/ours", "Ours.", "a"), timestamp="2026-10-11T00:00:00Z"),
+        _note(side("claude/theirs", "Theirs.", "b"), timestamp="2026-10-11T00:00:00Z"),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert verified["source"] == {"kind": "b"}

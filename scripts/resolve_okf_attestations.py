@@ -12,6 +12,7 @@ import yaml
 
 _START, _BASE, _MIDDLE, _END = "<<<<<<< ", "||||||| ", "=======", ">>>>>>> "
 _EARLIER = " Earlier: "
+_RECORD = ("by", "at", "details", "method", "status")
 
 
 def _git(*args: str) -> str:
@@ -147,6 +148,9 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
         held = _meta(base).get("verified") if base else None
         start = held if isinstance(held, dict) else {}
         merged = dict(mine)
+        for key in (set(mine) | set(other)) - set(_RECORD):
+            merged[key] = _expected(start.get(key), mine.get(key), other.get(key))
+        merged = {key: value for key, value in merged.items() if value is not None}
         for key in ("details", "method"):
             merged[key] = _chained(
                 start.get(key), mine.get(key, ""), other.get(key, "")
@@ -225,6 +229,11 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
             other.get("status"),
         ):
             raise ValueError("the attestation is not ours, or hides their status")
+        start = b.get("verified")
+        held: dict[str, Any] = start if isinstance(start, dict) else {}
+        for key in (set(mine) | set(other)) - set(_RECORD):
+            if kept.get(key) != _expected(held.get(key), mine.get(key), other.get(key)):
+                raise ValueError(f"the attestation's {key!r} did not merge cleanly")
 
 
 def resolve(path: str) -> str:
