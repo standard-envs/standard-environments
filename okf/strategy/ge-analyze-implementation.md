@@ -273,3 +273,10 @@ usage and rubric details require launcher/admin access. File listings, direct re
 and comparison source access enforce the same rule. Existing private group access
 is unchanged. API comparison admission now applies the 32 MiB source budget and
 two validation slots before decoding; authorized queued duplicates skip rereads.
+
+Metrics decoding runs off the API event loop within the admission bounds. Numeric
+artifact fields beyond the finite float range are unavailable measurements, so one
+corrupt value cannot abort report generation. Shared judge metric fixtures assert
+12 decimal places in the browser. Previous recommendations remain untrusted input;
+the credential exposure risk is covered by the existing TM-30 acceptance, not by
+text filtering or report ownership.

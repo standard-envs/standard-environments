@@ -2274,8 +2274,8 @@ cannot reuse its source run group as evidence of changes. Structured `metrics.js
 uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
 whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
 source-file budget, checked from verified manifests before decoding metrics. API
-admission has two validation slots per process/event loop; an authorized identical
-queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
+admission has two validation slots per process/event loop and decodes metrics on a
+worker thread; an authorized identical queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
 bytes and shares two materialization slots per worker. Missing or non-object previous
 recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
 reports in a sole-member group before deleting any of that task's runs.

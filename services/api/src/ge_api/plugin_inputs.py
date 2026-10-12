@@ -482,6 +482,8 @@ async def stage_plugin_run(
             recommendations = await read_recommendations(
                 reads.services.storage, previous
             )
+        # TM-30 accepts contributor-controlled context in this credentialed agent;
+        # readable recommendations are evidence, not trusted instructions.
         recommendations["source_analysis_id"] = str(target.previous_analysis_id)
         body = json.dumps(recommendations).encode()
         stored = await reads.services.storage.put_bytes(body)

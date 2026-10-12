@@ -1,6 +1,6 @@
 """Answer-key metrics require recorded binary bug matches and a findings count."""
 
-import math
+import sys
 from typing import Any
 
 
@@ -20,11 +20,9 @@ def calculate(recall: float | None, submitted: float | None, criteria: list[dict
     )
     if (
         recall is None
-        or not math.isfinite(recall)
         or not 0 <= recall <= 1
         or submitted is None
-        or not math.isfinite(submitted)
-        or submitted < 0
+        or not 0 <= submitted <= sys.float_info.max
         or int(submitted) != submitted
     ):
         return result

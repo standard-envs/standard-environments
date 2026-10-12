@@ -778,3 +778,42 @@ async def test_group_metrics_keep_existing_group_viewer_access(
         headers=as_user(OWNER),
     )
     assert response.status_code == 200
+
+
+async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(monkeypatch):
+    """Source validation leaves the request loop available during JSON decoding."""
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.analysis_targets import AnalysisStatus
+    from ge_api.services import analyses
+
+    loop_thread = threading.get_ident()
+    decoder_threads = []
+    decode = analyses.json.loads
+
+    def recording_decode(content):
+        """Record the actual decoder thread while preserving JSON validation."""
+        decoder_threads.append(threading.get_ident())
+        return decode(content)
+
+    monkeypatch.setattr(analyses.json, "loads", recording_decode)
+    monkeypatch.setattr(
+        analyses,
+        "read_analysis_tree",
+        AsyncMock(return_value=[SimpleNamespace(path="metrics.json")]),
+    )
+    monkeypatch.setattr(
+        analyses,
+        "read_analysis_file",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                content='{"schema":1,"extractor_version":1,"executions":[]}'
+            )
+        ),
+    )
+    await analyses.require_comparison_metrics(
+        None, SimpleNamespace(agent="codex", status=AnalysisStatus.READY)
+    )
+    assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)

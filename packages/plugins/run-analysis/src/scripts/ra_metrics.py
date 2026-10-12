@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
+import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -37,9 +37,14 @@ def objects(value: Any) -> list[dict[str, Any]]:
     return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
+def finite_number(value: Any) -> bool:
+    """Check float-range bounds without converting an arbitrary JSON integer."""
+    return type(value) in (int, float) and -sys.float_info.max <= value <= sys.float_info.max
+
+
 def number(value: Any) -> float | int | None:
     """A finite nonnegative measurement, preserving reported zero."""
-    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+    return value if finite_number(value) and value >= 0 else None
 
 
 def elapsed(value: Any) -> float | None:
@@ -188,8 +193,7 @@ def criterion_scores(details: Any, depth: int = 0) -> list[dict[str, Any]]:
         if (
             isinstance(name, str)
             and name
-            and type(score) in (int, float)
-            and math.isfinite(score)
+            and finite_number(score)
             and not criterion.get("error")
             and criterion.get("status", "scored") == "scored"
         ):

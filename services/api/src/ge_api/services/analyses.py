@@ -558,9 +558,8 @@ async def require_comparison_metrics(
             "run GE Analyze again for this source to extract comparison metrics"
         )
     try:
-        metrics = json.loads(
-            (await read_analysis_file(storage, analysis, "metrics.json")).content
-        )
+        content = (await read_analysis_file(storage, analysis, "metrics.json")).content
+        metrics = await asyncio.to_thread(json.loads, content)
         supported = (
             isinstance(metrics, dict)
             and metrics.get("schema") == 1

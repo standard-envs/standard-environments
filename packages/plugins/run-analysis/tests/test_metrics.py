@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 import ra_metrics
 import ra_report
 from ra_test_support import EARLY, fetch
@@ -207,3 +208,36 @@ def test_saved_report_preserves_retained_criterion_performance(tmp_path):
         {"name": "bug-b", "score": 0},
         {"name": "Explanation", "score": 0.75},
     ]
+
+
+@pytest.mark.parametrize("oversized_field", ["usage", "criterion"])
+def test_huge_json_integer_does_not_abort_saved_report(tmp_path, oversized_field):
+    """Valid JSON beyond float range stays unavailable without losing other trial metrics."""
+    huge = 10**3999
+    trial = tmp_path / "raw" / "trial"
+    (trial / "verifier").mkdir(parents=True)
+    result = {"agent_result": {"n_input_tokens": 23, "n_output_tokens": 7, "cost_usd": 0}}
+    criteria = [{"name": "Normal", "value": 0.5}, {"name": "Zero", "value": 0}]
+    if oversized_field == "usage":
+        result["agent_result"]["n_input_tokens"] = huge
+    else:
+        criteria.append({"name": "Unusable", "value": huge})
+    (trial / "result.json").write_text(json.dumps(result))
+    (trial / "verifier" / "reward-details.json").write_text(json.dumps({"quality": {"criteria": criteria}}))
+    report = ra_metrics.report(
+        tmp_path,
+        {
+            "tasks": {"task": {"name": "Real-shaped task"}},
+            "executions": [{"execution_id": "execution", "task_id": "task", "files": {"dir": "raw"}}],
+        },
+        {},
+    )
+    execution = report["executions"][0]
+    assert execution["metrics"]["input_tokens"]["value"] == (None if oversized_field == "usage" else 23)
+    assert execution["metrics"]["input_tokens"]["covered"] == (0 if oversized_field == "usage" else 1)
+    assert execution["metrics"]["output_tokens"]["value"] == 7
+    assert execution["metrics"]["cost_usd"]["value"] == 0
+    assert execution["criteria"] == [{"name": "Normal", "score": 0.5}, {"name": "Zero", "score": 0}]
+    assert execution["sources"][0]["status"] == "available"
+    assert execution["sources"][3]["status"] == "available"
+    json.dumps(report, allow_nan=False)
