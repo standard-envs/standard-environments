@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -370,6 +371,7 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.deployment == current_deployment(),
         )
         .order_by(Analysis.created_at.desc())
     )
