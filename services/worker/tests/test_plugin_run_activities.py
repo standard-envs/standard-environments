@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     AnalysisJob,
     Identity,
     IdentityDeletion,
+    JobSubmission,
     PluginSettings,
     User,
     UserCredential,
@@ -37,6 +38,7 @@ from ge_core.plugin_exec import (
     PluginResult,
     result_name,
 )
+from ge_core.ports.runner import RunStatus
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
@@ -599,6 +601,18 @@ async def _two_stacks(sessions, store) -> tuple[UUID, UUID]:  # noqa: ANN001
             deployment="prod",
         )
         session.add(theirs)
+        await session.flush()
+        for analysis in (first, theirs):  # a JOBS launch links the jobs it reads
+            job = JobSubmission(
+                harbor_job_config={},
+                submitted_by=first.submitted_by,
+                status=RunStatus.SUCCEEDED,
+            )
+            session.add(job)
+            await session.flush()
+            session.add(
+                AnalysisJob(analysis_id=analysis.analysis_id, job_id=job.job_id)
+            )
     return mine, theirs.analysis_id
 
 
