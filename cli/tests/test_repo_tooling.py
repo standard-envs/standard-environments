@@ -2426,6 +2426,44 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
     assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"
 
 
+def test_okf_requires_the_code_review_plugins_code_but_not_its_prompts() -> None:
+    """PR 851: plugin code needs its OKF note; a prompt or eval edit needs none."""
+    from ge_okf.impact import CoveragePolicy, _coverage_index, _matches, _rule_matches
+
+    root = Path(__file__).parents[2]
+    policy = CoveragePolicy.parse(
+        (root / "okf/coverage-policy.json").read_text(), "okf/coverage-policy.json"
+    )
+    rules = _coverage_index(root / "okf", root).rules
+    plugin = "packages/plugins/code-review"
+
+    def required(path: str) -> bool:
+        return any(_matches(path, pattern) for pattern in policy.required)
+
+    def notes(path: str) -> set[str]:
+        return {rule.concept_path for rule in rules if _rule_matches(path, rule)}
+
+    note = "okf/architectures/code-review-plugin.md"
+    for code in (
+        f"{plugin}/src/review_core/cli.py",
+        f"{plugin}/src/review_core/aggregator/dedup.py",
+        f"{plugin}/src/review_core/pipeline.toml",
+        f"{plugin}/generator/generate.py",
+        f"{plugin}/generator/rubric/finish.py",
+        f"{plugin}/run-review.sh",
+        ".github/workflows/code-review-base-change.yml",
+    ):
+        assert required(code) and notes(code) == {note}, code
+    for prompt in (
+        f"{plugin}/src/review_core/launcher/prompt.md",
+        f"{plugin}/generator/rubric/prompt.md",
+        f"{plugin}/src/plugin/skills/review-tests/SKILL.md",
+        f"{plugin}/generator/cases/ge-d02/case.toml",
+        f"{plugin}/evals/team-tasks/ge-d02/task.toml",
+    ):
+        assert not required(prompt) and not notes(prompt), prompt
+
+
 def test_review_receipt_reads_the_report_a_prose_summary_follows(
     tmp_path: Path,
 ) -> None:
