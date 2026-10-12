@@ -231,6 +231,8 @@ def job_executions(
                 "execution_id": execution_id,
                 "run_group_id": group_id,
                 "task_id": job["task_id"],
+                # A run of an unaccepted draft: its bytes are this revision's, not the task version's.
+                "draft_revision_id": job.get("draft_revision_id"),
                 "harness": (target or {}).get("harness") or (trial or {}).get("agent_name"),
                 "model": (target or {}).get("model_name") or (trial or {}).get("model_name"),
                 "sample_ordinal": (row or {}).get("sample_ordinal", 0),
@@ -382,6 +384,10 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
         # caller's own platform, and file paths inside a trial are already confined by omit_reason's unsafe_path.
         scope = (execution["run_group_id"] or "job")[:8]
         execution["files"]["dir"] = f"raw/{scope}/{tasks[execution['task_id']]['slug']}/{execution['execution_id'][:8]}"
+    for task_id, task in tasks.items():
+        task["draft_revisions"] = sorted(
+            {e["draft_revision_id"] for e in executions if e["task_id"] == task_id and e.get("draft_revision_id")}
+        )
     return tasks
 
 

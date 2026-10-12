@@ -229,9 +229,16 @@ class Run:
         verdicts: list[dict[str, Any]] = []
         for task_id in sorted(self.blocks, key=lambda t: self.index["tasks"][t]["name"]):
             task, block = self.index["tasks"][task_id], self.blocks[task_id]
-            where = {"task_id": task_id, "task": task["name"], "task_version": task.get("version")}
+            where = {
+                "task_id": task_id,
+                "task": task["name"],
+                "task_version": task.get("version"),
+                "draft_revisions": task.get("draft_revisions", []),
+            }
+            # Two versions of one task in a run each number from 1; the version keeps their ids apart.
+            ref = f"v{task['version']}" if task.get("version") is not None else task_id[:8]
             suggestions += [
-                {"id": f"{task['name']}:{number}", **where, **{k: s[k] for k in ("where", "change", "expect")}}
+                {"id": f"{task['name']}@{ref}:{number}", **where, **{k: s[k] for k in ("where", "change", "expect")}}
                 for number, s in enumerate(block.get("suggestions", []), start=1)
             ]
             verdicts += [

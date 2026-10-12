@@ -11,7 +11,7 @@ import ra_fetch
 import ra_plan
 import ra_previous
 import ra_report
-from conftest import EARLY, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
+from conftest import EARLY, RERUN, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
 
 TASK_NAME_KEY = "name"
 
@@ -107,12 +107,14 @@ def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, 
     found = json.loads((out / "recommendations.json").read_text())
     name = index["tasks"][TASK_PASSED_ONCE]["name"]
     assert code == 0, capsys.readouterr().out
+    version = index["tasks"][TASK_PASSED_ONCE]["version"]
     assert found["suggestions"] == [
         {
-            "id": f"{name}:1",
+            "id": f"{name}@v{version}:1",
             "task_id": TASK_PASSED_ONCE,
             "task": name,
-            "task_version": index["tasks"][TASK_PASSED_ONCE]["version"],
+            "task_version": version,
+            "draft_revisions": [],
             "where": "grader",
             "change": "Accept a trailing newline.",
             "expect": "No false fail.",
@@ -155,3 +157,22 @@ def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
     assert json.loads((out / "previous" / "recommendations.json").read_text()) == found
     assert json.loads((out / "previous" / "source.json").read_text()) == {"analysis_id": analysis}
     assert [m for m, _, _ in api.requests] == ["GET"]
+
+
+def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):
+    """Codex (PR 827): two versions of one task in a run each number suggestions from 1;
+    the version in the id keeps them apart, and both keep the task name for grouping."""
+    index = fetch(out, EARLY, RERUN)
+    first, second = sorted(index["tasks"])[:2]
+    for version, task_id in enumerate((first, second), start=1):
+        index["tasks"][task_id].update(name="acme/shared", version=version)
+    (out / "run.json").write_text(json.dumps(index))
+    for task_id in (first, second):
+        block = block_for(index, task_id)
+        block["suggestions"] = [{"where": "grader", "change": "Accept it.", "expect": "Passes."}]
+        write_analysis(out, index, task_id, block)
+
+    found = ra_report.Run(out).recommendations()["suggestions"]
+
+    ids = sorted(item["id"] for item in found if item["task"] == "acme/shared")
+    assert ids == ["acme/shared@v1:1", "acme/shared@v2:1"]

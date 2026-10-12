@@ -339,3 +339,20 @@ def test_result_metadata_that_is_not_an_object_is_read_as_unknown(api, out, caps
     timed_out = facts(out, index, TASK_THREE_FAILURES)["executions"][0]
     assert "exception" not in timed_out
     assert timed_out["verifier_rewards"] is None
+
+
+def test_a_run_of_a_draft_names_its_revision_in_the_index_and_the_brief(api, out, capsys):
+    """Codex (PR 827): a job that ran an unaccepted draft carries its revision through
+    run.json and the task's brief, so its outcome is not read as the task version's."""
+    key = next(k for k, v in api.world.items() if k.startswith("/jobs/") and TRIAL_PASSED_ONCE in v["trial_ids"])
+    revision = "5d1e0c8a-7b6f-4e2d-9c3b-1a0f8e7d6c5b"
+    api.world[key]["draft_revision_id"] = revision
+
+    index = fetch(out, EARLY, RERUN)
+    plan(out, capsys)
+
+    ran = next(e for e in index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
+    assert ran["draft_revision_id"] == revision
+    assert index["tasks"][ran["task_id"]]["draft_revisions"] == [revision]
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
+    assert f"`{ran['execution_id']}`" in briefs and "(ran draft revision 5d1e0c8a)" in briefs

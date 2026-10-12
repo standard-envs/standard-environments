@@ -165,7 +165,8 @@ def task_section(run: ra_report.Run, task_id: str) -> str:
             if e["files"].get("unreadable")
             else ""
         )
-        lines.append(f"  - round {e['round']} ({target}): `{e['execution_id']}` {result}{unread}")
+        draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
+        lines.append(f"  - round {e['round']} ({target}): `{e['execution_id']}` {result}{draft}{unread}")
     earlier = ra_common.prior_suggestions(run.out).get(task["name"], [])
     if earlier:
         lines.append("- earlier suggestions to judge, from the previous analysis (one verdict each):")
