@@ -1,0 +1,28 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against registry_digest and image_liveness_from_settings in dataset_images.py and the four new tests in test_dataset_images.py. The rest of the note was not re-read."
+  details: "Image lookup retry (2026-10-12): a paragraph in the submit-time gate section says each registry lookup is capped at 25 seconds and retried to three attempts, the submit-time probe makes one, and which answers are not retried."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for registry_digest, imagetools, command_timeout and lookup; no passage was read against the change. The rest of the note was not read."
+  details: "Image lookup retry (2026-10-12): dataset_images.py caps each registry lookup at 25 seconds and retries a timed-out one; this note's own text was not changed."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:23:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for image_liveness, liveness and lookup; no passage was read against the change. The rest of the note was not read."
+  details: "Image lookup retry (2026-10-12): the dataset queue's image_liveness activity builds its publisher with one lookup attempt; this note's own text was not changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:23:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for image_liveness, liveness and lookup; no passage was read against the change. The rest of the note was not read."
+  details: "Image lookup retry (2026-10-12): the dataset queue's image_liveness activity builds its publisher with one lookup attempt; this note's own text was not changed."

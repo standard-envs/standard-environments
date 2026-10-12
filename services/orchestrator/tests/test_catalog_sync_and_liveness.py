@@ -206,6 +206,32 @@ async def test_a_registry_outage_on_beast_raises_so_the_caller_fails_open() -> N
     assert failed.value.code == "registry_unreachable"
 
 
+class StallingShell:
+    """A registry that never answers: every lookup times out."""
+
+    def __init__(self) -> None:
+        self.lookups = 0
+
+    async def run(self, command: str, *, timeout: float = 600) -> ShellResult:
+        self.lookups += 1
+        raise ImagePublishError("command_timeout", command[:60])
+
+
+async def test_the_liveness_probe_makes_one_lookup_and_does_not_retry() -> None:
+    """The workflow cuts the probe off at 30 s, so a stalled lookup is not retried."""
+    shell = StallingShell()
+    activities = _image_activities(shell)  # type: ignore[arg-type]
+
+    async with _worker(
+        f"live-{uuid4()}", [ImageLivenessWorkflow], [activities.liveness]
+    ) as control:
+        with pytest.raises(ImagePublishError) as failed:
+            await control.probe_liveness({LIVE})
+
+    assert failed.value.code == "registry_unreachable"
+    assert shell.lookups == 1
+
+
 async def test_liveness_with_no_dataset_worker_raises_within_its_timeout(
     monkeypatch,
 ) -> None:

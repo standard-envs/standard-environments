@@ -156,6 +156,8 @@ class ImageActivities:
                 catalog_root=PurePosixPath(self._settings.dataset_catalog_root),
                 build_shell=self._shell,
                 registry_shell=self._shell,
+                # The workflow cuts this probe off at 30 s: one capped lookup, no retry.
+                lookup_attempts=1,
             )
             dead = await image_liveness_strict(publisher)(set(request.references))
         except ImagePublishError as exc:
