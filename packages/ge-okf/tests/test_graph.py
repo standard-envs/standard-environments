@@ -697,12 +697,14 @@ _PASSED = """  - by: "claude/b"
 
 
 def _tier_of(okf_dir: Path, tmp_path: Path) -> str:
+    """The trust tier the graph gives the note written by `_note_with_verified`."""
     graph = build_knowledge_graph(okf_dir, workspace_root=tmp_path)
     node = next(node for node in graph.nodes if node.id == "okf/note.md")
     return str(getattr(node.trust_tier, "value", node.trust_tier))
 
 
 def test_a_dependency_only_record_alone_leaves_a_note_unverified(tmp_path: Path):
+    """An `unknown` record claims no check, so it confirms nothing by itself."""
     okf_dir = _note_with_verified(tmp_path, "verified:\n" + _DEPENDENCY_ONLY)
 
     assert _tier_of(okf_dir, tmp_path) == "unverified"
@@ -711,6 +713,7 @@ def test_a_dependency_only_record_alone_leaves_a_note_unverified(tmp_path: Path)
 def test_a_dependency_only_record_beside_a_passing_one_keeps_the_note_confirmed(
     tmp_path: Path,
 ):
+    """A dependency-only record above an older passing one leaves the note confirmed."""
     okf_dir = _note_with_verified(tmp_path, "verified:\n" + _DEPENDENCY_ONLY + _PASSED)
 
     assert _tier_of(okf_dir, tmp_path) == "machine_confirmed"

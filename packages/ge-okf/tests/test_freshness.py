@@ -510,6 +510,7 @@ def test_freshness_includes_canonical_reserved_index(tmp_path: Path):
 def test_a_stable_note_with_only_a_dependency_only_record_is_flagged_frs004(
     temp_okf_workspace: Path, tmp_path: Path
 ):
+    """A stable note with no passing record draws FRS-004, as one with none does."""
     note = temp_okf_workspace / "architectures" / "never-read.md"
     note.write_text(
         textwrap.dedent("""
