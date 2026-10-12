@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from conftest import DATASET, EARLY, TRIAL_PASSED_ONCE, WORLD
+from .conftest import DATASET, EARLY, TRIAL_PASSED_ONCE, WORLD
 
 #: Keys the 2026-10-07 probe note lists per route, the ones this plugin reads.
 EXPECTED = {

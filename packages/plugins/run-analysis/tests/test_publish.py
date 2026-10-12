@@ -10,9 +10,10 @@ import tarfile
 import pytest
 import ra_fetch
 import ra_publish
-from conftest import EARLY, LATE, request_key
 from ra_common import Fatal
-from test_fetch import ROUND, round_world
+
+from .conftest import EARLY, LATE, request_key
+from .test_fetch import ROUND, round_world
 
 
 def test_a_round_report_posts_only_the_report_against_its_revision(api, out, capsys):

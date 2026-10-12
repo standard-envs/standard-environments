@@ -11,7 +11,8 @@ from pathlib import Path
 import ra_common
 import ra_fetch
 import ra_report
-from conftest import (
+
+from .conftest import (
     EARLY,
     LATE,
     RERUN,
@@ -325,7 +326,7 @@ def test_finish_counts_csv_rows_even_when_a_cell_holds_a_line_break(analyzed, ou
 def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, capsys):
     """2026-10-08: the master brief's scope names the round and revision, not run groups,
     and the download line counts members whose files the key could not read."""
-    from test_fetch import ROUND, TRIAL_RERUN_PASS, round_world
+    from .test_fetch import ROUND, TRIAL_RERUN_PASS, round_world
 
     round_world(api)
     api.world[f"/trials/{TRIAL_RERUN_PASS}/files"] = {"__status__": 404}
@@ -344,7 +345,7 @@ def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, c
 def test_a_new_round_revision_rebuilds_the_master_summary(api, out, capsys):
     """Review (CodeRabbit, PR 222): the same results under a later round revision must
     not reuse a SUMMARY.md that names the earlier one."""
-    from test_fetch import ROUND, round_world
+    from .test_fetch import ROUND, round_world
 
     round_world(api)
     assert ra_fetch.main(["--round", ROUND, "--out", str(out), "--json"]) == 0
@@ -360,7 +361,7 @@ def test_a_new_round_revision_rebuilds_the_master_summary(api, out, capsys):
 def test_a_round_report_says_how_many_members_it_left_out(api, out, capsys):
     """Codex (PR 827): another contributor's private member is not in the numbers, so
     the scope every report level carries says how many were left out."""
-    from test_fetch import ROUND, TRIAL_RERUN_JOB, round_world
+    from .test_fetch import ROUND, TRIAL_RERUN_JOB, round_world
 
     round_world(api)
     api.world[f"/jobs/{TRIAL_RERUN_JOB}"] = {"__status__": 404}

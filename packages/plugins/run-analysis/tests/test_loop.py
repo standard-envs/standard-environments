@@ -11,7 +11,8 @@ import ra_fetch
 import ra_plan
 import ra_previous
 import ra_report
-from conftest import EARLY, RERUN, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
+
+from .conftest import EARLY, RERUN, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
 
 TASK_NAME_KEY = "name"
 

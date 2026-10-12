@@ -7,7 +7,8 @@ import json
 import pytest
 import ra_check
 import ra_common
-from conftest import (
+
+from .conftest import (
     LATE,
     TASK_FAILED_THEN_PASSED,
     TASK_PASSED_ONCE,
