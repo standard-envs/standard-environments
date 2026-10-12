@@ -574,10 +574,9 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
         }
     )
     (bin_dir / "gcloud").write_text(
-        "#!/bin/bash\n"
+        f'#!/bin/bash\necho "$*" >> {calls}\n'
         'if [[ "$1 $2 $3" == "compute instances describe" ]]; then '
-        f"echo {described!r}; "
-        f'else echo "$*" >> {calls}; fi\n'
+        f"echo {described!r}; fi\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
     done = subprocess.run(
@@ -647,4 +646,5 @@ def test_the_plugin_job_is_found_where_terraform_put_it(tmp_path: Path) -> None:
     )
 
     assert status == 0
+    assert "compute instances describe ge-dev-main --zone us-east1-b" in calls
     assert "beta run jobs update ge-plugin-run-eu --region europe-west4" in calls
