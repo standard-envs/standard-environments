@@ -12,7 +12,7 @@ sources:
 verified:
   by: "claude/okf-code-review-plugin"
   at: "2026-10-12T04:30:00Z"
-  method: "New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review round on PR 847 corrected the validator and reviewer-independence sentences. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
+  method: "New note (2026-10-12). Each section was read against the files it names. The CI section was checked against code-review.yml, code-review-base-change.yml, action.yml and run-review.sh, and the live behaviour of PRs 837 and 842 (a body edit during a review leaves the review running and the `review` check showing its real result). The team section was checked against src/plugin/skills and review_core/aggregator (validate.VALIDATED_SEVERITIES, pipeline.finalize and unvalidated); review rounds on PR 847 corrected the validator and reviewer-independence sentences, the reviewer-step check (read against the generator's reviewer check script) and dropped the case count. The evals section was checked against generator/generate.py, generator/rubric/finish.py, evals/team-tasks/ge-d02/task.toml, ge.toml and tests/test_generator.py. The GCP Batch sentence was checked against PR 840's graded-in-place path. .gitattributes line 15 was read for the linguist-generated mark."
   status: pass
 stale_after: "2027-04-01"
 related:
@@ -21,6 +21,8 @@ related:
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/schemas/ctrf-test-results.md"
 depends_on: []
+# The skills and the generated evals are left out on purpose: a prompt edit (often from the Prompts tab)
+# changes no architecture, and covering them would make every prompt edit need an OKF update.
 covers:
   - "packages/plugins/code-review/action.yml"
   - "packages/plugins/code-review/run-review.sh"
@@ -60,10 +62,10 @@ Nine skills in `src/plugin/skills/` make up the team:
 
 ## The evals
 
-`evals/team-tasks/<case>/` holds one multi-step Harbor task per case under `generator/cases/`. These are the ten general-environments PRs with accepted review comments.
+`evals/team-tasks/<case>/` holds one multi-step Harbor task per case under `generator/cases/`. Each case is a general-environments PR with accepted review comments (`generator/cases/<slug>/golden.json`).
 
 - **Steps.** Each task has seven reviewer steps (each a fresh agent session given the orchestrator's message) and then a validator step. `multi_step_reward_strategy = "final"`, so the trial's reward is the validator step's.
-- **Reviewer steps.** Their checks run in the shared container and only confirm that a well-formed findings file was written.
+- **Reviewer steps.** Their checks run in the shared container and only confirm that the reviewer wrote a JSON object with a `findings` list. The entries are not validated there, so a step can score 1.0 on output the aggregator later rejects. The step rewards don't count toward the trial's reward, which is the validator step's.
 - **Validator step.** It has a separate verifier, built from `steps/validator/tests/`, so the rubric never exists in the agent's container. Its `finish.py` runs Reward Kit with one binary judge criterion per golden issue, and the weighted mean is the recall reward. `REWARDKIT_JUDGE` and `REWARDKIT_MODEL` pick the judge, which should come from a different model family than the reviewers.
 - **Grader output.** `finish.py` writes Reward Kit's `reward-details.json` unwrapped, in the shape `okf/schemas/ctrf-test-results.md` documents, so the platform lists each criterion. When no judge ran (no findings file, or an empty list), it writes `{"recall": {"score": 0, "criteria": [], "note": …}}` (PR 841).
 - **Where they run.** On GCP Batch these tasks run as one phase, graded on the agent VM, because Harbor can't regrade a multi-step task from recorded artifacts (PR 840, `okf/architectures/two-vm-gcp-batch.md`).
