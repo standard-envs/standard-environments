@@ -32,6 +32,7 @@ export function RowMenu({
   }
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLSpanElement>(null);
   const menuId = useId();
 
   /** The menu's enabled items, in order, for keyboard focus. */
@@ -43,15 +44,19 @@ export function RowMenu({
   useEffect(() => {
     if (!open) return;
     enabledItems()[0]?.focus();
-    /** Closes the menu on a press or a focus anywhere outside it (Tab included). */
-    const outside = (event: Event) => {
+    /** Closes the menu on a press outside the button and menu (the button toggles it). */
+    const pressed = (event: Event) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("focusin", outside);
+    /** Closes the menu when focus leaves its items, back onto the button included. */
+    const focused = (event: Event) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", pressed);
+    document.addEventListener("focusin", focused);
     return () => {
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("focusin", outside);
+      document.removeEventListener("mousedown", pressed);
+      document.removeEventListener("focusin", focused);
     };
   }, [open]);
 
@@ -81,12 +86,15 @@ export function RowMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         disabled={disabled}
+        // A press keeps focus where it is, so only the click toggles the menu.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((was) => !was)}
       >
         ⋯
       </Button>
       {open ? (
         <span
+          ref={menu}
           id={menuId}
           role="menu"
           aria-label={label}

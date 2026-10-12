@@ -105,3 +105,27 @@ it("leaves the arrow keys alone while the menu is closed", async () => {
 
   expect(event.defaultPrevented).toBe(false);
 });
+
+it("closes when Shift+Tab takes focus back to its button", async () => {
+  // Review (PR 850): focus on the trigger counted as inside, so the menu stayed open.
+  renderMenu();
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  await user.tab({ shift: true });
+
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("closes on a second press of its button", async () => {
+  renderMenu();
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  await user.click(trigger);
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
