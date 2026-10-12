@@ -1083,6 +1083,11 @@ selected in the same deletion does not, and confirmation purges each regrade bef
 the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
 canonical graded runs and recoverable group results are also excluded. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
+The purge audit's `requested_by` names whoever confirmed: the owner here, or the admin who
+deleted an idle benchmark. Benchmark deletion (below) reuses this path through
+`freeze_deletable_runs`, which checks eligibility in chunks of 1,000 ids, freezes at most 200
+with each regrade ahead of its source, and drops a source whose regrade fell past the cap to a
+later round; it also passes `submitters`, so runs an admin launched on the benchmark qualify.
 
 Regrade, analysis and run-group replacement admission hold and refresh the source job before accepting work that
 reads its outputs; replacement admission refuses purged executions. Deletion holds the same job through cleanup and the outcome

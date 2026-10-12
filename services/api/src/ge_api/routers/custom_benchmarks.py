@@ -3,14 +3,23 @@ Members arrive through forks or exact owned versions, on create or append."""
 
 from __future__ import annotations
 
-from typing import Annotated
+from dataclasses import asdict
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from ge_api.db.tables import CustomBenchmark
-from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
+from ge_api.deps import (
+    ApiConfig,
+    Contributor,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    LiveRelays,
+)
 from ge_api.schemas import (
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
@@ -21,6 +30,10 @@ from ge_api.schemas import (
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
     TaxonomyTermRead,
+)
+from ge_api.services.benchmark_deletion import (
+    delete_benchmark,
+    preview_benchmark_deletion,
 )
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
@@ -241,6 +254,83 @@ async def archive_benchmark(
         raise http_error(exc) from exc
     await session.commit()
     return benchmark_read(row.benchmark, row.task_count)
+
+
+class BenchmarkDeletionPreviewRead(BaseModel):
+    """What one delete confirmation removes, and what waits for a later round."""
+
+    preview_token: str
+    expires_at: datetime
+    deletable: int
+    #: Deletable now but past the 200-run cap; a later delete takes them.
+    later: int
+    still_running: int
+    held_back: int
+    last_activity_at: datetime
+
+
+class BenchmarkDeletionConfirm(BaseModel):
+    """The preview token one confirmation consumes."""
+
+    preview_token: str = Field(min_length=1, max_length=100)
+
+
+class BenchmarkDeletionRead(BaseModel):
+    """One round's outcome: `deleted`, `archived` until its remaining runs go, or
+    `kept` when the benchmark stopped being deletable while its runs went."""
+
+    deleted_job_ids: list[UUID]
+    failed_job_ids: list[UUID]
+    remaining: int
+    outcome: Literal["deleted", "archived", "kept"]
+
+
+@router.post(
+    "/{benchmark_id}/delete/preview",
+    response_model=BenchmarkDeletionPreviewRead,
+    responses=_ERRORS,
+    summary="Preview deleting a custom benchmark and its runs",
+)
+async def preview_delete_benchmark(
+    benchmark_id: UUID, principal: Contributor, session: DbSession
+) -> BenchmarkDeletionPreviewRead:
+    """Counts the runs one confirmation deletes; nothing changes until confirmed."""
+    try:
+        preview = await preview_benchmark_deletion(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    return BenchmarkDeletionPreviewRead(**asdict(preview))
+
+
+@router.post(
+    "/{benchmark_id}/delete",
+    response_model=BenchmarkDeletionRead,
+    responses=_ERRORS,
+    summary="Delete a custom benchmark's previewed runs, then the benchmark",
+)
+async def confirm_delete_benchmark(
+    benchmark_id: UUID,
+    body: BenchmarkDeletionConfirm,
+    principal: Contributor,
+    session: DbSession,
+    services: CoreServices,
+    relays: LiveRelays,
+) -> BenchmarkDeletionRead:
+    """Deletes the previewed runs; the benchmark goes once none of its runs is left."""
+    try:
+        result = await delete_benchmark(
+            session,
+            principal,
+            benchmark_id,
+            body.preview_token,
+            live_relay_store=relays,
+            data_root=services.settings.runner_work_dir,
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return BenchmarkDeletionRead(**asdict(result))
 
 
 @router.get(
