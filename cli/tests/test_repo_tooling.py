@@ -3424,3 +3424,34 @@ def test_okf_resolver_keeps_a_structured_field_in_a_mapping_attestation(
     verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
     assert verified["source"] == {"kind": "test"}
     assert verified["details"] == "Ours. Earlier: Theirs. Earlier: First."
+
+
+def test_okf_resolver_keeps_non_ascii_attestation_text_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 852): merged mappings escaped `—` as `\\u2014`."""
+    first = _single("claude/first", "First — read.", "Read first → done.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First — read.",
+                "Read ours. Earlier: Read first → done.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: First — read.",
+                "Read theirs. Earlier: Read first → done.",
+            ),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    assert '"Ours. Earlier: Theirs. Earlier: First — read."' in note.read_text()
+    assert "\\u" not in note.read_text()

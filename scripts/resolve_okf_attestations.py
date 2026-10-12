@@ -102,7 +102,9 @@ def _parsed(entry: list[str]) -> Any:
 
 def _quoted(value: str) -> str:
     """A YAML double-quoted scalar on one line."""
-    return yaml.safe_dump(value, default_style='"', width=10**9).strip()
+    return yaml.safe_dump(
+        value, default_style='"', width=10**9, allow_unicode=True
+    ).strip()
 
 
 def _field(key: str, value: Any) -> list[str]:
@@ -110,7 +112,9 @@ def _field(key: str, value: Any) -> list[str]:
     and any nested value as YAML writes them."""
     if isinstance(value, str) and key != "status":
         return [f"  {key}: {_quoted(value)}"]
-    dumped = yaml.safe_dump({key: value}, sort_keys=False, width=10**9)
+    dumped = yaml.safe_dump(
+        {key: value}, sort_keys=False, width=10**9, allow_unicode=True
+    )
     return [f"  {line}" for line in dumped.rstrip("\n").split("\n")]
 
 
