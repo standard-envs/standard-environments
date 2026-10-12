@@ -34,6 +34,9 @@ verified:
     at: "2026-10-12T03:55:07Z"
     details: "Attestation only: run_visibility.py adds task_versions, and task_graded_run_count counts the runs of every version sharing the task's org/name; job_visible_to is unchanged."
     method: "Searched the body for visible, run_visibility, graded run and run count; the one hit (history reads remain visible) is about revalidation, and no passage describes the graded-run count."
+  - by: "claude/task-delete"
+    at: "2026-10-12T03:59:31Z"
+    details: "Attestation only: main.py mounts one more router (task_deletion). Read the owned-deletion paragraph against services/owned_run_deletion.py: unchanged; the new task delete calls preview_owned_deletion and delete_owned_runs as they stand."
   - by: "claude/batch-gpus-per-task"
     at: "2026-10-12T03:53:57Z"
     details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
@@ -815,8 +818,9 @@ is paginated with default 50, maximum 100. Unsupported overlap/quota returns 429
 Owned deletion uses a server-issued hashed preview token and confirmation, with
 up to 200 runs per preview and at most five previews per owner within the shared
 limit. Confirmation locks source jobs and task identities, rechecks eligibility
-and refuses active recovery, dependent retry/regrade/analysis evidence and completed
-graded canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
+and refuses active recovery, dependent retry/regrade/analysis evidence (a regrade
+selected in the same deletion is purged before its source) and completed graded
+canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
 its own minimum age. A failed cleanup keeps the retained roots. Successful deletion
 removes selected transcripts/artifact roots but keeps audit tombstones, task roots,
 adjacent evidence and shared files. Purged jobs cannot resolve imported output,

@@ -17829,6 +17829,120 @@
         "title": "TaskCriteriaRead",
         "type": "object"
       },
+      "TaskDeletionConfirmation": {
+        "description": "The preview's token; absent when the version has no runs.",
+        "properties": {
+          "preview_token": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          }
+        },
+        "title": "TaskDeletionConfirmation",
+        "type": "object"
+      },
+      "TaskDeletionPreviewRead": {
+        "description": "What deleting the version removes; the token binds its runs to the delete.",
+        "properties": {
+          "benchmark_count": {
+            "title": "Benchmark Count",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_group_count": {
+            "title": "Run Group Count",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "name",
+          "version",
+          "run_count",
+          "trial_count",
+          "benchmark_count",
+          "run_group_count",
+          "preview_token",
+          "expires_at"
+        ],
+        "title": "TaskDeletionPreviewRead",
+        "type": "object"
+      },
+      "TaskDeletionRead": {
+        "description": "The deleted version and the runs deleted with it.",
+        "properties": {
+          "deleted_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Job Ids",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "deleted_job_ids"
+        ],
+        "title": "TaskDeletionRead",
+        "type": "object"
+      },
       "TaskDetail": {
         "description": "A task plus everything a detail page needs in one round trip.",
         "properties": {
@@ -32139,6 +32253,104 @@
           }
         },
         "summary": "Task detail",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/delete": {
+      "post": {
+        "description": "Delete the previewed runs, then the version.",
+        "operationId": "confirmTaskDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskDeletionConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Task Delete",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/delete/preview": {
+      "post": {
+        "description": "Count what deleting this version removes, changing nothing.",
+        "operationId": "previewTaskDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Task Delete",
         "tags": [
           "tasks"
         ]

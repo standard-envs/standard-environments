@@ -527,7 +527,8 @@ these purged runs never held a classified result (`okf/architectures/run-submiss
 Owner-selected deletion separately removes the selected terminal run's reward and
 criterion rows, including successful runs, while retaining trial identities, spend
 and audit tombstones. Active regrades, retained replacement trials, pending
-analyses, recoverable group results and public canonical scores prevent deletion.
+analyses, recoverable group results and public canonical scores prevent deletion; a
+retained regrade selected in the same deletion is purged first instead.
 Admission and confirmed deletion hold the same retained source job; waiting
 admissions recheck purged state before accepting dependent work. See
 [Skill2Env portfolio API](skill2env-authoring.md#portfolio-api).
