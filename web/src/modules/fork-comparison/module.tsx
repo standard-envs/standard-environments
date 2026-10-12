@@ -133,9 +133,9 @@ export default function ForkComparisonModule({
             {comparison.diff.criteria.changes.length > 0 || !comparison.diff.criteria.documents?.length ? (
               <CriteriaDiff changes={comparison.diff.criteria.changes} />
             ) : null}
-            {comparison.diff.criteria.documents?.map(({ path, diff }) => (
+            {comparison.diff.criteria.documents?.map(({ path, status, diff }) => (
               <div key={path} className="mt-2">
-                <h4 className="mb-1 font-mono text-xs">{path}</h4>
+                <h4 className="mb-1 font-mono text-xs">{path}{status === "changed" ? "" : ` ${status}`}</h4>
                 <TextDiff unchangedText="Rubric unchanged" diff={diff} />
               </div>
             ))}

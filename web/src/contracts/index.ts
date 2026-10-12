@@ -849,7 +849,7 @@ export interface ForkBundleDiff {
   readonly criteria: {
     readonly status: "changed" | "unchanged";
     readonly changes: readonly CriterionDiff[];
-    readonly documents?: readonly { readonly path: string; readonly diff: TextFieldDiff }[];
+    readonly documents?: readonly { readonly path: string; readonly status: "added" | "removed" | "changed"; readonly diff: TextFieldDiff }[];
   };
   readonly taskToml: TextFieldDiff & {
     readonly identityChange?: {

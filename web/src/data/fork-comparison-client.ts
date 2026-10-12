@@ -235,10 +235,10 @@ function failureMeasurement(diagnostics: Diagnostics): ComparisonMeasurement {
   };
 }
 
-function lineDiff(parent: string, fork: string): TextFieldDiff {
+function lineDiff(parent: string | undefined, fork: string | undefined): TextFieldDiff {
   if (parent === fork) return { status: "unchanged", lines: [] };
-  const parentLines = parent.split("\n");
-  const forkLines = fork.split("\n");
+  const parentLines = parent ? parent.split("\n") : [];
+  const forkLines = fork ? fork.split("\n") : [];
   if (parentLines.length > 2_000 || forkLines.length > 2_000) {
     return {
       status: "changed",
@@ -365,7 +365,11 @@ function criteriaDiff(
   const documents = [...new Set([...parentDocuments.keys(), ...forkDocuments.keys()])]
     .sort()
     .filter((path) => parentDocuments.get(path) !== forkDocuments.get(path))
-    .map((path) => ({ path, diff: lineDiff(parentDocuments.get(path) ?? "", forkDocuments.get(path) ?? "") }));
+    .map((path) => ({
+      path,
+      status: !parentDocuments.has(path) ? "added" as const : !forkDocuments.has(path) ? "removed" as const : "changed" as const,
+      diff: lineDiff(parentDocuments.get(path), forkDocuments.get(path)),
+    }));
   return {
     status: changes.length > 0 || documents.length > 0 ? "changed" : "unchanged",
     changes,

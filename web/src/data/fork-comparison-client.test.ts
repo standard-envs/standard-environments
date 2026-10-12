@@ -784,3 +784,17 @@ it("ignores rubric document ordering when paths and contents match", async () =>
   });
   expect((await loadForkComparison(DRAFT_ID)).diff.criteria).toEqual({ status: "unchanged", changes: [] });
 });
+
+
+it.each(["added", "removed"] as const)("labels %s rubric documents without inventing blank lines", async (status) => {
+  const documents = [{ path: "tests/empty.md", content: "" }, { path: "tests/rubric.md", content: "Policy" }];
+  mockComparisonFetch({
+    parent: parentWorkspace(null, { criteria: { aggregation: "reported", criteria: [], rubric_documents: status === "removed" ? documents : [] } }),
+    draft: draftWorkspace({ criteria: { aggregation: "reported", criteria: [], rubric_documents: status === "added" ? documents : [] } }),
+  });
+  const changes = (await loadForkComparison(DRAFT_ID)).diff.criteria.documents;
+  expect(changes).toEqual([
+    { path: "tests/empty.md", status, diff: { status: "changed", lines: [] } },
+    { path: "tests/rubric.md", status, diff: { status: "changed", lines: [{ kind: status, value: "Policy" }] } },
+  ]);
+});

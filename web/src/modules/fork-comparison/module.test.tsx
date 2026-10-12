@@ -245,7 +245,7 @@ it("shows rubric source edits when projected criteria are unchanged", async () =
   renderComparison({
     ...comparison,
     diff: { ...comparison.diff, criteria: { status: "changed", changes: [], documents: [{
-      path: "tests/grading_config.json", diff: { status: "changed", lines: [
+      path: "tests/grading_config.json", status: "changed", diff: { status: "changed", lines: [
         { kind: "removed", value: "Old scoring policy" },
         { kind: "added", value: "New scoring policy" },
       ] },
@@ -255,4 +255,14 @@ it("shows rubric source edits when projected criteria are unchanged", async () =
   expect(within(changes).getByText("tests/grading_config.json")).toBeVisible();
   expect(within(changes).getByText("+ New scoring policy")).toBeVisible();
   expect(within(changes).queryByText("Criteria unchanged")).not.toBeInTheDocument();
+});
+
+
+it.each(["added", "removed"] as const)("labels an empty %s rubric document", async (status) => {
+  renderComparison({ ...comparison, diff: { ...comparison.diff, criteria: {
+    status: "changed", changes: [], documents: [{ path: "tests/empty.md", status, diff: { status: "changed", lines: [] } }],
+  } } });
+  const changes = await screen.findByRole("region", { name: "Bundle changes" });
+  expect(within(changes).getByText(`tests/empty.md ${status}`)).toBeVisible();
+  expect(within(changes).queryByText("Rubric unchanged")).not.toBeInTheDocument();
 });
