@@ -24,12 +24,12 @@
   at: "2026-10-12T23:28:47Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: no match. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
+  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: only worker-loop's unrelated uses of 'archive' (image build archives, Skill2Env phase archives); nothing on the plugin-run download routes. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
   details: "run-submission.md gained one sentence on the admin archive download route; nothing these notes describe changed."
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/plugin-run-archive"
   at: "2026-10-12T23:28:47Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: no match. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
+  method: "Dependency-only: Searched both note bodies for archive, /files, plugins/runs and Settings \u2192 Plugins: only worker-loop's unrelated uses of 'archive' (image build archives, Skill2Env phase archives); nothing on the plugin-run download routes. Not re-read otherwise; they describe the worker's plugin-run workflow, which this change does not touch."
   details: "run-submission.md gained one sentence on the admin archive download route; nothing these notes describe changed."
