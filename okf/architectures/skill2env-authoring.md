@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/import-archives"
+    at: "2026-10-12T13:42:28Z"
+    details: "Import archives (2026-10-12): named only because security-threat-model.md changed one sentence about repository imports and nested archives."
+    method: "Dependency-only: searched the body for archive, credential check, check_upload_secrets and threat; its archive passages are the grader archive and local project archives, not the upload credential check. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/test-session-autoflush"
     at: "2026-10-12T01:33:52Z"
     details: "Dependency only (test session autoflush, 2026-10-12): test_run_groups_api.py and test_durability.py, which this note lists as sources, changed in test setup only (a flushing import and one flush). No sentence here is changed."

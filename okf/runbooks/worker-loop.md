@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/import-archives"
+    at: "2026-10-12T13:37:34Z"
+    details: "Import archives (2026-10-12): named only because run-submission.md changed; that change adds one sentence on repository imports and nested archives."
+    method: "Dependency-only: searched the body for archive, nested, credential check, check_upload_secrets and repo.tar; the archive hits are about deployment files, image archives or phase archives, not the upload credential check. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:55Z"
     details: "Attestation only (create with tasks, 2026-10-12): okf/architectures/run-submission.md gained an attestation stamp and no body change; nothing this note takes from it changed."

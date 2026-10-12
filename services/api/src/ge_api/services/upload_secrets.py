@@ -88,9 +88,10 @@ def _reasons(
     entries: Sequence[LayerEntry],
     flagged: AbstractSet[str],
     allow: Sequence[str] = (),
+    archives: bool = True,
 ) -> Findings:
     """Every finding for the stored *entries* as `ge push` words them, *flagged* ones
-    holding credential-shaped bytes, sorted by *allow*; blocking, opening no archive."""
+    holding credential-shaped bytes, sorted by *allow*; archives too when *archives*."""
     out = Findings(allow)
     for entry in entries:
         if entry.directory or entry.digest is None:
@@ -101,7 +102,7 @@ def _reasons(
             continue
         if path in flagged:
             add_finding(out, path, "looks like a credential")
-        if path.lower().endswith(ARCHIVE_SUFFIXES):
+        if archives and path.lower().endswith(ARCHIVE_SUFFIXES):
             add_finding(out, path, NESTED_NOT_SCANNED)
         if path == "task.toml":
             # Refused, not a finding: no glob may let it reach the unbounded parse.
@@ -119,15 +120,16 @@ async def check_upload_secrets(
     streamed: StreamedBundle,
     *,
     allow: Sequence[str] = (),
+    archives: bool = True,
 ) -> list[str]:
     """Refuse *streamed* when a finding matches no *allow* glob; returns the findings
-    the globs allowed."""
+    the globs allowed. Without *archives*, an archive the upload holds is no finding."""
     patterns = list(allow)
     if refusal := allow_limits_refusal(patterns):
         raise UploadRefused(refusal)
     try:
         reasons = await asyncio.to_thread(
-            _reasons, storage, streamed.entries, streamed.flagged, patterns
+            _reasons, storage, streamed.entries, streamed.flagged, patterns, archives
         )
     except AllowWorkSpent as exc:
         raise UploadRefused(str(exc)) from exc
