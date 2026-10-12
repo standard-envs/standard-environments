@@ -28,26 +28,67 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
 
 const PANEL = "border-b border-border-soft p-4 font-mono text-[11.5px]";
+
+/** Where one benchmark's open prompt files are kept between visits, in this browser. */
+const openSlot = (benchmarkId: string) => `ge.prompts.open.${benchmarkId}`;
+
+/** The files left open on this benchmark at the last visit; storage may be off. */
+function readOpen(benchmarkId: string): string[] {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(openSlot(benchmarkId)) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Remembers the open files; without storage they reset on the next visit. */
+function writeOpen(benchmarkId: string, paths: readonly string[]): void {
+  try {
+    window.localStorage.setItem(openSlot(benchmarkId), JSON.stringify(paths));
+  } catch {
+    // Storage off or full: the editors stay open for this visit only.
+  }
+}
+
+/** Every path the listing lets an editor open: skill files, templates and instructions. */
+function openablePaths(listing: PromptListing): Set<string> {
+  return new Set([
+    ...listing.skills.flatMap((skill) => skill.files.map((file) => file.path)),
+    ...listing.files.map((file) => file.path),
+    ...listing.tasks.map((task) => task.path),
+  ]);
+}
 const BUTTON =
   "rounded border border-border-soft px-2 py-1 text-[11px] text-muted hover:bg-elev disabled:opacity-50";
 
-/** A repository benchmark's prompts: tick files to edit them side by side, edit many
- * instructions at once, and run the edits against the committed prompts. */
-export function PromptsWorkspace({
-  benchmarkId,
-  devUserId,
-  onLaunched,
-  readOnly = false,
-}: {
+interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
   readonly devUserId: string;
   /** Told when the comparison launched, so the page can open Run scores. */
   readonly onLaunched: () => void;
   /** An archived benchmark, or a caller without write access: prompts read only. */
   readonly readOnly?: boolean;
-}) {
+}
+
+/** A repository benchmark's prompts: tick files to edit them side by side, edit many
+ * instructions at once, and run the edits against the committed prompts. */
+export function PromptsWorkspace(props: PromptsWorkspaceProps) {
+  // Keyed by benchmark: another benchmark remounts it, so no open file, draft or
+  // selection carries over from the last one.
+  return <BenchmarkPromptsWorkspace key={props.benchmarkId} {...props} />;
+}
+
+/** One benchmark's workspace, mounted afresh for each benchmark. */
+function BenchmarkPromptsWorkspace({
+  benchmarkId,
+  devUserId,
+  onLaunched,
+  readOnly = false,
+}: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
-  const [open, setOpen] = useState<readonly string[]>([]);
+  // Remembered per benchmark, so the prompts picked to edit stay open on the next visit.
+  const [open, setOpen] = useState<readonly string[]>(() => readOpen(benchmarkId));
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -61,15 +102,31 @@ export function PromptsWorkspace({
   }, []);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
-
-  if (listing.isPending) return <p className={PANEL}>loading…</p>;
-  if (listing.error) {
-    return (
-      <p role="alert" className={cn(PANEL, "text-err")}>
-        {listing.error.message}
-      </p>
+  // Remembered files the benchmark no longer lists are dropped once, against the first
+  // listing fetched on this visit; a failed fetch prunes nothing, later ones touch nothing.
+  const [pruned, setPruned] = useState(false);
+  if (listing.isSuccess && listing.isFetchedAfterMount && !pruned) {
+    const listed = openablePaths(listing.data);
+    setPruned(true);
+    setOpen(
+      /** Keeps the remembered paths the fresh listing still has, and any with a draft. */
+      (paths) => paths.filter((path) => listed.has(path) || dirty.has(path)),
     );
   }
+  useEffect(
+    /** Saves the open files on every change; the prune only ever narrows them. */
+    () => writeOpen(benchmarkId, open),
+    [benchmarkId, open],
+  );
+
+  if (listing.isPending) return <p className={PANEL}>loading…</p>;
+  // A failed refetch keeps the cached listing on screen, so open editors keep their drafts.
+  const failed = listing.error ? (
+    <p role="alert" className={cn(PANEL, "text-err")}>
+      {listing.error.message}
+    </p>
+  ) : null;
+  if (!listing.data) return failed;
   const data = listing.data;
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
@@ -86,6 +143,7 @@ export function PromptsWorkspace({
 
   return (
     <div>
+      {failed}
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-faint")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}

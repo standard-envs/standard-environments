@@ -30,7 +30,9 @@ import stat
 import tarfile
 import tempfile
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 from types import TracebackType
@@ -46,7 +48,11 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     selected_entries,
 )
-from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.ports.storage import (
+    StagedObject,
+    StoredObject,
+    enforce_materialisation_logical_size,
+)
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,
@@ -115,6 +121,11 @@ class _HashingWriter:
         self._handle.close()
 
 
+def _file_version(status: os.stat_result) -> str:
+    """Which file a staged path held: a write puts a new file there, so a new inode."""
+    return f"{status.st_ino}-{status.st_mtime_ns}"
+
+
 def _sha256_file(path: Path) -> str:
     """`sha256:<hex>` of one file, read in chunks.
 
@@ -131,6 +142,10 @@ def _sha256_file(path: Path) -> str:
 
 class LocalFileStorage:
     """`ObjectStorage` over a local directory."""
+
+    def is_transient(self, error: BaseException) -> bool:
+        """Local disk failures are not outages a retry gets past."""
+        return False
 
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
@@ -660,6 +675,98 @@ class LocalFileStorage:
         local URL expires."""
         del expires_seconds
         return self._path_for(digest).as_uri()
+
+    def _staged_path(self, name: str) -> Path:
+        """Staging object *name*'s file, in the store's own swept `tmp`."""
+        if not name or not name.replace("-", "").isalnum():
+            raise ValueError(f"staging name must be letters, digits and dashes: {name}")
+        return self._root / "tmp" / f"upload-{name}"
+
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
+        """None: a local store signs nothing, so the API takes the bytes itself."""
+        del name, size, expires_seconds
+        return None
+
+    def _put_staged_sync(self, name: str, reader: IO[bytes], size: int) -> None:
+        """Copy exactly *size* bytes to a temp file, then move it to *name*."""
+        target = self._staged_path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as stage:
+                copied = 0
+                while chunk := reader.read(STREAM_CHUNK_BYTES):
+                    copied += len(chunk)
+                    if copied > size:
+                        break
+                    stage.write(chunk)
+            if copied != size:
+                raise CorruptObject("stream length does not match its declared size")
+            os.replace(tmp_name, target)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Write *size* bytes of *reader* as staging object *name*."""
+        await asyncio.to_thread(self._put_staged_sync, name, reader, size)
+
+    def open_staged(self, name: str) -> StagedObject:
+        """The staged file as it is now; a later write puts another file there."""
+        stream = self._staged_path(name).open("rb")
+        return StagedObject(stream, _file_version(os.fstat(stream.fileno())))
+
+    async def publish_staged(
+        self, name: str, *, version: str, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Link the staged file that was read to *digest*'s path, if none is there."""
+        del md5
+        staged, target = self._staged_path(name), self._path_for(digest)
+
+        def publish() -> None:
+            """Claim whichever file is staged now by a second name, and keep it only if
+            it is the one that was read: a staged file is replaced, never rewritten."""
+            claim = staged.with_name(f"{staged.name}.{uuid.uuid4().hex}.claim")
+            try:
+                os.link(staged, claim)
+            except FileNotFoundError as exc:
+                raise CorruptObject("the staged upload is gone") from exc
+            try:
+                if _file_version(claim.stat()) != version:
+                    raise CorruptObject("the staged upload changed after it was read")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not target.exists():
+                    os.replace(claim, target)
+            finally:
+                claim.unlink(missing_ok=True)
+
+        await asyncio.to_thread(publish)
+        return StoredObject(digest=digest, size_bytes=size)
+
+    async def drop_staged(self, name: str, *, version: str) -> None:
+        """Delete the staged file when it is still the one that was read."""
+        staged = self._staged_path(name)
+
+        def drop() -> None:
+            """Unlink *staged* unless a later write put another file there."""
+            with suppress(FileNotFoundError):
+                if _file_version(staged.stat()) == version:
+                    staged.unlink()
+
+        await asyncio.to_thread(drop)
+
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete the staged files named from *prefix*."""
+        first = self._staged_path(prefix)
+
+        def clear() -> None:
+            """Unlink each staged file whose name starts with the prefix."""
+            for staged in first.parent.glob(f"{first.name}*"):
+                staged.unlink(missing_ok=True)
+
+        await asyncio.to_thread(clear)
 
 
 # --- layers: per-file content addressing (SPEC 12, D23, ticket 005) --------

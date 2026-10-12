@@ -1,0 +1,80 @@
+{
+  "status": 200,
+  "body": {
+    "name": "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-probe-plugin-run/executions/ge-probe-plugin-run-fxhh4",
+    "uid": "8793fada-2cc4-40dd-b2e0-42c99a90f121",
+    "generation": "1",
+    "labels": {
+      "purpose": "probe"
+    },
+    "createTime": "2026-10-11T23:33:28.704649Z",
+    "completionTime": "2026-10-11T23:33:50.828492Z",
+    "updateTime": "2026-10-11T23:33:28.704649Z",
+    "launchStage": "GA",
+    "job": "ge-probe-plugin-run",
+    "parallelism": 1,
+    "taskCount": 1,
+    "template": {
+      "containers": [
+        {
+          "image": "us-docker.pkg.dev/cloudrun/container/job@sha256:17582ad4c9953d54c33745d8a95c33dcf4eb3e881cfac3781c27ccec309e4f84",
+          "env": [
+            {
+              "name": "FAIL_RATE",
+              "value": "1"
+            },
+            {
+              "name": "SLEEP_MS",
+              "value": "1000"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "1000m",
+              "memory": "512Mi"
+            }
+          }
+        }
+      ],
+      "maxRetries": 0,
+      "timeout": "600s",
+      "serviceAccount": "453345977606-compute@developer.gserviceaccount.com",
+      "executionEnvironment": "EXECUTION_ENVIRONMENT_GEN2"
+    },
+    "conditions": [
+      {
+        "type": "Started",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Started deployed execution in 15.06s.",
+        "lastTransitionTime": "2026-10-11T23:33:44.644007Z"
+      },
+      {
+        "type": "Completed",
+        "state": "CONDITION_FAILED",
+        "message": "Task ge-probe-plugin-run-fxhh4-task0 failed with exit code: 1 and message: The container exited with an error.",
+        "lastTransitionTime": "2026-10-11T23:33:50.828492Z",
+        "executionReason": "NON_ZERO_EXIT_CODE"
+      },
+      {
+        "type": "ContainerReady",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Imported container image.",
+        "lastTransitionTime": "2026-10-11T23:33:29.479504Z"
+      },
+      {
+        "type": "ResourcesAvailable",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Provisioned imported containers.",
+        "lastTransitionTime": "2026-10-11T23:33:29.574214Z"
+      }
+    ],
+    "observedGeneration": "1",
+    "failedCount": 1,
+    "startTime": "2026-10-11T23:33:31.585034Z",
+    "logUri": "https://console.cloud.google.com/logs/viewer?project=general-envs-poc-20260824&advancedFilter=resource.type%3D%22cloud_run_job%22%0Aresource.labels.job_name%3D%22ge-probe-plugin-run%22%0Aresource.labels.location%3D%22us-east1%22%0Alabels.%22run.googleapis.com/execution_name%22%3D%22ge-probe-plugin-run-fxhh4%22",
+    "creator": "davidbzyk@gmail.com",
+    "client": "gcloud",
+    "clientVersion": "581.0.0",
+    "etag": "\"CMi5sNYGEKiugNAC/cHJvamVjdHMvZ2VuZXJhbC1lbnZzLXBvYy0yMDI2MDgyNC9sb2NhdGlvbnMvdXMtZWFzdDEvam9icy9nZS1wcm9iZS1wbHVnaW4tcnVuL2V4ZWN1dGlvbnMvZ2UtcHJvYmUtcGx1Z2luLXJ1bi1meGhoNA\""
+  }
+}

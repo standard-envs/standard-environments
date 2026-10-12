@@ -9,7 +9,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ge_core.bundle import COMPOSE_FILES
-from ge_core.harbor.image_sources import image_policy, inspect_image_sources
+from ge_core.harbor.image_sources import (
+    image_policy,
+    inspect_image_sources,
+    step_verifier_roles,
+)
 from ge_core.task_tree import TaskPath
 
 _FROM = re.compile(
@@ -56,10 +60,16 @@ def inspect_image_references(
 
 
 def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
-    """Each role's Dockerfile, keyed by the directory Harbor builds it from."""
+    """Each role's Dockerfile, keyed by the directory Harbor builds it from, a separate
+    step verifier's `steps/<name>/tests` included."""
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        raw = {}
+    roles = ("tests", "environment", *(role for role, _ in step_verifier_roles(raw)))
     return {
         role: path.read_text(encoding="utf-8")
-        for role in ("tests", "environment")
+        for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
 
@@ -111,6 +121,7 @@ def image_references(
     for role, environment in (
         ("environment", raw.get("environment")),
         ("tests", verifier_environment),
+        *step_verifier_roles(raw),
     ):
         if isinstance(environment, dict):
             image = environment.get("docker_image")
@@ -148,17 +159,23 @@ def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     return replace(requirements, image_references=inspect_image_references(root))
 
 
+def verifier_environment_mode(raw: Mapping[str, Any]) -> str:
+    """`separate` when task.toml asks for it or gives the verifier its own
+    environment, else `shared`: where Harbor runs the task's verifier."""
+    verifier = raw.get("verifier") or {}
+    mode = verifier.get("environment_mode")
+    if mode is None and verifier.get("environment") is not None:
+        mode = "separate"
+    return "separate" if mode == "separate" else "shared"
+
+
 def inspect_task_runtime_files(
     task_toml: str, dockerfiles: Mapping[str, str], compose_files: Iterable[str] = ()
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)
-    verifier = raw.get("verifier") or {}
-    mode = verifier.get("environment_mode")
-    if mode is None and verifier.get("environment") is not None:
-        mode = "separate"
     return TaskRuntimeRequirements(
-        verifier_environment_mode="separate" if mode == "separate" else "shared",
+        verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
         image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),

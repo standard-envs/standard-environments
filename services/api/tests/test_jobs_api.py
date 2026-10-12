@@ -3350,6 +3350,41 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     )
 
 
+async def test_trial_detail_survives_an_unreachable_task_store(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Review (PR 846): the regrade read now raises the store outage for submits; the
+    trial page still renders with eligibility marked temporarily unavailable."""
+    import requests
+    from google.auth.exceptions import TransportError
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="store-unreachable"
+    )
+
+    async def unreachable(*_args):
+        """The store's token refresh lost its route."""
+        raise TransportError(requests.exceptions.ConnectionError("No route to host"))
+
+    monkeypatch.setattr("ge_api.services.regrade.read_bundle_files", unreachable)
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        api_app.state.services.storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
+    )
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert (
+        detail.json()["grading_retry_reason"]
+        == "grading retry eligibility is temporarily unavailable"
+    )
+
+
 async def test_trial_detail_survives_unavailable_regrade_eligibility(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
@@ -8584,6 +8619,36 @@ async def test_an_agent_retry_keeps_its_sources_deployment(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None and replacement.deployment == "prod"
+
+
+async def test_an_agent_retry_keeps_grading_in_place(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A retry of a job graded in place must grade in place too; without the flag
+    its agent phase would disable the verifier and a grader would try a regrade."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.sandbox_graded_in_place = True
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None and replacement.sandbox_graded_in_place
 
 
 async def test_a_grading_retry_keeps_its_sources_deployment(

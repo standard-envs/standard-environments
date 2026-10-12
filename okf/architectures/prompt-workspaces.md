@@ -9,6 +9,11 @@ sources:
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
   - resource: "web/src/components/prompts-workspace.tsx"
 verified:
+  - by: "claude/sticky-prompt-ticks"
+    at: "2026-10-12T01:01:33Z"
+    details: "Open prompt files are remembered per benchmark in local storage and reopen on the next visit; a file no longer listed is dropped. The rest of the note was not re-read."
+    method: "Read the added sentences against PromptsWorkspace's keyed BenchmarkPromptsWorkspace, readOpen, writeOpen, openablePaths and the one-time prune on the first fetched listing; reopens the files ticked on this benchmark at the last visit and drops a remembered file the benchmark no longer lists fail on the prior source."
+    status: pass
   - by: "claude/benchmark-prompts-workspace"
     at: "2026-10-11T22:00:00Z"
     method: "Pull requests (2026-10-11): the Pull requests section read against push_pull_request and _pull_link in services/prompt_workspaces.py, the start and push routes, GithubApp.user_session and the git write methods in ge_core/github_app.py, and the callback page; test_prompt_pull_requests_api.py (14 tests: edits already on main, a refused revoke, file modes, others' commits and discarded edits, a pull GitHub refuses) and the write tests in test_github_app.py pass against bodies recorded from code_review_private that day. Pick prompts and task exclusion (2026-10-11): the picks paragraph and the Run section's exclusion read against set_picks, clear_picks, prompt_tree and open_repo in services/prompt_workspaces.py, the routes, the 20261011_prompt_picks migration and prompts-workspace.tsx; the three picker API tests and two component tests pass. Earlier: written with the code from services/prompt_workspaces.py, routers/prompt_workspaces.py, prompt_workspace_schemas.py, db/tables/prompt_workspaces.py, the 20261011_prompt_workspaces migration, ge_core/repo_manifest.py and the web files listed; test_prompt_workspaces_api.py (35 tests), test_repo_manifest.py, prompts-workspace.test.tsx and prompt-workspaces-client.test.ts pass. Not yet walked in a browser: the walk needs a repository connected to a local stack."
@@ -119,7 +124,7 @@ prompts. An editor holding an unsaved draft says so when its file changes undern
 (a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
 pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
-save from another tab raises that warning before Save. The arms' key includes the imported commit, so a newer import
+save from another tab raises that warning before Save. The files ticked open are remembered per benchmark in this browser's local storage (`ge.prompts.open.<benchmark id>`) and reopen on the next visit; a remembered file the benchmark no longer lists is dropped against the first listing fetched on that visit (not a cached one), and later listings leave open editors alone, so a refetch never unmounts an unsaved draft. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;

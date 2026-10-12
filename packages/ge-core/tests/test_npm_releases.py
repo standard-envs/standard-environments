@@ -256,6 +256,9 @@ def test_a_release_with_a_linux_build_carries_its_listing_artifact() -> None:
         "d9e3e8d3080e72738d2acbb3a7cbc18ce98d63e21db0a6a8b9a0c321d88aabd1"
         "ce58db95fc6236d8e7977edd80ff519aa0bef589cb4ed3fa4b02c0849d0eb07b",
         "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+        "helpers": [
+            "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host"
+        ],
     }
 
 

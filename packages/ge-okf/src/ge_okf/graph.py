@@ -60,6 +60,17 @@ def _html_safe(text: str) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+def _claims_a_check(record: Any) -> bool:
+    """Whether a `verified` record says a check passed: `unknown` (a dependency-only
+    entry) and `fail` confirm nothing."""
+    status = (
+        record.get("status", "pass")
+        if isinstance(record, dict)
+        else getattr(record, "status", "pass")
+    )
+    return status in ("pass", "warning")
+
+
 class KnowledgeGraphBuilder:
     """Constructs, queries, and exports Graphify structural knowledge graphs."""
 
@@ -194,10 +205,7 @@ class KnowledgeGraphBuilder:
         trust_tier = TrustTier.UNVERIFIED
         if fm.status in ("deprecated", "superseded", "archived"):
             trust_tier = TrustTier.DEPRECATED
-        elif fm.verified:
-            verified_list = (
-                fm.verified if isinstance(fm.verified, list) else [fm.verified]
-            )
+        elif verified_list := [v for v in (fm.verified or []) if _claims_a_check(v)]:
             has_human = any(
                 str(
                     v.by

@@ -10,17 +10,17 @@ tags:
   - gcs
   - typed-references
   - immutability
-timestamp: "2026-10-10T21:58:28.906145+00:00"
+timestamp: "2026-10-12T09:31:16Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "claude/cas-staging-delete"
-  at: "2026-10-10T21:58:28Z"
-  details: "Staging delete (2026-10-10): the staging paragraph says a refused staging delete (403) is a logged warning, the sweep counts only refusals (an object already gone is not one) and logs them, and that the runtime and laptop accounts may delete only under staging/ through the cas_staging_delete binding. Earlier: Large uploads (2026-10-10): the staging sentence says the staging object is deleted by its own generation through Blob.delete, which takes no generation argument; passing one raised TypeError on every streamed object over 2 MiB. Earlier: OKF sweep (2026-10-02): the Typed Reference Contracts section no longer names GitSourceRef, ObjectRef or OciImageRef, which do not exist; it now describes StoredObject, the ObjectStorage Protocol and the LayerEntry layer manifest. Review fix (2026-10-03): size_bytes is described per write method: full object size for put_bytes, put_file, put_stream and put_dir, newly stored bytes only for put_dir_layered."
-  method: "Staging delete (2026-10-10): read the added sentences against GcsStorage.put_stream, _delete_staging and sweep_staging, main_vm.tf cas_staging_delete and the live bucket IAM policy after the apply; test_a_refused_staging_delete_keeps_the_published_upload and test_sweep_staging_reports_a_refused_delete fail on main and pass here. The rest of the note was not re-read. Earlier: Large uploads (2026-10-10): read the put_stream staging sentence against GcsStorage.put_stream, sweep_staging, google-cloud-storage 3.13.1's Blob.delete and test_storage_streams.py. The rest of the note was not re-read. Earlier: OKF sweep (2026-10-02): read the Typed Reference Contracts section against ports/storage.py (StoredObject, ObjectStorage methods) and layer_manifest.py (LayerEntry, VERSION, encode and decode, tree_resources); searched packages, services and scripts for the removed class names. Review fix (2026-10-03): read the size_bytes sentence against ports/storage.py put_dir_layered and the receipts in adapters/local_storage.py and gcs_storage.py. Earlier: Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
+  by: "claude/upload-sessions"
+  at: "2026-10-12T09:31:30Z"
+  details: "Upload sessions PR round 2 (2026-10-11): the port list names drop_staged and clear_staged, and the staging paragraph says clear_staged deletes every staged object named from a prefix. Earlier: Wrapped metadata refresh (PR 846 review, 2026-10-12): the retry paragraph says the RefreshError compute-engine credentials raise from a TransportError is retried and transient, and a plain RefreshError is not. Earlier: Streamed upload token refresh (PR 846 review, 2026-10-12): the retry paragraph says a put_stream over 2 MiB is never retried and refreshes an expired token through the retried path first. Earlier: Token-refresh retries (2026-10-12): the GCS retry paragraph adds google-auth's TransportError to the retried transport failures and names TRANSIENT_ERRORS and the request-path 503. Earlier: Staging delete (2026-10-10): the staging paragraph says a refused staging delete (403) is a logged warning, the sweep counts only refusals (an object already gone is not one) and logs them, and that the runtime and laptop accounts may delete only under staging/ through the cas_staging_delete binding. Earlier: Large uploads (2026-10-10): the staging sentence says the staging object is deleted by its own generation through Blob.delete, which takes no generation argument; passing one raised TypeError on every streamed object over 2 MiB. Earlier: OKF sweep (2026-10-02): the Typed Reference Contracts section no longer names GitSourceRef, ObjectRef or OciImageRef, which do not exist; it now describes StoredObject, the ObjectStorage Protocol and the LayerEntry layer manifest. Review fix (2026-10-03): size_bytes is described per write method: full object size for put_bytes, put_file, put_stream and put_dir, newly stored bytes only for put_dir_layered."
+  method: "Read against ports/storage.py and both adapters' clear_staged; test_storage_streams covers both stores and a refused listing and delete on the fake bucket. The rest of the note was not re-read. Earlier: Read that paragraph against gcs_storage._transient, is_transient and the three retry loops; test_a_metadata_refresh_failure_on_gce_is_retried_and_transient fails before and passes after (GCS suite 71 passed); google-auth 2.57.0's compute_engine Credentials._perform_refresh_token raises RefreshError from TransportError. Earlier: Read that sentence against gcs_storage.put_stream and _fresh_token; test_a_streamed_upload_retries_a_token_refresh_that_loses_the_network fails before the change and passes after (GCS suite 70 passed). Earlier: Read that paragraph against gcs_storage.TRANSIENT_ERRORS and _call; test_a_credential_refresh_that_loses_the_network_is_retried failed before and passes after. The rest of the note was not re-read. Earlier: Staging delete (2026-10-10): read the added sentences against GcsStorage.put_stream, _delete_staging and sweep_staging, main_vm.tf cas_staging_delete and the live bucket IAM policy after the apply; test_a_refused_staging_delete_keeps_the_published_upload and test_sweep_staging_reports_a_refused_delete fail on main and pass here. The rest of the note was not re-read. Earlier: Large uploads (2026-10-10): read the put_stream staging sentence against GcsStorage.put_stream, sweep_staging, google-cloud-storage 3.13.1's Blob.delete and test_storage_streams.py. The rest of the note was not re-read. Earlier: OKF sweep (2026-10-02): read the Typed Reference Contracts section against ports/storage.py (StoredObject, ObjectStorage methods) and layer_manifest.py (LayerEntry, VERSION, encode and decode, tree_resources); searched packages, services and scripts for the removed class names. Review fix (2026-10-03): read the size_bytes sentence against ports/storage.py put_dir_layered and the receipts in adapters/local_storage.py and gcs_storage.py. Earlier: Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -75,7 +75,7 @@ The receipt every write returns, a Pydantic model:
 - `size_bytes`: method-specific. `put_bytes`, `put_file`, `put_stream` and `put_dir` report the object's full size, already stored or not; `put_dir_layered` reports only the bytes newly stored, so a tree that shares its files with an earlier one reports near zero.
 - `content_type`: optional MIME type.
 
-`ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `stat`, `delete`, `iter_digests`, `sweep_staging` and `url_for`.
+`ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `stat`, `delete`, `iter_digests`, `sweep_staging`, `url_for`, `upload_url`, `put_staged`, `open_staged`, `publish_staged`, `drop_staged` and `clear_staged`.
 
 ### Layer manifests (`packages/ge-core/src/ge_core/layer_manifest.py`)
 A directory stored by `put_dir_layered` is one manifest object plus one blob per file. The manifest is canonical JSON, `{"entries": [...], "version": 3}`, with content type `application/vnd.ge.layer-manifest+json`:
@@ -106,11 +106,18 @@ reported `mismatched` (a truncated object), also a nonzero exit. A clean run is 
 
 Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
 backoff. Provider 5xx and 429 answers, and transport failures (a requests
-timeout, a dropped or reset connection, a truncated chunked body), are retried;
-anything else surfaces at once. A retried upload is still a generation-zero
+timeout, a dropped or reset connection, a truncated chunked body, and a token
+refresh that loses the network, google-auth's `TransportError`, or the `RefreshError` that
+compute-engine credentials wrap it in on a VM), are retried; anything else surfaces at once,
+a plain `RefreshError` included. That set is `gcs_storage.TRANSIENT_ERRORS` plus that wrapped
+refresh (`_transient`), and the port's `ObjectStorage.is_transient` answers from it (the local store answers false), so a
+request path that exhausts it answers 503 (`services/task_storage.py`) without naming
+the backend. A retried upload is still a generation-zero
 create, so when the first attempt landed and only its reply was lost, the retry
 gets `PreconditionFailed` and settles the object by size and MD5 instead of
-re-sending it.
+re-sending it. A `put_stream` over 2 MiB reads its stream once, so its upload is never
+retried; it refreshes an expired token through the retried path first, so a refresh that
+loses the network does not fail the upload.
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the
@@ -172,7 +179,26 @@ resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 K
 multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
 per-process set of digests it believes present: after another process's sweep deleted
 an object, that set let a `put_*` skip the upload and acknowledge an object that was
-gone. SN-U14 removed `get_bytes` from the port (adapters keep it for tests), and a static
+gone. A client's own upload lands in staging before any content address: `upload_url(name)`
+signs a V4 PUT of `staging/uploads/<name>` (header
+`x-goog-content-length-range: <size>,<size>`, at most 15 minutes; a PUT because storage
+ignores that header on a resumable session's start), so the client never writes a digest key it could poison nor more bytes than it listed; a local store signs nothing (None) and the API takes the bytes itself through
+`put_staged`, which writes `tmp/upload-<name>` (GCS: deletes any earlier copy, then writes
+create-only). The client can write its staging object again for as long as its signed URL
+lasts, so a staged read is of one version: `open_staged` returns the
+stream with the version it reads (GCS: the object's generation, which every ranged read
+and the rewrite then name, so a replaced object reads as not found; local: the file's
+inode, since a write puts a new file in place), and `publish_staged(name, version=...)`
+copies that version alone to the digest key and raises `CorruptObject` when the object is
+no longer that version (GCS: the `put_stream` rewrite with `sourceGeneration` and the md5
+settle; local: a hard link claimed from the staged path and checked before it is renamed).
+A staged read on GCS is ranged reads of that generation, each retried on a transient
+error as other reads are. The staged copy stays after a publish;
+`drop_staged(name, version=...)` deletes that version, and `clear_staged(prefix)` deletes
+every staged object whose name starts with the prefix (GCS: each listed generation, a
+refused listing or delete logged and left; local: the matching `tmp/upload-*` files), which
+is how an upload session that ends unfinished removes its files. All sit under the swept staging paths.
+SN-U14 removed `get_bytes` from the port (adapters keep it for tests), and a static
 guard, `packages/ge-core/tests/test_control_plane_stores_nothing.py` with its
 `control_plane_allowlist.toml`, fails on the next control-plane whole read, temp tree or
 data-dir path that does not name its host and reason.

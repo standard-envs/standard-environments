@@ -29,10 +29,29 @@ def _load():
 
 
 def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
+    """Every image the builder knows, plugin-run's included, has its Dockerfile."""
     mod = _load()
-    assert sorted(mod.IMAGES) == ["control-plane", "web"]
+    assert sorted(mod.IMAGES) == ["control-plane", "plugin-run", "web"]
     for image in mod.IMAGES.values():
         assert image.dockerfile.is_file(), image.dockerfile
+
+
+def test_the_plugin_run_image_builds_on_the_same_versions_control_plane(
+    tmp_path: Path,
+) -> None:
+    """The job's image is this release's control plane as root, never another one's."""
+    mod = _load()
+    tag = "r.example/p/ge/plugin-run:sha-abc"
+
+    command = mod.build_command(
+        mod.IMAGES["plugin-run"], tag, "abc", tmp_path, push=True
+    )
+
+    assert "BASE=r.example/p/ge/control-plane:sha-abc" in command
+    web = mod.build_command(mod.IMAGES["web"], tag, "abc", tmp_path, push=True)
+    assert not any(arg.startswith("BASE=") for arg in web)
+    dockerfile = mod.IMAGES["plugin-run"].dockerfile.read_text()
+    assert "FROM ${BASE}" in dockerfile and "USER 0:0" in dockerfile
 
 
 def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
@@ -314,6 +333,41 @@ def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     assert config._default_smoke_proof_seed() == (
         app / "okf" / "research" / "gateway-smokes.json"
     )
+
+
+def test_the_image_ships_the_in_app_plugins_where_settings_find_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker reads each plugin's manifest and skill files from the image."""
+    from ge_core import run_plugins
+
+    script = _load()
+
+    script._stage_app(tmp_path)
+
+    app = tmp_path / "app"
+    monkeypatch.chdir(app)
+    monkeypatch.delenv("GE_PLUGINS_ROOT", raising=False)
+    monkeypatch.setattr(
+        run_plugins, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e.py")
+    )
+    assert run_plugins.plugins_root() == app / "packages" / "plugins"
+    assert (app / "packages" / "plugins" / "run-analysis" / "plugin.toml").is_file()
+
+
+def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
+    """Codex (PR 827): a plugin's manifest and `src/` ship; its tests and evals, and a
+    folder with no manifest (code-review, ~140 MB of evals), stay out."""
+    script = _load()
+
+    script._stage_app(tmp_path)
+
+    plugins = tmp_path / "app" / "packages" / "plugins"
+    assert sorted(path.name for path in plugins.iterdir()) == ["run-analysis"]
+    assert sorted(path.name for path in (plugins / "run-analysis").iterdir()) == [
+        "plugin.toml",
+        "src",
+    ]
 
 
 def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_release(

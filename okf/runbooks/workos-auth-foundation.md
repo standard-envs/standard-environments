@@ -3,9 +3,39 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-11T12:00:00Z"
+timestamp: "2026-10-11T23:58:03.639600+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:58:03Z"
+    details: "Upload sessions PR round 2 (2026-10-11): the bridge paragraph says an upload session's file list is held to 1 MiB on the sign-in lanes too, and that the per-user upload slot also covers a session's open."
+    method: "Read against web api-transport uploadBodyLimit and routers/uploads.create_upload; api-transport.test and test_upload_session_limits cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:19:05Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the bridge paragraph says a session's file PUT may carry 2 GiB."
+    method: "Read against web/src/lib/api-transport.ts uploadBodyLimit and MAX_SESSION_FILE_BYTES; api-transport.test covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:15Z"
+    details: "Upload sessions review (2026-10-11): the bridge paragraph lists PUT /uploads/{id}/files/{n} as a sixth streamed upload route and says when ge push still sends bytes through the bridge."
+    method: "Read against web/src/lib/api-transport.ts (UPLOAD_PUT_ROUTES, isUpload), web/src/proxy.ts matcher and deps.upload_slot users; api-transport.test and proxy.test cover them. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T12:25:09Z"
+    details: "Upload sessions (2026-10-11): the bridge paragraph says ge push now sends only its file list and finalize through the bridge."
+    method: "Read the sentence against cli/_push.upload and routers/uploads.py. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only (runs across versions, 2026-10-12): runs-client.ts adds the all_versions query parameter and the task_version field; GET /runs and POST /runs/by-tasks keep the same principal and visibility predicate."
+    method: "Read the Benchmark task-run batch reads paragraph; the change touches no session, cookie, API-key or role code. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:37:40Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; POST /analyses/launch takes a JSON body and no upload slot, and runs-client gains no auth change."
+    method: "Read the upload-slot line naming /analyses; publishing an analysis still takes the slot and the launch route does not. Not re-read otherwise."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."
@@ -205,14 +235,16 @@ the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded un
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
 (`POST /bundles`, `/skill-overlays`, `/rounds/{id}/analyses` and `/analyses`, every
-`store_streamed_bundle` route, and `POST /skill2env/sources/upload`), and six in all, so two of the
-API's eight readers stay free (429 past either). The proxy skips exactly those five paths: Next buffers the body of a
+`store_streamed_bundle` route, `POST /skill2env/sources/upload`, and `PUT /uploads/{id}/files/{n}`), and six in all, so two of the
+API's eight readers stay free (429 past either). `ge push` no longer sends task bytes through
+the bridge: only its upload session's file list, target pages and finalize pass here, and its
+files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those six paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). The API repeats the per-user limit after
-sign-in (`deps.upload_slot`): two uploads at once per user id on those five routes, whichever keys
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. The API repeats the per-user limit after
+sign-in (`deps.upload_slot`): two uploads at once per user id on those six routes and on an upload session's open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. Requests have a 128 MiB body limit. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused

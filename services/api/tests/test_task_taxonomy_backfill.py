@@ -2004,6 +2004,10 @@ async def test_controlled_backfill_propagates_transient_storage_failures(
             del digest, max_bytes
             raise storage_error
 
+        def is_transient(self, error: BaseException) -> bool:
+            """Answers as the GCS adapter does: a provider 5xx is transient."""
+            return isinstance(error, ServiceUnavailable)
+
     with pytest.raises(
         ControlledBackfillRetryableError,
         match="evidence storage is unavailable",

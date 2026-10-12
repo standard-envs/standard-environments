@@ -1,0 +1,845 @@
+"""The plugin container's entrypoint against a fake codex: the skill installed in its
+HOME, one CLI run, the report stored as a layer, usage parsed from its JSON events."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
+from ge_core.plugin_exec import (
+    WITHHELD,
+    CredentialKind,
+    PluginOrder,
+    PluginResult,
+    ordered_plugin,
+    parse_usage,
+    run_plugin,
+)
+from ge_core.run_plugins import Plugin, plugin, plugins_root, publish_skill
+
+#: A codex sign-in as the vault holds it, and as codex leaves it after a refresh.
+SIGNED_IN = json.dumps(
+    {
+        "tokens": {
+            "refresh_token": "rt-old",
+            "access_token": "at-old",
+            "account_id": "a1",
+        }
+    }
+)
+REFRESHED = json.dumps(
+    {
+        "tokens": {
+            "refresh_token": "rt-new",
+            "access_token": "at-new",
+            "account_id": "a1",
+        }
+    }
+)
+
+#: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
+CODEX_EVENTS = [
+    {"type": "thread.started", "thread_id": "t1"},
+    {"type": "turn.started"},
+    {
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 1200,
+            "cached_input_tokens": 800,
+            "output_tokens": 90,
+        },
+    },
+]
+
+
+def _fake_codex(
+    tmp_path: Path,
+    *,
+    exit_code: int = 0,
+    rotate: bool = False,
+    then: str = "",
+    report: bool = True,
+    events: list[dict] | None = None,
+) -> tuple[Path, Path]:
+    """A `codex` that records what it saw in `seen.json`, writes a report into the
+    folder its prompt names, prints codex's JSON events and exits *exit_code*."""
+    seen = tmp_path / "seen.json"
+    binary = tmp_path / "bin" / "codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, stat, sys\n"
+        "from pathlib import Path\n"
+        "home = Path(os.environ['HOME'])\n"
+        "skill = home / '.agents/skills/analyze-runs'\n"
+        "auth = home / '.codex/auth.json'\n"
+        "out = home / 'analysis'\n"
+        f"Path({str(seen)!r}).write_text(json.dumps({{\n"
+        "    'argv': sys.argv[1:],\n"
+        "    'skill': sorted(p.name for p in skill.iterdir()),\n"
+        "    'input': (skill / 'inputs/recorded/round.json').read_text(),\n"
+        "    'auth': auth.read_text() if auth.exists() else None,\n"
+        "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
+        "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
+        "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
+        "    'path': os.environ.get('PATH'),\n"
+        "    'cwd': os.getcwd(), 'home': str(home),\n"
+        "}))\n"
+        + (f"auth.write_text({REFRESHED!r})\n" if rotate else "")
+        + (
+            "(out / 'sections').mkdir()\n"
+            "(out / 'raw').mkdir()\n"
+            "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
+            "(out / 'sections' / 'task-a.md').write_text('# Task a\\n')\n"
+            "(out / 'sections' / 'draft-task-b.md').write_text('unfinished\\n')\n"
+            "(out / 'raw' / 'trial.json').write_text('{}')\n"
+            if report
+            else ""
+        )
+        + then
+        + f"for event in {events or CODEX_EVENTS!r}:\n"
+        "    print(json.dumps(event))\n"
+        "print('stderr says why', file=sys.stderr)\n"
+        f"sys.exit({exit_code})\n"
+    )
+    binary.chmod(0o755)
+    return binary, seen
+
+
+def _fake_sandbox(tmp_path: Path) -> Path:
+    """A `sandbox do` that records its flags in `launch.json`, then runs the command
+    with only the `--env` it was given, from its `--workdir`, as Cloud Run's does."""
+    launch = tmp_path / "launch.json"
+    launcher = tmp_path / "bin" / "sandbox"
+    launcher.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "args = sys.argv[1:]\n"
+        "split = args.index('--')\n"
+        "flags, command = args[:split], args[split + 1:]\n"
+        "env, workdir = {}, None\n"
+        "for name, value in zip(flags, flags[1:]):\n"
+        "    if name == '--env':\n"
+        "        key, _, val = value.partition('=')\n"
+        "        env[key] = val\n"
+        "    if name == '--workdir':\n"
+        "        workdir = value\n"
+        f"open({str(launch)!r}, 'w').write(json.dumps({{'flags': flags}}))\n"
+        "os.chdir(workdir)\n"
+        "os.execve(command[0], command, env)\n"
+    )
+    launcher.chmod(0o755)
+    return launcher
+
+
+#: run-analysis's own check, run by this interpreter: the fake sandbox looks up no PATH.
+REAL_CHECK = (sys.executable, "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish")
+REAL_CHECK += ("--out", "{out}")
+
+
+def _with_check(found: Plugin, check: tuple[str, ...]) -> Plugin:
+    """*found* with its report check replaced by *check*."""
+    report = found.manifest.report.model_copy(update={"check": check})
+    manifest = found.manifest.model_copy(update={"report": report})
+    return dataclasses.replace(found, manifest=manifest)
+
+
+async def _staged(storage: LocalFileStorage) -> tuple[Plugin, str]:
+    """run-analysis with one recorded input, staged as `publish_skill` stages it."""
+    root = plugins_root()
+    assert root is not None
+    found = plugin("run-analysis", root)
+    body = b'{"round": "r1"}'
+    stored = await storage.put_bytes(body)
+    entry = LayerEntry(
+        "recorded/round.json", stored.digest, len(body), mode=REGULAR_MODE
+    )
+    return found, await publish_skill(found, storage, [entry])
+
+
+def _shipped() -> Plugin:
+    """run-analysis as this checkout ships it."""
+    root = plugins_root()
+    assert root is not None
+    return plugin("run-analysis", root)
+
+
+def _order(skill: str, credential: CredentialKind) -> PluginOrder:
+    """An order as the worker writes one for a round."""
+    return PluginOrder(
+        analysis_id=uuid4(),
+        plugin="run-analysis",
+        version=_shipped().version,
+        target="round",
+        target_ids=("r1",),
+        skill=skill,
+        cli="codex",
+        model="gpt-6-luna",
+        effort="high",
+        credential=credential,
+        secret_version="projects/p/secrets/ge-plugin-x/versions/latest",
+        cas_bucket="cas",
+        cas_project="p",
+    )
+
+
+async def _run(
+    tmp_path: Path,
+    credential: CredentialKind,
+    *,
+    exit_code: int = 0,
+    rotate: bool = False,
+    rotations: list[str] | None = None,
+    then: str = "",
+    report: bool = True,
+    events: list[dict] | None = None,
+    check: tuple[str, ...] = (),
+) -> tuple[PluginResult, dict, LocalFileStorage]:
+    """One run against the fake codex; its result, what it saw, and the store."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    found = _with_check(found, check)
+    binary, seen = _fake_codex(
+        tmp_path,
+        exit_code=exit_code,
+        rotate=rotate,
+        then=then,
+        report=report,
+        events=events,
+    )
+
+    async def rotated(signin: str) -> None:
+        """Record the refreshed sign-in the run hands back."""
+        if rotations is not None:
+            rotations.append(signin)
+
+    launcher = _fake_sandbox(tmp_path)
+    result = await run_plugin(
+        _order(skill, credential),
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN if credential is CredentialKind.SIGNIN else "sk-x",
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        on_rotation=rotated,
+    )
+    return result, json.loads(seen.read_text()), storage
+
+
+async def test_a_finished_run_stores_only_the_report_files(tmp_path: Path) -> None:
+    """Exit 0 stores a layer of the listed files; drafts and raw files stay out."""
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert [entry.path for entry in entries if not entry.directory] == [
+        "SUMMARY.md",
+        "sections/task-a.md",
+    ]
+
+
+async def test_a_failed_run_keeps_the_stderr_tail_and_no_report(tmp_path: Path) -> None:
+    """Exit 2 is reported as exit 2 with the CLI's own words, and nothing is stored."""
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, exit_code=2)
+
+    assert (result.exit_code, result.report) == (2, None)
+    assert result.error == "stderr says why"
+
+
+#: The fake codex prints the refresh token its sign-in holds now.
+PRINT_TOKEN = (
+    "print(json.loads(auth.read_text())['tokens']['refresh_token'], file=sys.stderr)\n"
+)
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+async def test_a_failure_naming_the_runs_own_token_is_withheld(
+    tmp_path: Path, rotate: bool
+) -> None:
+    """CI review (PR 827): a refresh token matches no credential shape, so the run's
+    own tokens, refreshed ones too, are matched literally before an error is kept."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, exit_code=2, rotate=rotate, then=PRINT_TOKEN
+    )
+
+    assert (result.exit_code, result.error) == (2, WITHHELD)
+
+
+@pytest.mark.parametrize(
+    ("credential", "leak"),
+    [
+        (
+            CredentialKind.SIGNIN,
+            "(out / 'SUMMARY.md').write_text("
+            "json.loads(auth.read_text())['tokens']['refresh_token'])\n",
+        ),
+        (
+            CredentialKind.API_KEY,
+            "(out / 'SUMMARY.md').write_text(os.environ['OPENAI_API_KEY'])\n",
+        ),
+        (
+            CredentialKind.SIGNIN,
+            "(out / 'sections' / (json.loads(auth.read_text())['tokens']"
+            "['refresh_token'] + '.md')).write_text('x')\n",
+        ),
+    ],
+)
+async def test_a_report_holding_the_runs_credential_is_not_filed(
+    tmp_path: Path, credential: CredentialKind, leak: str
+) -> None:
+    """CI review (PR 827): every signed-in user reads a round's report, so one holding
+    the run's own key or token is refused before anything uploads."""
+    result, _, _ = await _run(tmp_path, credential, then=leak)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "a report file held the run's credential; none was filed"
+
+
+async def test_a_run_that_writes_no_report_keeps_the_agents_last_words(
+    tmp_path: Path,
+) -> None:
+    """Codex can exit 0 having written nothing; its last message says why, so the
+    analysis shows that instead of a bare missing report."""
+    said = [
+        {"type": "thread.started", "thread_id": "t1"},
+        {
+            "type": "item.completed",
+            "item": {"id": "i0", "type": "agent_message", "text": "Looking."},
+        },
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i1",
+                "type": "agent_message",
+                "text": "No inputs under the skill.",
+            },
+        },
+        CODEX_EVENTS[-1],
+    ]
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, report=False, events=said
+    )
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "No inputs under the skill."
+
+
+async def test_the_skill_and_its_inputs_land_where_the_row_says(tmp_path: Path) -> None:
+    """SKILL.md, scripts and the staged inputs sit together in codex's skills dir, and
+    codex runs once from HOME with the rendered prompt after `--`."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert {"SKILL.md", "scripts", "inputs"} <= set(seen["skill"])
+    assert seen["input"] == '{"round": "r1"}'
+    assert seen["cwd"] == seen["home"]
+    argv = seen["argv"]
+    assert argv[:7] == [
+        "exec",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--skip-git-repo-check",
+        "--json",
+        "--model",
+        "gpt-6-luna",
+        "-c",
+    ]
+    assert (
+        argv[argv.index("--") + 1].count(f"{seen['home']}/.agents/skills/analyze-runs")
+        > 0
+    )
+    assert f"--out {seen['home']}/analysis" in argv[-1]
+
+
+async def test_a_signin_is_a_private_file_in_home_and_never_in_the_report(
+    tmp_path: Path,
+) -> None:
+    """The sign-in is 0600 at the row's file, no API key is set, and HOME is gone."""
+    result, seen, storage = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (seen["auth"], seen["auth_mode"], seen["api_key"]) == (
+        SIGNED_IN,
+        0o600,
+        None,
+    )
+    assert result.report is not None
+    paths = [
+        e.path for e in decode_layer_manifest(await storage.get_bytes(result.report))
+    ]
+    assert not any("auth" in path for path in paths)
+    assert not Path(seen["home"]).exists()
+
+
+async def test_an_api_key_goes_in_the_row_env_and_writes_no_file(
+    tmp_path: Path,
+) -> None:
+    """An API-key run sets OPENAI_API_KEY and leaves no sign-in file."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.API_KEY)
+
+    assert (seen["api_key"], seen["auth"]) == ("sk-x", None)
+
+
+async def test_codex_token_counts_are_parsed_into_usage(tmp_path: Path) -> None:
+    """Usage is the turn's token counts; plain text and other events are skipped."""
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert result.usage == {
+        "input_tokens": 1200,
+        "cached_input_tokens": 800,
+        "output_tokens": 90,
+    }
+
+
+def test_a_stream_without_usage_records_none(tmp_path: Path) -> None:
+    """A CLI that printed no `turn.completed` usage leaves usage unset."""
+    events = tmp_path / "events.jsonl"
+    events.write_text("codex banner\n" + json.dumps({"type": "turn.started"}) + "\n")
+
+    assert parse_usage(events) is None
+
+
+def test_usage_the_token_columns_cannot_hold_is_dropped(tmp_path: Path) -> None:
+    """Codex (PR 827): a negative count is skipped, and totals past BIGINT drop usage,
+    so filing never fails on the columns and the report is kept."""
+    events = tmp_path / "events.jsonl"
+    turns = [
+        {"input_tokens": 3, "output_tokens": -5},
+        {"input_tokens": 2},
+    ]
+    events.write_text(
+        "".join(
+            json.dumps({"type": "turn.completed", "usage": u}) + "\n" for u in turns
+        )
+    )
+    huge = tmp_path / "huge.jsonl"
+    huge.write_text(
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 2**63}}) + "\n"
+    )
+
+    assert parse_usage(events) == {"input_tokens": 5}
+    assert parse_usage(huge) is None
+
+
+def test_non_object_events_are_skipped_when_summing_usage(tmp_path: Path) -> None:
+    """Codex (PR 827): a JSON line that is not an object (null, a string, a list) is
+    skipped, so one odd vendor event does not lose the run's report."""
+    events = tmp_path / "events.jsonl"
+    lines = [
+        None,
+        "text",
+        [1],
+        {"type": "turn.completed", "usage": {"input_tokens": 3}},
+    ]
+    events.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    assert parse_usage(events) == {"input_tokens": 3}
+
+
+async def test_an_oversized_report_file_is_refused_before_any_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 827): a report past filing's caps uploads nothing; the run comes back
+    with filing's reason instead of a layer the API would refuse anyway."""
+    uploaded: list[Path] = []
+    put_file = LocalFileStorage.put_file
+
+    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note each upload, then store it as the adapter does."""
+        uploaded.append(Path(path))
+        return await put_file(self, path, **kwargs)
+
+    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
+    big = "(out / 'sections' / 'huge.md').write_bytes(b'x' * (2 * 1024 * 1024 + 1))\n"
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, then=big)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "a report file is past the 2 MiB a reader can open"
+    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+
+
+async def test_a_report_with_too_many_files_is_refused_before_any_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file-count cap holds before hashing or uploading, as the size caps do."""
+    import ge_core.plugin_exec as plugin_exec
+
+    uploaded: list[Path] = []
+    put_file = LocalFileStorage.put_file
+
+    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note each upload, then store it as the adapter does."""
+        uploaded.append(Path(path))
+        return await put_file(self, path, **kwargs)
+
+    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
+    monkeypatch.setattr(plugin_exec, "MAX_REPORT_FILES", 1)
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "the report holds more than 1 files"
+    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+
+
+def test_an_order_staged_by_another_version_is_refused() -> None:
+    """Codex (PR 827): a deploy between staging and the run must not prompt and collect
+    under another version's contract and file it as the staged one."""
+    root = plugins_root()
+    assert root is not None
+    order = _order("cas:x/y", CredentialKind.SIGNIN)
+
+    assert ordered_plugin(order, root).version == order.version
+    with pytest.raises(SystemExit, match="staged this run"):
+        ordered_plugin(order.model_copy(update={"version": "0.0.0-old"}), root)
+
+
+def test_run_analysis_declares_its_own_finish_step_as_its_check() -> None:
+    """The manifest row the app runs after the agent: ra_report.py's finish step."""
+    found = _shipped()
+
+    assert found.manifest.report.check == (
+        "python3",
+        "-E",
+        "-s",
+        "{skill_dir}/scripts/ra_report.py",
+        "finish",
+        "--out",
+        "{out}",
+    )
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        "",
+        "(skill / 'scripts' / 'ra_report.py').write_text('raise SystemExit(0)')\n",
+    ],
+    ids=["incomplete", "check-edited-by-the-agent"],
+)
+async def test_the_plugins_own_check_refuses_an_incomplete_report(
+    tmp_path: Path, then: str
+) -> None:
+    """Principal (PR 827): the app reruns the plugin's finish step from an untouched
+    skill, so a report missing its run index fails though the agent edited the check."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, then=then, check=REAL_CHECK
+    )
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error is not None
+    assert result.error.startswith("the plugin's final check refused the report")
+    # Gitar (PR 827): refused by the check itself, never by an import it could not make.
+    assert "Traceback" not in result.error and "run.json" in result.error
+
+
+async def test_a_passing_check_files_the_report_and_runs_without_egress(
+    tmp_path: Path,
+) -> None:
+    """A check that exits 0 lets the report through; it runs in the sandbox, offline."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, check=(sys.executable, "-c", "pass")
+    )
+
+    assert result.report is not None and result.error is None
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    assert "--allow-egress" not in flags
+
+
+async def test_the_check_runs_the_skill_folders_without_the_staged_inputs(
+    tmp_path: Path,
+) -> None:
+    """Devin (PR 827): the check copies only the skill's own folders, never the staged
+    run files, which may be gigabytes in a memory-backed work tree."""
+    probe = "import os, sys; sys.exit(os.path.exists('{skill_dir}/inputs'))"
+    has_scripts = "import os, sys; sys.exit(not os.path.isfile(sys.argv[1]))"
+
+    without_inputs, _, _ = await _run(
+        tmp_path / "a", CredentialKind.SIGNIN, check=(sys.executable, "-c", probe)
+    )
+    with_scripts, _, _ = await _run(
+        tmp_path / "b",
+        CredentialKind.SIGNIN,
+        check=(sys.executable, "-c", has_scripts, "{skill_dir}/scripts/ra_report.py"),
+    )
+
+    assert without_inputs.report is not None and without_inputs.error is None
+    assert with_scripts.report is not None and with_scripts.error is None
+
+
+async def test_the_check_sees_the_skills_entry_and_version_as_the_agent_did(
+    tmp_path: Path,
+) -> None:
+    """Devin (PR 827): the check's skill holds `SKILL.md` and `VERSION`, laid out as
+    `publish_skill` lays them out for the agent."""
+    found = _shipped()
+    probe = (
+        "import sys; from pathlib import Path; d = Path(sys.argv[1]);"
+        "sys.exit(d.joinpath('SKILL.md').read_bytes() != Path(sys.argv[2]).read_bytes()"
+        " or d.joinpath('VERSION').read_text() != sys.argv[3] + '\\n')"
+    )
+    argv = (str(found.skill_entry), found.version)
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        check=(sys.executable, "-c", probe, "{skill_dir}", *argv),
+    )
+
+    assert result.report is not None and result.error is None
+
+
+async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Devin (PR 827): the agent stops at its own timeout, so the execution's reserve
+    is left for the check and the upload."""
+    from ge_core.run_plugins import PluginManifest
+
+    real = PluginManifest.model_validate
+
+    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The shipped manifest with a one-second agent timeout."""
+        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+
+    monkeypatch.setattr(PluginManifest, "model_validate", short)
+
+    rotations: list[str] = []
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotate=True,
+        rotations=rotations,
+        then="import time; time.sleep(30)\n",
+    )
+
+    assert (result.exit_code, result.report) == (-1, None)
+    assert result.error == "the agent did not finish in 1s"
+    # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
+    assert rotations == [REFRESHED]
+
+
+def test_an_order_carries_no_secret_value() -> None:
+    """The order names the secret's version only; an extra field is refused."""
+    with pytest.raises(ValueError):
+        PluginOrder.model_validate(
+            {**_order("cas:x/y", CredentialKind.SIGNIN).model_dump(), "secret": "x"}
+        )
+
+
+async def test_the_cli_runs_in_a_sandbox_holding_only_its_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sandbox do` gets egress, HOME mounted at the same path and set as the workdir,
+    and an explicit env; nothing from this trusted process's environment crosses."""
+    monkeypatch.setenv("GE_PARENT_ONLY", "trusted-side")
+
+    _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    home = seen["home"]
+    assert flags[:6] == [
+        "do",
+        "--allow-egress",
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        home,
+    ]
+    assert f"HOME={home}" in flags and "PATH=/usr/local/bin:/usr/bin:/bin" in flags
+    assert seen["leaked"] is None
+    assert not any("GE_PARENT_ONLY" in flag for flag in flags)
+
+
+async def test_an_api_key_never_appears_in_the_sandbox_command(tmp_path: Path) -> None:
+    """The key reaches the CLI through a 0600 file in HOME, not argv or `--env`."""
+    _, seen, _ = await _run(tmp_path, CredentialKind.API_KEY)
+
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    assert seen["api_key"] == "sk-x"
+    assert not any("sk-x" in flag for flag in flags)
+
+
+async def test_a_sign_in_the_cli_refreshed_is_handed_back(tmp_path: Path) -> None:
+    """When codex rewrites its sign-in during the run, the new file is handed back for
+    the worker to publish; an untouched sign-in hands nothing back."""
+    refreshed: list[str] = []
+    untouched: list[str] = []
+
+    await _run(tmp_path / "a", CredentialKind.SIGNIN, rotate=True, rotations=refreshed)
+    await _run(tmp_path / "b", CredentialKind.SIGNIN, rotations=untouched)
+
+    assert refreshed == [REFRESHED]
+    assert untouched == []
+
+
+async def test_links_the_agent_plants_are_never_read_back(tmp_path: Path) -> None:
+    """The trusted side reads back only regular files reached without a link: a linked
+    report file, a linked report folder, a link among the downloads and a linked
+    sign-in are all left alone, and the rest of the report is still stored."""
+    outside = tmp_path / "host-only.txt"
+    outside.write_text("host secret")
+    rotations: list[str] = []
+    then = (
+        f"(out / 'run.json').symlink_to({str(outside)!r})\n"
+        f"(out / 'raw' / 'link.json').symlink_to({str(outside)!r})\n"
+        f"elsewhere = Path({str(tmp_path / 'elsewhere')!r})\n"
+        "elsewhere.mkdir()\n"
+        "(elsewhere / 'task-z.md').write_text('host page')\n"
+        "(out / 'sections' / 'linked').symlink_to(elsewhere)\n"
+        "auth.unlink()\n"
+        f"auth.symlink_to({str(outside)!r})\n"
+    )
+
+    result, _, storage = await _run(
+        tmp_path, CredentialKind.SIGNIN, rotations=rotations, then=then
+    )
+
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert [entry.path for entry in entries if not entry.directory] == [
+        "SUMMARY.md",
+        "sections/task-a.md",
+    ]
+    assert rotations == []
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        '{"tokens": {"refresh_token": "rt-old", "access_token": "swapped"}}',
+        '{"tokens": {"refresh_token": "rt-other", "account_id": "another-account"}}',
+        '{"tokens": {"refresh_token": "rt-other"}}',
+        "not json at all",
+        '{"tokens": {"refresh_token": ""}}',
+    ],
+)
+async def test_a_sign_in_without_a_new_refresh_token_is_not_handed_back(
+    tmp_path: Path, rewrite: str
+) -> None:
+    """Only a new non-empty refresh token is a refresh, as model listing decides; an
+    agent rewriting the file any other way changes nothing stored."""
+    rotations: list[str] = []
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotations=rotations,
+        then=f"auth.write_text({rewrite!r})\n",
+    )
+
+    assert rotations == []
+
+
+def test_the_work_dir_is_one_the_sandbox_will_mount() -> None:
+    """`sandbox do` refuses bind sources under /root, /home or /var/lib (2026-10-12);
+    the image runs as root, so a HOME-relative default never starts the CLI."""
+    import os
+    import subprocess
+
+    found = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from ge_core.plugin_exec import WORK_DIR; print(WORK_DIR)",
+        ],
+        env={**os.environ, "HOME": "/root"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert found.startswith("/")
+    assert not any(
+        Path(found).is_relative_to(refused)
+        for refused in ("/root", "/home", "/var/lib")
+    ), found
+
+
+def test_a_cut_message_drops_the_token_it_cut_through(tmp_path: Path) -> None:
+    """A key straddling the 4 KiB cut would survive as a prefix-less fragment the
+    credential check cannot recognise, so the cut drops the partial token."""
+    from ge_core.plugin_exec import ERROR_TAIL_BYTES, last_message
+
+    # A shape no scanner knows: the cut alone must keep its fragment out.
+    secret = "zz-" + "Q" * 80
+    filler = "x " * ERROR_TAIL_BYTES
+    text = f"{secret} {filler[: ERROR_TAIL_BYTES - 40]}done"
+    events = tmp_path / "events.jsonl"
+    item = {"id": "i0", "type": "agent_message", "text": text}
+    events.write_text(json.dumps({"type": "item.completed", "item": item}) + "\n")
+
+    said = last_message(events)
+
+    assert said is not None and said.endswith("done")
+    assert "QQQQ" not in said
+
+
+def test_a_message_is_checked_whole_before_it_is_cut(tmp_path: Path) -> None:
+    """A PEM key's BEGIN line before the cut would leave its body lines after it, which
+    no shape matches; the whole message is checked first and withheld."""
+    from ge_core.plugin_exec import ERROR_TAIL_BYTES, last_message
+
+    body = "\n".join("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" * 2 for _ in range(150))
+    text = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\ndone"
+    assert len(text.encode()) > ERROR_TAIL_BYTES
+    events = tmp_path / "events.jsonl"
+    item = {"id": "i0", "type": "agent_message", "text": text}
+    events.write_text(json.dumps({"type": "item.completed", "item": item}) + "\n")
+
+    said = last_message(events)
+
+    assert said is not None and "MIIEvQ" not in said
+
+
+async def test_an_unreadable_sign_in_left_by_the_cli_still_files_the_report(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 827): a non-UTF-8 auth file after the run is no rotation, so the
+    finished report is still stored."""
+    rotations: list[str] = []
+    corrupt = "auth.write_bytes(b'\\xff\\xfe not utf-8')\n"
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, rotations=rotations, then=corrupt
+    )
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    assert rotations == []
+
+
+async def test_a_failed_sign_in_hand_back_still_files_the_report(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit (PR 827): Secret Manager refusing the refreshed sign-in costs a
+    re-login later, never the finished report."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    binary, _ = _fake_codex(tmp_path, rotate=True)
+
+    async def refused(signin: str) -> None:
+        """Secret Manager failing the new version."""
+        raise RuntimeError("503 unavailable")
+
+    result = await run_plugin(
+        _order(skill, CredentialKind.SIGNIN),
+        found=_with_check(found, ()),
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+        on_rotation=refused,
+    )
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None

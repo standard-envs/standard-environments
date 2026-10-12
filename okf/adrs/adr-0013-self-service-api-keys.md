@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - api-keys
-timestamp: "2026-10-09T21:30:00Z"
+timestamp: "2026-10-11T17:38:32Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_keys.py"
@@ -21,6 +21,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-11T17:38:32Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): no text changes; in-app analysis now mints no key, and the settings router gains admin-only plugin routes."
+    method: "Read the upload-route line naming analyses; publishing still takes the upload slot, the launch takes none, and no plugin route touches api_keys. Not re-read otherwise."
+    status: pass
   - by: "claude/ge-analyze"
     at: "2026-10-11T02:00:00Z"
     method: "ge-analyze (2026-10-10): read the upload-slot sentence against routers/analyses.py and test_upload_slots.py."

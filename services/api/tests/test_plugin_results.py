@@ -1,0 +1,397 @@
+"""Filing a plugin run: the report layer the run's container stored becomes the
+analysis, or the analysis records why there is none, with the CLI's token counts."""
+
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from pathlib import Path
+from unittest import mock
+from uuid import UUID
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+from ge_api.db.tables import Analysis
+from ge_api.services.analyses import read_analysis_tree
+from ge_api.services.plugin_results import file_plugin_result
+from ge_core import plugin_exec
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.plugin_exec import PluginResult, store_report
+from ge_core.run_plugins import plugin
+
+REPO = Path(__file__).resolve().parents[3]
+PLUGINS = REPO / "packages" / "plugins"
+REPORT = {
+    "SUMMARY.md": b"# Run analysis\n",
+    "results.csv": b"task,outcome\nwidget,failed\n",
+    "sections/coding/tasks/widget.md": b"# widget\n",
+}
+USAGE = {"input_tokens": 1200, "cached_input_tokens": 800, "output_tokens": 90}
+LEAKED_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2mZ" * 6
+
+
+async def _queued(session) -> Analysis:  # noqa: ANN001
+    """A queued run-analysis launch on chosen jobs."""
+    from test_trial_artifacts_api import RUNNER
+
+    analysis = Analysis(
+        target_kind=AnalysisTarget.JOBS,
+        producer="run-analysis@0.3.0",
+        submitted_by=RUNNER,
+        status=AnalysisStatus.QUEUED,
+        agent="codex",
+    )
+    session.add(analysis)
+    await session.flush()
+    return analysis
+
+
+async def _stored(api_app, tmp_path: Path, report: dict[str, bytes]) -> str | None:  # noqa: ANN001
+    """*report* written to a report folder beside the plugin's downloads, stored as the
+    run's container stores it (`plugin_exec.store_report`)."""
+    out = tmp_path / "analysis"
+    for path, data in {**report, "raw/job/widget/a/agent/trace.json": b"{}"}.items():
+        (out / path).parent.mkdir(parents=True, exist_ok=True)
+        (out / path).write_bytes(data)
+    found = plugin("run-analysis", PLUGINS)
+    return await store_report(found, out, api_app.state.services.storage)
+
+
+async def _file(
+    session,  # noqa: ANN001
+    api_app,  # noqa: ANN001
+    analysis_id: UUID,
+    *,
+    state: ExecutionState = ExecutionState.SUCCEEDED,
+    message: str | None = None,
+    result: PluginResult | None,
+) -> Analysis | None:
+    """File the run the way the worker does when its execution ends."""
+    return await file_plugin_result(
+        session,
+        api_app.state.services.storage,
+        analysis_id,
+        state=state,
+        message=message,
+        result=result,
+    )
+
+
+def _uncapped() -> AbstractContextManager:
+    """The container's per-file cap lifted, to store a layer only filing refuses."""
+    return mock.patch.object(plugin_exec, "MAX_REPORT_FILE_BYTES", 1 << 40)
+
+
+async def _filed(session, api_app, tmp_path: Path, report: dict[str, bytes]):  # noqa: ANN001, ANN202
+    """A queued analysis filed from a finished run that stored *report*."""
+    analysis = await _queued(session)
+    digest = await _stored(api_app, tmp_path, report)
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        result=PluginResult(exit_code=0, report=digest, usage=USAGE),
+    )
+    return analysis
+
+
+async def test_a_finished_run_files_its_report_and_its_token_counts(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The report's files land on the analysis by path; the downloads do not; the
+    CLI's token counts and the end time are recorded."""
+    analysis = await _filed(session, api_app, tmp_path, REPORT)
+
+    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
+    files = {entry.path for entry in entries if not entry.directory}
+    assert analysis.status == AnalysisStatus.READY
+    assert files == set(REPORT)
+    assert analysis.file_count == len(REPORT)
+    assert (
+        analysis.input_tokens,
+        analysis.cached_input_tokens,
+        analysis.output_tokens,
+    ) == (1200, 800, 90)
+    assert analysis.ended_at is not None
+
+
+async def test_a_run_without_its_report_fails_naming_it(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A run that exited 0 without writing the report folder is a failed analysis."""
+    analysis = await _filed(session, api_app, tmp_path, {})
+
+    assert (analysis.status, analysis.error) == (
+        AnalysisStatus.FAILED,
+        "report folder missing",
+    )
+
+
+async def test_a_report_without_its_summary_or_past_a_files_limit_fails(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The upload's limits hold for a filed report: SUMMARY.md, and 2 MiB a file,
+    even for a layer the container's own caps did not stop."""
+    with _uncapped():
+        big = await _filed(
+            session,
+            api_app,
+            tmp_path / "big",
+            {**REPORT, "results.csv": b"x" * (2 * 1024 * 1024 + 1)},
+        )
+    bare = await _filed(session, api_app, tmp_path / "bare", {"results.csv": b"a\n"})
+
+    assert (big.status, big.error) == (
+        AnalysisStatus.FAILED,
+        "a report file is past the 2 MiB a reader can open",
+    )
+    assert (bare.status, bare.error) == (
+        AnalysisStatus.FAILED,
+        "the report has no SUMMARY.md",
+    )
+
+
+async def test_failed_exited_and_cancelled_runs_are_recorded_as_such(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """An execution that failed keeps Cloud Run's reason, a CLI that exited non-zero
+    keeps its own words, and a cancelled one is cancelled; none holds a report."""
+    died = await _queued(session)
+    exited = await _queued(session)
+    cancelled = await _queued(session)
+
+    await _file(
+        session,
+        api_app,
+        died.analysis_id,
+        state=ExecutionState.FAILED,
+        message="Task failed with exit code: 137",
+        result=None,
+    )
+    await _file(
+        session,
+        api_app,
+        exited.analysis_id,
+        result=PluginResult(exit_code=2, error="model not found", usage=USAGE),
+    )
+    await _file(
+        session,
+        api_app,
+        cancelled.analysis_id,
+        state=ExecutionState.CANCELLED,
+        result=None,
+    )
+
+    assert (died.status, died.error) == (
+        AnalysisStatus.FAILED,
+        "Task failed with exit code: 137",
+    )
+    assert (exited.status, exited.error, exited.output_tokens) == (
+        AnalysisStatus.FAILED,
+        "model not found",
+        90,
+    )
+    assert cancelled.status == AnalysisStatus.CANCELLED
+    assert {
+        died.manifest_digest,
+        exited.manifest_digest,
+        cancelled.manifest_digest,
+    } == {None}
+
+
+async def test_a_filed_or_cancelled_analysis_is_left_as_it_is(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Filing runs once: a second end, or an end after the launcher cancelled, changes
+    nothing recorded."""
+    analysis = await _filed(session, api_app, tmp_path, REPORT)
+    digest = analysis.manifest_digest
+    cancelled = await _queued(session)
+    cancelled.status = AnalysisStatus.CANCELLED
+
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        state=ExecutionState.FAILED,
+        result=None,
+    )
+    await _file(
+        session,
+        api_app,
+        cancelled.analysis_id,
+        result=PluginResult(exit_code=0, report=digest),
+    )
+
+    assert (analysis.status, analysis.manifest_digest) == (AnalysisStatus.READY, digest)
+    assert (cancelled.status, cancelled.manifest_digest) == (
+        AnalysisStatus.CANCELLED,
+        None,
+    )
+
+
+async def test_a_run_with_no_report_fails_with_what_the_agent_said(
+    session, users, api_app
+) -> None:
+    """A clean exit that wrote nothing is filed with the agent's last words, so the
+    analysis page says why rather than only that the report is missing."""
+    analysis = await _queued(session)
+
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        result=PluginResult(exit_code=0, error="No inputs under the skill."),
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error == "No inputs under the skill."
+
+
+async def test_a_report_holding_a_credential_fails_unpublished(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A filed report passes the byte check an uploaded one does, so a key the agent
+    echoed into it never reaches the analysis's readers."""
+    leaked = f"ANTHROPIC_API_KEY={LEAKED_KEY}\n".encode()
+    analysis = await _filed(
+        session, api_app, tmp_path, {**REPORT, "SUMMARY.md": b"# Summary\n\n" + leaked}
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.manifest_digest is None
+    assert analysis.error is not None and "SUMMARY.md" in analysis.error
+
+
+async def test_a_scan_that_runs_out_of_time_fails_the_analysis(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """Any refusal from the byte check ends the analysis failed; none escapes filing
+    and leaves it queued."""
+    from ge_api.services import plugin_results
+    from ge_api.services.upload_secrets import UploadRefused
+
+    async def spent(storage, entries):  # noqa: ANN001, ANN202
+        """The scan's time budget runs out."""
+        raise UploadRefused("the credential check ran out of time")
+
+    monkeypatch.setattr(plugin_results, "check_written_files", spent)
+    analysis = await _filed(session, api_app, tmp_path, REPORT)
+
+    assert (analysis.status, analysis.error) == (
+        AnalysisStatus.FAILED,
+        "the credential check ran out of time",
+    )
+
+
+async def test_a_report_past_the_total_limit_is_refused_before_it_is_read(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """The 64 MiB total is checked on the layer's sizes before any byte is scanned."""
+    from ge_api.services import plugin_results
+
+    scanned: list[object] = []
+
+    async def scan(storage, entries):  # noqa: ANN001, ANN202
+        """Record that the scan ran."""
+        scanned.append(entries)
+
+    monkeypatch.setattr(plugin_results, "check_written_files", scan)
+    monkeypatch.setattr(plugin_results, "MAX_ANALYSIS_UNPACKED_BYTES", 10)
+    analysis = await _filed(session, api_app, tmp_path, REPORT)
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and "64 MiB" in analysis.error
+    assert scanned == []
+
+
+async def test_a_summary_that_cannot_be_read_fails_the_analysis(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The entry file passes the read an uploaded one does, so a ready analysis never
+    links to a summary its page cannot open."""
+    analysis = await _filed(
+        session, api_app, tmp_path, {**REPORT, "SUMMARY.md": b"\xff\xfe\x00 binary"}
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.manifest_digest is None
+
+
+async def test_a_credential_in_a_report_path_fails_the_analysis(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Path names are checked as well as bytes, and the refusal never repeats them."""
+    analysis = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        {**REPORT, f"sections/{LEAKED_KEY}/proof.md": b"# proof\n"},
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_failed_run_error_holding_a_credential_is_withheld(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A round analysis's error is readable by every signed-in user, so a CLI's error
+    that looks like it holds a credential is replaced."""
+    analysis = await _queued(session)
+
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        result=PluginResult(exit_code=1, error=f"ANTHROPIC_API_KEY={LEAKED_KEY}"),
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_refusal_naming_a_key_shaped_path_is_withheld(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A path check names its file, so the message itself passes the key check before
+    it lands on an analysis every signed-in user may read."""
+    with _uncapped():
+        analysis = await _filed(
+            session,
+            api_app,
+            tmp_path,
+            {**REPORT, f"sections/{LEAKED_KEY}.md": b"x" * (2 * 1024 * 1024 + 1)},
+        )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error is not None and LEAKED_KEY not in analysis.error
+
+
+async def test_a_draft_left_in_the_report_folder_is_not_published(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The manifest's `omit_prefixes` keep unfinished drafts out of the stored layer,
+    so the app never shows a page the final check did not read."""
+    analysis = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        {**REPORT, "sections/coding/tasks/draft-widget.md": b"# half\n"},
+    )
+
+    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
+    files = {entry.path for entry in entries if not entry.directory}
+    assert analysis.status == AnalysisStatus.READY
+    assert files == set(REPORT)
+
+
+async def test_a_report_file_a_reader_cannot_open_fails_the_filing(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Codex (PR 827): every recorded file must open as the files route opens it, so
+    a non-UTF-8 results.csv fails the filing instead of a ready analysis with a 422."""
+    analysis = await _filed(
+        session, api_app, tmp_path, {**REPORT, "results.csv": b"\xff\xfe not utf-8"}
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error == "analysis file results.csv is not UTF-8 text"

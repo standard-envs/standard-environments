@@ -28,6 +28,7 @@ import { ApiKeys } from "./api-keys";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
+import { Plugins } from "./plugins";
 import { People } from "./people";
 import { Profile } from "./profile";
 import { Organizations } from "./organizations";
@@ -51,6 +52,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   organizations: () => <Organizations />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
+  plugins: () => <Plugins />,
   people: () => <People />,
 };
 

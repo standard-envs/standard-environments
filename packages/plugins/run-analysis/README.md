@@ -1,0 +1,103 @@
+# run-analysis
+
+Explains a finished benchmark run from its files. Given one or more run groups of one
+benchmark, one job, or one completed leaderboard round, it downloads each run's files (never a compressed archive), lines the
+attempts of every task up as rounds across the run groups, and produces:
+
+- one analysis per task: what the task asks, what the agent did each round, strengths,
+  weaknesses, errors and failure modes, what changed between rounds, how it could improve;
+- one analysis and one short summary per capability group;
+- `SUMMARY.md` across everything;
+- `results.csv`, one line per attempt that ran, with pass or fail and a typed failure cause.
+
+It is separate from `harbor analyze`, which runs two fixed integrity checks on one trial.
+Fetching only reads the platform (every request is a GET); `ra_publish.py` is the one write,
+and it sends only the finished report of a round.
+
+## Setup
+
+| Variable | Meaning |
+|---|---|
+| `RUN_ANALYSIS_API_URL` | Base URL of the platform API, for example `http://127.0.0.1:8001` |
+| `RUN_ANALYSIS_API_KEY_FILE` | Path of a file that holds the API key and nothing else |
+
+The key is read from the file, so it never appears in a command line, a log or `run.json`.
+It must belong to the user who submitted the runs, or to an admin: the platform answers 404
+for run files of anyone else.
+
+- **Hosted API:** an operator issues a key with `ge-ingest users api-key issue <user_id>`.
+- **Local API with the dev identity:** the key is the platform's key prefix followed by a dev user id. Write that one line to a file outside any repository.
+
+Python 3.12 or later, standard library only.
+
+## Use
+
+`/run-analysis:analyze-runs <run-group-id>... --benchmark <id> --out <folder> --model <model>`
+
+`/run-analysis:analyze-runs --round <round-id> --out <folder> --model <model> [--yes]`
+
+The skill runs the scripts below in order, shows how much was downloaded and how many agents
+it would start, and waits for a yes before starting any.
+It starts one agent per capability group, which analyzes that group's tasks one at a time
+and then writes the group's reports, plus one agent for the master summary.
+
+| Script | What it does | Exit codes |
+|---|---|---|
+| `scripts/ra_fetch.py --group ID... [--benchmark ID] --out DIR`, `--job ID... --out DIR` (repeat `--job` for a set of tasks) or `--round ID --out DIR` | Writes `run.json` and `raw/`; a round's members whose files the key cannot read are marked `unreadable` | 0 done, 1 a download failed (run again), 2 usage or access |
+| `scripts/ra_previous.py --analysis ID\|--file PATH --out DIR` | Reads an earlier analysis's `recommendations.json` into `previous/`, so the task briefs list each task's earlier suggestions to judge | 0 done, 2 not found or not readable |
+| `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per capability group, the agent count | 0 |
+| `scripts/ra_check.py --out DIR` | Validates task analyses, writes `ledger.tsv` | 0 all valid, 1 problems listed |
+| `scripts/ra_report.py groups [--capability KEY]\|master\|finish --out DIR` | Numbers, group and master briefs, `results.csv`, final check | 0 done, 1 something missing |
+| `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
+
+Every script takes `--json`. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
+to pass; by default any reward above 0 passes.
+
+## What a run writes
+
+```text
+<out>/
+  run.json        index: run groups, tasks, executions, outcome and pass per execution, omitted files
+  raw/<run-group>/<task>/<execution>/   the trial's files, no archive files
+  facts/          per-task facts digest and a transcript outline per execution
+  briefs/         generated agent briefs and plan.json
+  ledger.tsv      one row per task: pending, valid or invalid
+  sections/<capability>/tasks/<task>.md
+  sections/<capability>/analysis.md
+  sections/<capability>/summary.md
+  SUMMARY.md
+  results.csv
+  recommendations.json   each task's suggestions, and verdicts on the previous analysis's
+  previous/       the earlier recommendations.json ra_previous.py fetched, when one was given
+  report.tar.gz   the packed report ra_publish.py sends
+```
+
+## Rules the scripts enforce
+
+- **Outcome** is `scored` or `failed`. A trial with an exception, an errored reward or no scored reward is `failed`, and so is a failed job that never produced a trial. A cancelled job with no trial is ignored.
+- **Rounds** order a task's attempts for one harness and model by run-group creation time, then attempt number. Task status is one of: passed in the first round, passed after a rerun, never passed, never ran.
+- **Error types** come from `config/error-types.toml`. An attempt that did not pass must carry one of its keys; `unknown` needs a written reason. Adding a cause is one table in that file.
+- **Left on the platform:** names ending in a suffix from `config/fetch-rules.toml`, and files the platform marks not downloadable. Each is listed in `run.json` with its path and size.
+- **Reuse:** a task analysis is kept only while it names exactly the executions the index holds. A capability-group report or `SUMMARY.md` is kept only while its first line carries the fingerprint of its current inputs.
+- Agents write judgment only. Every count, rate and fact column comes from a script.
+
+## Worked example
+
+On 2026-10-07 the plugin analyzed five pinchbench run groups (c4a3aea1, bca33fc1, d9157dab,
+ab6a6cd8, f5bde196): 147 tasks and 173 executions, 10,270 files (380 MB) downloaded, one file
+the platform would not serve. It ran in two rounds of agents, six and then five group agents
+plus one for the master summary, 12 Sonnet agents in all. Every task analysis passed
+`ra_check.py` and the final check passed with 173 CSV lines.
+
+## Tests
+
+```
+uv run pytest -q packages/plugins/run-analysis/tests
+```
+
+The tests replay real platform responses recorded on 2026-10-07 (`tests/fixtures/world.json`)
+from a local HTTP server. The file holds four pinchbench tasks across three run groups, trimmed:
+listings keep a few small files and trial bodies drop `harbor_payload`. A key is the request
+path plus its sorted query string; a value is a JSON body, `{"__text__": ...}` for a file,
+`{"__status__": 404}` for an error, or `{"__drop__": true}` for a download whose connection
+closes early.

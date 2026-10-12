@@ -208,6 +208,43 @@ async def test_a_mapped_task_runs_its_draft_revision_in_its_slot(
     ] == [(tasks[0].task_id, revision.revision_id, revision.harbor_digest)]
 
 
+async def test_a_draft_comparison_that_cannot_reach_task_storage_answers_503(
+    client, session, users, bundle_storage, monkeypatch
+) -> None:
+    """Review (PR 846): a launch with a draft reads both manifests before admission;
+    an unreachable store there answers 503, not a 500."""
+    import requests
+    from google.auth.exceptions import TransportError
+
+    benchmark_id, tasks = await _benchmark(session, bundle_storage)
+    revision = await _draft(
+        session, bundle_storage, tasks[0], {"instruction.md": b"Use the skill.\n"}
+    )
+
+    async def unreachable(*_args):
+        """The store's token refresh lost its route."""
+        raise TransportError(requests.exceptions.ConnectionError("No route to host"))
+
+    monkeypatch.setattr("ge_api.services.run_groups.bundle_entries", unreachable)
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        bundle_storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
+    )
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(
+            benchmark_id, "draft-unreachable", {str(tasks[0].task_id): _pick(revision)}
+        ),
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 503, response.text
+    assert "retry in a moment" in response.json()["detail"]
+
+
 async def test_a_stale_or_foreign_draft_is_refused_before_any_job(
     client, session, users, bundle_storage
 ) -> None:

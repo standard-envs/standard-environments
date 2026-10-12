@@ -50,6 +50,9 @@ async def test_each_listing_cli_bakes_its_newest_release() -> None:
         "digest": "sha512:d9e3e8d3080e72738d2acbb3a7cbc18ce98d63e21db0a6a8b9a0c3"
         "21d88aabd1ce58db95fc6236d8e7977edd80ff519aa0bef589cb4ed3fa4b02c0849d0eb07b",
         "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+        "helpers": [
+            "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host"
+        ],
     }
     assert rows["agy"]["version"] == "1.2.14"
     assert rows["agy"]["artifacts"][IMAGE_PLATFORM]["digest"] == (
@@ -80,6 +83,10 @@ async def test_the_rendered_rows_load_as_the_installers_rows() -> None:
     agy = next(cli for cli in parsed if cli.name == "agy")
     assert dict(agy.env) == {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
     assert agy.artifacts[IMAGE_PLATFORM].member == "antigravity"
+    codex = next(cli for cli in parsed if cli.name == "codex")
+    assert codex.artifacts[IMAGE_PLATFORM].helpers == (
+        "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+    )
 
 
 def _release(version: str, day: int, *, deprecated=False, artifact=True):

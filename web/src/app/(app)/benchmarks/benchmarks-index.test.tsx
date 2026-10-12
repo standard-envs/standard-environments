@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
 import type { Credential } from "@/contracts";
+import * as analysesApi from "@/data/analyses-client";
 import * as clientApi from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
@@ -179,6 +180,12 @@ describe("BenchmarksPage", () => {
 
   it("shows only the aggregate leaderboard on a benchmark card", async () => {
     const user = userEvent.setup();
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+      plugin: "run-analysis",
+      version: "0.3.0",
+      targets: ["round", "run_group", "jobs"],
+      refusal: null,
+    });
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
       total: 1_001,
@@ -325,6 +332,8 @@ describe("BenchmarksPage", () => {
       "href",
       "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
     );
+    // A contributor may also launch a fresh analysis of the round in the app.
+    expect(await screen.findByRole("button", { name: "Analyze" })).toBeEnabled();
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",

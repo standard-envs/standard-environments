@@ -48,6 +48,10 @@ from ge_core.ports.runner import RunStatus
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
+#: The most runs one confirmation deletes; each purge holds a connection while it runs.
+MAX_SELECTED_RUNS = 200
+
+
 async def _eligible(
     session: AsyncSession, owner_id: str, ids: list[UUID], *, lock: bool = False
 ) -> list[JobSubmission]:
@@ -86,6 +90,8 @@ async def _eligible(
         sa.exists()
         .where(
             regrade.purged_at.is_(None),
+            # A regrade deleted in the same selection holds nothing back.
+            regrade.job_id.not_in(ids),
             sa.or_(
                 regrade.source_agent_job_id == JobSubmission.job_id,
                 sa.exists()
@@ -172,6 +178,42 @@ async def preview_owned_deletion(
     return {"preview_token": token, "job_ids": ids, "expires_at": expires}
 
 
+async def _children_first(
+    session: AsyncSession, jobs: list[JobSubmission]
+) -> list[UUID]:
+    """The selected job ids, each regrade before the run it regraded, so purging the
+    regrade first frees its source within one confirmation."""
+    selected = {job.job_id for job in jobs}
+    rows = await session.execute(
+        sa.select(Trial.trial_id, Trial.job_id).where(
+            Trial.trial_id.in_(
+                [job.retry_of_trial_id for job in jobs if job.retry_of_trial_id]
+            )
+        )
+    )
+    retried: dict[UUID, UUID] = {trial_id: job_id for trial_id, job_id in rows}
+    parent: dict[UUID, UUID] = {}
+    for job in jobs:
+        source = job.source_agent_job_id or (
+            retried.get(job.retry_of_trial_id) if job.retry_of_trial_id else None
+        )
+        if source is not None and source in selected and source != job.job_id:
+            parent[job.job_id] = source
+
+    def depth(job_id: UUID) -> int:
+        """How many selected runs lie above this one in its regrade chain."""
+        steps, seen, current = 0, {job_id}, parent.get(job_id)
+        while current is not None and current not in seen:
+            steps, seen, current = steps + 1, seen | {current}, parent.get(current)
+        return steps
+
+    # Review (PR 844) raised a regrade cycle: none can be written, since a regrade's
+    # lineage is set once at insert to an existing job or trial (jobs.py,
+    # run_group_retries.py) and never reassigned; `depth` still stops on a hand-made
+    # cycle, so it fails cleanly rather than looping.
+    return sorted(selected, key=lambda job_id: (-depth(job_id), str(job_id)))
+
+
 async def delete_owned_runs(
     session: AsyncSession,
     owner_id: str,
@@ -179,17 +221,22 @@ async def delete_owned_runs(
     *,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    expected_job_ids: set[UUID] | None = None,
 ) -> dict:
-    """Delete run-specific outputs, preserving task CAS and auditable job tombstones."""
+    """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
+    `expected_job_ids` refuses a preview that bound any other set of runs."""
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
-        raise ValueError("deletion preview expired") from exc
+        raise ValueError("deletion preview expired; preview again") from exc
     ids = list(entry.job_ids)
+    if expected_job_ids is not None and set(ids) != expected_job_ids:
+        raise ValueError("the previewed runs changed; preview again")
     jobs = await _eligible(session, owner_id, ids, lock=True)
     fresh_jobs = await _eligible(session, owner_id, ids)
     if {job.job_id for job in fresh_jobs} != set(ids):
         raise ValueError("selected runs changed; preview again")
+    ids = await _children_first(session, jobs)
     purge = RunPurge(
         requested_by=owner_id,
         statuses=sorted({job.status.value for job in jobs}),

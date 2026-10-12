@@ -220,6 +220,23 @@ async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_reg
     assert regrade.source_agent_job_id == jobs[0].job_id
 
 
+async def test_regrade_is_not_offered_for_a_job_graded_in_place(
+    client, session, users
+) -> None:
+    """Review (Gitar, PR 840): Harbor cannot regrade a task graded in place, so its
+    grading failure is offered Retry failed only, never Regrade."""
+    group_id, _tasks, jobs = await _group(
+        client, session, count=1, key="regrade-in-place"
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
     client, session, users, tmp_path
 ) -> None:

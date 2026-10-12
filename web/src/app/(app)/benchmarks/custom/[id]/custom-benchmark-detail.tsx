@@ -13,16 +13,20 @@ import { RepoBenchmarkPanel, repoImportKeys, useRepoSources } from "@/components
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { Button } from "@/components/ui/button";
+import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
   CustomBenchmarkRequestError,
+  deleteTask,
+  previewTaskDeletion,
   setCustomBenchmarkOrder,
   updateCustomBenchmark,
   type CustomBenchmark,
   type CustomBenchmarkFields,
   type CustomBenchmarkMember,
+  type TaskDeletionPreview,
 } from "@/data/custom-benchmarks-client";
 import {
   customBenchmarkKeys,
@@ -114,6 +118,16 @@ function CustomBenchmarkDetailView({
     await queryClient.invalidateQueries({
       queryKey: customBenchmarkKeys.all(identity.userId),
     });
+  }
+
+  /** After a task delete: the benchmark, the task and import lists, and every run and group read. */
+  async function refreshAfterDelete() {
+    await Promise.all([
+      refresh(),
+      ...["runs", "run-groups", "run-group", "tasks", "repo-sources"].map((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] }),
+      ),
+    ]);
   }
 
   /** Refetches the benchmark and the list only; members, which can run to 100,000, stay. */
@@ -360,6 +374,7 @@ function CustomBenchmarkDetailView({
                     editable={editable}
                     devUserId={identity.userId}
                     onSaved={refresh}
+                    onDeleted={refreshAfterDelete}
                     onPendingChange={setTablePending}
                     onDirtyChange={setOrderDirty}
                   />
@@ -397,6 +412,59 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   );
 }
 
+/** A row's delete confirm: what the version takes with it, then Delete task or Keep. */
+function TaskDeleteConfirm({
+  preview,
+  error,
+  busy,
+  onDelete,
+  onKeep,
+}: {
+  preview?: TaskDeletionPreview;
+  error?: string;
+  busy: boolean;
+  onDelete: (preview: TaskDeletionPreview) => void;
+  onKeep: () => void;
+}) {
+  return (
+    <span className="flex max-w-md flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted">
+      {preview ? (
+        <span>
+          Delete {preview.name} v{preview.version} with {preview.runCount}{" "}
+          {preview.runCount === 1 ? "run" : "runs"} and {preview.trialCount}{" "}
+          {preview.trialCount === 1 ? "trial" : "trials"} (scores included)? It comes out of{" "}
+          {preview.benchmarkCount} {preview.benchmarkCount === 1 ? "benchmark" : "benchmarks"} and{" "}
+          {preview.runGroupCount} run {preview.runGroupCount === 1 ? "group" : "groups"} (a group
+          with only this task is deleted); a repository import brings it back while the folder is
+          there.
+        </span>
+      ) : busy ? (
+        <span>Counting what goes…</span>
+      ) : null}
+      {error ? (
+        <span role="alert" className="text-err">
+          {error}
+        </span>
+      ) : null}
+      {preview ? (
+        <Button size="sm" variant="danger" disabled={busy} onClick={() => onDelete(preview)}>
+          {busy ? "Deleting…" : "Delete task"}
+        </Button>
+      ) : null}
+      {/* Focus lands on the safe choice when a menu choice turns the row into this confirm. */}
+      <Button
+        size="sm"
+        variant="ghost"
+        autoFocus
+        disabled={busy && preview !== undefined}
+        onClick={onKeep}
+      >
+        Keep
+      </Button>
+    </span>
+  );
+}
+
 /** The ordered members; reorders and removals stay local until Save order. */
 function MemberTable({
   benchmark,
@@ -404,6 +472,7 @@ function MemberTable({
   editable,
   devUserId,
   onSaved,
+  onDeleted,
   onPendingChange,
   onDirtyChange,
 }: {
@@ -412,6 +481,8 @@ function MemberTable({
   editable: boolean;
   devUserId: string;
   onSaved: () => Promise<void>;
+  /** After a task delete, which also purged runs and changed run groups. */
+  onDeleted: () => Promise<void>;
   /** Told while an order save or a launch is pending, so the page holds its header. */
   onPendingChange?: (pending: boolean) => void;
   /** Told while the local order differs from the saved one. */
@@ -424,6 +495,13 @@ function MemberTable({
   const [base, setBase] = useState<readonly string[]>(saved);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  // One row at a time previews deleting its task version; the preview counts what goes.
+  const [deleting, setDeleting] = useState<{
+    readonly taskId: string;
+    readonly preview?: TaskDeletionPreview;
+    readonly error?: string;
+    readonly busy: boolean;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
@@ -483,6 +561,60 @@ function MemberTable({
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setSelected(next);
+  }
+
+  /** Counts what deleting *taskId*'s version removes, for the row's confirm. */
+  async function previewDelete(taskId: string) {
+    setConfirmRemove(null);
+    const pending = { taskId, busy: true };
+    setDeleting(pending);
+    /** Applies this preview's outcome only while it is still the open one: Keep or another row wins. */
+    const settle = (next: typeof deleting) =>
+      setDeleting((current) => (current === pending ? next : current));
+    try {
+      settle({ taskId, preview: await previewTaskDeletion(taskId), busy: false });
+    } catch (error) {
+      settle({ taskId, error: errorText(error, "Delete preview failed"), busy: false });
+    }
+  }
+
+  /** Takes a deleted version out of the order and the selection, then reads again. */
+  async function dropDeleted(taskId: string) {
+    setOrder((ids) => ids.filter((id) => id !== taskId));
+    setBase((ids) => ids.filter((id) => id !== taskId));
+    setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
+    await onDeleted();
+  }
+
+  /** Deletes the previewed version and its runs, then reads the members again. */
+  async function confirmDelete(taskId: string, preview: TaskDeletionPreview) {
+    setDeleting({ taskId, preview, busy: true });
+    try {
+      await deleteTask(taskId, preview.previewToken);
+    } catch (error) {
+      const message = errorText(error, "Delete failed");
+      // Any attempt spends the preview's token, so a retry needs a fresh preview; the
+      // spent one is dropped first, so Keep can close the dialog while it counts.
+      const pending = { taskId, error: message, busy: true };
+      setDeleting(pending);
+      /** Applies the fresh preview only while this dialog is still the open one. */
+      const settle = (next: typeof deleting) =>
+        setDeleting((current) => (current === pending ? next : current));
+      try {
+        settle({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
+      } catch (previewError) {
+        // A 404 means the version is gone: the delete committed and its answer was lost.
+        if (previewError instanceof CustomBenchmarkRequestError && previewError.status === 404) {
+          settle(null);
+          await dropDeleted(taskId);
+        } else {
+          settle({ taskId, error: message, busy: false });
+        }
+      }
+      return;
+    }
+    setDeleting(null);
+    await dropDeleted(taskId);
   }
 
   /** Saves the local order against the order it started from, so a member added since is never dropped. */
@@ -670,13 +802,19 @@ function MemberTable({
           ]}
           actions={({ task, index }) =>
             editable ? (
-              confirmRemove === task.id ? (
+              deleting?.taskId === task.id ? (
+                <TaskDeleteConfirm
+                  {...deleting}
+                  onDelete={(preview) => void confirmDelete(task.id, preview)}
+                  onKeep={() => setDeleting(null)}
+                />
+              ) : confirmRemove === task.id ? (
                 <span className="flex items-center gap-1.5">
                   <span className="font-mono text-[11px] text-muted">Remove?</span>
                   <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
                     Remove {task.name}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
+                  <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
                     Keep
                   </Button>
                 </span>
@@ -700,15 +838,19 @@ function MemberTable({
                   >
                     ↓
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Remove ${task.name}`}
+                  <RowMenu
+                    label={`Actions for ${task.name}`}
                     disabled={saving}
-                    onClick={() => setConfirmRemove(task.id)}
-                  >
-                    ×
-                  </Button>
+                    items={[
+                      { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
+                      {
+                        label: "Delete task…",
+                        tone: "danger",
+                        disabled: deleting !== null,
+                        onSelect: () => void previewDelete(task.id),
+                      },
+                    ]}
+                  />
                 </span>
               )
             ) : null

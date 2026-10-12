@@ -64,12 +64,15 @@ class ReleaseArtifact:
     github_assets: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: Other members of the same archive the binary needs beside it.
+    helpers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a member outside the archive, zero or two source recipes, or
         GitHub assets that are not linux platforms including the listing host."""
-        if not self.member or self.member.startswith("/") or ".." in self.member:
-            raise ValueError("an artifact member must be a path inside the archive")
+        for member in (self.member, *self.helpers):
+            if not member or member.startswith("/") or ".." in member:
+                raise ValueError("an artifact member must be a path inside the archive")
         if (self.npm_platform_suffix is None) == (not self.github_assets):
             raise ValueError("an artifact names exactly one source recipe")
         if self.github_assets and (
@@ -82,6 +85,14 @@ class ReleaseArtifact:
         object.__setattr__(
             self, "github_assets", MappingProxyType(dict(self.github_assets))
         )
+
+    def members(self) -> dict[str, Any]:
+        """The archive members an artifact record names: the binary, and its helpers
+        only when it has any, so other rows' records stay as they were."""
+        return {
+            "member": self.member,
+            **({"helpers": list(self.helpers)} if self.helpers else {}),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +238,10 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             artifact=ReleaseArtifact(
                 member="package/vendor/x86_64-unknown-linux-musl/bin/codex",
                 npm_platform_suffix="-linux-x64",
+                # 0.162 runs its shell tool through this, found next to `codex`.
+                helpers=(
+                    "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+                ),
             ),
         ),
         HarnessRelease(
