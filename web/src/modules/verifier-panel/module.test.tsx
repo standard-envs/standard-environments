@@ -436,3 +436,14 @@ it.each([true, false])("shows retained evidence validation warning only when inv
   else expect(warning).not.toBeInTheDocument();
   expect(screen.getByLabelText("trial reward")).toBeVisible();
 });
+
+
+it("preserves a recorded dimension whose name collides with a criterion ID", () => {
+  renderPanel({
+    trialId: "dimension-collision", reward: { reward: 1, "research/reward": 0.25 }, exceptionType: null,
+    rewardDetails: { reward: { score: 1, criteria: [{ id: "research/reward", name: "Root criterion", value: 1, weight: 1 }] } },
+  }, null);
+  const dimensions = screen.getByLabelText("Reported Harbor reward dimensions");
+  expect(within(dimensions).getByText("research/reward")).toBeVisible();
+  expect(within(dimensions).getByText("0.25")).toBeVisible();
+});

@@ -215,13 +215,10 @@ async def backfill_verifier_details(
     dry_run: bool = False,
     task_storage: ObjectStorage | None = None,
 ) -> VerifierDetailsBackfillReport:
-    """Give attested, scored trials with no criterion rows the ones their files hold.
-
-    Each trial commits on its own, and a trial that raises is recorded and passed over.
-    """
-    # Missing text can be retried: programmatic checks also carry descriptions.
-    # Some reports never supply it; --after advances past those skipped trials.
-    # Filtering by judge kind would prevent recovery of inline check descriptions.
+    """Add missing criteria and repair missing text on attested, scored trials.
+    Commit each trial separately; record failures and continue to the next trial."""
+    # A judge-only filter would wrongly exclude programmatic check descriptions.
+    # Missing text stays retryable; --after advances past unavailable reports.
     authority = Trial.harbor_payload["_ge_evidence_authority"].astext
     query = (
         sa.select(Trial.trial_id)

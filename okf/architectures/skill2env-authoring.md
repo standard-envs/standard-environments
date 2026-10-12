@@ -32,7 +32,7 @@ sources:
 verified:
   - by: "codex/benchmark-grading-evidence-review"
     at: "2026-10-12T14:44:00Z"
-    details: "Added component coverage for the retained-report warning on invalid evidence and its absence for valid evidence."
+    details: "Added component coverage for invalid-evidence warnings and preserved reported dimension scores when a criterion ID has the same spelling."
     method: "Dependency-only: read Normal Harbor runs and output collection; inspected the shared verifier warning and its component tests. Conversion and hosted execution were not re-verified."
     status: unknown
   - by: "codex/benchmark-grading-evidence"

@@ -48,9 +48,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
   // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
   const detailedNames = new Set(verdict.dimensions.map((dimension) => dimension.name));
-  const criterionIds = new Set(verdict.dimensions.flatMap((dimension) => dimension.criteria.map((criterion) => criterion.id)));
   const reportedDimensions = Object.entries(data.verifier.reward ?? {}).filter(
-    ([name]) => name !== "reward" && !detailedNames.has(name) && !criterionIds.has(name),
+    ([name]) => name !== "reward" && !detailedNames.has(name),
   );
   const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
 
