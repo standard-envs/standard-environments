@@ -22,6 +22,11 @@ verified:
     details: "Final check (2026-10-12): the plugin section adds that the entrypoint reruns the plugin's declared check, offline in the sandbox from a fresh skill copy, and fails the run when it refuses."
     method: "Read the added sentences against plugin_exec.final_check, sandboxed(egress=False), run_plugin and run-analysis plugin.toml; test_the_plugins_own_check_refuses_an_incomplete_report fails with the gate removed. The rest of the note was not re-read."
     status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:31:30Z"
+    details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens, a token refresh that loses the network included whether as TransportError or a VM's wrapped RefreshError, raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
+    method: "Read that sentence against sandbox._enter_view and _admission, main._task_storage_unreachable and gcs_storage._transient; test_a_launch_that_cannot_reach_task_storage_answers_503 and test_a_metadata_refresh_failure_on_gce_is_retried_and_transient pass. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T07:05:00Z"
     details: "Report names (2026-10-12): the credential-values sentence now says a report file's name, not only its bytes, is matched."
@@ -1054,7 +1059,20 @@ same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
-docker lane already did. Ingest now stores layered by default, uploads included,
+docker lane already did. When the store cannot be reached as a view opens (the GCS
+adapter's transient failures after its retries, a token refresh that loses the network
+included, whether as `TransportError` or the `RefreshError` a VM's credentials wrap it in), the read raises `TaskStorageUnreachable` (`services/task_storage.py`, which
+asks the store's own `ObjectStorage.is_transient`, so no service names a backend's
+exceptions), and
+the API answers 503 "Can't reach task storage right now; retry in a moment." instead
+of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
+lane's admission view (`sandbox._enter_view`), a launch's draft manifest comparison
+(`run_groups.with_task_drafts`), the continuation `task.toml` read
+(`continuation.read_task_continuation`), a Skill2Env creation's receipt
+(`skill2env.runnable_generated_tasks`), a regrade's `task.toml`
+(`regrade.stored_task_regrade_reasons`, for `retry-grading` and a run group's Regrade)
+and `POST /tasks/{id}/trust`'s view. The trial page reads the same regrade policy and
+still renders, marking eligibility temporarily unavailable. Ingest now stores layered by default, uploads included,
 and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
 upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
 multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz

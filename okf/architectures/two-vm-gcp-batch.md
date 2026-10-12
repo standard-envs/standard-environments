@@ -25,6 +25,10 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:34:30Z"
+    details: "Attestation only (task storage unreachable, 2026-10-12): the gcpbatch admission now answers 503 when the store cannot be reached; run-submission.md states it, and this note's Submit reads admission files only section still holds."
+    method: "Read the Submit reads admission files only section against resolve_run_group_sandboxes and _group_facts; it says nothing about outages."
   - by: "claude/batch-gpus-per-task"
     at: "2026-10-12T03:53:57Z"
     details: "GPU and CPU in one group (2026-10-12): the GPU tasks section says gpus is a per-task kwarg on the gcpbatch lane row, so a run group launches GPU and CPU tasks together."
