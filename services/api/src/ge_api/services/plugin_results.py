@@ -69,7 +69,7 @@ async def file_plugin_result(
     elif result.exit_code != 0:
         _fail(analysis, result.error or f"the plugin's CLI exited {result.exit_code}")
     elif result.report is None:
-        _fail(analysis, "report folder missing")
+        _fail(analysis, result.error or "report folder missing")
     else:
         try:
             entries = await _report_entries(storage, result.report)

@@ -218,6 +218,24 @@ async def test_a_filed_or_cancelled_analysis_is_left_as_it_is(
     )
 
 
+async def test_a_run_with_no_report_fails_with_what_the_agent_said(
+    session, users, api_app
+) -> None:
+    """A clean exit that wrote nothing is filed with the agent's last words, so the
+    analysis page says why rather than only that the report is missing."""
+    analysis = await _queued(session)
+
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        result=PluginResult(exit_code=0, error="No inputs under the skill."),
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error == "No inputs under the skill."
+
+
 async def test_a_report_holding_a_credential_fails_unpublished(
     session, users, tmp_path: Path, api_app
 ) -> None:

@@ -108,6 +108,35 @@ def parse_usage(events: Path) -> dict[str, int] | None:
     return totals or None
 
 
+def last_message(events: Path) -> str | None:
+    """The agent's last message, or the CLI's last error, from a JSONL stream read line
+    by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
+    said: str | None = None
+    with events.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+            elif event.get("type") == "error":
+                text = event.get("message")
+            elif event.get("type") == "turn.failed":
+                error = event.get("error")
+                text = error.get("message") if isinstance(error, dict) else None
+            else:
+                continue
+            if isinstance(text, str) and text.strip():
+                said = text.strip()
+    if said is None:
+        return None
+    return said.encode()[-ERROR_TAIL_BYTES:].decode("utf-8", errors="ignore")
+
+
 def _tail(path: Path) -> str:
     """The last `ERROR_TAIL_BYTES` of *path*, read from the end."""
     with path.open("rb") as handle:
@@ -231,7 +260,9 @@ async def run_plugin(
                 exit_code=exit_code, usage=usage, error=_tail(stderr_path)
             )
         report = await store_report(found, out, storage)
-        return PluginResult(exit_code=0, report=report, usage=usage)
+        # A clean exit with nothing written: what the agent last said is the reason.
+        error = last_message(stdout_path) if report is None else None
+        return PluginResult(exit_code=0, report=report, usage=usage, error=error)
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)

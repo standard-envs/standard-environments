@@ -57,7 +57,13 @@ CODEX_EVENTS = [
 
 
 def _fake_codex(
-    tmp_path: Path, *, exit_code: int = 0, rotate: bool = False, then: str = ""
+    tmp_path: Path,
+    *,
+    exit_code: int = 0,
+    rotate: bool = False,
+    then: str = "",
+    report: bool = True,
+    events: list[dict] | None = None,
 ) -> tuple[Path, Path]:
     """A `codex` that records what it saw in `seen.json`, writes a report into the
     folder its prompt names, prints codex's JSON events and exits *exit_code*."""
@@ -84,14 +90,18 @@ def _fake_codex(
         "    'cwd': os.getcwd(), 'home': str(home),\n"
         "}))\n"
         + (f"auth.write_text({REFRESHED!r})\n" if rotate else "")
-        + "(out / 'sections').mkdir()\n"
-        "(out / 'raw').mkdir()\n"
-        "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
-        "(out / 'sections' / 'task-a.md').write_text('# Task a\\n')\n"
-        "(out / 'sections' / 'draft-task-b.md').write_text('unfinished\\n')\n"
-        "(out / 'raw' / 'trial.json').write_text('{}')\n"
+        + (
+            "(out / 'sections').mkdir()\n"
+            "(out / 'raw').mkdir()\n"
+            "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
+            "(out / 'sections' / 'task-a.md').write_text('# Task a\\n')\n"
+            "(out / 'sections' / 'draft-task-b.md').write_text('unfinished\\n')\n"
+            "(out / 'raw' / 'trial.json').write_text('{}')\n"
+            if report
+            else ""
+        )
         + then
-        + f"for event in {CODEX_EVENTS!r}:\n"
+        + f"for event in {events or CODEX_EVENTS!r}:\n"
         "    print(json.dumps(event))\n"
         "print('stderr says why', file=sys.stderr)\n"
         f"sys.exit({exit_code})\n"
@@ -165,11 +175,20 @@ async def _run(
     rotate: bool = False,
     rotations: list[str] | None = None,
     then: str = "",
+    report: bool = True,
+    events: list[dict] | None = None,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
-    binary, seen = _fake_codex(tmp_path, exit_code=exit_code, rotate=rotate, then=then)
+    binary, seen = _fake_codex(
+        tmp_path,
+        exit_code=exit_code,
+        rotate=rotate,
+        then=then,
+        report=report,
+        events=events,
+    )
 
     async def rotated(signin: str) -> None:
         """Record the refreshed sign-in the run hands back."""
@@ -209,6 +228,36 @@ async def test_a_failed_run_keeps_the_stderr_tail_and_no_report(tmp_path: Path) 
 
     assert (result.exit_code, result.report) == (2, None)
     assert result.error == "stderr says why"
+
+
+async def test_a_run_that_writes_no_report_keeps_the_agents_last_words(
+    tmp_path: Path,
+) -> None:
+    """Codex can exit 0 having written nothing; its last message says why, so the
+    analysis shows that instead of a bare missing report."""
+    said = [
+        {"type": "thread.started", "thread_id": "t1"},
+        {
+            "type": "item.completed",
+            "item": {"id": "i0", "type": "agent_message", "text": "Looking."},
+        },
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i1",
+                "type": "agent_message",
+                "text": "No inputs under the skill.",
+            },
+        },
+        CODEX_EVENTS[-1],
+    ]
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, report=False, events=said
+    )
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "No inputs under the skill."
 
 
 async def test_the_skill_and_its_inputs_land_where_the_row_says(tmp_path: Path) -> None:
