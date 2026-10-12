@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T00:45:42Z"
+timestamp: "2026-10-12T02:10:00Z"
 status: stable
 verified:
   - by: "claude/in-app-plugins"
-    at: "2026-10-12T00:45:42Z"
-    details: "Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
-    method: "Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
+    at: "2026-10-12T02:10:00Z"
+    details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
+    method: "Read the new paragraph against images/plugin-run/Dockerfile, infra/control-plane/dev/plugin_run.tf, infra/gcpbatch/main.tf (ge-plugin- condition) and deploy.yml. Earlier: Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T21:19:24Z"
@@ -1956,3 +1956,9 @@ the same account, as model listing decides) as a new secret version, and writes
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.
+
+The job runs the `plugin-run` image, this release's control-plane image as root, since
+`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
+creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
+`staging/`, no secret role of its own) and the worker's run, read and cancel rights;
+each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
