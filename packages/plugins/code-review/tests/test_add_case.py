@@ -266,6 +266,25 @@ def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
     assert ADD.main([*args, "--private", str(root), "--public", str(tmp_path / "pub")]) == 2
 
 
+@pytest.mark.parametrize(
+    ("state", "merged"), [("MERGED", True), ("OPEN", False), ("CLOSED", False)]
+)
+def test_the_merged_lookup_reads_github_state(monkeypatch, state, merged):
+    """pr_is_merged asks gh for the PR's state and is true only for MERGED."""
+    import subprocess
+
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        """gh pr view --json state, answering as GitHub does."""
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"state": state}), stderr="")
+
+    monkeypatch.setattr(ADD.subprocess, "run", fake_run)
+    assert ADD.pr_is_merged("owner/repo", 7) is merged
+    assert seen == [["gh", "pr", "view", "7", "--repo", "owner/repo", "--json", "state"]]
+
+
 def test_an_open_pull_request_is_refused(tmp_path):
     """A case is a merged change: an open PR's findings and code may still move."""
     root, run = _miner(tmp_path)
