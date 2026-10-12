@@ -457,12 +457,22 @@ async def test_a_report_with_too_many_files_is_refused_before_any_upload(
     """The file-count cap holds before hashing or uploading, as the size caps do."""
     import ge_core.plugin_exec as plugin_exec
 
+    uploaded: list[Path] = []
+    put_file = LocalFileStorage.put_file
+
+    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note each upload, then store it as the adapter does."""
+        uploaded.append(Path(path))
+        return await put_file(self, path, **kwargs)
+
+    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
     monkeypatch.setattr(plugin_exec, "MAX_REPORT_FILES", 1)
 
     result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
 
     assert (result.exit_code, result.report) == (0, None)
     assert result.error == "the report holds more than 1 files"
+    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
 
 
 def test_an_order_staged_by_another_version_is_refused() -> None:
