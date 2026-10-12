@@ -32,6 +32,11 @@ sources:
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
   - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T14:20:00Z"
+    details: "GE analyze review (2026-10-12): the trial page shows GE analyze only for a finished run that GET /jobs/{id} returns to the viewer (submitter or admin)."
+    method: "Read the sentence against TrialRunAnalyze in trial-review.tsx (fetchJob, TERMINAL_JOB_STATUSES), routers/jobs.get_job (submitter-or-admin 404) and services/analyses.resolve_target (viewer_owns, _TERMINAL on upload); trial-run-analyze.test running, pending and unreadable cases failed before and pass after. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "GE analyze (2026-10-12): the analyses paragraph says nothing picks a run for the user any more, and the run-analyses section says the button reads GE analyze and the trial page offers it for its run."
     method: "Read both passages against analyze-control.tsx (default label, the removed AnalyzeTasks and AnalyzeBenchmark), trial-review.tsx (AnalyzeControl on runJobId), workbench.tsx and run-groups-table.tsx; client.test fetchTrialLinks and the analyze-control label tests failed before and pass after. The rest of the note was not re-read."
@@ -1344,7 +1349,9 @@ The transcript read model retains the API's task name for trial-page orientation
 
 The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
 keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
-`GET /trials/{id}`), and a task's finished run offers it in its workbench. The run's newest ready
+`GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. That read 404s for anyone but
+the run's submitter or an admin, so other viewers see no button, as the analysis would not find
+the run. A task's finished run offers it in its workbench. The run's newest ready
 analysis shows that task's suggestions beside its outputs: the file the report's own
 `run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
 the plugin's folder layout stays its own. The runs list's

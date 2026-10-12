@@ -15,9 +15,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The run as `GET /jobs/{id}` returns it to its submitter, at *status*. */
+function run(status: api.PlatformJob["status"]): api.PlatformJob {
+  return { id: RUN_JOB, status } as api.PlatformJob;
+}
+
+/** Render the trial page's GE analyze for a trial in run `RUN_JOB`. */
+function renderControl() {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return render(
+    <QueryClientProvider client={queries}>
+      <TrialRunAnalyze trialId={TRIAL} devUserId="dev-admin" />
+    </QueryClientProvider>,
+  );
+}
+
 it("GE analyze on a trial's page analyzes the run that trial belongs to", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+  vi.spyOn(api, "fetchJob").mockResolvedValue(run("succeeded"));
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
     version: "0.3.0",
@@ -49,6 +65,32 @@ it("offers no GE analyze for a trial with no recorded run", async () => {
   );
 
   await vi.waitFor(() => expect(api.fetchTrialLinks).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(options).not.toHaveBeenCalled();
+});
+
+it.each(["pending", "running"] as const)(
+  "offers no GE analyze while the trial's run is %s, since its report could not be filed",
+  async (status) => {
+    vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+    const job = vi.spyOn(api, "fetchJob").mockResolvedValue(run(status));
+    const options = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
+    renderControl();
+
+    await vi.waitFor(() => expect(job).toHaveBeenCalledWith(RUN_JOB));
+    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+    expect(options).not.toHaveBeenCalled();
+  },
+);
+
+it("offers no GE analyze on a run the viewer cannot read, as the analysis would not find it", async () => {
+  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+  // GET /jobs/{id} answers 404 to anyone but the run's submitter or an admin.
+  const job = vi.spyOn(api, "fetchJob").mockRejectedValue(new Error(`no job ${RUN_JOB}`));
+  const options = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
+  renderControl();
+
+  await vi.waitFor(() => expect(job).toHaveBeenCalledWith(RUN_JOB));
   expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
   expect(options).not.toHaveBeenCalled();
 });

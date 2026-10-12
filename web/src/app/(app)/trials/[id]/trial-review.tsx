@@ -28,8 +28,9 @@ import { TrialGradingRetryControl } from "@/components/trial-grading-retry-contr
 import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
-import { isApiTrialId } from "@/data/client";
+import { fetchJob, isApiTrialId } from "@/data/client";
 import {
+  queryKeys,
   transcriptFromAtif,
   useTrialAssociation,
   useWorkspace,
@@ -44,6 +45,7 @@ import {
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
+import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -72,15 +74,27 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
-/** Present trial identity, retained evidence and grading without conflating access. */
-/** GE analyze for the run (job) this trial belongs to, beside Harbor's Analyze, which reads
- *  the trial alone; it shares the page's cached trial read, so it fetches nothing more. */
+/** GE analyze for the finished run (job) this trial belongs to, beside Harbor's Analyze; its
+ *  read 404s, hiding it, for any viewer but the run's submitter or an admin, as analysis does. */
 export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUserId: string }) {
   const links = useTrialAssociation(trialId, devUserId, true);
   const jobId = links.data?.jobId;
-  return jobId ? <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} /> : null;
+  const run = useQuery({
+    queryKey: queryKeys.job(jobId ?? "", devUserId),
+    queryFn: () => fetchJob(jobId as string),
+    enabled: Boolean(jobId),
+    // A live run is re-read until it ends: an analysis files its report only for a finished run.
+    refetchInterval: (query) =>
+      query.state.status === "success" && !TERMINAL_JOB_STATUSES.has(query.state.data?.status ?? "")
+        ? 5000
+        : false,
+  });
+  return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
+    <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} />
+  ) : null;
 }
 
+/** Present trial identity, retained evidence and grading without conflating access. */
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
