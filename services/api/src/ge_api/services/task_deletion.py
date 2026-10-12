@@ -12,10 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
+    Analysis,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
+    McpIntake,
     RunGroup,
+    RunGroupOperatorRetryRequest,
     RunGroupTask,
     RunPurgePreviewToken,
     Task,
@@ -103,7 +106,15 @@ async def _blockers(session: AsyncSession, task: Task) -> list[str]:
 
 async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[str]:
     """What other people hold of this version: their runs, trials, benchmarks, run
-    groups or imports. The delete never removes or orphans another person's rows."""
+    groups, imports, MCP intakes, or rows on a group the delete would remove."""
+    pinned = sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
+    # `_shrink_run_groups` deletes a group whose only member is this version.
+    sole = (
+        sa.select(RunGroupTask.group_id)
+        .where(RunGroupTask.group_id.in_(pinned))
+        .group_by(RunGroupTask.group_id)
+        .having(sa.func.count() == 1)
+    )
     checks: dict[str, sa.Select] = {
         "runs": sa.select(JobSubmission.job_id).where(
             JobSubmission.task_id == task_id, JobSubmission.submitted_by != owner_id
@@ -124,6 +135,18 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
         .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
         .join(RepoSource, RepoSource.source_id == RepoImport.source_id)
         .where(RepoImportTask.task_id == task_id, RepoSource.owner_id != owner_id),
+        "MCP intakes": sa.select(McpIntake.intake_id).where(
+            McpIntake.task_id == task_id, McpIntake.submitted_by != owner_id
+        ),
+        "analyses": sa.select(Analysis.analysis_id).where(
+            Analysis.group_id.in_(sole), Analysis.submitted_by != owner_id
+        ),
+        "operator retry requests": sa.select(
+            RunGroupOperatorRetryRequest.request_id
+        ).where(
+            RunGroupOperatorRetryRequest.group_id.in_(sole),
+            RunGroupOperatorRetryRequest.submitted_by != owner_id,
+        ),
     }
     held = []
     for label, query in checks.items():

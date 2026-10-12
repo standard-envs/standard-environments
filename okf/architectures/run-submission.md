@@ -942,8 +942,10 @@ slots and executions) and `repo_import_tasks` rows, and the `tasks` row; jobs an
 trials keep their tombstones with `task_id` nulled. Any other reference that would
 block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
 it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
-queued or running run, and any job, trial, benchmark, run group or import of another
-person (`_others`). A job that also ran another task's trial refuses too, since run
+queued or running run, and any job, trial, benchmark, run group, import or MCP intake
+of another person (`_others`), as does another person's analysis or operator retry
+request on a group the delete would remove. The owner's own `task_shares` grants go
+with the version. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
 deleted. The confirm takes the task-identity lock and then the `tasks` row

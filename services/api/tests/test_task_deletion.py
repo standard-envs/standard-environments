@@ -17,12 +17,14 @@ import sqlalchemy as sa
 from ge_api.db.base import Base
 from ge_api.db.tables import (
     AccessGrant,
+    Analysis,
     CustomBenchmark,
     CustomBenchmarkTask,
     Job,
     JobSubmission,
     Listing,
     ListingSampleTask,
+    McpIntake,
     RunGroup,
     RunGroupTask,
     Submission,
@@ -655,3 +657,48 @@ async def test_a_reference_that_lands_before_the_commit_refuses_cleanly(
 
     assert response.status_code == 409, response.text
     assert "preview again" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("held", ["analyses", "MCP intakes"])
+async def test_a_cascade_never_takes_another_persons_rows(
+    client, session, users, held
+) -> None:
+    """Security review (PR task-delete): an analysis another person filed on the group
+    the delete would remove, or their intake on the version, refuses the delete."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    if held == "analyses":
+        group_id = await session.scalar(
+            sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
+        )
+        session.add(
+            Analysis(
+                target_kind="run_group",
+                group_id=group_id,
+                manifest_digest=_digest("analysis"),
+                file_count=1,
+                unpacked_bytes=1,
+                producer="run-analysis",
+                submitted_by=STRANGER,
+            )
+        )
+    else:
+        session.add(
+            McpIntake(
+                submitted_by=STRANGER,
+                repo_url="https://github.com/acme/mcp-server",
+                source_commit="c" * 40,
+                scope="task_scoped",
+                task_id=task_id,
+            )
+        )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert f"1 of other people's {held}" in response.json()["detail"]
+    session.expire_all()
+    assert await session.get(Task, task_id) is not None
