@@ -529,3 +529,24 @@ async def test_a_run_whose_cleanup_fails_keeps_the_benchmark_archived(
     )
     assert kept is not None
     assert await _column(session, RunGroup.group_id, RunGroup.group_id == group_id)
+
+
+async def test_a_regrade_of_a_regrade_goes_with_the_benchmark(
+    client, session, users
+) -> None:
+    """Review: the lineage follows regrades however deep the chain runs."""
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    source, _ = await rounds._trial(session, group, tasks[0])
+    first, _ = await rounds._trial(session, group, tasks[0], member=False)
+    second, _ = await rounds._trial(session, group, tasks[0], member=False)
+    first.source_agent_job_id = source.job_id
+    second.source_agent_job_id = first.job_id
+    await session.flush()
+    chain = sorted(str(job.job_id) for job in (source, first, second))
+
+    preview = (await _preview(client, benchmark)).json()
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert done["outcome"] == "deleted"
+    assert sorted(done["deleted_job_ids"]) == chain
