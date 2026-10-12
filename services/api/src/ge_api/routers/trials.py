@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -1115,7 +1115,11 @@ async def get_trial_analysis_attempt(
     )
 
 
-@router.get("/{trial_id}/analyses/{analysis_id}/report")
+@router.get(
+    "/{trial_id}/analyses/{analysis_id}/report",
+    response_class=Response,
+    responses={200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+)
 async def get_trial_analysis_report(
     principal: CurrentUser,
     session: DbSession,
@@ -1130,16 +1134,16 @@ async def get_trial_analysis_report(
     digest = await retain_analysis_markdown(session, analysis, services.storage)
     size = await services.storage.stat(digest)
 
-    def read() -> bytes:
-        """Verify the document digest while reading its exact bytes."""
+    def read() -> Iterator[bytes]:
+        """Stream verified report bytes without buffering the whole document."""
         with services.storage.open_reader(digest, expected_size=size) as stream:
-            return stream.read()
+            while chunk := stream.read(64 * 1024):
+                yield chunk
 
-    content = await asyncio.to_thread(read)
     timestamp = analysis.created_at.strftime("%Y%m%dT%H%M%SZ")
     filename = f"analysis-{timestamp}-{analysis_id}.md"
-    return Response(
-        content,
+    return StreamingResponse(
+        iterate_in_threadpool(read()),
         media_type="text/markdown",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

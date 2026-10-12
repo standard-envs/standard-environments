@@ -2307,3 +2307,58 @@ async def test_quality_check_is_refused_on_a_remote_lane() -> None:
         await prepare_gate_run(  # type: ignore[arg-type]
             _Session(), job, storage=None, bundle_root=Path("bundles")
         )
+
+
+async def test_cancelled_analysis_records_terminal_history(
+    session, users, bundle_storage, monkeypatch
+) -> None:
+    """Worker cancellation preserves the analysis outcome even without a result file."""
+    from ge_api.db.tables import TrialAnalysis
+
+    source = Trial(
+        trial_id=uuid4(),
+        trial_name="source",
+        task_name="analysis/source",
+        agent_name="nop",
+        submitted_by=OWNER.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    job = JobSubmission(
+        submitted_by=OWNER.user_id,
+        kind="trial_analyze",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "nop", "model_name": "noop"}]},
+        external_ref="analysis-cancelled",
+        environment="docker",
+        credentials=[],
+        gateway_route=None,
+        model_route=None,
+    )
+    session.add_all([source, job])
+    await session.flush()
+    analysis = TrialAnalysis(
+        job_id=job.job_id, source_trial_id=source.trial_id, agent="nop", model="noop"
+    )
+    session.add(analysis)
+    await session.flush()
+    runner = _FakeRunner("sha256:" + "a" * 64)
+    service = _service(session, runner, bundle_storage)
+
+    async def no_output(handle):
+        """A cancelled Harbor process may not have written an aggregate."""
+        raise FileNotFoundError("cancelled before output")
+
+    async def acknowledge(*args):
+        """Leave cleanup to its existing tests after actual terminal recording."""
+        return None
+
+    monkeypatch.setattr(runner, "collect", no_output)
+    monkeypatch.setattr(service, "_cleanup_and_ack_terminal", acknowledge)
+    handle = RunHandle(
+        job_id=job.job_id, status=RunStatus.CANCELLED, external_ref=job.external_ref
+    )
+    await service._finish_terminal(session, job, handle, handle)
+    await session.refresh(analysis)
+    assert analysis.result_recorded_at is not None
+    assert analysis.error == "analysis job cancelled"

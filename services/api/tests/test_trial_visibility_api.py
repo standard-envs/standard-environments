@@ -847,9 +847,10 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
     assert read_back.json() == body
 
 
+@pytest.mark.parametrize("upload_fails", [False, True])
 @pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
-    client, session, corpus, tmp_path, api_app, monkeypatch, environment
+    client, session, corpus, tmp_path, api_app, monkeypatch, environment, upload_fails
 ) -> None:
     """Analysis wrapper contains only scrubbed retained evidence."""
     trial = corpus["benchmark_trial"]
@@ -965,6 +966,15 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     session.add(result_trial)
     await session.flush()
 
+    original_put = api_app.state.services.storage.put_bytes
+
+    async def fail_upload(*args, **kwargs):
+        """Fail only Markdown publication after Harbor has produced its result."""
+        raise OSError("object store unavailable")
+
+    if upload_fails:
+        monkeypatch.setattr(api_app.state.services.storage, "put_bytes", fail_upload)
+
     await record_trial_analysis(
         session,
         job.job_id,
@@ -979,7 +989,9 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     )
 
     assert analysis.bundle_digest is not None
-    assert analysis.report_digest is not None
+    assert (analysis.report_digest is None) is upload_fails
+    assert analysis.result_recorded_at is not None
+    monkeypatch.setattr(api_app.state.services.storage, "put_bytes", original_put)
     assert job.harbor_job_config["tasks"][0]["path"] == f"cas:{analysis.bundle_digest}"
     report = await client.get(
         f"/trials/{trial.trial_id}/analyses/{job.job_id}/report",
@@ -1591,7 +1603,7 @@ async def test_owner_deleted_trial_keeps_audit_without_result_or_analysis(
 
 
 async def test_analysis_defaults_and_timestamped_history(
-    client, session, corpus, tmp_path
+    client, session, corpus, tmp_path, api_app, monkeypatch
 ):
     """A finished analysis permits another run and remains individually readable."""
     trial = corpus["private_trial"]
@@ -1617,16 +1629,45 @@ async def test_analysis_defaults_and_timestamped_history(
     assert history.status_code == 200, history.text
     assert len(history.json()["items"]) == 2
     assert history.json()["items"][0]["created_at"]
+    from contextlib import contextmanager
+
+    original_reader = api_app.state.services.storage.open_reader
+    read_sizes = []
+
+    @contextmanager
+    def bounded_reader(*args, **kwargs):
+        """Assert the download never requests the entire blob at once."""
+        with original_reader(*args, **kwargs) as stream:
+
+            class Reader:
+                """A read-size probe around the real verified stream."""
+
+                def read(self, size=-1):
+                    """Track requested chunks without changing their contents."""
+                    read_sizes.append(size)
+                    return stream.read(size)
+
+            yield Reader()
+
+    monkeypatch.setattr(api_app.state.services.storage, "open_reader", bounded_reader)
     report = await client.get(
         f"{url}/analyses/{job.job_id}/report", headers=as_user(RUNNER)
     )
     assert report.status_code == 200, report.text
     assert "Original result" in report.text
+    assert read_sizes and all(0 < size <= 65536 for size in read_sizes)
     assert "text/markdown" in report.headers["content-type"]
     forbidden = await client.get(
         f"{url}/analyses/{job.job_id}/report", headers=as_user(STRANGER)
     )
     assert forbidden.status_code in (403, 404)
+
+    for suffix in ("", "/report"):
+        mismatched = await client.get(
+            f"/trials/{corpus['benchmark_trial'].trial_id}/analyses/{job.job_id}{suffix}",
+            headers=as_user(RUNNER),
+        )
+        assert mismatched.status_code == 404
 
 
 @pytest.mark.parametrize("funding", ["platform", "byo_api_key"])
@@ -1685,6 +1726,13 @@ async def test_analysis_rebuilds_gateway_route(
             token_id="expired-source-token",
         )
     await session.flush()
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"model": "another-model"},
+        headers=as_user(RUNNER),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "retained model" in refused.text
     response = await client.post(
         f"/trials/{trial.trial_id}/analyze", json={}, headers=as_user(RUNNER)
     )
@@ -1732,3 +1780,113 @@ async def test_analysis_reruns_after_unsuccessful_attempt(
     )
     assert old.json()["status"] == terminal.value
     assert old.json()["error"] == job.last_error
+
+
+async def test_analysis_defaults_belong_to_the_requesting_user(
+    client, session, corpus, tmp_path
+):
+    """An owner's defaults cannot be replaced by an admin's previous analysis."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    trial.agent_name, trial.model_name = "nop", "source-model"
+    await session.flush()
+    first = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "admin-model"},
+        headers=as_user(ADMIN),
+    )
+    assert first.status_code == 202, first.text
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    rerun = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={},
+        headers=as_user(RUNNER),
+    )
+    assert rerun.status_code == 202, rerun.text
+    assert rerun.json()["model"] == "source-model"
+
+
+async def test_analysis_changed_agent_does_not_inherit_source_credential(
+    client, session, corpus, tmp_path, monkeypatch
+):
+    """A changed harness selects its own credential rather than borrowing one."""
+    from types import SimpleNamespace
+
+    from ge_api.services import trial_analysis
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "source key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    credential_id = UUID(credential.json()["credential_id"])
+    source.credentials = [
+        JobCredential(role=CredentialRole.AGENT, credential_id=credential_id)
+    ]
+    await session.flush()
+    seen = []
+
+    async def select(session, **kwargs):
+        """Observe credential defaulting at the existing selection boundary."""
+        seen.append(kwargs["agent_credential_id"])
+        return {CredentialRole.AGENT: SimpleNamespace(credential_id=credential_id)}
+
+    monkeypatch.setattr(trial_analysis, "select_credentials_for_job", select)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "goose",
+            "model": trial.model_name,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+    assert seen == [None]
+
+
+async def test_analysis_spend_refusal_creates_no_attempt(
+    client, session, corpus, tmp_path, api_app, monkeypatch
+):
+    """Admission refuses exhausted spend before creating a durable analysis."""
+    from ge_core.ports.meter import CeilingDecision
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+
+    async def refuse(**kwargs):
+        """Return the cost-meter's normal exhausted-balance decision."""
+        return CeilingDecision(
+            allowed=False, estimated_usd=0, reason="balance exhausted"
+        )
+
+    monkeypatch.setattr(api_app.state.services.meter, "check_ceiling", refuse)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "nop",
+            "model": "noop",
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 402, response.text
+    assert "balance exhausted" in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 0
+    )
+
+
+def test_analysis_report_openapi_matches_markdown(api_app):
+    """Generated clients see the download's actual media type."""
+    response = api_app.openapi()["paths"][
+        "/trials/{trial_id}/analyses/{analysis_id}/report"
+    ]["get"]["responses"]["200"]
+    assert set(response["content"]) == {"text/markdown"}

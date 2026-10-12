@@ -1333,3 +1333,5 @@ analysis shows that task's suggestions beside its outputs: the file the report's
 the plugin's folder layout stays its own. The runs list's
 opened run group offers Analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
+
+Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.

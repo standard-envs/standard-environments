@@ -34558,8 +34558,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"

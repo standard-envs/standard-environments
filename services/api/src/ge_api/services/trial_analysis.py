@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Sequence
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +60,8 @@ from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
+
+logger = logging.getLogger(__name__)
 
 TRIAL_ANALYZE_KIND = "trial_analyze"
 
@@ -133,12 +136,13 @@ async def _resolve_analysis_credential(
     source_job: JobSubmission,
     credential_id: UUID | None,
     submitted_by: str,
+    source_agent: str | None = None,
 ) -> UUID | None:
     """The one credential id this analysis will use (None for `nop`), resolved
     once before the duplicate check so launch and comparison cannot disagree."""
     if agent == "nop":
         return None
-    if credential_id is None and agent == trial.agent_name:
+    if credential_id is None and agent == (source_agent or trial.agent_name):
         credential_id = source_job.credential_for(CredentialRole.AGENT)
     try:
         selected = await select_credentials_for_job(
@@ -266,7 +270,11 @@ async def enqueue_trial_analysis(
         return active
     previous = await session.scalar(
         sa.select(TrialAnalysis)
-        .where(TrialAnalysis.source_trial_id == trial_id)
+        .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
+        .where(
+            TrialAnalysis.source_trial_id == trial_id,
+            JobSubmission.submitted_by == submitted_by,
+        )
         .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
         .limit(1)
     )
@@ -366,9 +374,9 @@ async def enqueue_trial_analysis(
             agent=agent,
             trial=trial,
             source_job=target_job,
-            credential_id=credential_id
-            or target_job.credential_for(CredentialRole.AGENT),
+            credential_id=credential_id,
             submitted_by=submitted_by,
+            source_agent=previous.agent if previous else trial.agent_name,
         )
 
     if meter is not None:
@@ -562,23 +570,6 @@ async def trial_analysis_readiness(
     )
 
 
-def read_trial_analysis_report(
-    paths: Sequence[Path],
-) -> tuple[dict | None, str | None]:
-    """Read and scrub the first retained analysis report in authority order."""
-    result_path = next((path for path in paths if path.is_file()), None)
-    if result_path is None:
-        return None, "analysis result invalid: result artifact is missing"
-    try:
-        value = json.loads(scrub(result_path.read_text()))
-    except (OSError, json.JSONDecodeError) as exc:
-        detail = exc.msg if isinstance(exc, json.JSONDecodeError) else "unreadable file"
-        return None, f"analysis result invalid: malformed JSON: {detail}"
-    if not isinstance(value, dict):
-        return None, "analysis result invalid: result is not an object"
-    return value, None
-
-
 async def prepare_trial_analysis(
     session: AsyncSession,
     job: JobSubmission,
@@ -753,7 +744,10 @@ async def record_trial_analysis(
     analysis.report = report
     analysis.result_recorded_at = datetime.now(UTC)
     if storage is not None:
-        await retain_analysis_markdown(session, analysis, storage)
+        try:
+            analysis.report_digest = await _publish_analysis_markdown(analysis, storage)
+        except Exception:  # noqa: BLE001 -- JSON is durable; report GET retries publication
+            logger.exception("Markdown publication deferred for analysis %s", job_id)
     await session.flush()
 
 
@@ -821,9 +815,16 @@ async def retain_analysis_markdown(
 ) -> str:
     """Publish once, including historical reports, then retain their CAS reference."""
     if analysis.report_digest is None:
-        stored = await storage.put_bytes(
-            analysis_markdown(analysis).encode(), content_type="text/markdown"
-        )
-        analysis.report_digest = stored.digest
+        analysis.report_digest = await _publish_analysis_markdown(analysis, storage)
         await session.flush()
     return analysis.report_digest
+
+
+async def _publish_analysis_markdown(
+    analysis: TrialAnalysis, storage: ObjectStorage
+) -> str:
+    """Publish report bytes without changing the database transaction."""
+    stored = await storage.put_bytes(
+        analysis_markdown(analysis).encode(), content_type="text/markdown"
+    )
+    return stored.digest
