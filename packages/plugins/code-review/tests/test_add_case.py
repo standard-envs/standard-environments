@@ -378,6 +378,24 @@ def test_writing_a_public_source_case_again_changes_nothing(tmp_path):
     assert [c["slug"] for c in registry["cases"]].count("vo-x720") == 1
 
 
+def test_republishing_replaces_the_public_tasks_with_no_stale_file_left(tmp_path):
+    """A file the regeneration dropped must not survive in the public copy."""
+    root = _private_root(tmp_path)
+    sources = _public_source(tmp_path, root)
+    public = tmp_path / "public"
+    for evals in ADD.EVAL_FOLDERS:
+        (root / evals / "vo-x9").mkdir(parents=True)
+        (root / evals / "vo-x9" / "task.toml").write_text("new\n")
+        (public / evals / "vo-x9").mkdir(parents=True)
+        (public / evals / "vo-x9" / "task.toml").write_text("old\n")
+        (public / evals / "vo-x9" / "obsolete.md").write_text("gone\n")
+    ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
+    for evals in ADD.EVAL_FOLDERS:
+        names = sorted(p.name for p in (public / evals / "vo-x9").iterdir())
+        assert names == ["task.toml"]
+        assert (public / evals / "vo-x9" / "task.toml").read_text() == "new\n"
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""
