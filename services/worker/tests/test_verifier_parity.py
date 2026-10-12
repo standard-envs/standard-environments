@@ -470,3 +470,26 @@ def test_the_built_image_names_a_failed_claude_judges_reason() -> None:
         check=False,
     )
     assert completed.stdout.strip() == "Prompt is too long", completed.stderr
+
+
+@pytest.mark.docker
+@requires_parity_image
+def test_the_built_image_installs_the_litellm_uv_lock_resolves() -> None:
+    """Review (PR 885): the Dockerfile text holding the pin does not prove the image
+    installed it; the image's own provenance file must name the locked version."""
+    completed = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "cat",
+            PARITY_IMAGE,
+            "/etc/ge-verifier.json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    installed = json.loads(completed.stdout)["packages"]["litellm"]
+    assert installed == _build_script().locked_litellm_version()
