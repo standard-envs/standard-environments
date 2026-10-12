@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +56,7 @@ _KEY_FILE = ".plugin-api-key"
 #: What one report may hold; filing applies the same caps, so nothing past them uploads.
 MAX_REPORT_FILES = 5_000
 MAX_REPORT_BYTES = 64 * 1024 * 1024
+MAX_COMPARISON_SNAPSHOT_BYTES = 32 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 REPORT_FILE_LIMITS = {"metrics.json": 16 * 1024 * 1024}
 #: Exports the key file as the row's env name, then runs the CLI.
@@ -600,6 +602,15 @@ def execution_timeout(found: Plugin) -> int:
     return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
 
 
+def comparison_snapshot_digest(path: Path) -> str:
+    """Capture staged comparison identity before any analyst can alter its HOME."""
+    with path.open("rb") as source:
+        raw = source.read(MAX_COMPARISON_SNAPSHOT_BYTES + 1)
+    if len(raw) > MAX_COMPARISON_SNAPSHOT_BYTES:
+        raise ValueError("comparison snapshot exceeds 32 MiB")
+    return hashlib.sha256(raw).hexdigest()
+
+
 async def final_check(
     found: Plugin,
     *,
@@ -610,17 +621,22 @@ async def final_check(
     launcher: Path,
     logs: Path,
     material: Sequence[str] = (),
+    comparison_sha256: str | None = None,
 ) -> str | None:
     """Why the plugin's own check refuses the report, or None when it passes or there
     is none; run sandboxed without egress, from a fresh copy of the skill."""
     if not found.report.check:
-        return None
+        return (
+            "comparison snapshot requires a final check" if comparison_sha256 else None
+        )
     # The agent could edit the skill it ran; the check runs this image's untouched copy
     # of the skill, without the staged inputs, which may be gigabytes.
     fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
     copy_skill(found, fresh)
     fields = {"skill_dir": str(fresh), "out": str(out)}
     argv = [part.format(**fields) for part in found.report.check]
+    if comparison_sha256 is not None:
+        env = {**env, "GE_COMPARISON_SNAPSHOT_SHA256": comparison_sha256}
     said = logs / "check.txt"
     with said.open("wb") as output:
         process = await asyncio.create_subprocess_exec(
@@ -710,6 +726,13 @@ async def run_plugin(
     try:
         skills = home / row.run.skills_dir
         await storage.materialise_dir(skill[0], skills)
+        comparison_sha256 = (
+            comparison_snapshot_digest(
+                skills / skill[1] / found.inputs.folder / "comparison.json"
+            )
+            if order.target == "comparison"
+            else None
+        )
         out = home / found.report.folder
         out.mkdir()
         env = {**child_env(row, home), "PATH": SANDBOX_PATH}
@@ -793,6 +816,7 @@ async def run_plugin(
                 launcher=launcher,
                 logs=logs,
                 material=material,
+                comparison_sha256=comparison_sha256,
             )
             if failed is not None:
                 return PluginResult(exit_code=0, usage=usage, error=failed)

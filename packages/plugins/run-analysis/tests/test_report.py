@@ -425,3 +425,22 @@ def test_behavior_observations_survive_csv_and_metrics_exports(analyzed, out, ca
     metrics = json.loads((out / "metrics.json").read_text())
     execution = next(row for row in metrics["executions"] if row["task_id"] == TASK_PASSED_ONCE)
     assert execution["findings"]["observations"] == [observation]
+
+
+def test_missing_grade_is_counted_separately_from_execution_failure(analyzed, out):
+    """Ungraded evidence changes neither scored reward means nor execution failure counts."""
+    index = ra_common.load_index(out)
+    tasks = list(index["tasks"])
+    before = ra_report.Run(out).stats(tasks)
+    original = index["executions"][0]
+    index["executions"].append(
+        {**original, "execution_id": "ungraded-test", "outcome": "ungraded", "passed": False, "reward": None}
+    )
+    (out / ra_common.INDEX_NAME).write_text(json.dumps(index), encoding="utf-8")
+    run = ra_report.Run(out)
+    after = run.stats(tasks)
+    assert after["ungraded"] == 1
+    assert after["failed"] == before["failed"]
+    assert after["scored"] == before["scored"]
+    assert after["mean_scored_reward"] == before["mean_scored_reward"]
+    assert "| Executions ungraded | 1 |" in run.stats_markdown(tasks)

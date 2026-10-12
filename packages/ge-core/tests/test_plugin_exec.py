@@ -1583,3 +1583,116 @@ async def test_large_metrics_file_is_published_within_its_own_limit(
     assert metrics.size == len(expected)
     assert metrics.digest is not None
     assert await storage.get_bytes(metrics.digest) == expected
+
+
+@pytest.mark.parametrize("tamper", ["none", "snapshot", "mode"])
+async def test_comparison_final_check_pins_pre_agent_snapshot(
+    tmp_path: Path, tamper: str
+) -> None:
+    """Writable evidence and matching markers cannot replace the trusted snapshot."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found = _with_check(_shipped(), REAL_CHECK)
+    sources = []
+    for identifier, reward in (("a", 0), ("b", 1)):
+        sources.append(
+            {
+                "analysis_id": identifier,
+                "manifest_digest": "sha256:" + identifier * 64,
+                "files": {
+                    "metrics.json": json.dumps(
+                        {
+                            "schema": 1,
+                            "extractor_version": 1,
+                            "executions": [
+                                {
+                                    "task_id": "task",
+                                    "task_name": "Task",
+                                    "model": "m",
+                                    "harness": "codex",
+                                    "outcome": "scored",
+                                    "reward": reward,
+                                }
+                            ],
+                        }
+                    ),
+                    "SUMMARY.md": "# Source",
+                    "recommendations.json": "{}",
+                },
+            }
+        )
+    snapshot = json.dumps({"baseline_analysis_id": "a", "sources": sources}).encode()
+    comparison = await storage.put_bytes(snapshot)
+    recorded = await storage.put_bytes(b'{"round": "r1"}')
+    skill = await publish_skill(
+        found,
+        storage,
+        [
+            LayerEntry(
+                "comparison.json", comparison.digest, len(snapshot), mode=REGULAR_MODE
+            ),
+            LayerEntry("recorded/round.json", recorded.digest, 15, mode=REGULAR_MODE),
+        ],
+    )
+    then = (
+        "import hashlib\n"
+        "sys.path.insert(0, str(skill / 'scripts'))\n"
+        "import ra_compare, ra_common\n"
+        "ra_compare.prepare(skill / 'inputs', out)\n"
+        "snapshot = json.loads((out / 'raw/comparison.json').read_text())\n"
+        + (
+            "metrics = json.loads(snapshot['sources'][1]['files']['metrics.json'])\n"
+            "metrics['executions'][0]['reward'] = 0\n"
+            "snapshot['sources'][1]['files']['metrics.json'] = json.dumps(metrics)\n"
+            "raw = json.dumps(snapshot).encode()\n"
+            "(out / 'raw/comparison.json').write_bytes(raw)\n"
+            "(skill / 'inputs/comparison.json').write_bytes(raw)\n"
+            "digest = hashlib.sha256(raw).hexdigest()\n"
+            "(skill / 'inputs/comparison.sha256').write_text(digest)\n"
+            "(out / 'raw/comparison.sha256').write_text(digest)\n"
+            if tamper == "snapshot"
+            else ""
+        )
+        + (
+            "(out / 'run.json').write_text('{\"mode\": \"jobs\"}')\n"
+            if tamper == "mode"
+            else ""
+        )
+        + "fingerprint = ra_common.fingerprint(json.dumps(snapshot, sort_keys=True))\n"
+        "stamp = ra_common.marker(fingerprint)\n"
+        "(out / 'SUMMARY.md').write_text('# Comparison\\n' + stamp)\n"
+    )
+    binary, _ = _fake_codex(tmp_path, report=False, then=then)
+    result = await run_plugin(
+        _order(skill, CredentialKind.SIGNIN).model_copy(
+            update={"target": "comparison", "target_ids": ("a", "b")}
+        ),
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+    )
+    if tamper != "none":
+        assert result.report is None
+        assert result.error and "snapshot" in result.error
+    else:
+        assert result.error is None
+        assert result.report is not None
+        entries = decode_layer_manifest(await storage.get_bytes(result.report))
+        metrics_entry = next(entry for entry in entries if entry.path == "metrics.json")
+        metrics = json.loads(await storage.get_bytes(metrics_entry.digest))
+        assert metrics["comparisons"][0]["mean_paired_delta"] == 1
+
+
+def test_trusted_comparison_snapshot_capture_is_bounded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The trusted process refuses oversized snapshots before launching an analyst."""
+    from ge_core import plugin_exec
+
+    path = tmp_path / "comparison.json"
+    path.write_bytes(b" " * 17)
+    monkeypatch.setattr(plugin_exec, "MAX_COMPARISON_SNAPSHOT_BYTES", 16)
+    with pytest.raises(ValueError, match="snapshot exceeds"):
+        plugin_exec.comparison_snapshot_digest(path)

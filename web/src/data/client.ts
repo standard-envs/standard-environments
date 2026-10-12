@@ -188,6 +188,7 @@ export const trialWireSchema = z.object({
   model_name: z.string().nullable(),
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
   resolved_model_name: z.string().nullable().optional().default(null),
+  reasoning_effort: z.string().nullable().optional().default(null),
   /* Harbor's agent_info.version: a pinned release, else the version it detected. */
   agent_version: z.string().nullable().optional().default(null),
   /* The CLI's own trajectory report, checked against a pinned release. */

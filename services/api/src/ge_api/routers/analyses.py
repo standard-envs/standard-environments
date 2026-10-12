@@ -371,6 +371,8 @@ async def read_launch_options(
 
 async def _comparison_admission(body: PluginRunLaunch) -> AsyncIterator[None]:
     """Acquire before authentication SQL; release after all request sessions close."""
+    # Authentication can itself open SQL; moving CurrentUser here would let waiters
+    # exhaust the pool. Authentication refusals unwind this slot immediately.
     if body.analysis_ids:
         async with comparison_admission_slots():
             yield

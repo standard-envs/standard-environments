@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from collections import defaultdict
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import ra_common
+
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 
 
 def configuration(entry: dict[str, Any]) -> str:
@@ -92,8 +95,10 @@ def calculate(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 def prepare(inputs: Path, out: Path) -> dict[str, Any]:
     """Stage source snapshots and a brief that separates measured changes from causal claims."""
-    snapshot = json.loads((inputs / "comparison.json").read_text())
-    ra_common.write_json(out / "raw" / "comparison.json", snapshot)
+    raw = (inputs / "comparison.json").read_bytes()
+    snapshot = json.loads(raw)
+    (out / "raw").mkdir(parents=True, exist_ok=True)
+    (out / "raw" / "comparison.json").write_bytes(raw)
     ra_common.write_json(
         out / "run.json",
         {
@@ -125,9 +130,15 @@ Ground recommendation verdicts in the source reports. Use cant_tell when evidenc
     return {"out": str(out), "mode": "comparison", "brief": str(out / "briefs" / "comparison.md")}
 
 
-def finish(out: Path) -> dict[str, Any]:
+def finish(out: Path, expected_sha256: str | None = None) -> dict[str, Any]:
     """Recompute comparison numbers and require a summary tied to the exact source snapshot."""
-    snapshot = json.loads((out / "raw" / "comparison.json").read_text())
+    with (out / "raw" / "comparison.json").open("rb") as source:
+        raw = source.read(MAX_SNAPSHOT_BYTES + 1)
+    if len(raw) > MAX_SNAPSHOT_BYTES:
+        raise ra_common.Fatal("comparison snapshot exceeds 32 MiB")
+    if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ra_common.Fatal("comparison snapshot differs from the trusted staged input")
+    snapshot = json.loads(raw)
     metrics = calculate(snapshot)
     ra_common.write_json(out / "metrics.json", metrics)
     buffer = io.StringIO()

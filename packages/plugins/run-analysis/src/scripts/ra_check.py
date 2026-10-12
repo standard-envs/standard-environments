@@ -166,7 +166,10 @@ def check_analysis(
             if error_type:
                 problems.append(f"{where} passed, so its error_type must be empty")
         elif error_type is None:
-            problems.append(f"{where} did not pass and needs an error_type, one of: {', '.join(registry)}")
+            problems.append(
+                f"{where} has no recorded pass and needs an error_type "
+                f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
+            )
         elif error_type not in registry:
             problems.append(f"{where} has error_type `{error_type}`, which is not one of: {', '.join(registry)}")
         elif error_type == "unknown" and not str(entry.get("error_reason") or "").strip():

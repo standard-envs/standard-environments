@@ -1549,3 +1549,45 @@ async def test_comparison_slots_precede_auth_sql_and_session_checkout(
         _launch(client, analysis_ids=source_ids, baseline_analysis_id=source_ids[0]), 2
     )
     assert retry.status_code == 404
+
+
+async def test_comparison_auth_refusals_release_slots_before_launch(
+    client, api_app, monkeypatch
+) -> None:
+    """Repeated authentication refusals cannot leak either admission slot."""
+    import asyncio
+    from uuid import uuid4
+
+    from ge_api.comparison_limits import comparison_admission_slots
+    from ge_api.deps import get_session
+
+    async def unauthenticated(headers):
+        """An identity provider refuses a missing or invalid credential."""
+        return None
+
+    async def forbidden_session():
+        """Unauthenticated requests must never reach the route session."""
+        raise AssertionError("unauthenticated launch opened its route session")
+
+    monkeypatch.setattr(
+        api_app.state.services.identity, "authenticate", unauthenticated
+    )
+    monkeypatch.setitem(api_app.dependency_overrides, get_session, forbidden_session)
+    source_ids = [str(uuid4()), str(uuid4())]
+    for _ in range(3):
+        response = await asyncio.wait_for(
+            client.post(
+                "/analyses/launch",
+                json={
+                    "analysis_ids": source_ids,
+                    "baseline_analysis_id": source_ids[0],
+                },
+            ),
+            2,
+        )
+        assert response.status_code == 401
+    slots = comparison_admission_slots()
+    for _ in range(2):
+        await asyncio.wait_for(slots.acquire(), 2)
+    slots.release()
+    slots.release()

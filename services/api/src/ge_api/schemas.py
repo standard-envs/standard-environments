@@ -2269,6 +2269,8 @@ class TrialRead(ORMModel):
     #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
     #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
     resolved_model_name: str | None = None
+    #: Public-safe effort from this trial's retained configuration, not its job.
+    reasoning_effort: str | None = None
     #: The CLI's own version report; null where the trajectory only echoes a pin.
     reported_agent_version: str | None = None
     #: A pinned release checked against that report; null when unpinned.

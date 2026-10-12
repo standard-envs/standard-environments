@@ -264,3 +264,38 @@
   status: pass
   method: "Scoped reread against criterion identity projection/aggregation, hosted report selection, standard/private copy and staged predecessor bundle regression; unrelated sections and hosted behavior not reverified."
   details: "Document stable criterion identities, hosted report selection and private-first trace scope with predecessor publication coverage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:31:19Z"
+  kind: reread
+  status: pass
+  method: "Read affected comparison staging/publication and measurement parity paragraphs against plugin_exec, ra_compare, ra_report, ra_fetch, trial_projection and web measurement projections; verified focused exploit and shared-outcome tests. Other paragraphs were not re-read."
+  details: "Host-held original snapshot digest gates numerical publication; 32 MiB serialized snapshot cap; trial effort projection, shared outcome rules, ungraded counts, full reward histogram and unavailable capability metadata."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:31:19Z"
+  kind: reread
+  status: pass
+  method: "Read affected comparison staging/publication and measurement parity paragraphs against plugin_exec, ra_compare, ra_report, ra_fetch, trial_projection and web measurement projections; verified focused exploit and shared-outcome tests. Other paragraphs were not re-read."
+  details: "Host-held original snapshot digest gates numerical publication; 32 MiB serialized snapshot cap; trial effort projection, shared outcome rules, ungraded counts, full reward histogram and unavailable capability metadata."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:32:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial, reasoning and client.ts. The wire diff only adds nullable trial reasoning_effort; endpoint routing, authoring and existing model effort selection are unchanged. Other note content was not re-read."
+  details: "Shared client.ts trial response projection only; no relay or Skill2Env behavior change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:32:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial, reasoning and client.ts. The wire diff only adds nullable trial reasoning_effort; endpoint routing, authoring and existing model effort selection are unchanged. Other note content was not re-read."
+  details: "Shared client.ts trial response projection only; no relay or Skill2Env behavior change."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:33:23Z"
+  kind: reread
+  status: pass
+  method: "Read authentication admission paragraph against get_current_user, API-key/OIDC identity and comparison dependency ordering; ran 401 slot-release and held-SQL-session regressions. Other paragraphs not re-read in this addition."
+  details: "Documented why authentication remains inside comparison admission and that authentication refusals release slots without launching."

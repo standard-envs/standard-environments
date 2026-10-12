@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { fetchAnalyses, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -144,4 +144,12 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
     expect(screen.getByText(/Indexed trial measurements and saved report metrics/)).toBeInTheDocument();
     expect(screen.queryByText(/trace behavior load automatically/)).not.toBeInTheDocument();
   }
+});
+
+
+it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
+  vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
+  mount();
+  expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
+  expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
 });

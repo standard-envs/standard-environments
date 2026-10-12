@@ -15,9 +15,9 @@ function row(id: string, reward: number | null, outcome = "scored"): ExecutionMe
 }
 
 /** Mount with independent query caches for each test. */
-function mount(criteria: ExecutionMetrics["criteria"] = []) {
+function mount(criteria: ExecutionMetrics["criteria"] = [], rewards?: number[]) {
   const runs: ObservedRun[] = [
-    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => row(`reward-${i}`, reward)) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
     { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
   ];
   return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
@@ -66,4 +66,12 @@ it("aggregates criteria by dimension and id, leaving identityless legacy scores 
   expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
   expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
+});
+
+
+it("includes rewards outside the unit interval in the distribution", () => {
+  mount([], [-2, 0, 0.5, 1, 3, 100]);
+  expect(screen.getByRole("button", { name: "Below 0 1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Above 1 2" })).toBeInTheDocument();
+  expect(screen.getByText(/6 scored executions · raw reward/, { selector: "p" })).toBeInTheDocument();
 });

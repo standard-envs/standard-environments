@@ -1,0 +1,148 @@
+[
+  {
+    "name": "graded-timeout",
+    "trial": {
+      "exception_type": "AgentTimeoutError",
+      "reward": 0.5,
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "scored"
+  },
+  {
+    "name": "explicit-failure",
+    "trial": {
+      "attempt_outcome": "failed",
+      "reward": 0.5,
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
+  },
+  {
+    "name": "structured-failure",
+    "trial": {
+      "attempt_failure": {
+        "phase": "agent",
+        "code": "crash",
+        "message": null,
+        "retryable": false
+      },
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
+  },
+  {
+    "name": "errored-reward",
+    "trial": {
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": null,
+          "status": "errored",
+          "error": "judge"
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
+  },
+  {
+    "name": "mixed-rewards",
+    "trial": {
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        },
+        {
+          "dimension": "other",
+          "value": null,
+          "status": "errored",
+          "error": "judge"
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
+  },
+  {
+    "name": "missing-rewards",
+    "trial": {
+      "rewards": []
+    },
+    "job_status": "succeeded",
+    "outcome": "ungraded"
+  },
+  {
+    "name": "missing-value",
+    "trial": {
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": null,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "ungraded"
+  },
+  {
+    "name": "ungraded-exception",
+    "trial": {
+      "rewards": [],
+      "exception_type": "AgentTimeoutError"
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
+  },
+  {
+    "name": "failed-job",
+    "trial": {
+      "rewards": []
+    },
+    "job_status": "failed",
+    "outcome": "failed"
+  },
+  {
+    "name": "graded-failed-job",
+    "trial": {
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "failed",
+    "outcome": "scored"
+  }
+]

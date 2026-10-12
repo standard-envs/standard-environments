@@ -61,15 +61,15 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
-      const scored = trial.rewards.some((r) => r.status === "scored") && !trial.rewards.some((r) => r.status === "errored");
-      const failed = trial.attempt_outcome === "failed" || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
+      const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
+      const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || trial.rewards.some((r) => r.status === "errored") || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
       /** Read only explicit scored reward dimensions. */
       const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
       const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), trial.criterion_results.filter((c) => c.dimension === "recall").map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name ?? trial.resolved_model_name,
-        configuration: { ...base.configuration, agent_version: target?.harnessVersion ?? trial.agent_version,
+        configuration: { ...base.configuration, reasoning_effort: target?.reasoningEffort ?? trial.reasoning_effort, agent_version: target?.harnessVersion ?? trial.agent_version,
           model_provider: trial.model_provider, resolved_model_name: trial.resolved_model_name,
           reported_agent_version: trial.reported_agent_version, judge: target?.judge ?? trial.judge },
         started_at: trial.started_at, finished_at: trial.finished_at,

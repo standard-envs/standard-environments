@@ -116,8 +116,9 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
         {pairs.length ? <table className="w-full text-left text-sm"><thead><tr><th>Task</th><th>Capability</th><th>Baseline mean</th><th>Candidate mean</th><th>Delta</th></tr></thead><tbody>{pairs.map((p) => <tr key={p.taskId}><td>{p.name}{p.draftChanged ? " · draft changed" : ""}</td><td>{p.capability}</td><td>{value(p.before)}</td><td>{value(p.after)}</td><td className={p.delta < 0 ? "text-err" : "text-accent"}>{p.delta > 0 ? "+" : ""}{value(p.delta)}</td></tr>)}</tbody></table> : null}
       </> : baseline ? <p className="text-sm text-muted">Choose a baseline configuration to calculate task changes.</p> : null}
       <details><summary>Capabilities, tools and metric coverage</summary><div className="space-y-4 py-3 text-sm">
-        <table className="w-full text-left"><thead><tr><th>Capability</th><th>Scored attempts</th><th>Mean reward</th></tr></thead><tbody>{[...new Set(own.map((e) => e.capability ?? "Unclassified"))].sort().map((capability) => {
-          const rows = own.filter((e) => (e.capability ?? "Unclassified") === capability);
+        {own.some((e) => !e.capability) ? <p>Capability metadata unavailable for {own.filter((e) => !e.capability).length} executions.</p> : null}
+        <table className="w-full text-left"><thead><tr><th>Capability</th><th>Scored attempts</th><th>Mean reward</th></tr></thead><tbody>{[...new Set(own.flatMap((e) => e.capability ? [e.capability] : []))].sort().map((capability) => {
+          const rows = own.filter((e) => e.capability === capability);
           return <tr key={capability}><td>{capability}</td><td>{rows.filter((e) => e.outcome === "scored" && e.reward != null).length}/{rows.length}</td><td>{value(scoredMean(rows))}</td></tr>;
         })}</tbody></table>
         <table className="w-full text-left"><thead><tr><th>Tool</th><th>Recorded calls</th></tr></thead><tbody>{Object.entries(own.reduce<Record<string, number>>((tools, e) => {

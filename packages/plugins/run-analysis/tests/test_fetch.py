@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import ra_common
@@ -126,7 +127,7 @@ def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
 @pytest.mark.parametrize(
     "change, outcome",
     [
-        ({"exception_type": "RewardFileNotFoundError"}, "failed"),
+        ({"exception_type": "RewardFileNotFoundError", "reward": None, "rewards": []}, "failed"),
         ({"attempt_outcome": "failed"}, "failed"),
         (
             {
@@ -144,7 +145,7 @@ def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
             },
             "failed",
         ),
-        ({"reward": None, "rewards": []}, "failed"),
+        ({"reward": None, "rewards": []}, "ungraded"),
         (
             {
                 "reward": 0.0,
@@ -681,3 +682,13 @@ def test_a_draft_run_in_a_job_selection_is_left_out_and_named():
 
     assert [e["job_id"] for e in index["executions"]] == [job_id]
     assert index["jobs_without_task"] == [draft]
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures" / "execution_outcomes.json").read_text()),
+    ids=lambda case: case["name"],
+)
+def test_indexed_outcome_contract(case):
+    """Share execution classification cases with the indexed browser projection."""
+    assert ra_fetch.outcome_of(case["trial"], case["job_status"]) == case["outcome"]

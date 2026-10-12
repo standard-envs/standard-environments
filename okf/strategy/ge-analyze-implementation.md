@@ -304,7 +304,8 @@ Comparison launch refuses failed or cancelled source reports immediately. Queued
 sources still wait in the existing workflow. The API's two comparison request slots
 are acquired before authentication and request-session SQL and held through cleanup,
 so waiting comparisons do not occupy database connections or advisory locks. Ordinary
-analysis launches do not take a comparison slot.
+analysis launches do not take a comparison slot. Authentication itself can open SQL,
+so it remains inside the bound; a 401 releases its slot without entering launch.
 
 Criterion charts group recorded dimension/criterion IDs and keep display names
 separate. Both indexed and saved projections carry those identities; old scores
@@ -315,3 +316,22 @@ Standard benchmark copy describes indexed and saved metrics; automatic trace
 enrichment and the richer dashboard remain custom-benchmark features. A staging
 regression materializes the published skill and verifies predecessor recommendations
 and the authoritative source report ID; removing that bundle entry fails the test.
+
+
+## Indexed and saved measurement parity
+
+Both projections classify explicit attempt failures and errored rewards as failed,
+then accept valid grades (including graded timeouts), then classify remaining
+exceptions or failed jobs as failed. A trial without a grade or failure is ungraded
+and is counted separately in saved reports. A shared fixture checks these cases.
+The trial API exposes only the public-safe retained reasoning effort, allowing
+multi-target jobs to preserve separate low/high configurations without extra queries.
+Reward histograms retain values below zero and above one. Missing capability metadata
+is unavailable and omitted from capability aggregates until a report supplies it.
+
+Comparison numerical integrity is checked against the original staged bytes: the
+trusted runner captures their SHA-256 before the analyst starts, keeps it in host
+memory, and supplies it only to the fresh final check. Writable snapshot/checksum
+files and matching summary markers cannot authorize different numbers. Serialized
+snapshots are capped at 32 MiB, including JSON escaping. This does not remove the
+separately accepted TM-30 credentialed-agent prompt-injection risk.

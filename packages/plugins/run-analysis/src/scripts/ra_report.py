@@ -8,6 +8,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -114,6 +115,7 @@ class Run:
             "executions": len(executions),
             "scored": sum(e["outcome"] == "scored" for e in executions),
             "failed": sum(e["outcome"] == "failed" for e in executions),
+            "ungraded": sum(e["outcome"] == "ungraded" for e in executions),
             "passed": sum(e["passed"] for e in executions),
             "mean_scored_reward": round(sum(rewards) / len(rewards), 4) if rewards else None,
             "rounds": {number: {"executions": ran, "passed": won} for number, (ran, won) in sorted(rounds.items())},
@@ -129,6 +131,7 @@ class Run:
             f"| Executions that ran | {s['executions']} |",
             f"| Executions scored | {s['scored']} |",
             f"| Executions failed | {s['failed']} |",
+            f"| Executions ungraded | {s['ungraded']} |",
             f"| Executions passed | {s['passed']} |",
             f"| Mean reward of scored executions | {s['mean_scored_reward']} |",
             "",
@@ -499,10 +502,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    if ra_common.load_index(args.out).get("mode") == "comparison":
+    comparison_sha256 = os.environ.get("GE_COMPARISON_SNAPSHOT_SHA256")
+    mode = ra_common.load_index(args.out).get("mode")
+    if comparison_sha256 is not None and mode != "comparison":
+        raise ra_common.Fatal("comparison snapshot requires a comparison report")
+    if mode == "comparison":
         import ra_compare
 
-        payload = ra_compare.finish(args.out)
+        payload = ra_compare.finish(args.out, expected_sha256=comparison_sha256)
         emit(payload, args.json, payload["problems"] or ["comparison complete"])
         return EXIT_FINDINGS if payload["problems"] else EXIT_OK
     run = Run(args.out)

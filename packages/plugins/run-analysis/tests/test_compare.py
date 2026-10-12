@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 import ra_common
 import ra_compare
 import ra_fetch
@@ -102,3 +103,14 @@ def test_browser_and_saved_comparison_share_paired_contract():
     assert (matched[0]["baseline_draft_revisions"] != matched[0]["candidate_draft_revisions"]) == fixture["expected"][
         "draft_changed"
     ]
+
+
+def test_final_check_refuses_oversized_snapshot_before_writing_metrics(tmp_path, monkeypatch):
+    """Bound the untrusted raw input even when its checksum file was replaced."""
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw/comparison.json").write_bytes(b" " * 17)
+    (tmp_path / "metrics.json").write_text("unchanged")
+    monkeypatch.setattr(ra_compare, "MAX_SNAPSHOT_BYTES", 16)
+    with pytest.raises(ra_common.Fatal, match="snapshot exceeds"):
+        ra_compare.finish(tmp_path, expected_sha256="0" * 64)
+    assert (tmp_path / "metrics.json").read_text() == "unchanged"

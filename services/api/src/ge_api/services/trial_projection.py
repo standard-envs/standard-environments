@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from ge_api.db.tables import Trial
 from ge_api.schemas import AttemptFailureRead, TrialRead
+from ge_api.services.evaluation_config import retained_reasoning_effort
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -61,6 +62,8 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     """
     read = TrialRead.model_validate(trial)
     _attach_attempt_outcome(read, trial)
+    payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
+    read.reasoning_effort = retained_reasoning_effort(payload)
     if viewer_owns(trial, principal):
         return read
     for field in REDACTED_FIELDS:

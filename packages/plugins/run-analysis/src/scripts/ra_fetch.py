@@ -198,12 +198,16 @@ def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
             return rows
 
 
-def outcome_of(trial: dict[str, Any] | None) -> str:
-    """`scored` or `failed` from one trial's fields, in the platform's own order; no trial is failed."""
-    if trial is None or trial.get("attempt_outcome") == "failed" or trial.get("exception_type"):
+def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> str:
+    """Prefer authoritative failures, then valid grades; missing grades remain ungraded."""
+    if trial is None or trial.get("attempt_outcome") == "failed" or trial.get("attempt_failure"):
         return "failed"
-    statuses = {reward.get("status") for reward in trial.get("rewards") or []}
-    return "scored" if "scored" in statuses and "errored" not in statuses else "failed"
+    rewards = trial.get("rewards") or []
+    if any(reward.get("status") == "errored" for reward in rewards):
+        return "failed"
+    if any(reward.get("status") == "scored" and reward.get("value") is not None for reward in rewards):
+        return "scored"
+    return "failed" if trial.get("exception_type") or job_status == "failed" else "ungraded"
 
 
 def job_executions(
@@ -224,7 +228,7 @@ def job_executions(
     executions = []
     for trial in trials or [None]:
         facts = {**job, **(trial or {})}
-        outcome = outcome_of(trial)
+        outcome = outcome_of(trial, job["status"])
         execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
         executions.append(
             {

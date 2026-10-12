@@ -2281,6 +2281,11 @@ worker thread; an authorized identical queued launch returns before rereading ar
 bytes and shares two materialization slots per worker. Missing or non-object previous
 recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
 reports in a sole-member group before deleting any of that task's runs.
+The trusted plugin entrypoint captures the staged comparison snapshot SHA-256 before
+starting the analyst and keeps it outside the writable sandbox. The fresh final check
+requires the original bytes before calculating or publishing comparison numbers; changing
+the staged input, raw copy, summary marker or report mode cannot replace that authority.
+The serialized snapshot also has a 32 MiB cap, including JSON escaping.
 
 A public round report's summary remains readable to signed-in viewers, but its
 `metrics.json` is listed and served only to its launcher and admins, including on

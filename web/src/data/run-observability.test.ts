@@ -1,3 +1,4 @@
+import outcomeCases from "../../../packages/plugins/run-analysis/tests/fixtures/execution_outcomes.json";
 import { afterEach, expect, it, vi } from "vitest";
 import { configurationKey, metricsReportSchema } from "./observability";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
@@ -63,14 +64,14 @@ it("expands a shared job once and retains each trial's own recorded configuratio
   } : {
     trial_id: path.endsWith(TRIAL) ? TRIAL : second, task_id: TASK,
     agent_name: path.endsWith(TRIAL) ? "codex" : "claude", model_name: path.endsWith(TRIAL) ? "first" : "second",
-    agent_version: "recorded-version", exception_type: null, started_at: null, finished_at: null,
+    agent_version: "recorded-version", reasoning_effort: path.endsWith(TRIAL) ? "low" : "high", exception_type: null, started_at: null, finished_at: null,
     cost_usd: path.endsWith(TRIAL) ? 2 : 3, n_input_tokens: 100,
   }), { status: 200 }));
   vi.stubGlobal("fetch", fetcher);
   const report = await fetchRunObservability("group", new AbortController().signal);
   expect(report.executions).toHaveLength(2);
-  expect(report.executions.map((e) => [e.trial_id, e.harness, e.model, e.configuration.agent_version])).toEqual([
-    [TRIAL, "codex", "first", "recorded-version"], [second, "claude", "second", "recorded-version"],
+  expect(report.executions.map((e) => [e.trial_id, e.harness, e.model, e.configuration.agent_version, e.configuration.reasoning_effort])).toEqual([
+    [TRIAL, "codex", "first", "recorded-version", "low"], [second, "claude", "second", "recorded-version", "high"],
   ]);
   expect(report.executions.reduce((sum, e) => sum + e.metrics.cost_usd.value!, 0)).toBe(5);
   expect(report.executions.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0)).toBe(200);
@@ -151,3 +152,13 @@ it.each(["pending", "running", "succeeded", "cancelled", "failed"])(
     if (status === "failed") expect(report.executions[0]).toMatchObject({ execution_id: JOB, trial_id: null, outcome: "failed" });
   },
 );
+
+
+it.each(outcomeCases)("shares the extractor outcome: $name", async (example) => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+    trial_ids: [TRIAL], status: example.job_status,
+  } : { trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
+    started_at: null, finished_at: null, cost_usd: null, ...example.trial }), { status: 200 })));
+  const report = await fetchRunObservability("group", new AbortController().signal);
+  expect(report.executions[0].outcome).toBe(example.outcome);
+});

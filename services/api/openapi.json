@@ -20682,6 +20682,17 @@
             ],
             "title": "N Output Tokens"
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
           "redacted": {
             "default": false,
             "title": "Redacted",
@@ -21274,6 +21285,17 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           },
           "redacted": {
             "default": false,

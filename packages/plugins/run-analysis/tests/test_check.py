@@ -78,7 +78,8 @@ def test_passed_execution_with_an_error_type_and_failed_one_without_both_fail(an
         failed["error_type"], passed["error_type"] = None, "agent_wrong_output"
 
     message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, swap)
-    assert "did not pass and needs an error_type" in message
+    assert "has no recorded pass and needs an error_type" in message
+    assert "unknown with an error_reason for missing grading evidence" in message
     assert "passed, so its error_type must be empty" in message
 
 
