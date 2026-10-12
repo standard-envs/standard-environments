@@ -221,7 +221,7 @@ and gateway route without passing through submit.
                                          v
   API and worker      +-------------------------------+
   (IAM token +        |  Cloud Run  ge-litellm-<env>  |   Cloud SQL Postgres 16
-  master key)         |  litellm-database v1.97.0     |-->  keys, budgets, spend,
+  master key)         |  litellm-database v1.99.4     |-->  keys, budgets, spend,
   ------------------->|  min 1 instance, 2 GiB        |   registered models
                       |  /config/config.yaml (secret) |
                       |  LITELLM_MASTER_KEY, DATABASE_URL, provider API keys

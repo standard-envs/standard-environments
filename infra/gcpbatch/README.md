@@ -198,7 +198,7 @@ Addresses and names in the POC estate:
 | Key store | Cloud SQL `ge-litellm-poc-pg`, Postgres 16, `db-f1-micro`, Enterprise edition, connector socket only |
 | Secrets (Secret Manager) | `ge-litellm-poc-master-key`, `-database-url`, provider keys, and `-config` |
 | Service accounts | Gateway, runtime facade, and the `management_client_service_account` output use separate least-privilege identities |
-| Image | `us-east1-docker.pkg.dev/<project>/ge/litellm-database@sha256:0433844d…` (mirror of ghcr `litellm-database:v1.97.0`) |
+| Image | `us-east1-docker.pkg.dev/<project>/ge/litellm-database@sha256:44b099e3…` (mirror of ghcr `litellm-database:v1.99.4`) |
 | Health | Private gateway `GET /health/liveliness`; public facade `GET /healthz`; unauthenticated management is denied |
 
 How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress

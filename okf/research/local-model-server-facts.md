@@ -209,7 +209,7 @@ vision, and reasoning; the UI renders nothing for those rather than "no".
 | Authentication | Master or virtual key as bearer | pinned source |
 | Anthropic endpoint | `/v1/messages` served for any backend | pinned source |
 
-## Platform LiteLLM (the gateway itself, pinned 1.97.0)
+## Platform LiteLLM (the gateway itself, pinned 1.99.4)
 
 - `general_settings.store_model_in_db: true` enables `/model/new`,
   `/model/update`, `/model/delete`, and `/model/info`.
