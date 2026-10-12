@@ -382,3 +382,16 @@ async def test_a_draft_left_in_the_report_folder_is_not_published(
     files = {entry.path for entry in entries if not entry.directory}
     assert analysis.status == AnalysisStatus.READY
     assert files == set(REPORT)
+
+
+async def test_a_report_file_a_reader_cannot_open_fails_the_filing(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """Codex (PR 827): every recorded file must open as the files route opens it, so
+    a non-UTF-8 results.csv fails the filing instead of a ready analysis with a 422."""
+    analysis = await _filed(
+        session, api_app, tmp_path, {**REPORT, "results.csv": b"\xff\xfe not utf-8"}
+    )
+
+    assert analysis.status == AnalysisStatus.FAILED
+    assert analysis.error == "analysis file results.csv is not UTF-8 text"

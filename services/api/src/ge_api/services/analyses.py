@@ -3,6 +3,7 @@ live in CAS only."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from uuid import UUID
@@ -35,6 +36,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_core.layer_manifest import LayerEntry
 from ge_core.plugin_exec import (
     MAX_REPORT_BYTES,
     MAX_REPORT_FILE_BYTES,
@@ -156,6 +158,22 @@ async def resolve_target(
     return [found[job_id] for job_id in spec.job_ids]
 
 
+async def check_report_readable(
+    storage: ObjectStorage, entries: Sequence[LayerEntry]
+) -> None:
+    """Every report file opens as the files route opens it (bounded UTF-8 text);
+    `TaskFileUnsupported` names the first that does not."""
+    files = tuple(entries)
+    pool = asyncio.Semaphore(16)
+
+    async def opens(path: str) -> None:
+        """One file read as a reader reads it."""
+        async with pool:
+            await read_manifest_file(storage, files, path, subject="analysis")
+
+    await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
+
+
 async def store_analysis(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -196,9 +214,7 @@ async def store_analysis(
             "the report's manifest is past the 16 MiB a reader can open"
         )
     try:
-        await read_manifest_file(
-            storage, streamed.entries, ENTRY_FILE, subject="analysis"
-        )
+        await check_report_readable(storage, streamed.entries)
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
     try:

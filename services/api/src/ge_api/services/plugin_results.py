@@ -17,9 +17,10 @@ from ge_api.services.analyses import (
     ENTRY_FILE,
     MAX_ANALYSIS_ENTRIES,
     MAX_ANALYSIS_UNPACKED_BYTES,
+    check_report_readable,
 )
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
-from ge_api.services.task_tree import TaskFileUnsupported, read_manifest_file
+from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.config import get_settings
@@ -132,7 +133,7 @@ async def _record(storage: ObjectStorage, files: list[LayerEntry]) -> _Outcome:
     if ENTRY_FILE not in {entry.path for entry in files}:
         raise ReportRefused(f"the report has no {ENTRY_FILE}")
     try:
-        await read_manifest_file(storage, tuple(files), ENTRY_FILE, subject="analysis")
+        await check_report_readable(storage, files)
     except TaskFileUnsupported as exc:
         raise ReportRefused(str(exc)) from exc
     unpacked = sum(entry.size or 0 for entry in files)

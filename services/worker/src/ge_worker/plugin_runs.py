@@ -367,14 +367,22 @@ class PluginRunActivities:
         and delete the run's secret, whatever happened."""
         deps = self._ready()
         try:
-            if (
-                launched is not None
-                and launched.execution
-                and seen.state is not ExecutionState.SUCCEEDED
-            ):
+            execution = launched.execution if launched is not None else ""
+            if not execution:
+                # A launch that died before returning still recorded its execution.
+                async with deps.sessions() as session:
+                    execution = (
+                        await session.scalar(
+                            sa.select(Analysis.execution).where(
+                                Analysis.analysis_id == UUID(analysis_id)
+                            )
+                        )
+                        or ""
+                    )
+            if execution and seen.state is not ExecutionState.SUCCEEDED:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.
-                await deps.jobs.cancel(launched.execution)
+                await deps.jobs.cancel(execution)
             result = await _result(deps.named, UUID(analysis_id))
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)

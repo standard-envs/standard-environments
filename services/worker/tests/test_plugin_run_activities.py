@@ -826,3 +826,23 @@ async def test_filing_reads_and_stores_the_report_before_it_locks_the_row(
         row = await session.get(Analysis, analysis_id)
     assert row is not None and row.status == AnalysisStatus.READY, row and row.error
     assert idle == [0]
+
+
+async def test_finish_stops_an_execution_the_launch_recorded_but_never_returned(
+    sessions, store, tmp_path
+) -> None:
+    """Codex (PR 827): a worker that died after recording the execution leaves the
+    workflow with no handle; finish reads it from the analysis and stops it."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    await activities.finish(
+        str(analysis_id),
+        Seen(state=ExecutionState.FAILED, message="the launch did not return"),
+        None,
+    )
+
+    assert jobs.cancelled == [EXECUTION]
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
