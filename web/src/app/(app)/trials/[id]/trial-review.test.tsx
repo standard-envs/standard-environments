@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Credential, Transcript } from "@/contracts";
 import * as api from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
-import { retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
+import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
@@ -860,9 +860,10 @@ it("keeps an unparseable trace as raw text", async () => {
   ).toBeInTheDocument();
 });
 
-it("sends the selected replacement credential when retrying Harbor analysis", async () => {
+it.each([false, true])("uses the readiness credential unless explicitly overridden (override=%s)", async (override) => {
   const user = userEvent.setup();
   const credentialId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const preselectedId = "4634aa87-8086-4c1a-9b1b-6c81bce40462";
   const requests: unknown[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).endsWith("/analyze") && init?.method === "POST") {
@@ -873,14 +874,14 @@ it("sends the selected replacement credential when retrying Harbor analysis", as
       return Response.json({
         artifact_available: true, agent: "goose", model: "deepseek/deepseek-flash",
         credential_required: true, runnable: true, blocked_code: null, blocked_reason: null,
-        credential_options: [{
-          credential_id: credentialId, provider: "deepseek", kind: "api_key",
+        credential_options: (override ? [preselectedId, credentialId] : [preselectedId]).map((id) => ({
+          credential_id: id, provider: "deepseek", kind: "api_key",
           label: "Replacement DeepSeek key", fingerprint: "replacement-fingerprint", hint: "test-key",
           credential_source: "byo_api_key", health: "valid", usable: true,
           is_default: false, unusable_reason: null, created_at: "2026-10-12T12:30:00Z",
           last_used_at: null, expires_at: null, revoked_at: null,
-        }],
-        preselected_credential_id: credentialId, platform_gateway_available: true,
+        })),
+        preselected_credential_id: preselectedId, platform_gateway_available: true,
         platform_gateway_reason: null,
       });
     }
@@ -890,7 +891,22 @@ it("sends the selected replacement credential when retrying Harbor analysis", as
     <TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="goose" model="deepseek/deepseek-flash" />
   </QueryClientProvider>);
   await user.click(await screen.findByRole("button", { name: "Analyze" }));
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
+  const picker = await screen.findByRole("combobox", { name: "Credential" });
+  if (override) await user.selectOptions(picker, credentialId);
   await user.click(screen.getByRole("button", { name: "Retry analysis" }));
-  await waitFor(() => expect(requests).toEqual([{}, { credential_id: credentialId }]));
+  await waitFor(() => expect(requests).toEqual([{}, { credential_id: override ? credentialId : preselectedId }]));
+});
+
+it("parses retained analysis reports and labels them in the trace list", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    { name: "artifacts/analysis.json", kind: "analysis-report", media_type: "application/json", size_bytes: 42, modified_at: null, truncated: false },
+    { name: "harbor.log", kind: "harbor-log", media_type: "text/plain", size_bytes: 12, modified_at: null, truncated: false },
+  ])));
+  const rows = await fetchTrialTraces(TRIAL);
+  expect(rows).toHaveLength(2);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Traces trialId={TRIAL} devUserId="dev-contributor" rows={rows} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+  </QueryClientProvider>);
+  expect(screen.getByRole("button", { name: /artifacts\/analysis.json.*analysis report/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /harbor.log.*harbor process log/ })).toBeVisible();
 });

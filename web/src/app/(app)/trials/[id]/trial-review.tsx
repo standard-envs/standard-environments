@@ -383,6 +383,7 @@ function Absent({ title, detail }: { title: string; detail: string }) {
 const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "agent-transcript": "raw agent output",
   "agent-trajectory": "recorded trajectory",
+  "analysis-report": "analysis report",
   "harbor-log": "harbor process log",
   "reward-details": "verifier detail",
   "output-archive": "retained output archive",

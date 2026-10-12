@@ -51,6 +51,7 @@ export type TrialAnalysis = {
   error: string | null;
 };
 
+/** Map a retained analysis attempt from the API response. */
 function mapTrialAnalysis(
   value: z.infer<typeof trialAnalysisSchema>,
 ): TrialAnalysis {
@@ -68,6 +69,7 @@ function mapTrialAnalysis(
   };
 }
 
+/** Read the latest analysis attempt, or null when none exists. */
 export async function fetchTrialAnalysis(
   trialId: string,
 ): Promise<TrialAnalysis | null> {
@@ -142,6 +144,7 @@ function refusalMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Read the repair code from a structured analysis refusal. */
 function refusalCode(payload: unknown): TrialAnalysisBlockedCode | null {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const detail = (payload as { detail?: unknown }).detail;
@@ -153,7 +156,9 @@ function refusalCode(payload: unknown): TrialAnalysisBlockedCode | null {
   return null;
 }
 
+/** Preserve the server refusal and its credential or route repair code. */
 export class TrialAnalysisRefusedError extends Error {
+  /** Keep the structured repair code alongside the visible error. */
   constructor(
     message: string,
     readonly code: TrialAnalysisBlockedCode | null,
@@ -197,6 +202,7 @@ export async function fetchTrialAnalysisReadiness(
   };
 }
 
+/** Launch analysis; omitted targets reuse the caller's prior or source settings. */
 export async function startTrialAnalysis(
   trialId: string,
   target: { agent?: string; model?: string; credentialId?: string } = {},
@@ -702,6 +708,7 @@ const artifactSchema = z.object({
   kind: z.enum([
     "agent-transcript",
     "agent-trajectory",
+    "analysis-report",
     "harbor-log",
     "reward-details",
     "output-archive",

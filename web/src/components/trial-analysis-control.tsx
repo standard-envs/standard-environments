@@ -85,9 +85,13 @@ export function TrialAnalysisControl({
     queryFn: () => fetchTrialAnalysisReadiness(trialId),
     enabled: false,
   });
+  const selectedCredentialId = credentialId || readiness.data?.preselectedCredentialId;
   const launch = useMutation({
     mutationFn: () =>
-      startTrialAnalysis(trialId, { ...(credentialId ? { credentialId } : {}), ...(analysisModel ? { model: analysisModel } : {}) }),
+      startTrialAnalysis(trialId, {
+        ...(selectedCredentialId ? { credentialId: selectedCredentialId } : {}),
+        ...(analysisModel ? { model: analysisModel } : {}),
+      }),
     onSuccess: (result) => {
       cache.setQueryData(key, result);
       cache.invalidateQueries({ queryKey: [...key, "history"] });
@@ -149,7 +153,7 @@ export function TrialAnalysisControl({
               <select
                 className="input"
                 aria-label="Credential"
-                value={credentialId}
+                value={selectedCredentialId ?? ""}
                 onChange={(event) => setCredentialId(event.target.value)}
               >
                 <option value="">Choose a credential</option>

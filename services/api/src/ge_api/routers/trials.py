@@ -24,7 +24,6 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy.orm import raiseload
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 from watchfiles import awatch
@@ -1083,23 +1082,37 @@ async def list_trial_analyses(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[TrialAnalysisRead]:
-    """List every retained attempt in stable newest-first order."""
+    """List attempt summaries in stable newest-first order without report bodies."""
     await _get_visible_trial(session, principal, trial_id)
     condition = TrialAnalysis.source_trial_id == trial_id
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(TrialAnalysis).where(condition)
     )
     rows = await session.execute(
-        sa.select(TrialAnalysis, JobSubmission)
+        sa.select(
+            TrialAnalysis.job_id,
+            TrialAnalysis.source_trial_id,
+            JobSubmission.status,
+            TrialAnalysis.agent,
+            TrialAnalysis.model,
+            TrialAnalysis.created_at,
+            TrialAnalysis.result_recorded_at,
+            sa.and_(
+                TrialAnalysis.report.is_not(None),
+                TrialAnalysis.report != sa.JSON.NULL,
+            ).label("report_available"),
+            sa.func.coalesce(
+                sa.func.nullif(TrialAnalysis.error, ""), JobSubmission.last_error
+            ).label("error"),
+        )
         .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
-        .options(raiseload("*"))
         .where(condition)
         .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
         .limit(limit)
         .offset(offset)
     )
     return Page(
-        items=[await _analysis_read(session, row, job=job) for row, job in rows],
+        items=[TrialAnalysisRead.model_validate(row) for row in rows.mappings()],
         total=total or 0,
         limit=limit,
         offset=offset,

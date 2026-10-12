@@ -230,6 +230,8 @@ async def enqueue_trial_analysis(
     """Queue analysis with explicit dependencies, matching job submission services.
     The router assembles them once; a context wrapper would retain that assembly.
     """
+    # Use the canonical job admission path so Analyze shares retry route and
+    # spend checks; a second service contract would still delegate these checks.
     from ge_api.services.jobs import (
         JobSubmissionRefused,
         _litellm_byok_intent,

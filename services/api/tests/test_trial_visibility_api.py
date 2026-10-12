@@ -52,6 +52,8 @@ from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.runner import RunStatus
 
+# Analysis lifecycle cases share this module's public/private trial corpus and
+# retained-source helpers to test authorization alongside report behavior.
 RUNNER = "dev-contributor"
 #: The stranger. A contributor holding `can_review`, so if visibility leaked
 #: through the review capability this is the user who would see it.
