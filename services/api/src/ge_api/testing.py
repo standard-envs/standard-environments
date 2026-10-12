@@ -733,6 +733,8 @@ def api_app(
         # committed: what the test set up is written before the route runs.
         await session.flush()
         yield _SuiteSession()  # type: ignore[misc]
+        # Production commits when the route succeeds, so its edits are written.
+        await session.flush()
 
     app.dependency_overrides[get_session] = _session_override
 
