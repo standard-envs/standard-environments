@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-10-11T00:02:07Z"
+timestamp: "2026-10-12T11:52:40.940240+00:00"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
@@ -22,6 +22,11 @@ sources:
   - "infra/control-plane/dev/main_vm.tf"
   - "infra/main-vm/compose.yaml"
 verified:
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:52:40Z"
+    details: "Attestation only (target reads, 2026-10-12): deps.py, which this note lists as a source, gains target_slot and a shared _hold_slot (upload_slot keeps its behaviour); nothing this note describes changed."
+    method: "Searched the note for upload_slot, UploadSlot, target_slot, target read, upload session, /targets and deps.py; the hits are the source list and unrelated uses of signed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-orgs"
     at: "2026-10-11T00:01:37Z"
     method: "Attestation only: the operator roles moved into ge_core.ports.identity.ADMIN_ROLES, which Principal.is_admin and the org guard share; is_admin is still true for admin and dev, as line 27 states."

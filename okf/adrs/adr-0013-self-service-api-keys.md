@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - api-keys
-timestamp: "2026-10-11T17:38:32Z"
+timestamp: "2026-10-12T11:52:41.771075+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_keys.py"
@@ -21,6 +21,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:52:41Z"
+    details: "Target reads (2026-10-12): decision 6 (two uploads at once per user) still describes deps.upload_slot, whose behaviour is unchanged by the shared _hold_slot; the new target_slot is a separate counter for target reads, which are not streaming uploads."
+    method: "Read decision 6 and the alternatives line on upload slots against deps.upload_slot, _hold_slot and target_slot: two slots per user id, 429, kept in the API process. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T17:38:32Z"
     details: "Attestation only (in-app plugins, 2026-10-11): no text changes; in-app analysis now mints no key, and the settings router gains admin-only plugin routes."

@@ -35530,6 +35530,24 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
           }
         },
         "summary": "Where to send the upload's missing files",

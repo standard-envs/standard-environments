@@ -53,6 +53,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-07T20:57:02Z"
 verified:
+  - by: "claude/upload-targets-lock"
+    at: "2026-10-12T11:52:41Z"
+    details: "Attestation only (target reads, 2026-10-12): deps.py, which this note lists as a source, gains target_slot and a shared _hold_slot (upload_slot keeps its behaviour); nothing this note describes changed."
+    method: "Searched the note for upload_slot, UploadSlot, target_slot, target read, upload session, /targets and deps.py; the hits are the source list and unrelated uses of signed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T04:45:29Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): routers/trials.py's trial detail also catches TaskStorageUnreachable from the regrade eligibility read and keeps marking it temporarily unavailable; nothing this note describes changes. Earlier: Timeout scores zero (2026-10-10): the CLI timeout paragraph says a rewardless agent timeout is read as a graded 0 at ingest, in import status and replay, and in analyzer selection, while the protected numeric-grading-v1 projection still refuses it. Earlier: Attestation only (repo imports, 2026-10-10): deps.py adds the repository import starter (get_repo_import_starter) and moves github_app_config to services/repo_sources.py; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): deps.py adds the GitHub App dependency (get_github_app, github_app_config); settings.py adds the GE_API_GITHUB_APP_* fields and their PEM unescape; nothing this note describes changed. Earlier: Timeout step grading review (2026-10-07): scoped timeout-import passage read against shared reward dimension collection, ingestion and protected grade validation; named, duplicate, unnamed and malformed step regressions pass. No full architecture audit. Earlier: Merge with main (2026-10-07): retained both branches' scoped verification histories; the note body merged without conflicts. Earlier: Timeout replay counters (2026-10-07): real-agent and analyzer replay use retained submission status for counters, preserving cancelled counters under both evidence policies. Earlier: Timeout analyzer selection (2026-10-07): failed-attempt timeout checks precede newest-analyzer selection; an older valid analyzer remains eligible. Earlier: CLI timeout replay (2026-10-07): completed graded timeouts clear stored failure fields when a failed imported run or analyzer becomes succeeded; cancelled imports retain their status and fields. Earlier: Graded agent timeouts (2026-10-07): completed, error-free grading keeps earned rewards while clearing the effective timeout error in real-agent and analyzer imports; existing evidence and model-call checks still apply. Earlier: User profiles (2026-10-07): Attestation only: no note text changes; deps.py gained get_workos_users, a WorkOS user-lookup dependency only the profile email sync uses. Earlier: Transcript retention follow-up (2026-10-06): read only the new owner-deletion paragraph against owned_run_deletion.delete_owned_runs and trials._stored_trial_projection. Owner and public-reader HTTP regressions fail before the fix and pass afterward, including a stale cached row; 48 projection and deletion cases and the combined 592-test batch pass. No whole-note or deployment verification. Earlier: Analysis lane check (2026-10-05): the bundle-cache section says the analyze route and its readiness refuse where the deployment allows no local lane. Earlier: EC2 lane retired (2026-10-05): the runner diagram, the Runners bullet and the job-submit example drop Ec2HarborRunner and ec2."
@@ -78,7 +83,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-10-12T11:52:41.150626+00:00"
 ---
 
 # Dataset Loading Pipeline Architecture

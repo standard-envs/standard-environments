@@ -221,7 +221,11 @@ jobs:
           # Review note (Codex, PR 827): no launch fence. A run started in the seconds between the
           # VM release and this update uses the previous image; the order is the same model, and a
           # failed update fails this deploy, whose rerun sets the image.
-          gcloud beta run jobs update ge-plugin-run --region us-east1 \
+          # The job Terraform made, named in the VM's metadata (main_vm.tf), not here.
+          metadata="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json)"
+          job="$(jq -er '.metadata.items[] | select(.key == "ge-plugin-run-job") | .value' <<<"$metadata")"
+          region="$(jq -er '.metadata.items[] | select(.key == "ge-plugin-run-region") | .value' <<<"$metadata")"
+          gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
       - name: Move beast's dataset worker to the release

@@ -27,6 +27,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Final, cast
@@ -456,27 +457,56 @@ MAX_UPLOADS_PER_USER: Final = 2
 _uploads_in_flight: dict[str, int] = {}
 
 
-async def upload_slot(principal: CurrentUser) -> AsyncIterator[None]:
-    """Hold one of the caller's upload slots for the request; 429 past the cap."""
-    held = _uploads_in_flight.get(principal.user_id, 0)
-    if held >= MAX_UPLOADS_PER_USER:
+@asynccontextmanager
+async def _hold_slot(
+    held_by: dict[str, int], user_id: str, limit: int, detail: str
+) -> AsyncIterator[None]:
+    """Hold one of *user_id*'s slots counted in *held_by*; 429 with *detail* past
+    *limit*."""
+    held = held_by.get(user_id, 0)
+    if held >= limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"at most {MAX_UPLOADS_PER_USER} uploads at once; retry shortly",
+            detail=detail,
             headers={"Retry-After": "30"},
         )
-    _uploads_in_flight[principal.user_id] = held + 1
+    held_by[user_id] = held + 1
     try:
         yield
     finally:
-        left = _uploads_in_flight.get(principal.user_id, 1) - 1
+        left = held_by.get(user_id, 1) - 1
         if left > 0:
-            _uploads_in_flight[principal.user_id] = left
+            held_by[user_id] = left
         else:
-            _uploads_in_flight.pop(principal.user_id, None)
+            held_by.pop(user_id, None)
+
+
+async def upload_slot(principal: CurrentUser) -> AsyncIterator[None]:
+    """Hold one of the caller's upload slots for the request; 429 past the cap."""
+    detail = f"at most {MAX_UPLOADS_PER_USER} uploads at once; retry shortly"
+    async with _hold_slot(
+        _uploads_in_flight, principal.user_id, MAX_UPLOADS_PER_USER, detail
+    ):
+        yield
+
+
+#: Target reads one user may have in flight: each signs up to a page of URLs through
+#: IAM, so a few concurrent ones are plenty for a client that reads a page at a time.
+MAX_TARGET_READS_PER_USER: Final = 2
+_target_reads_in_flight: dict[str, int] = {}
+
+
+async def target_slot(principal: CurrentUser) -> AsyncIterator[None]:
+    """Hold one of the caller's target-read slots for the request; 429 past the cap."""
+    detail = f"at most {MAX_TARGET_READS_PER_USER} target reads at once; retry shortly"
+    async with _hold_slot(
+        _target_reads_in_flight, principal.user_id, MAX_TARGET_READS_PER_USER, detail
+    ):
+        yield
 
 
 UploadSlot = Annotated[None, Depends(upload_slot)]
+TargetSlot = Annotated[None, Depends(target_slot)]
 
 
 def require_owner(principal: CurrentUser) -> Principal:
