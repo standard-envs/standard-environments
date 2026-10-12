@@ -471,6 +471,8 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
             if len(text) < TRACE_HOLD:
                 carry = text  # a shape can span spaces and quotes: mask the line whole
                 continue
+            # A key block still open at the hold is cut too (Codex, PR 883, edge case):
+            # a real PEM key is a few KiB, so 16 MiB without its END line is no key.
             # Hold back a value's length, so one running into the next read stays.
             longest = max((len(value) for value in material), default=1)
             cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)

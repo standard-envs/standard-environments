@@ -88,6 +88,7 @@ it("saves Off even when the saved pick is no longer runnable", async () => {
   expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
 });
 
+/** An admin opens a run under recent runs and saves one of its kept files. */
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
   const user = userEvent.setup();
   const analysisId = "7718d80d-9351-4edb-b264-0d892d36518c";
