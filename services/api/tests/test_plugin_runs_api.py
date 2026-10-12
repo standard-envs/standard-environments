@@ -872,3 +872,41 @@ async def test_only_the_launcher_and_admins_are_offered_cancel_on_a_round_analys
 
     assert launched.json()["can_cancel"] is True
     assert reads == {OWNER: True, STRANGER: False, ADMIN: True}
+
+
+async def test_a_launch_reads_every_queued_candidates_jobs_in_one_query(
+    client, session, users
+) -> None:
+    """CI review (PR 827): matching a click to a queued run costs the same queries
+    however many runs the caller has queued."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.services.analyses import AnalysisTargetSpec
+    from ge_core.ports.identity import Principal, Role
+
+    await _set_up(client)
+    jobs = [(await _job(session, OWNER)).job_id for _ in range(4)]
+    for job_id in jobs[:3]:
+        queued = await _launch(client, job_ids=[job_id])
+        assert queued.status_code == 201, queued.text
+    calls = 0
+    execute = session.execute
+
+    async def counted(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Count the statement, then run it; `scalars` runs through here too."""
+        nonlocal calls
+        calls += 1
+        return await execute(*args, **kwargs)
+
+    session.execute = counted
+    try:
+        found = await plugin_runs._active_launch(
+            session,
+            AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(jobs[3],)),
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            "run-analysis",
+        )
+    finally:
+        del session.execute
+
+    assert found is None
+    assert calls == 3  # the lock, the candidates, and every candidate's jobs at once

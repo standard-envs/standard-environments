@@ -368,15 +368,19 @@ async def _active_launch(
         )
         .order_by(Analysis.created_at.desc())
     )
-    for row in candidates:
-        jobs = await session.scalars(
-            sa.select(AnalysisJob.job_id).where(
-                AnalysisJob.analysis_id == row.analysis_id
-            )
+    rows = list(candidates)
+    if not rows:
+        return None
+    jobs: dict[UUID, set[UUID]] = {row.analysis_id: set() for row in rows}
+    links = await session.execute(
+        sa.select(AnalysisJob.analysis_id, AnalysisJob.job_id).where(
+            AnalysisJob.analysis_id.in_(jobs)
         )
-        if set(jobs) == set(spec.job_ids):
-            return row
-    return None
+    )
+    for analysis_id, job_id in links:
+        jobs[analysis_id].add(job_id)
+    wanted = set(spec.job_ids)
+    return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
 
 
 async def plugin_settings(

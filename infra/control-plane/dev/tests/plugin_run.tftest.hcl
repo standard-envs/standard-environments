@@ -41,7 +41,8 @@ run "the_job_runs_one_task_once_as_its_own_account" {
   }
 }
 
-run "the_jobs_account_gets_no_secret_from_terraform" {
+# That it holds no secret role is checked over every .tf file by test_plugin_run_access.py.
+run "the_jobs_account_reads_the_cas_and_deletes_only_staging" {
   command = plan
 
   assert {
