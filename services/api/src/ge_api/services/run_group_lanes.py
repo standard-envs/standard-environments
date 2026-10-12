@@ -170,8 +170,9 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
-        # Each task's own task.toml decides whether its one phase grades in place.
-        per_task_kwargs=frozenset({"images", "resources", GRADED_IN_PLACE}),
+        # Each task's own task.toml decides whether its one phase grades in place
+        # and which GPUs its VMs take; every child boots its own VMs.
+        per_task_kwargs=frozenset({"images", "resources", "gpus", GRADED_IN_PLACE}),
     ),
 )
 

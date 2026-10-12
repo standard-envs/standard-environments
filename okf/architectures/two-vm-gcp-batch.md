@@ -25,6 +25,11 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T08:40:00Z"
+    details: "GPU and CPU in one group (2026-10-12): the GPU tasks section says gpus is a per-task kwarg on the gcpbatch lane row, so a run group launches GPU and CPU tasks together."
+    method: "Read that sentence against run_group_lanes.EXECUTION_LANES (gcpbatch per_task_kwargs), run_groups._resolve_group_sandboxes (the shared-plan comparison) and sandbox._task_gpus; test_a_launch_mixes_gpu_and_cpu_gcpbatch_tasks red (409) then green. The rest of the note was not re-read."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:50:47Z"
     details: "Tasks Harbor cannot regrade ([[steps]] or a shared verifier) run as one phase graded in place instead of being refused; Phase 1's credential sentence names the exception. The rest of the note was not re-read."
@@ -592,7 +597,7 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 ## GPU tasks (2026-10-02)
 
-A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU VM; the grader phase gets a GPU only when Harbor's effective verifier environment (`resolve_effective_verifier_env_config`) declares one, so worldauditbench-threejs grades on the CPU type. Admission (`sandbox._task_gpus`) records each phase's count and types as a `job_sandbox_gpus` row, which `JobSubmission.environment_kwargs` hands back as `gpus`; retries copy the rows.
+A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU VM; the grader phase gets a GPU only when Harbor's effective verifier environment (`resolve_effective_verifier_env_config`) declares one, so worldauditbench-threejs grades on the CPU type. Admission (`sandbox._task_gpus`) records each phase's count and types as a `job_sandbox_gpus` row, which `JobSubmission.environment_kwargs` hands back as `gpus`; retries copy the rows. `gpus` is a per-task kwarg on the gcpbatch lane row (2026-10-12), so one run group launches GPU and CPU tasks together, each child on its own VM shape, instead of refusing them as different execution plans.
 
 `gcp_batch/gpus.py` holds one registry row per GPU type, cheapest first: T4 is an `n1-standard-N` with an attached `nvidia-tesla-t4` (an `accelerators` block), L4 is a `g2-standard-N` that implies it. A GPU shape is the machine-type string placement already keys on, with an attached accelerator spelled `n1-standard-4+nvidia-tesla-t4:1`; `machine_of` and `gpu_of` read it back. `placement.phase_shapes` maps the task's `gpu_types` in its own order (none: T4 then L4), sized to the smallest machine with the job's CPU type's vCPUs (`n2-standard-4` gives `n1-standard-4` and `g2-standard-4`); unregistered types are skipped and a request no row can hold is refused at submit. The handle stores `gpu_shapes` per phase, and a GPU phase places with `GcpBatchSettings.for_shapes`, so it never tries the estate's CPU types; `_create` also refuses a GPU phase on any other shape (`gpu_shape_mismatch`, not retryable), and a reservation recovered by `find()` gets its accelerator spelled back on.
 
