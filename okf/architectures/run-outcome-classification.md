@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/trial-page-ungraded"
+    at: "2026-10-12T15:24:48Z"
+    details: "Trial page (2026-10-12): named only because web/src/data/client.ts and hooks.ts changed; fetchGrade and fetchTranscript now return null for an ungraded or unstarted trial, and the grade no longer gates the page."
+    method: "Dependency-only: searched the body for fetchGrade, fetchTranscript, loading trial, not available yet, gatingQueries and useWorkspace; no hits. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T14:20:00Z"
     details: "GE analyze review (2026-10-12): the trial page shows GE analyze only for a finished run that GET /jobs/{id} returns to the viewer (submitter or admin)."

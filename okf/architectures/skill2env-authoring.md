@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/trial-page-ungraded"
+    at: "2026-10-12T15:24:48Z"
+    details: "Trial page (2026-10-12): named only because web/src/data/client.ts and hooks.ts changed; fetchGrade and fetchTranscript now return null for an ungraded or unstarted trial, and the grade no longer gates the page."
+    method: "Dependency-only: searched the body for fetchGrade, fetchTranscript, loading trial, not available yet, gatingQueries and useWorkspace; no hits. The note was not otherwise re-read."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): workbench.tsx renames a button, client.ts reads job_id on a trial and hooks.ts returns it; nothing here describes them."
