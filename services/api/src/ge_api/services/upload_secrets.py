@@ -91,7 +91,7 @@ def _reasons(
     archives: bool = True,
 ) -> Findings:
     """Every finding for the stored *entries* as `ge push` words them, *flagged* ones
-    holding credential-shaped bytes, sorted by *allow*; archives too when *archives*."""
+    holding credential-shaped bytes, sorted by *allow*; archives only if *archives*."""
     out = Findings(allow)
     for entry in entries:
         if entry.directory or entry.digest is None:
@@ -100,9 +100,12 @@ def _reasons(
         if secret_name(path):
             add_finding(out, path, "credential file name")
             continue
+        is_archive = path.lower().endswith(ARCHIVE_SUFFIXES)
+        if is_archive and not archives:
+            continue
         if path in flagged:
             add_finding(out, path, "looks like a credential")
-        if archives and path.lower().endswith(ARCHIVE_SUFFIXES):
+        if is_archive:
             add_finding(out, path, NESTED_NOT_SCANNED)
         if path == "task.toml":
             # Refused, not a finding: no glob may let it reach the unbounded parse.
