@@ -388,7 +388,7 @@ def test_a_check_named_like_an_explicit_id_yields_in_either_order(
 
 
 def test_a_non_text_criterion_name_is_rejected_beside_an_explicit_id() -> None:
-    """A list name beside an explicit id still gets the bounded error, not a TypeError."""
+    """A list name beside an explicit id gets the bounded error, not a TypeError."""
     with pytest.raises(ValueError, match="criterion id must be a non-empty string"):
         _parse_reward_details(
             {
