@@ -1432,3 +1432,24 @@ it("says how many runs remain when some were still running", async () => {
   expect(await screen.findByText(/1 run still to remove/)).toBeInTheDocument();
   expect(routerPush).not.toHaveBeenCalled();
 });
+
+// Browser check, 2026-10-12: the page waited on rereading the benchmark it had just
+// deleted, a read that no longer answers, so it never left.
+it("leaves the page at once even though the deleted benchmark no longer reads", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(deletionPreview());
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: [],
+    failed_job_ids: [],
+    remaining: 0,
+    benchmark_deleted: true,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
+});

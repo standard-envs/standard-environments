@@ -204,15 +204,20 @@ function CustomBenchmarkDetailView({
     setActionError(undefined);
     try {
       const result = await deleteCustomBenchmark(benchmarkId, deletion.preview_token);
-      await Promise.all([
-        refreshAfterDelete(),
-        queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) }),
-      ]);
+      const reread = () =>
+        Promise.all([
+          refreshAfterDelete(),
+          queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) }),
+        ]);
       setDeletion(null);
       if (result.benchmark_deleted) {
+        // A deleted benchmark no longer reads, so the page leaves before the lists reread.
+        queryClient.removeQueries({ queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId) });
         if (mounted.current) router.push("/tasks");
+        void reread();
         return;
       }
+      await reread();
       setDeleteNote(
         `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
           "the benchmark is archived until then. Delete again once they finish.",
