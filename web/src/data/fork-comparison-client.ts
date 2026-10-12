@@ -16,6 +16,7 @@ import {
   type TextDiffLine,
   type TextFieldDiff,
 } from "@/contracts";
+import { criterionKey } from "@/lib/criterion-key";
 
 import {
   assertDraftWorkspaceCoherence,
@@ -330,8 +331,8 @@ function criteriaDiff(
   parent: CriteriaSet,
   fork: CriteriaSet,
 ): ForkBundleDiff["criteria"] {
-  const parentById = new Map(parent.criteria.map((criterion) => [criterion.id, criterion]));
-  const forkById = new Map(fork.criteria.map((criterion) => [criterion.id, criterion]));
+  const parentById = new Map(parent.criteria.map((criterion) => [criterionKey(criterion), criterion]));
+  const forkById = new Map(fork.criteria.map((criterion) => [criterionKey(criterion), criterion]));
   const ids = [...new Set([...parentById.keys(), ...forkById.keys()])].sort();
   const changes: CriterionDiff[] = [];
   for (const id of ids) {

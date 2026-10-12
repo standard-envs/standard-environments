@@ -34,6 +34,7 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskFile } from "@/data/hooks";
+import { criterionKey } from "@/lib/criterion-key";
 import { readTaskToml } from "@/lib/task-toml";
 import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
@@ -242,7 +243,7 @@ function EvaluationWorkspace({ task }: { task: TaskInspection }) {
       </div>
       <section className={styles.criteriaSection}>
         <div className={styles.criteriaHeading}><div><small>WEIGHTED RUBRIC</small><h3>{task.criteria.criteria.length} success criteria</h3></div><span>Weight</span></div>
-        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterion.id} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div><div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div></div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose a weighted evaluation rubric." />}
+        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterionKey(criterion)} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div><div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div></div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose a weighted evaluation rubric." />}
       </section>
     </div>
   );

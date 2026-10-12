@@ -388,6 +388,38 @@ describe("fork comparison client", () => {
     ]);
   });
 
+  it("diffs two steps that reuse one criterion id as two criteria", async () => {
+    const step = (name: string, statement: string) => ({
+      ...criterion("g01", statement, 1),
+      path: `steps/${name}/tests/recall/judge.toml`,
+      dimension: `${name}/recall`,
+    });
+    mockComparisonFetch({
+      draft: draftWorkspace({
+        criteria: {
+          aggregation: "weighted_mean",
+          criteria: [step("review", "Finds the bug"), step("validator", "Checks it again")],
+        },
+      }),
+      parent: parentWorkspace(null, {
+        criteria: {
+          aggregation: "weighted_mean",
+          criteria: [step("review", "Finds the bug"), step("validator", "Checks it")],
+        },
+      }),
+    });
+
+    const comparison = await loadForkComparison(DRAFT_ID);
+
+    expect(comparison.diff.criteria.changes).toEqual([
+      {
+        id: "validator/g01",
+        status: "changed",
+        fields: [{ field: "statement", parent: "Checks it", fork: "Checks it again" }],
+      },
+    ]);
+  });
+
   it("includes rubric changes as stable, concise JSON", async () => {
     const parentCriterion = {
       ...criterion("material", "Same statement", 1),

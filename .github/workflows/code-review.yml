@@ -11,8 +11,10 @@ permissions:
   contents: read
   pull-requests: write
 
+# A title or body edit skips the job but would still take this group and cancel the running review
+# (concurrency applies before `if:`), so it gets a group of its own that cancels nothing.
 concurrency:
-  group: code-review-${{ github.event.pull_request.number }}
+  group: code-review-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-edit-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:

@@ -941,3 +941,208 @@ async def test_criteria_reads_are_private_and_mutations_keep_the_revision_fence(
             weight=2.0,
         )
     assert caught.value.current_revision_id == advanced.current_revision_id
+
+
+async def test_a_judge_rubric_in_a_nested_rubric_folder_can_be_written_and_listed(
+    session, users, bundle_storage
+) -> None:
+    """The editor writes the rubric layouts the criteria panel reads, so a criterion it
+    lists at `tests/rubric/recall/judge.toml` can be edited, one TOML per folder."""
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="rubric-folder"
+    )
+    await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/rubric/recall/judge.toml",
+        """[judge]
+timeout = 600
+
+[[criterion]]
+name = "pr-720-g01"
+description = "Empty mirror list passes installation"
+type = "binary"
+weight = 1.0
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [
+        ("pr-720-g01", "recall")
+    ]
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["[[criterion]]  # first golden issue", "[[ criterion ]]"],
+)
+def test_a_rubric_header_with_spacing_or_a_comment_is_still_read(header: str) -> None:
+    """RewardKit parses the TOML, so a commented or spaced header is still a rubric."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    source = (
+        f'[judge]\ntimeout = 600\n\n{header}\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", source)])
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [("g01", "recall")]
+
+
+def test_a_toml_of_blank_lines_is_classified_in_linear_time() -> None:
+    """The rubric marker never lets whitespace span lines, so a criteria source of many
+    blank lines (up to 2 MiB each) cannot cost quadratic time."""
+    import time
+
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    started = time.perf_counter()
+    projection = project_criteria_sources(
+        [("tests/rubric/recall/judge.toml", "\n" * 40_000 + "x = 1\n")]
+    )
+
+    assert projection.criteria == ()
+    assert time.perf_counter() - started < 0.5
+
+
+async def test_removing_a_criterion_beside_a_commented_header_keeps_the_neighbour(
+    session, users, bundle_storage
+) -> None:
+    """The editor splits criteria with the header the panel reads, so removing one never
+    swallows a neighbour whose header carries a comment."""
+    from ge_api.services.authoring_criteria import (
+        read_draft_criteria,
+        remove_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="commented-headers"
+    )
+    written = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/rubric/recall/judge.toml",
+        """[judge]
+timeout = 600
+
+[[criterion]]
+name = "g01"
+description = "First issue"
+type = "binary"
+
+[[criterion]]  # the second golden issue
+name = "g02"
+description = "Second issue"
+type = "binary"
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "g01",
+        expected_revision=written.current_revision_id,
+    )
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+
+    assert [c.id for c in projection.criteria] == ["g02"]
+
+
+def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
+    """`rewardkit tests/rubric` reads tests/rubric/reward.toml for its aggregation."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("tests/rubric/reward.toml", '[scoring]\naggregation = "all_pass"\n'),
+            ("tests/rubric/recall/judge.toml", rubric),
+        ]
+    )
+
+    assert projection.aggregation == "all_pass"
+
+
+def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:
+    """A rubric saved with Windows line endings is parsed like any other, and the
+    editor's header split still finds each criterion."""
+    from ge_api.services.authoring_criteria import (
+        _judge_block,
+        project_criteria_sources,
+    )
+
+    source = (
+        '[judge]\r\ntimeout = 600\r\n\r\n[[criterion]]\r\nname = "g01"\r\n'
+        'description = "First"\r\n\r\n[[criterion]]  # second\r\nname = "g02"\r\n'
+        'description = "Second"\r\n'
+    )
+
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", source)])
+    start, end = _judge_block(source, "g01")
+
+    assert [c.id for c in projection.criteria] == ["g01", "g02"]
+    assert "g02" not in source[start:end]
+
+
+def test_two_steps_may_reuse_a_criterion_name() -> None:
+    """RewardKit grades each step's rubric separately, so a name repeated across steps
+    is two criteria, each under its own step dimension."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("steps/review/tests/recall/judge.toml", rubric),
+            ("steps/validator/tests/recall/judge.toml", rubric),
+        ]
+    )
+
+    assert [(c.id, c.dimension) for c in projection.criteria] == [
+        ("g01", "review/recall"),
+        ("g01", "validator/recall"),
+    ]
+
+
+def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
+    """An edit names a criterion by id alone, so one shared by two steps is refused
+    rather than applied to whichever step comes first."""
+    from ge_api.services.authoring_criteria import (
+        _one_criterion,
+        project_criteria_sources,
+    )
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources(
+        [
+            ("steps/review/tests/recall/judge.toml", rubric),
+            ("steps/validator/tests/recall/judge.toml", rubric),
+        ]
+    )
+
+    with pytest.raises(AuthoringValidationError, match="more than one step"):
+        _one_criterion(projection.criteria, "g01")

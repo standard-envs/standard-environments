@@ -545,15 +545,24 @@ async def _reject_ignored(
         raise AuthoringValidationError(f"draft file {path} is ignored by Harbor")
 
 
+def is_rubric_toml_path(path: str) -> bool:
+    """A TOML RewardKit reads as a rubric: tests/reward.toml, or one in a dimension
+    folder under tests/ or one rubric folder down (as `rewardkit tests/rubric`)."""
+    parts = PurePosixPath(path).parts
+    if parts[:1] != ("tests",) or not path.endswith(".toml"):
+        return False
+    return path == "tests/reward.toml" or (
+        len(parts) in (3, 4)
+        and not any(part.startswith((".", "__")) for part in parts[1:-1])
+    )
+
+
 def _enforce_rewardkit_policy(entries: tuple[LayerEntry, ...], path: str) -> None:
+    """Allow a tests/ TOML only where RewardKit reads a rubric, one per folder."""
     target = PurePosixPath(path)
     if target.parts[0] != "tests" or target.suffix.lower() != ".toml":
         return
-    canonical = path == "tests/reward.toml" or (
-        len(target.parts) == 3
-        and target.name == "rubric.toml"
-        and not target.parts[1].startswith((".", "__"))
-    )
+    canonical = is_rubric_toml_path(path)
     siblings = [
         entry.path
         for entry in entries
@@ -565,8 +574,8 @@ def _enforce_rewardkit_policy(entries: tuple[LayerEntry, ...], path: str) -> Non
     if not canonical or siblings:
         raise AuthoringValidationError(
             "this editor's RewardKit authoring policy allows tests/reward.toml "
-            "and one tests/<dimension>/rubric.toml per dimension; other TOML "
-            "layouts are ambiguous here"
+            "and one TOML per dimension folder (tests/<dimension>/ or "
+            "tests/<rubric>/<dimension>/); other TOML layouts are ambiguous here"
         )
 
 

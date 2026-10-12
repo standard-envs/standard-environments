@@ -1125,7 +1125,11 @@ converter into RewardKit's document shape. Order is precedence: the first file p
 verifier directory is read, and `reward-details.json` is first. Everything downstream
 (`parse_reward_details`, the dimension-binding check, `classify_score_reason`, criterion rows)
 is unchanged, so a new grader format costs one row. The CLI import path derives its retained
-details file names from the same registry.
+details file names from the same registry. `parse_reward_details` identifies a criterion by its
+`id`, or by its `name` when it has none: RewardKit 0.1.8 writes `id` only when a criterion sets
+one and always writes the `name`, unique within a reward, so a judge rubric whose criteria carry
+only names (the code-review tasks) now stores one row per criterion with the judge's reasoning;
+a criterion with neither is skipped.
 
 The `grade_details.json` row maps each `verifier_results[]` entry to one criterion on the
 `reward` dimension: `verifier_id` is the criterion id verbatim (`gt_grades` joins on it),

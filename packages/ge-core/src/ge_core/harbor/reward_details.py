@@ -138,12 +138,22 @@ def parse_reward_details(
                     "reward detail attempts must be a non-negative integer"
                 )
 
+            explicit_ids = {
+                criterion.get("id")
+                for criterion in criteria
+                if isinstance(criterion, Mapping)
+                and isinstance(criterion.get("id"), str)
+            }
             for criterion in criteria:
                 if not isinstance(criterion, Mapping):
                     raise InvalidRewardDetails("reward criterion must be an object")
+                # RewardKit writes `id` only when a criterion sets one, and always its
+                # `name`; a name that is another criterion's explicit id yields to it.
                 criterion_id = criterion.get("id")
-                # RewardKit permits Score.id=None. Such a score has no durable
-                # identity and therefore cannot participate in calibration.
+                if criterion_id is None:
+                    criterion_id = criterion.get("name")
+                    if isinstance(criterion_id, str) and criterion_id in explicit_ids:
+                        continue
                 if criterion_id is None:
                     continue
                 if not isinstance(criterion_id, str) or not criterion_id:
@@ -159,6 +169,9 @@ def parse_reward_details(
                     )
                 identity = (dimension, criterion_id)
                 if identity in identities:
+                    if criterion.get("id") is None:
+                        # RewardKit never de-duplicates programmatic check names.
+                        continue
                     raise InvalidRewardDetails(
                         "duplicate criterion id within one reward dimension"
                     )

@@ -5,7 +5,7 @@ import json
 import math
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal, cast
@@ -17,6 +17,7 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
     delete_draft_file,
     get_draft,
+    is_rubric_toml_path,
     list_draft_tree,
     read_draft_file,
     write_draft_file,
@@ -243,9 +244,12 @@ def _programmatic_records(source: str, path: str) -> tuple[_ProgrammaticRecord, 
                 else:
                     raise ValueError("RewardKit import form is unsupported")
     factories = _custom_factories(tree, aliases, direct_decorators)
-    dimension = path.removeprefix("tests/").rsplit("/", 1)[0]
-    if dimension == path.removeprefix("tests/"):
-        dimension = "reward"
+    root = tests_root(path)
+    relative = (root[1] if root else PurePosixPath(path)).as_posix()
+    folder = relative.removeprefix("tests/").rsplit("/", 1)[0]
+    if folder == relative.removeprefix("tests/"):
+        folder = "reward"
+    dimension = _dimension(path, folder)
     top_level_calls = {
         id(statement.value)
         for statement in tree.body
@@ -338,7 +342,8 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     aggregation = scoring.get("aggregation", "weighted_mean")
     if aggregation not in _AGGREGATIONS:
         raise ValueError("judge rubric is invalid")
-    dimension = path.removeprefix("tests/").split("/", 1)[0]
+    # The dimension is the rubric's folder, as RewardKit names it.
+    dimension = _dimension(path, PurePosixPath(path).parent.name)
     projected: list[CriterionProjection] = []
     for item in criterion_tables:
         if not isinstance(item, Mapping):
@@ -405,7 +410,15 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
 
 
 def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
+    """The aggregation in reward.toml of the folder RewardKit runs on: tests/, or the
+    rubric folder (tests/<rubric>/) whose dimension folders hold the judge rubrics."""
     source = sources.get("tests/reward.toml")
+    for path in sources if source is None else ():
+        parts = PurePosixPath(path).parts
+        if parts[:1] == ("tests",) and len(parts) == 4 and path.endswith(".toml"):
+            source = sources.get(f"tests/{parts[1]}/reward.toml")
+            if source is not None:
+                break
     if source is None:
         return "weighted_mean"
     raw = tomllib.loads(source)
@@ -437,12 +450,64 @@ def _aggregation(value: object) -> Aggregation:
     return cast(Aggregation, value)
 
 
+def tests_root(path: str) -> tuple[str, PurePosixPath] | None:
+    """The step owning a file under tests/ or steps/<step>/tests/ ("" for the task's
+    own) and its path from that tests/ folder; None for any other file."""
+    parts = PurePosixPath(path).parts
+    if parts[:1] == ("tests",):
+        return "", PurePosixPath(*parts)
+    if (
+        len(parts) >= 4
+        and parts[0] == "steps"
+        and parts[2] == "tests"
+        and not parts[1].startswith((".", "__"))
+    ):
+        return parts[1], PurePosixPath(*parts[2:])
+    return None
+
+
+def criteria_dimensions(directories: Iterable[str]) -> dict[str, set[str]]:
+    """Each tests/ root's dimension folders, keyed by step ("" for the task's own)."""
+    found: dict[str, set[str]] = {}
+    for directory in directories:
+        root = tests_root(directory)
+        if root is None:
+            continue
+        step, relative = root
+        if len(relative.parts) == 2 and not relative.parts[1].startswith((".", "__")):
+            found.setdefault(step, set()).add(relative.parts[1])
+    return found
+
+
+def is_criteria_source(path: str, dimensions: Mapping[str, Collection[str]]) -> bool:
+    """Whether a file under a tests/ root is one RewardKit reads for criteria: a Python
+    check, reward.toml, or a dimension folder TOML under tests/ or a rubric folder."""
+    root = tests_root(path)
+    if root is None:
+        return False
+    step, relative = root
+    parts = relative.parts
+    folders = dimensions.get(step, ())
+    if path.endswith(".py"):
+        return (not folders and len(parts) == 2) or (
+            len(parts) == 3 and parts[1] in folders
+        )
+    return is_rubric_toml_path(relative.as_posix())
+
+
+def _dimension(path: str, folder: str) -> str:
+    """*folder* as a reward dimension, prefixed by its step as step grades are."""
+    root = tests_root(path)
+    return f"{root[0]}/{folder}" if root and root[0] else folder
+
+
 def project_criteria_sources(
     sources: list[tuple[str, str]],
 ) -> CriteriaProjection:
     criteria: list[CriterionProjection] = []
     try:
         for path, source in sources:
+            # RewardKit parses every TOML and keeps those with [judge] and criteria.
             if path.endswith(".toml"):
                 criteria.extend(_judge_criteria(source, path))
         for path, source in sources:
@@ -450,8 +515,12 @@ def project_criteria_sources(
                 criteria.extend(
                     record.projection for record in _programmatic_records(source, path)
                 )
-        criterion_ids = [criterion.id for criterion in criteria]
-        if len(criterion_ids) != len(set(criterion_ids)):
+        # RewardKit grades each step's tests/ separately, so ids are unique per step.
+        criterion_keys = [
+            ((tests_root(criterion.path) or ("", None))[0], criterion.id)
+            for criterion in criteria
+        ]
+        if len(criterion_keys) != len(set(criterion_keys)):
             raise ValueError("criterion id appears more than once")
         aggregation = _overall_aggregation(dict(sources))
     except (
@@ -475,27 +544,10 @@ async def read_draft_criteria(
 ) -> DraftCriteriaProjection:
     draft = await get_draft(session, principal, draft_id, for_update=True)
     entries = await list_draft_tree(session, storage, principal, draft_id)
-    dimensions = {
-        parts[1]
-        for entry in entries
-        if entry.directory
-        and len(parts := PurePosixPath(entry.path).parts) == 2
-        and parts[0] == "tests"
-        and not parts[1].startswith((".", "__"))
-    }
+    dimensions = criteria_dimensions(entry.path for entry in entries if entry.directory)
     sources: list[tuple[str, str]] = []
     for entry in entries:
-        if entry.directory or not entry.path.startswith("tests/"):
-            continue
-        parts = PurePosixPath(entry.path).parts
-        is_python = entry.path.endswith(".py") and (
-            (not dimensions and len(parts) == 2)
-            or (len(parts) == 3 and parts[1] in dimensions)
-        )
-        is_toml = entry.path == "tests/reward.toml" or (
-            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
-        )
-        if not (is_python or is_toml):
+        if entry.directory or not is_criteria_source(entry.path, dimensions):
             continue
         file = await read_draft_file(
             session,
@@ -513,8 +565,25 @@ async def read_draft_criteria(
     )
 
 
-_CRITERION_HEADER = re.compile(r"(?m)^\[\[criterion\]\]\s*$")
+#: One `[[criterion]]` header as TOML accepts it (spaced, commented, CRLF), which the
+#: editor splits a rubric on; spaces and tabs only, so the scan is linear.
+_CRITERION_HEADER = re.compile(
+    r"^[ \t]*\[\[[ \t]*criterion[ \t]*\]\][ \t]*(?:#[^\r\n]*)?\r?$", re.MULTILINE
+)
 _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
+
+
+def _one_criterion(
+    criteria: tuple[CriterionProjection, ...], criterion_id: str
+) -> CriterionProjection | None:
+    """The criterion an edit names, or None; an id two steps share is refused, since
+    an edit by id alone could change the other step's criterion."""
+    matches = [item for item in criteria if item.id == criterion_id]
+    if len(matches) > 1:
+        raise AuthoringValidationError(
+            "criterion id is used by more than one step; edit that step's file"
+        )
+    return matches[0] if matches else None
 
 
 def _judge_block(text: str, criterion_id: str) -> tuple[int, int]:
@@ -619,9 +688,7 @@ async def update_draft_criterion(
     ):
         raise AuthoringValidationError("criterion weight is invalid")
     projection = await read_draft_criteria(session, storage, principal, draft_id)
-    criterion = next(
-        (item for item in projection.criteria if item.id == criterion_id), None
-    )
+    criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
     source = await read_draft_file(
@@ -693,9 +760,7 @@ async def remove_draft_criterion(
     expected_revision: UUID,
 ) -> DraftCriteriaProjection:
     projection = await read_draft_criteria(session, storage, principal, draft_id)
-    criterion = next(
-        (item for item in projection.criteria if item.id == criterion_id), None
-    )
+    criterion = _one_criterion(projection.criteria, criterion_id)
     if criterion is None:
         raise AuthoringValidationError("criterion does not exist")
     if criterion.kind == "programmatic":

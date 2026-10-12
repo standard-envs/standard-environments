@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import type { Criterion, JsonValue } from "@/contracts";
 import { Chip, Glyph } from "@/components/ui/chip";
+import { criterionKey } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -79,7 +80,7 @@ export default function CriteriaList({
 
             {items.map((criterion) => (
               <CriterionRow
-                key={criterion.id}
+                key={criterionKey(criterion)}
                 instanceId={instanceId}
                 criterion={criterion}
                 config={config}
@@ -183,7 +184,7 @@ function CriterionRow({
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={`${instanceId}-${criterion.id}-body`}
+        aria-controls={`${instanceId}-${criterionKey(criterion)}-body`}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-start gap-2.5 px-[11px] py-2.5 text-left hover:bg-elev"
       >
@@ -208,7 +209,7 @@ function CriterionRow({
 
       {open ? (
         <div
-          id={`${instanceId}-${criterion.id}-body`}
+          id={`${instanceId}-${criterionKey(criterion)}-body`}
           className="border-t border-border-soft px-[11px] pb-3 pl-[37px] pt-2.5"
         >
           {canWrite ? (

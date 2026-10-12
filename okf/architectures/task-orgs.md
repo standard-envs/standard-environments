@@ -16,6 +16,11 @@ verified:
     details: "Upload sessions review (2026-10-11): the index_prepared_bundle caller row names the upload session finalize beside POST /bundles."
     method: "Read against services/upload_sessions._finalize, which calls index_prepared_bundle under routers/bundles.ingest_refusals. The rest of the note was not re-read."
     status: pass
+  - by: "claude/rewardkit-criterion-names"
+    at: "2026-10-11T23:50:00Z"
+    details: "Attestation only (rewardkit rubric layouts, 2026-10-11): authoring.py gains is_rubric_toml_path and the editor's RewardKit write policy now allows one TOML per dimension folder under tests/ or a rubric folder; searched this body for toml, rubric, criteria and editor, and it names none, so nothing it describes changed."
+    method: "authoring.py gains is_rubric_toml_path and the editor's RewardKit write policy now allows one TOML per dimension folder under tests/ or a rubric folder; searched this body for toml, rubric, criteria and editor, and it names none, so nothing it describes changed."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T06:24:40Z"
     details: "Credential check (2026-10-11): draft file writes run the upload credential check. The rest of the note was not re-read."
