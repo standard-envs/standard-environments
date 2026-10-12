@@ -329,6 +329,9 @@ def sandboxed(
     # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
     # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
     # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
+    # Review (PR 827), accepted risk: the agent holds the admin's credential with egress
+    # while reading launcher-written files; the principal accepted it as TM-30 in
+    # okf/architectures/security-threat-model.md until a proxy and metering exist.
     flags = [
         "do",
         "--allow-egress",
