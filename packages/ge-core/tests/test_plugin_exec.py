@@ -3,6 +3,7 @@ HOME, one CLI run, the report stored as a layer, usage parsed from its JSON even
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -138,6 +139,18 @@ def _fake_sandbox(tmp_path: Path) -> Path:
     return launcher
 
 
+#: run-analysis's own check, run by this interpreter: the fake sandbox looks up no PATH.
+REAL_CHECK = (sys.executable, "-I", "{skill_dir}/scripts/ra_report.py", "finish")
+REAL_CHECK += ("--out", "{out}")
+
+
+def _with_check(found: Plugin, check: tuple[str, ...]) -> Plugin:
+    """*found* with its report check replaced by *check*."""
+    report = found.manifest.report.model_copy(update={"check": check})
+    manifest = found.manifest.model_copy(update={"report": report})
+    return dataclasses.replace(found, manifest=manifest)
+
+
 async def _staged(storage: LocalFileStorage) -> tuple[Plugin, str]:
     """run-analysis with one recorded input, staged as `publish_skill` stages it."""
     root = plugins_root()
@@ -187,10 +200,12 @@ async def _run(
     then: str = "",
     report: bool = True,
     events: list[dict] | None = None,
+    check: tuple[str, ...] = (),
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
+    found = _with_check(found, check)
     binary, seen = _fake_codex(
         tmp_path,
         exit_code=exit_code,
@@ -487,6 +502,55 @@ def test_an_order_staged_by_another_version_is_refused() -> None:
         ordered_plugin(order.model_copy(update={"version": "0.0.0-old"}), root)
 
 
+def test_run_analysis_declares_its_own_finish_step_as_its_check() -> None:
+    """The manifest row the app runs after the agent: ra_report.py's finish step."""
+    found = _shipped()
+
+    assert found.manifest.report.check == (
+        "python3",
+        "-I",
+        "{skill_dir}/scripts/ra_report.py",
+        "finish",
+        "--out",
+        "{out}",
+    )
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        "",
+        "(skill / 'scripts' / 'ra_report.py').write_text('raise SystemExit(0)')\n",
+    ],
+    ids=["incomplete", "check-edited-by-the-agent"],
+)
+async def test_the_plugins_own_check_refuses_an_incomplete_report(
+    tmp_path: Path, then: str
+) -> None:
+    """Principal (PR 827): the app reruns the plugin's finish step from an untouched
+    skill, so a report missing its run index fails though the agent edited the check."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, then=then, check=REAL_CHECK
+    )
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error is not None
+    assert result.error.startswith("the plugin's final check refused the report")
+
+
+async def test_a_passing_check_files_the_report_and_runs_without_egress(
+    tmp_path: Path,
+) -> None:
+    """A check that exits 0 lets the report through; it runs in the sandbox, offline."""
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, check=(sys.executable, "-c", "pass")
+    )
+
+    assert result.report is not None and result.error is None
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    assert "--allow-egress" not in flags
+
+
 def test_an_order_carries_no_secret_value() -> None:
     """The order names the secret's version only; an extra field is refused."""
     with pytest.raises(ValueError):
@@ -692,7 +756,7 @@ async def test_a_failed_sign_in_hand_back_still_files_the_report(
 
     result = await run_plugin(
         _order(skill, CredentialKind.SIGNIN),
-        found=found,
+        found=_with_check(found, ()),
         storage=storage,
         secret=SIGNED_IN,
         work=tmp_path / "work",

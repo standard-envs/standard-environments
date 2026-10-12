@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T07:05:00Z"
+timestamp: "2026-10-12T09:50:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T09:50:00Z"
+    details: "Final check (2026-10-12): the plugin section adds that the entrypoint reruns the plugin's declared check, offline in the sandbox from a fresh skill copy, and fails the run when it refuses."
+    method: "Read the added sentences against plugin_exec.final_check, sandboxed(egress=False), run_plugin and run-analysis plugin.toml; test_the_plugins_own_check_refuses_an_incomplete_report fails with the gate removed. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T07:05:00Z"
     details: "Report names (2026-10-12): the credential-values sentence now says a report file's name, not only its bytes, is matched."
@@ -1997,6 +2002,10 @@ whole, each token and key of a sign-in, a refreshed one included), since an opaq
 token fits no credential shape. An error tail holding one is replaced by a fixed message,
 and a report file whose name or bytes hold one stores no report and fails the run, for every plugin and
 target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
+When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
+`plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
+a fresh copy of the stored skill the agent could not edit. A non-zero exit stores no report and
+fails the run with the check's problem list (`plugin_exec.final_check`).
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.

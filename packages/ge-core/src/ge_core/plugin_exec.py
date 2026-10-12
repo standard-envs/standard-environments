@@ -321,11 +321,59 @@ async def store_report(
     return manifest.digest
 
 
+#: How long a plugin's own completeness check may run once the agent has exited.
+CHECK_TIMEOUT_SEC = 600
+
+
+async def final_check(
+    found: Plugin,
+    *,
+    skill: tuple[str, str],
+    home: Path,
+    out: Path,
+    env: dict[str, str],
+    launcher: Path,
+    storage: ObjectStorage,
+    logs: Path,
+    material: Sequence[str] = (),
+) -> str | None:
+    """Why the plugin's own check refuses the report, or None when it passes or there
+    is none; run sandboxed without egress, from a fresh copy of the skill."""
+    if not found.report.check:
+        return None
+    # The agent could edit the skill it ran; the check runs the stored, untouched one.
+    fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home))
+    await storage.materialise_dir(skill[0], fresh)
+    fields = {"skill_dir": str(fresh / skill[1]), "out": str(out)}
+    argv = [part.format(**fields) for part in found.report.check]
+    said = logs / "check.txt"
+    with said.open("wb") as output:
+        process = await asyncio.create_subprocess_exec(
+            *sandboxed(argv, home=home, env=env, launcher=launcher, egress=False),
+            stdout=output,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            code = await asyncio.wait_for(process.wait(), CHECK_TIMEOUT_SEC)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return "the plugin's final check did not finish"
+    if code == 0:
+        return None
+    return f"the plugin's final check refused the report: {_tail(said, material)}"
+
+
 def sandboxed(
-    argv: list[str], *, home: Path, env: dict[str, str], launcher: Path
+    argv: list[str],
+    *,
+    home: Path,
+    env: dict[str, str],
+    launcher: Path,
+    egress: bool = True,
 ) -> list[str]:
-    """*argv* as `sandbox do` runs it: egress on, the run's HOME mounted at the same
-    path, and only *env* set (no metadata server, no container environment)."""
+    """*argv* as `sandbox do` runs it: egress on unless *egress* is False, HOME mounted
+    at the same path, and only *env* set (no metadata server or container env)."""
     # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
     # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
     # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
@@ -334,7 +382,7 @@ def sandboxed(
     # okf/architectures/security-threat-model.md until a proxy and metering exist.
     flags = [
         "do",
-        "--allow-egress",
+        *(["--allow-egress"] if egress else []),
         "--mount",
         f"type=bind,source={home},destination={home}",
         "--workdir",
@@ -424,6 +472,19 @@ async def run_plugin(
             return PluginResult(
                 exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
             )
+        failed = await final_check(
+            found,
+            skill=skill,
+            home=home,
+            out=out,
+            env=env,
+            launcher=launcher,
+            storage=storage,
+            logs=logs,
+            material=material,
+        )
+        if failed is not None:
+            return PluginResult(exit_code=0, usage=usage, error=failed)
         try:
             report = await store_report(found, out, storage, material)
         except (ReportTooLarge, ReportWithheld) as exc:

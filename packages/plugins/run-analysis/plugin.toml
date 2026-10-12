@@ -31,6 +31,9 @@ files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations
 dirs = ["sections"]
 # Unfinished pages the final check never read, as `ra_publish` leaves them out.
 omit_prefixes = ["draft-"]
+# Run again by the app after the agent exits, from an untouched copy of the skill: every task
+# analyzed, every capability group summarized and SUMMARY.md current, or the run fails.
+check = ["python3", "-I", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}"]
 
 [instruction]
 # What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are
