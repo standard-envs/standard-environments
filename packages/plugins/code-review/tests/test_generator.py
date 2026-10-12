@@ -263,6 +263,28 @@ def test_a_finding_with_a_code_fence_stays_inside_the_findings_block(made, tmp_p
     assert json.loads(block)[0]["body"] == body
 
 
+def test_findings_too_long_for_one_argument_are_left_in_the_file(made, tmp_path):
+    """Agent judges take the prompt as one argument (128 KiB on Linux), so long findings
+    stay in findings.json and the prompt sends the judge there."""
+    task, _, _ = made
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"title": "t", "body": "y" * 150_000}]))
+    seen = []
+
+    def judge(rubric, workspace, output):
+        """Record the prompt and the judge's findings file, then fail so no reward is written."""
+        prompt = (rubric / "recall" / "prompt.md").read_text()
+        seen.append((prompt, (workspace / "findings.json").read_text()))
+        raise OSError("stop after reading the prompt")
+
+    tests = task / "steps/validator/tests"
+    FINISH.finish(artifacts, tests, tmp_path / "v", tmp_path / "w", judge=judge)
+    prompt, file = seen[0]
+    assert len(prompt.encode()) < 100_000 and "findings.json" in prompt
+    assert "y" * 150_000 in file
+
+
 def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
     """reward-details.json is Reward Kit's own document, so the platform lists each criterion."""
     task, _, _ = made
@@ -293,8 +315,7 @@ def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
         ("recall", "k02", 0.0),
     ]
     reward = json.loads((tmp_path / "v" / "reward.json").read_text())
-    assert reward == {"reward": 0.5, "recall": 0.5, "precision": 1.0, "f1": 0.6667,
-                      "format": 1.0, "findings": 1}  # fmt: skip
+    assert reward == {"reward": 0.5, "recall": 0.5, "format": 1.0, "findings": 1}
 
 
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
@@ -331,12 +352,3 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
     assert not stale, f"run generator/generate.py; stale: {stale[:5]}"
     with tarfile.open(committed / "ge-x766" / "environment" / "repo.tar.gz") as tar:
         assert "repo/.git/index" not in tar.getnames()
-
-
-def test_precision_and_f1_are_reported_against_the_key():
-    """One of three findings matched a known issue: precision 1/3, F1 with recall 0.5 is 0.4."""
-    details = {"recall": {"criteria": [{"value": 1}, {"value": 0}]}}
-    assert FINISH.precision_and_f1(details, 3, 0.5) == (0.3333, 0.4)
-    three_matched = {"recall": {"criteria": [{"value": 1}] * 3}}
-    assert FINISH.precision_and_f1(three_matched, 1, 1.0) == (1.0, 1.0)  # capped at 1
-    assert FINISH.precision_and_f1({"recall": {"criteria": []}}, 0, 0.0) == (0.0, 0.0)
