@@ -320,6 +320,25 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
     assert previous["GE_WEB_IMAGE"] == old["web"]
 
 
+def test_a_release_applies_without_the_plugin_run_settings(watcher: Watcher) -> None:
+    """Review (PR 854): the plugin-run settings are optional; a deployment without
+    them still releases, with empty entries that make plugin runs fail saying so."""
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    lines = conf.read_text().splitlines()
+    conf.write_text(
+        "\n".join([line for line in lines if not line.startswith("GE_PLUGIN_RUN_")])
+        + "\n"
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    written = watcher.deploy_env()
+    assert written["GE_PLUGIN_RUN_PROJECT"] == ""
+    assert written["GE_PLUGIN_RUN_SERVICE_ACCOUNT"] == ""
+
+
 def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(
     watcher: Watcher,
 ) -> None:
