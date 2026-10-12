@@ -678,7 +678,9 @@ describe("TasksPage", () => {
 
   it("deletes a benchmark from its card's menu", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
-    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark()]);
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([]);
     vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
       preview_token: "token",
       expires_at: "2099-10-12T12:10:00Z",
@@ -703,6 +705,11 @@ describe("TasksPage", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(remove).toHaveBeenCalledWith(customBenchmark().benchmarkId, "token");
+    // Review (PR 890): the deleted card leaves the list once it is read again.
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Tuning set/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("deletes a task version from its row's menu, naming what goes first", async () => {
@@ -786,6 +793,35 @@ describe("TasksPage", () => {
     await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull());
+  });
+
+  // Review (PR 890): deleting the only task on page 2 left "no tasks" with no way back.
+  it("steps back a page when a delete empties a later one", async () => {
+    const load = mockTaskLists((offset) =>
+      offset === 0 ? taskPage(0, "Mine") : { ...EMPTY_PAGE, total: 1, limit: 1, offset },
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("Mine");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Mine")).toBeInTheDocument();
+    expect(load.mock.calls.map(([query]) => query.offset)).toContain(1);
+    expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();
+  });
+
+  // Review (PR 890): the API deletes private versions only, so others offer no Delete.
+  it("offers Delete task only on a private version", async () => {
+    mockTaskLists(() => ({
+      ...taskPage(0, "Mine"),
+      items: [ownTask({ title: "Mine", visibility: "listed" })],
+    }));
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
   });
 
   it("offers no delete menus to a read-only identity", async () => {

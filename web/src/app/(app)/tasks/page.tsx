@@ -117,7 +117,6 @@ function IdentityTasksPage({
   if (!selectionHeld && held && held.of !== picked) setHeld(undefined);
   const shownPicks = held?.picks ?? runnablePicks;
 
-  /** Checkbox state for one table's page; the cap counts both tables together. */
   /** Drops a deleted version from the run selection, so it never reaches a launch. */
   function unpick(taskId: string) {
     setPicked((current) => {
@@ -128,6 +127,15 @@ function IdentityTasksPage({
     });
   }
 
+  // A delete that empties a later page steps back a page, since the empty state hides paging.
+  if (data && data.items.length === 0 && data.offset > 0 && offset === data.offset) {
+    setOffset(Math.max(0, data.offset - data.limit));
+  }
+  if (forks.data && forks.data.items.length === 0 && forks.data.offset > 0 && forkOffset === forks.data.offset) {
+    setForkOffset(Math.max(0, forks.data.offset - forks.data.limit));
+  }
+
+  /** Checkbox state for one table's page; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
     const selectable = rows.filter(isSelectable);
     const unpicked = selectable.filter((task) => !picked.has(task.id));

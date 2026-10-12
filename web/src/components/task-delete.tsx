@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
@@ -71,6 +71,60 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+/** One row's open delete: the version, its preview once counted, a failure, and whether a call is out. */
+export type TaskDeletion = {
+  readonly taskId: string;
+  readonly preview?: TaskDeletionPreview;
+  readonly error?: string;
+  readonly busy: boolean;
+};
+
+/** The preview, confirm and retry lifecycle of deleting one task version at a time;
+    `onDeleted` runs the caller's cleanup once a version is gone. */
+export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> | void) {
+  const [deleting, setDeleting] = useState<TaskDeletion | null>(null);
+
+  /** Counts what deleting *taskId* removes; *failed* is a refused delete's message, kept beside it. */
+  async function start(taskId: string, failed?: string) {
+    const pending: TaskDeletion = { taskId, error: failed, busy: true };
+    setDeleting(pending);
+    /** Applies this preview's outcome only while it is still the open one: Keep or another row wins. */
+    const settle = (next: TaskDeletion | null) =>
+      setDeleting((current) => (current === pending ? next : current));
+    try {
+      settle({ taskId, preview: await previewTaskDeletion(taskId), error: failed, busy: false });
+    } catch (failure) {
+      // A 404 after a failed delete means it committed and its answer was lost: the row goes.
+      if (failed && failure instanceof CustomBenchmarkRequestError && failure.status === 404) {
+        settle(null);
+        await onDeleted(taskId);
+      } else {
+        settle({ taskId, error: failed ?? errorText(failure, "Delete preview failed"), busy: false });
+      }
+    }
+  }
+
+  /** Deletes the previewed version and its runs; a failure spends the token, so it previews again. */
+  async function confirm(taskId: string, preview: TaskDeletionPreview) {
+    setDeleting({ taskId, preview, busy: true });
+    try {
+      await deleteTask(taskId, preview.previewToken);
+    } catch (failure) {
+      await start(taskId, errorText(failure, "Delete failed"));
+      return;
+    }
+    setDeleting(null);
+    await onDeleted(taskId);
+  }
+
+  return { deleting, start, confirm, keep: () => setDeleting(null) };
+}
+
+/** Whether the delete API takes this version: it deletes private versions only. */
+export function isDeletable(task: CorpusTask): boolean {
+  return task.visibility === undefined || task.visibility === "private";
+}
+
 /** A task row's ⋯ menu holding Delete task…; the row shows the preview and confirm in place,
     and `onDeleted` hears of a version that is gone so the page can drop it from a selection. */
 export function TaskDeleteMenu({
@@ -81,85 +135,29 @@ export function TaskDeleteMenu({
   onDeleted?: (taskId: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<TaskDeletionPreview>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  // Each preview request gets a number; Keep or a newer request makes an older answer stale.
-  const asking = useRef(0);
-
-  /** Rereads every list a task delete changes. */
-  function reread() {
+  const removal = useTaskDeletion((taskId) => {
+    onDeleted?.(taskId);
     return Promise.all(
       ["tasks", "custom-benchmarks", "runs", "run-groups", "run-group", "repo-sources"].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] }),
       ),
     );
-  }
+  });
 
-  /** Counts what deleting this version takes with it; *failed* is kept beside the new count. */
-  async function count(failed?: string) {
-    const mine = ++asking.current;
-    setOpen(true);
-    setBusy(true);
-    setPreview(undefined);
-    setError(failed);
-    try {
-      const next = await previewTaskDeletion(task.id);
-      if (mine === asking.current) setPreview(next);
-    } catch (failure) {
-      if (mine !== asking.current) return;
-      // A 404 after a failed delete means it committed and its answer was lost: the row goes.
-      if (failed && failure instanceof CustomBenchmarkRequestError && failure.status === 404) {
-        setOpen(false);
-        onDeleted?.(task.id);
-        await reread();
-        return;
-      }
-      setError(failed ?? errorText(failure, "Delete preview failed"));
-    } finally {
-      if (mine === asking.current) setBusy(false);
-    }
-  }
-
-  /** Deletes the previewed version with its runs, then rereads the lists it was in. */
-  async function confirm(asked: TaskDeletionPreview) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await deleteTask(task.id, asked.previewToken);
-    } catch (failure) {
-      // The confirm spends the preview's token, so a retry needs a fresh preview.
-      await count(errorText(failure, "Delete failed"));
-      return;
-    }
-    setOpen(false);
-    setBusy(false);
-    onDeleted?.(task.id);
-    await reread();
-  }
-
-  if (open) {
+  if (!isDeletable(task)) return null;
+  if (removal.deleting) {
     return (
       <TaskDeleteConfirm
-        preview={preview}
-        error={error}
-        busy={busy}
-        onDelete={(asked) => void confirm(asked)}
-        onKeep={() => {
-          asking.current += 1;
-          setOpen(false);
-          setBusy(false);
-          setPreview(undefined);
-          setError(undefined);
-        }}
+        {...removal.deleting}
+        onDelete={(preview) => void removal.confirm(task.id, preview)}
+        onKeep={removal.keep}
       />
     );
   }
   return (
     <RowMenu
       label={`Actions for ${task.org}/${task.name}`}
-      items={[{ label: "Delete task…", tone: "danger", onSelect: () => void count() }]}
+      items={[{ label: "Delete task…", tone: "danger", onSelect: () => void removal.start(task.id) }]}
     />
   );
 }

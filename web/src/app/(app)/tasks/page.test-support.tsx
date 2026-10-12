@@ -39,6 +39,7 @@ export function ownTask(overrides: Partial<CorpusTask> = {}): CorpusTask {
     category: null,
     difficulty: null,
     state: "accepted",
+    visibility: "private",
     version: 1,
     digest: `sha256:${"a".repeat(64)}`,
     tags: [],

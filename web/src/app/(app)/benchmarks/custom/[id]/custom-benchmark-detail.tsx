@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { BenchmarkDeleteConfirm, useBenchmarkDeletion } from "@/components/benchmark-delete";
-import { TaskDeleteConfirm } from "@/components/task-delete";
+import { isDeletable, TaskDeleteConfirm, useTaskDeletion } from "@/components/task-delete";
 import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
@@ -21,14 +21,11 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
   CustomBenchmarkRequestError,
-  deleteTask,
-  previewTaskDeletion,
   setCustomBenchmarkOrder,
   updateCustomBenchmark,
   type CustomBenchmark,
   type CustomBenchmarkFields,
   type CustomBenchmarkMember,
-  type TaskDeletionPreview,
 } from "@/data/custom-benchmarks-client";
 import {
   customBenchmarkKeys,
@@ -467,12 +464,8 @@ function MemberTable({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   // One row at a time previews deleting its task version; the preview counts what goes.
-  const [deleting, setDeleting] = useState<{
-    readonly taskId: string;
-    readonly preview?: TaskDeletionPreview;
-    readonly error?: string;
-    readonly busy: boolean;
-  } | null>(null);
+  const removal = useTaskDeletion(dropDeleted);
+  const deleting = removal.deleting;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
@@ -534,58 +527,12 @@ function MemberTable({
     setSelected(next);
   }
 
-  /** Counts what deleting *taskId*'s version removes, for the row's confirm. */
-  async function previewDelete(taskId: string) {
-    setConfirmRemove(null);
-    const pending = { taskId, busy: true };
-    setDeleting(pending);
-    /** Applies this preview's outcome only while it is still the open one: Keep or another row wins. */
-    const settle = (next: typeof deleting) =>
-      setDeleting((current) => (current === pending ? next : current));
-    try {
-      settle({ taskId, preview: await previewTaskDeletion(taskId), busy: false });
-    } catch (error) {
-      settle({ taskId, error: errorText(error, "Delete preview failed"), busy: false });
-    }
-  }
-
   /** Takes a deleted version out of the order and the selection, then reads again. */
   async function dropDeleted(taskId: string) {
     setOrder((ids) => ids.filter((id) => id !== taskId));
     setBase((ids) => ids.filter((id) => id !== taskId));
     setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
     await onDeleted();
-  }
-
-  /** Deletes the previewed version and its runs, then reads the members again. */
-  async function confirmDelete(taskId: string, preview: TaskDeletionPreview) {
-    setDeleting({ taskId, preview, busy: true });
-    try {
-      await deleteTask(taskId, preview.previewToken);
-    } catch (error) {
-      const message = errorText(error, "Delete failed");
-      // Any attempt spends the preview's token, so a retry needs a fresh preview; the
-      // spent one is dropped first, so Keep can close the dialog while it counts.
-      const pending = { taskId, error: message, busy: true };
-      setDeleting(pending);
-      /** Applies the fresh preview only while this dialog is still the open one. */
-      const settle = (next: typeof deleting) =>
-        setDeleting((current) => (current === pending ? next : current));
-      try {
-        settle({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
-      } catch (previewError) {
-        // A 404 means the version is gone: the delete committed and its answer was lost.
-        if (previewError instanceof CustomBenchmarkRequestError && previewError.status === 404) {
-          settle(null);
-          await dropDeleted(taskId);
-        } else {
-          settle({ taskId, error: message, busy: false });
-        }
-      }
-      return;
-    }
-    setDeleting(null);
-    await dropDeleted(taskId);
   }
 
   /** Saves the local order against the order it started from, so a member added since is never dropped. */
@@ -776,8 +723,8 @@ function MemberTable({
               deleting?.taskId === task.id ? (
                 <TaskDeleteConfirm
                   {...deleting}
-                  onDelete={(preview) => void confirmDelete(task.id, preview)}
-                  onKeep={() => setDeleting(null)}
+                  onDelete={(preview) => void removal.confirm(task.id, preview)}
+                  onKeep={removal.keep}
                 />
               ) : confirmRemove === task.id ? (
                 <span className="flex items-center gap-1.5">
@@ -814,12 +761,19 @@ function MemberTable({
                     disabled={saving}
                     items={[
                       { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
-                      {
-                        label: "Delete task…",
-                        tone: "danger",
-                        disabled: deleting !== null,
-                        onSelect: () => void previewDelete(task.id),
-                      },
+                      ...(isDeletable(task)
+                        ? [
+                            {
+                              label: "Delete task…",
+                              tone: "danger" as const,
+                              disabled: deleting !== null,
+                              onSelect: () => {
+                                setConfirmRemove(null);
+                                void removal.start(task.id);
+                              },
+                            },
+                          ]
+                        : []),
                     ]}
                   />
                 </span>

@@ -1,7 +1,7 @@
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/feat-tasks-page-delete-menus"
-  at: "2026-10-12T22:11:26Z"
+  at: "2026-10-12T22:46:38Z"
   kind: reread
   status: pass
-  method: "Delete menus (2026-10-12): read the Deleting a benchmark paragraph, the detail-page bullet and the held-controls sentence against custom-benchmark-detail.tsx, custom-benchmark-cards.tsx, components/benchmark-delete.tsx, components/task-delete.tsx, components/ui/row-menu.tsx and tasks/page.tsx; the rest of the note was not re-read."
-  details: "Delete menus (2026-10-12): the detail header's Edit, Archive\u2026 and Delete\u2026 sit in one \u22ef menu; My benchmarks cards and My tasks and Forks rows on /tasks gain \u22ef menus with Delete\u2026 and Delete task\u2026, sharing the detail page's confirms; a card delete that archives keeps its note with a link back."
+  method: "Delete menus (2026-10-12, PR 890 review round): read the Deleting a benchmark paragraph, the detail-page bullet and the held-controls sentence against custom-benchmark-detail.tsx, custom-benchmark-cards.tsx, components/benchmark-delete.tsx, components/task-delete.tsx, components/ui/row-menu.tsx and tasks/page.tsx; the rest of the note was not re-read."
+  details: "Delete menus (2026-10-12): \u22ef menus on My benchmarks cards, My tasks and Forks rows and the detail header; one useTaskDeletion hook for both task tables; Delete task only on private versions; an emptied later page steps back."

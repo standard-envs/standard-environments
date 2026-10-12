@@ -493,7 +493,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   delete committed with its answer lost, so the row goes; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
   and Archive. The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
   "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
-  same re-preview after a failed delete and the same 404 rule. A member's Runs cell is its graded-run count and expands, as on a dataset
+  same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
+  both tables). Both offer it on private versions only, since the delete API refuses any other
+  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,

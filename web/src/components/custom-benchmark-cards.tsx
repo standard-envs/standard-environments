@@ -114,6 +114,9 @@ function BenchmarkCard({
           onKeep={removal.keep}
         />
       ) : null}
+      {/* Review note (PR 890): this note and the list's leftover never show together: the list
+          renders a leftover only for an id no longer listed, and this card renders only while
+          listed, so an archived benchmark's note moves from here to the list when it drops out. */}
       {removal.note ? (
         <span role="status" className="font-mono text-[11px] text-muted">
           {removal.note}
