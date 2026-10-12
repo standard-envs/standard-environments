@@ -205,6 +205,7 @@ function CustomBenchmarkDetailView({
     try {
       const asked = deletion;
       const result = await deleteCustomBenchmark(benchmarkId, asked.preview_token);
+      /** Rereads the benchmark lists and repository sources a delete changes. */
       const reread = () =>
         Promise.all([
           refreshAfterDelete(),

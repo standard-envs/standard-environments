@@ -205,6 +205,9 @@ async def delete_benchmark(
         data_root=data_root,
         requested_by=principal.user_id,
         submitters=submitters,
+        # Review (PR 886) raised an empty token from another benchmark: it freezes no
+        # runs, so it can only confirm a benchmark the caller may delete and that has
+        # no runs left, which that benchmark's own preview would freeze empty too.
         within_job_ids=own_runs,
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
