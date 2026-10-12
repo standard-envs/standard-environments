@@ -81,4 +81,13 @@ run "the_worker_runs_the_job_and_the_deployer_releases_it" {
     )
     error_message = "Each release sets the job's image, which needs the job and its account."
   }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.deployer_reads_images["ge-dev-main"].repository == "ge"
+      && google_artifact_registry_repository_iam_member.deployer_reads_images["ge-dev-main"].role == "roles/artifactregistry.reader"
+      && google_artifact_registry_repository_iam_member.deployer_reads_images["ge-dev-main"].member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
+    )
+    error_message = "Cloud Run reads the new image as the caller, so the deployer reads the ge repository."
+  }
 }
