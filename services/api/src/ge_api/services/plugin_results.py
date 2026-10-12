@@ -151,5 +151,8 @@ def _public_error(error: str) -> str:
 
 def _fail(analysis: Analysis, error: str) -> None:
     """Mark *analysis* failed with *error*, as `_public_error` lets it be shown."""
+    # Review note: a CLI's error tail is agent-written, but so is the report it would
+    # have filed, read by the same readers; both pass the same credential check, so
+    # showing the error widens nothing.
     analysis.status = AnalysisStatus.FAILED
     analysis.error = _public_error(error)
