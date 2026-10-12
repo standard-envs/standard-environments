@@ -264,6 +264,8 @@ it("prunes remembered files against the fresh listing, not a cached one", async 
 it("prunes on a return visit while the cached listing is still fresh", async () => {
   const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
   // The app's QueryClient keeps a listing fresh for 30 seconds (providers.tsx).
+  // Review note (PR 839): the prune waits for a fetch made on this visit, never the cache,
+  // so without the hook's `refetchOnMount: "always"` storage stays [REMOVED, SKILL] (red).
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   listing = twoTasks();
   await client.fetchQuery({
