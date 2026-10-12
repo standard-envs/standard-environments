@@ -20,6 +20,11 @@ verified:
   - by: "claude/task-delete"
     at: "2026-10-12T03:59:31Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs; no worker, queue or claim behavior changes. Searched this body for delete: its matches are worker cleanup paths this change does not touch."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs, so launches now produce the GPU-and-CPU groups this note's placement paragraph already describes."
+    method: "Read the group sizing paragraph (mixed GPU and CPU siblings) against the change; it needs no edit. The rest of the note was not re-read."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."

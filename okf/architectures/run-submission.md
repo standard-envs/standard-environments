@@ -21,6 +21,10 @@ verified:
     at: "2026-10-12T04:55:51Z"
     details: "Task delete review (PR 844, 2026-10-12): the delete section now says an archived benchmark loses the member too, a predecessor is pointed at the deleted version's successor, and a version deleted mid-admission answers 404."
     method: "Read those sentences against task_deletion.delete_task (the superseded_by_task_id update and the archived-membership note) and _blockers (one_or_none to TaskDeletionNotFound); test_deleting_a_middle_version_keeps_one_current_version and test_a_version_deleted_during_admission_is_not_found fail before the change and pass after. The rest of the note was not re-read."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
+    method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
