@@ -547,9 +547,11 @@ def _step_verifier_reasons(task_toml: str) -> list[str]:
 _FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
 
 
-def _compose_pull_policies(root: TaskPath, *, built: bool = False) -> dict[str, str]:
-    """`service -> pull_policy` for every compose service that would re-pull; with
-    `built`, a service with a `build:` section is the on-demand build's to override."""
+def _compose_pull_policies(
+    root: TaskPath, *, built: bool = False, overlaid: bool = False
+) -> dict[str, str]:
+    """`service -> pull_policy` for every compose service that would re-pull; a `build:`
+    service is spared when `overlaid`, or `built` and its policy is `build`."""
     import yaml
 
     offending: dict[str, str] = {}
@@ -566,8 +568,13 @@ def _compose_pull_policies(root: TaskPath, *, built: bool = False) -> dict[str, 
             continue
         for service, body in services.items():
             policy = body.get("pull_policy") if isinstance(body, dict) else None
-            if built and isinstance(body, dict) and body.get("build") is not None:
-                continue  # the overlay resets `build` and sets `pull_policy: never`
+            # The overlay in `source_environment.py` sets `never`; `build` never pulls.
+            if (
+                isinstance(body, dict)
+                and body.get("build") is not None
+                and (overlaid or (built and policy == "build"))
+            ):
+                continue
             if isinstance(policy, str) and policy not in _FROZEN_PULL_POLICIES:
                 offending[str(service)] = policy
     return offending
@@ -694,7 +701,11 @@ async def _docker_images_from(
     """The Docker lane's image map from the task's Compose files; images with no
     recorded digest raise `UnrecordedImages`, which a publish can fix."""
     sources = _admission_sources(root, "docker")
-    policies = _compose_pull_policies(root, built=sources is not None)
+    policies = _compose_pull_policies(
+        root,
+        built=sources is not None,
+        overlaid=sources is not None and trusted_runtime,
+    )
     if policies:
         raise JobSubmissionRefused(
             "docker refused at submit: "
