@@ -1198,6 +1198,25 @@ def test_the_zip_streams_a_large_file_in_pieces(tmp_path) -> None:
     assert unzipped.read("plugin-run-x/big.jsonl") == body
 
 
+def test_the_zip_leaves_out_a_name_that_could_leave_its_folder() -> None:
+    """Security review (2026-10-12): as the one-file route refuses them, the zip skips
+    a name with `..`, a leading `/` or a backslash (a separator on Windows)."""
+    from ge_api.routers.settings import zipped_run_files
+
+    class _Files:
+        """Every name reads as its own bytes."""
+
+        def open_read(self, name: str) -> io.BytesIO:
+            """The name's bytes."""
+            return io.BytesIO(name.encode())
+
+    names = ["result.json", "traces/..\\..\\evil", "traces/../up", "/abs"]
+    pieces = zipped_run_files(_Files(), "run/", names, "plugin-run-x")  # type: ignore[arg-type]
+
+    unzipped = zipfile.ZipFile(io.BytesIO(b"".join(pieces)))
+    assert unzipped.namelist() == ["plugin-run-x/result.json"]
+
+
 @pytest.mark.parametrize("route", ["files/result.json", "archive"])
 async def test_a_download_releases_its_database_session_before_streaming(
     api_app, client, session, users, run_files, route

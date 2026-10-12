@@ -1028,8 +1028,7 @@ async def download_plugin_run_file(
 ) -> StreamingResponse:
     """Admins only: the file streamed as an attachment, never read whole."""
     await _plugin_run(session, analysis_id)
-    parts = PurePosixPath(path).parts
-    if files is None or not parts or path.startswith("/") or ".." in parts:
+    if files is None or not _inside_folder(path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
     # Authorized: release the pooled connection before opening a long download.
     await session.commit()
@@ -1044,11 +1043,23 @@ async def download_plugin_run_file(
         with handle:
             yield from iter(lambda: handle.read(1024 * 1024), b"")
 
-    filename = quote(f"{analysis_id}-{parts[-1]}")
+    filename = quote(f"{analysis_id}-{PurePosixPath(path).name}")
     return StreamingResponse(
         iterate_in_threadpool(chunks()),
         media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+def _inside_folder(path: str) -> bool:
+    """Whether *path* names a file inside a run's folder on every OS: relative, with no
+    `..` part and no backslash, which Windows unzip tools read as a separator."""
+    parts = PurePosixPath(path).parts
+    return (
+        bool(parts)
+        and not path.startswith("/")
+        and ".." not in parts
+        and "\\" not in path
     )
 
 
@@ -1084,6 +1095,8 @@ def zipped_run_files(
     sink = _Drain()
     with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in paths:
+            if not _inside_folder(path):
+                continue  # a name that could leave the folder when unzipped
             try:
                 handle = files.open_read(folder + path)
             except NamedObjectMissing:
