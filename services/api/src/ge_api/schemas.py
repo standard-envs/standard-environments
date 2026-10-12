@@ -3354,6 +3354,10 @@ class DatasetLeaderboardRow(BaseModel):
     runtime_covered_tasks: int = Field(ge=0)
     attempt_count: int = Field(ge=1)
     imported_task_count: int = Field(ge=0)
+    older_version_task_count: int = Field(
+        ge=0,
+        description="Tasks this round counts from a version older than the dataset's.",
+    )
     round_id: UUID | None = Field(
         default=None,
         description="The round's stored id; null until the round registry records it.",
@@ -3422,6 +3426,9 @@ class CompletedRoundMemberRead(BaseModel):
 
     trial_id: UUID
     task_id: UUID
+    task_version: int | None = Field(
+        default=None, description="The task version this trial ran."
+    )
     job_id: UUID
     run_group_id: UUID | None = None
 
@@ -3447,6 +3454,9 @@ class DatasetLeaderboardMissingTaskRead(BaseModel):
 
     task_id: UUID
     name: str
+    task_version: int = Field(
+        ge=1, description="The dataset's version of the task a run must cover."
+    )
 
 
 class DatasetLeaderboardProgressRead(BaseModel):
@@ -3456,6 +3466,10 @@ class DatasetLeaderboardProgressRead(BaseModel):
     contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
     covered_task_count: int = Field(ge=1)
+    older_version_task_count: int = Field(
+        ge=0,
+        description="Covered tasks counted from a version older than the dataset's.",
+    )
     task_count: int = Field(ge=1)
     latest_completed_at: datetime
     missing_task_total: int = Field(ge=1)

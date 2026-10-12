@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services import run_group_lanes as _run_group_lanes
+from ge_api.services import run_group_retries as _run_group_retries
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
 )
@@ -56,6 +57,24 @@ class _RetryGatewayLifecycle:
 
 def _retry_policy(max_retries: int, spend_ceiling: str) -> AttemptRetryPolicy:
     return AttemptRetryPolicy(max_retries, Decimal(spend_ceiling))
+
+
+async def create_run_group_attempt_replacement(session: AsyncSession, *args, **kwargs):
+    """The service on what the test has written so far: production calls it on a
+    fresh session, after the source's failure was committed by another one."""
+    await session.flush()
+    return await _run_group_retries.create_run_group_attempt_replacement(
+        session, *args, **kwargs
+    )
+
+
+async def schedule_automatic_run_group_retries(session: AsyncSession, *args, **kwargs):
+    """The scheduler on what the test has written so far: the worker commits a
+    job's failure before it schedules, and sweeps on a fresh session."""
+    await session.flush()
+    return await _run_group_retries.schedule_automatic_run_group_retries(
+        session, *args, **kwargs
+    )
 
 
 def _request_with_retry(

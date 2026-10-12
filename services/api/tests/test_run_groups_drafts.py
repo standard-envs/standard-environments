@@ -13,6 +13,9 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from run_groups_api_support import (
+    create_run_group_attempt_replacement,
+)
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -31,7 +34,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
-    create_run_group_attempt_replacement,
 )
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_readable_to

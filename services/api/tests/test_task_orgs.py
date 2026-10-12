@@ -162,6 +162,7 @@ async def test_an_org_holding_other_authors_tasks_is_not_claimable(
     )
     # Data from before the guard: two authors in one org, and no `orgs` row.
     other.task.contributor_id = STRANGER.user_id
+    await session.flush()
     await session.execute(sa.delete(Org).where(Org.name == "old"))
 
     with pytest.raises(TaskIdentityInAuthoring, match="other authors' tasks"):

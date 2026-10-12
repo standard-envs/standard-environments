@@ -113,10 +113,16 @@ async def _flush_named(session: AsyncSession) -> None:
 
 
 async def create_custom_benchmark(
-    session: AsyncSession, principal: Principal, fields: BenchmarkFields
+    session: AsyncSession,
+    principal: Principal,
+    fields: BenchmarkFields,
+    references: Sequence[tuple[UUID, str]] = (),
 ) -> CustomBenchmark:
-    """Validates the fields and adds an empty private benchmark owned by the caller."""
+    """Validates the fields and adds a private benchmark owned by the caller, holding
+    the caller's own exact versions in *references* order; a refusal adds nothing."""
     valid = validate_fields(fields)
+    # Tasks are locked before the benchmark row exists, as every member write does.
+    tasks = await _owned_versions(session, principal.user_id, references)
     benchmark = CustomBenchmark(
         owner_id=principal.user_id,
         name=valid.name,
@@ -128,8 +134,12 @@ async def create_custom_benchmark(
         taxonomy_version=TAXONOMY_REGISTRY.version,
         tags=list(valid.tags),
     )
-    session.add(benchmark)
-    await _flush_named(session)
+    # The outer savepoint makes the row and its fill atomic; a refusal takes both.
+    async with session.begin_nested():
+        session.add(benchmark)
+        await _flush_named(session)
+        if tasks:
+            await _append_members(session, benchmark, tasks)
     return benchmark
 
 
@@ -514,6 +524,32 @@ async def list_members(
     )
 
 
+async def _owned_versions(
+    session: AsyncSession, owner_id: str, references: Sequence[tuple[UUID, str]]
+) -> list[Task]:
+    """The owner's exact task versions in *references* order, share-locked; a
+    repeated task, another owner's or another digest is refused."""
+    wanted = dict(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    by_id = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(wanted), Task.contributor_id == owner_id)
+            .order_by(Task.task_id)
+            .with_for_update(read=True)
+        )
+    }
+    if len(by_id) != len(wanted) or any(
+        wanted[task_id] != task.digest for task_id, task in by_id.items()
+    ):
+        raise CustomBenchmarkInvalid(
+            "select exact task versions belonging to this benchmark's owner"
+        )
+    return [by_id[task_id] for task_id, _ in references]
+
+
 async def append_owned_tasks(
     session: AsyncSession,
     principal: Principal,
@@ -523,23 +559,7 @@ async def append_owned_tasks(
     """Lock exact owner tasks before their benchmark, ignoring identical members."""
     benchmark = await load_owned(session, principal, benchmark_id)
     require_live(benchmark)
-    wanted = dict(references)
-    if len(wanted) != len(references):
-        raise CustomBenchmarkInvalid("a task may appear only once")
-    tasks = list(
-        await session.scalars(
-            sa.select(Task)
-            .where(Task.task_id.in_(wanted), Task.contributor_id == benchmark.owner_id)
-            .order_by(Task.task_id)
-            .with_for_update(read=True)
-        )
-    )
-    if len(tasks) != len(wanted) or any(
-        wanted[task.task_id] != task.digest for task in tasks
-    ):
-        raise CustomBenchmarkInvalid(
-            "select exact task versions belonging to this benchmark's owner"
-        )
+    tasks = await _owned_versions(session, benchmark.owner_id, references)
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     await session.refresh(benchmark)
     require_live(benchmark)
@@ -551,14 +571,13 @@ async def append_owned_tasks(
             )
         )
     }
-    by_id = {task.task_id: task for task in tasks}
     additions = []
-    for task_id, digest in references:
-        if task_id in current:
-            if current[task_id] != digest:
+    for task in tasks:
+        if task.task_id in current:
+            if current[task.task_id] != task.digest:
                 raise CustomBenchmarkConflict("existing member has another digest")
             continue
-        additions.append(by_id[task_id])
+        additions.append(task)
     await _append_members(session, benchmark, additions)
     return benchmark
 
