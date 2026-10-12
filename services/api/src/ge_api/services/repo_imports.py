@@ -282,8 +282,9 @@ async def import_task(
         streamed = await store_streamed_bundle(
             storage, packed(listing.files, read), member_scan=member_scan(key_prefix)
         )
-        # An import carries no `allow` globs, so any finding refuses the folder.
-        await check_upload_secrets(storage, streamed)
+        # An import carries no `allow` globs, so any finding refuses the folder; it
+        # reads the owner's own repository, so an archive a task holds is not one.
+        await check_upload_secrets(storage, streamed, archives=False)
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
