@@ -51,7 +51,6 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import (
-    Analysis,
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
@@ -69,7 +68,6 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
-from ge_api.plugin_inputs import prepare_plugin_run, run_reads
 from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
@@ -120,8 +118,6 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
-from ge_api.services.plugin_results import file_plugin_run
-from ge_api.services.plugin_runs import PLUGIN_RUN_KIND
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
@@ -237,7 +233,6 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
-from ge_core.run_plugins import plugins_root
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -1664,20 +1659,6 @@ class JobService:
                     lane_output_storage=self._lane_output_storage,
                     before_recovery=commit_analysis_claim,
                 )
-            elif job.kind == PLUGIN_RUN_KIND:
-                # Recorded at launch, so a target's runs that ended since are read too.
-                await prepare_plugin_run(
-                    session,
-                    job,
-                    sessionmaker=self._sessionmaker,
-                    reads=run_reads(self._services, get_api_settings()),
-                )
-                if job.environment not in REMOTE_PHASE_LANES:
-                    await prepare_task_job(
-                        job,
-                        storage=self._services.storage,
-                        bundle_root=self._services.settings.bundle_root,
-                    )
             else:
                 if job.environment not in REMOTE_PHASE_LANES:
                     await prepare_task_job(
@@ -2824,22 +2805,11 @@ class JobService:
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
-        """Fresh read of the durable owner rows, and of a plugin run's launcher, whose
-        click it is though the credential's owner pays; a missing row is not one."""
-        owners = [job.submitted_by]
-        if job.kind == PLUGIN_RUN_KIND:
-            owners.append(
-                await session.scalar(
-                    sa.select(Analysis.submitted_by).where(
-                        Analysis.job_id == job.job_id
-                    )
-                )
-            )
-        for user_id in filter(None, owners):
-            owner = await session.get(User, user_id, populate_existing=True)
-            if owner is not None and not owner.is_active:
-                return True
-        return False
+        """Fresh read of the durable owner row; a missing row is not a suspension."""
+        if job.submitted_by is None:
+            return False
+        owner = await session.get(User, job.submitted_by, populate_existing=True)
+        return owner is not None and not owner.is_active
 
     _GATEWAY_LAUNCH_RETRY_LIMIT = 5
 
@@ -3564,7 +3534,7 @@ class JobService:
                     quality_run is not None
                     or (gate_run is not None and gate_run.draft_revision_id is not None)
                 )
-            elif job.kind in (TRIAL_ANALYZE_KIND, PLUGIN_RUN_KIND):
+            elif job.kind == TRIAL_ANALYZE_KIND:
                 resolve_task_by_digest = False
             elif job.kind == HARBOR_RUN_KIND:
                 resolve_task_by_digest = (
@@ -3653,27 +3623,6 @@ class JobService:
                     session,
                     job,
                     f"trial analysis bookkeeping failed: {type(exc).__name__}: {exc}",
-                    cause=exc,
-                )
-
-        if job.kind == PLUGIN_RUN_KIND:
-            try:
-                await file_plugin_run(
-                    session,
-                    self._services.storage,
-                    job,
-                    run_status=current.status,
-                    run_error=current.error,
-                    plugins_root=plugins_root(),
-                    lane_output_storage=self._lane_output_storage,
-                )
-            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
-                if not is_schema_programming_error(exc):
-                    logger.exception("plugin run filing failed for %s", job.job_id)
-                return await self._retry_after_terminal_error(
-                    session,
-                    job,
-                    f"plugin run filing failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                 )
 

@@ -11,11 +11,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
-import tomlkit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ge_core.bundle import skill_reference
-from ge_core.harbor.scaffold import ScaffoldFile, TaskScaffold, build_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -26,10 +24,6 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage
 
 MANIFEST_NAME = "plugin.toml"
-#: The job-config key naming a plugin run's plugin; Harbor ignores unknown keys.
-PLUGIN_RUN_CONFIG_KEY = "plugin_run"
-#: The org of every plugin run's generated task.
-RUN_TASK_ORG = "ge-plugins"
 
 #: Where `plugins_root` looks below a checkout or the image's `/app`.
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
@@ -311,27 +305,3 @@ async def publish_skill(
         content_type=CONTENT_TYPE,
     )
     return skill_reference(manifest.digest, name)
-
-
-def run_task(found: Plugin, name: str, instruction: str) -> TaskScaffold:
-    """A plugin run's task: the standard scaffold with *instruction* appended, the
-    plugin's agent time, and its report folder collected as an artifact."""
-    scaffold = build_task_scaffold(
-        org=RUN_TASK_ORG, name=name, description=found.manifest.title
-    )
-    report: dict[str, object] = {"source": found.report.folder}
-    if found.report.exclude:
-        report["exclude"] = list(found.report.exclude)
-    files: list[ScaffoldFile] = []
-    for file in scaffold.files:
-        data = file.data
-        if file.path == "instruction.md":
-            data += instruction.encode()
-        elif file.path == "task.toml":
-            doc = tomlkit.parse(data.decode())
-            agent = cast("dict[str, object]", doc["agent"])
-            agent["timeout_sec"] = float(found.manifest.agent_timeout_sec)
-            cast("list[object]", doc["artifacts"]).append(report)
-            data = tomlkit.dumps(doc).encode()
-        files.append(ScaffoldFile(file.path, data, file.mode))
-    return replace(scaffold, files=tuple(files))

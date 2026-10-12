@@ -843,17 +843,6 @@ class DraftRunSubject:
     state: ReviewState = ReviewState.DRAFT
 
 
-@dataclass(frozen=True, slots=True)
-class PluginRunSubject:
-    """A plugin run's generated task, stored by digest and never a catalog task; its
-    launch holds its own lock and de-dup, and the job carries *kind* and *marker*."""
-
-    archive_digest: str
-    kind: str
-    marker: Mapping[str, Any]
-    task_id: None = None
-
-
 async def _lock_current_draft_revision(
     session: AsyncSession,
     *,
@@ -2746,7 +2735,7 @@ async def request_job_cancellation(session: AsyncSession, job: JobSubmission) ->
 
 
 def task_job_config(
-    task: Task | DraftRunSubject | PluginRunSubject,
+    task: Task | DraftRunSubject,
     *,
     agents: list[str],
     models: list[str] | None = None,
@@ -2905,7 +2894,7 @@ async def _named_judge_credential(
 
 async def submit_task_job(
     session: AsyncSession,
-    task: Task | DraftRunSubject | PluginRunSubject,
+    task: Task | DraftRunSubject,
     *,
     meter: CostMeter,
     model_catalogs: Sequence[CredentialModelCatalog],
@@ -3011,13 +3000,11 @@ async def submit_task_job(
             "user-funded routing is not enabled"
         )
     replay_active: JobSubmission | None = None
-    plugin_run = isinstance(task, PluginRunSubject)
     if (
         byok_selected
         and cheaperinference_byok_enabled
         and run_group_id is None
         and submitted_by is not None
-        and not plugin_run
     ):
         draft_revision_id = getattr(task, "draft_revision_id", None)
         replay_active = (
@@ -3290,12 +3277,12 @@ async def submit_task_job(
         raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
     draft_revision_id = getattr(task, "draft_revision_id", None)
     subject_id = task.task_id or draft_revision_id
-    assert subject_id is not None or plugin_run
+    assert subject_id is not None
     if draft_revision_id is not None and submitted_by is None:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("draft runs require an authenticated owner")
     try:
-        if run_group_id is None and subject_id is not None:
+        if run_group_id is None:
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
@@ -3339,8 +3326,7 @@ async def submit_task_job(
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
     active = None
-    # A plugin launch holds its own lock and de-dup (`plugin_runs._active_launch`).
-    if run_group_id is None and not plugin_run:
+    if run_group_id is None:
         active = (
             await active_task_job(
                 session, submitted_by=submitted_by, task_id=task.task_id
@@ -3429,8 +3415,6 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
-    if isinstance(task, PluginRunSubject):
-        config.update(task.marker)
     source_images = (environment_kwargs or {}).get("source_build_images")
     if environment == "docker" and source_images is not None:
         config["environment"] = {
@@ -3502,7 +3486,7 @@ async def submit_task_job(
             if gateway_intent is not None
             else None
         ),
-        kind=task.kind if isinstance(task, PluginRunSubject) else HARBOR_RUN_KIND,
+        kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
         task_id=task.task_id,
         status=RunStatus.PENDING,
@@ -3544,7 +3528,7 @@ async def submit_task_job(
                 DraftRevisionRun(
                     job_id=job.job_id,
                     revision_id=draft_revision_id,
-                    digest=cast(DraftRunSubject, task).digest,
+                    digest=task.digest,
                 )
             )
             await session.flush()

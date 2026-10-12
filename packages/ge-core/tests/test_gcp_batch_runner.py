@@ -428,25 +428,6 @@ async def test_the_agent_manifest_declares_the_skill_overlays_its_agents_name(
     assert "agents" not in grader.harbor_job_config
 
 
-async def test_the_grader_ships_skills_named_without_an_overlay_record(
-    tmp_path: Path,
-) -> None:
-    """A plugin run names its skill in `agents[].skills` alone; the grader's regrade
-    still re-resolves that path, so the grader VM must fetch it too."""
-    overlay = "sha256:" + "e" * 64
-    h = Harness(tmp_path)
-    spec = h.spec()
-    spec.harbor_job_config["agents"] = [
-        {"name": "codex", "skills": [skill_reference(overlay, "analyze-runs")]}
-    ]
-    await h.launch(spec)
-
-    grader = PhaseManifest.model_validate_json(
-        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
-    )
-    assert grader.skill_overlay_digests == [overlay]
-
-
 async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     tmp_path: Path,
 ) -> None:
