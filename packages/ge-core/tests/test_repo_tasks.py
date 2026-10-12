@@ -8,7 +8,7 @@ import gzip
 import io
 import json
 import tarfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
@@ -212,45 +212,65 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
 
 async def test_a_folder_reads_several_files_from_github_at_once() -> None:
     """GitHub's answers for the next files start while one file streams, so a folder of
-    many small files waits about one round trip per batch, not one per file."""
+    many small files waits a round trip per batch, never past FILES_IN_FLIGHT."""
     live: set[str] = set()
     peak = 0
 
     async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
-        """One byte after a round trip, counting the reads open at once."""
+        """Two chunks a round trip apart, counting the reads open at once."""
         nonlocal peak
         live.add(file.path)
         peak = max(peak, len(live))
         try:
             await asyncio.sleep(0.01)
             yield b"x"
+            await asyncio.sleep(0.01)
+            yield b"y"
         finally:
             live.discard(file.path)
 
-    files = [entry(f"f{i}") for i in range(20)]
+    files = [entry(f"f{i}", size=2) for i in range(20)]
     data = await _collect(packed(files, read))
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
         assert archive.getnames() == [file.path for file in files]
     assert peak == FILES_IN_FLIGHT and live == set()
 
 
-async def test_a_failed_read_closes_every_read_already_started() -> None:
-    """A refusal mid-folder releases the GitHub answers opened ahead of it."""
-    closed: list[str] = []
+def _tracked() -> tuple[
+    set[str], set[str], Callable[[TreeEntry], AsyncGenerator[bytes]]
+]:
+    """A reader recording which reads began and which were closed; f2 is short."""
+    started: set[str] = set()
+    closed: set[str] = set()
 
     async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
-        """A short read for f2; every other file is whole."""
+        """One byte, none for f2, and a record of its start and close."""
+        started.add(file.path)
         try:
+            await asyncio.sleep(0)
             yield b"" if file.path == "f2" else b"x"
         finally:
-            closed.append(file.path)
+            closed.add(file.path)
 
+    return started, closed, read
+
+
+async def test_a_failed_read_closes_every_read_already_started() -> None:
+    """A refusal mid-folder releases every GitHub answer opened ahead of it."""
+    started, closed, read = _tracked()
     files = [entry(f"f{i}") for i in range(FILES_IN_FLIGHT + 4)]
     with pytest.raises(ValueError, match="f2 is not the 1 bytes"):
         await _collect(packed(files, read))
-    await asyncio.sleep(0)
-    started = {f"f{i}" for i in range(3 + FILES_IN_FLIGHT)}
-    assert set(closed) <= started and {"f0", "f1", "f2"} <= set(closed)
+    assert len(started) > 3 and closed == started
+
+
+async def test_a_pack_stopped_at_a_header_closes_every_read_started() -> None:
+    """A consumer that stops after the first header leaves no GitHub answer open."""
+    started, closed, read = _tracked()
+    stream = packed([entry(f"f{i}", size=4096) for i in range(4)], read)
+    assert await anext(stream)
+    await stream.aclose()
+    assert started and closed == started
 
 
 def test_many_sibling_folders_are_found_in_linear_time() -> None:

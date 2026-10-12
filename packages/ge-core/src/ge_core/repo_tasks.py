@@ -109,14 +109,11 @@ async def _opened(
 
 
 async def _rest(first: bytes, chunks: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
-    """*first*, then the rest of *chunks*, which is closed with this stream."""
-    try:
-        if first:
-            yield first
-        async for chunk in chunks:
-            yield chunk
-    finally:
-        await chunks.aclose()
+    """*first*, then the rest of *chunks*; the caller closes *chunks*."""
+    if first:
+        yield first
+    async for chunk in chunks:
+        yield chunk
 
 
 async def _release(ahead: deque[asyncio.Task[Opened]]) -> None:
@@ -141,31 +138,36 @@ async def packed(
     # Up to FILES_IN_FLIGHT answers begin at once; each holds only its first chunk.
     ahead: deque[asyncio.Task[Opened]] = deque()
 
-    def refill() -> None:
-        """Start reads until FILES_IN_FLIGHT are open or the folder is done."""
+    def refill(open_now: int) -> None:
+        """Start reads until *open_now* plus those ahead reach FILES_IN_FLIGHT."""
         while (
-            len(ahead) < FILES_IN_FLIGHT and (nxt := next(upcoming, None)) is not None
+            open_now + len(ahead) < FILES_IN_FLIGHT
+            and (nxt := next(upcoming, None)) is not None
         ):
             ahead.append(asyncio.ensure_future(_opened(read, nxt)))
 
     try:
-        refill()
+        refill(0)
         for entry in files:
             first, chunks = await ahead.popleft()
-            refill()
-            info = tarfile.TarInfo(entry.path)
-            info.size = entry.size
-            info.mode = REGULAR_MODES[entry.mode]
-            if header := zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8")):
-                yield header
-            seen = 0
-            async with aclosing(_rest(first, chunks)) as stream:
-                async for chunk in stream:
-                    seen += len(chunk)
-                    if seen > entry.size:
-                        break
-                    if out := zipper.compress(chunk):
-                        yield out
+            try:
+                refill(1)
+                info = tarfile.TarInfo(entry.path)
+                info.size = entry.size
+                info.mode = REGULAR_MODES[entry.mode]
+                header = zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8"))
+                if header:
+                    yield header
+                seen = 0
+                async with aclosing(_rest(first, chunks)) as stream:
+                    async for chunk in stream:
+                        seen += len(chunk)
+                        if seen > entry.size:
+                            break
+                        if out := zipper.compress(chunk):
+                            yield out
+            finally:
+                await chunks.aclose()
             if seen != entry.size:
                 raise ValueError(
                     f"{entry.path} is not the {entry.size} bytes its tree says"
