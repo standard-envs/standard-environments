@@ -82,13 +82,13 @@ export function RowMenu({
     };
   }, [open]);
 
-  /** Focuses what follows the button in tab order, since the menu itself lives on body. */
-  function focusAfterButton() {
+  /** What follows the button in tab order, since the menu itself lives on body; none at the end. */
+  function afterButton(): HTMLElement | undefined {
     const tabbable = Array.from(
       document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"),
     ).filter((element) => element.tabIndex >= 0 && !element.hasAttribute("disabled"));
     const at = trigger.current ? tabbable.indexOf(trigger.current) : -1;
-    (tabbable[at + 1] ?? trigger.current)?.focus();
+    return at < 0 ? undefined : tabbable[at + 1];
   }
 
   /** Arrow keys walk the items; Escape closes and returns focus to the button; Tab leaves. */
@@ -99,10 +99,12 @@ export function RowMenu({
       return;
     }
     if (open && event.key === "Tab") {
-      event.preventDefault();
       setOpen(false);
-      if (event.shiftKey) trigger.current?.focus();
-      else focusAfterButton();
+      const next = event.shiftKey ? trigger.current : afterButton();
+      // The last button on the page lets the browser move focus on, out of the page.
+      if (!next) return;
+      event.preventDefault();
+      next.focus();
       return;
     }
     if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;

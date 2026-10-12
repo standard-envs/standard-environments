@@ -175,3 +175,17 @@ it("shows no button when the row has no action", () => {
 
   expect(screen.queryByRole("button", { name: "Actions for ge-d02" })).toBeNull();
 });
+
+it("lets Tab leave a menu that is the last control on the page", async () => {
+  // Review (PR 890): with nothing after the button, Tab kept landing on the button.
+  render(<RowMenu label="Actions for ge-d02" items={[{ label: "Delete…", onSelect: vi.fn() }]} />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  // Unprevented, so the browser moves focus on; jsdom has nowhere else to put it.
+  const browserMoves = fireEvent.keyDown(screen.getByRole("menuitem"), { key: "Tab" });
+
+  expect(browserMoves).toBe(true);
+  expect(screen.queryByRole("menu")).toBeNull();
+});

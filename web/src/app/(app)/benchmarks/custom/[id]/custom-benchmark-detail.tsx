@@ -765,7 +765,8 @@ function MemberTable({
                     disabled={saving}
                     items={[
                       { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
-                      ...(isDeletable(task)
+                      // Task delete is the version's owner's alone, admin or not.
+                      ...(isDeletable(task) && benchmark.ownerId === devUserId
                         ? [
                             {
                               label: "Delete task…",

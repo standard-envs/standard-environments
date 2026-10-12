@@ -1039,6 +1039,19 @@ it("tells an empty benchmark how to fill it and offers no launch", async () => {
   expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });
 
+// Review (PR 890): task delete is the owner's alone, so an admin on another's benchmark gets none.
+it("offers an admin no Delete task on another owner's benchmark", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serve([member(1)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
+
+  expect(screen.getByRole("menuitem", { name: "Remove from benchmark" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Delete task…" })).toBeNull();
+});
+
 // Review (PR 890): moves and launches stayed live while a benchmark delete purged runs.
 it("holds the member table while a benchmark delete is in flight", async () => {
   serve([member(1), member(2)]);

@@ -30,6 +30,7 @@ function remainingNote(
   remaining: number,
   failed: number,
 ): string {
+  /** "1 run" or "N runs". */
   const runs = (count: number) => `${count} run${count === 1 ? "" : "s"}`;
   const head = `${runs(remaining)} still to remove; the benchmark is archived until then. `;
   if (failed > 0) return `${head}${runs(failed)} failed to delete; Delete again to retry.`;

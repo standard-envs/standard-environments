@@ -1012,6 +1012,20 @@ describe("fetchCorpusTaskPage", () => {
     expect(page.items[1]).not.toHaveProperty("runReadiness");
   });
 
+  // Review (PR 890): the delete menus read visibility, so the mapping keeps it.
+  it("maps each task's visibility from the wire", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(taskPageWire(2, [taskWire({ visibility: "private" }), taskWire()])),
+      ),
+    );
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items.map((task) => task.visibility)).toEqual(["private", "benchmark"]);
+  });
+
   it("refuses a page that does not answer the requested window", async () => {
     vi.stubGlobal(
       "fetch",

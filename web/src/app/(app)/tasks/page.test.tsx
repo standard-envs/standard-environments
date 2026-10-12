@@ -848,9 +848,10 @@ describe("TasksPage", () => {
   // Review (PR 890): a kept benchmark changed under the delete, so no retry is offered.
   it("offers no retry link when a delete kept the benchmark", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
+    // A kept benchmark still exists: here it went public while its runs were deleted.
     vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
       .mockResolvedValueOnce([customBenchmark()])
-      .mockResolvedValue([]);
+      .mockResolvedValue([customBenchmark({ visibility: "public" })]);
     vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
       preview_token: "token",
       expires_at: "2099-10-12T12:10:00Z",
@@ -873,9 +874,11 @@ describe("TasksPage", () => {
     await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
     await user.click(await screen.findByRole("button", { name: "Delete" }));
 
+    expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /Tuning set/ })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull(),
     );
+    expect(screen.getByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open it to delete again" })).toBeNull();
   });
 
@@ -890,6 +893,41 @@ describe("TasksPage", () => {
     await screen.findByText("Mine");
 
     expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
+  });
+
+  // Review (PR 890): the Forks table steps back too when a delete empties its page.
+  it("steps back a page when a delete empties a later fork page", async () => {
+    let secondDeleted = false;
+    vi.spyOn(datasetApi, "fetchOwnTaskPage").mockImplementation(async (query) => {
+      if (!query.forked) return EMPTY_PAGE;
+      if (query.offset === 0) return { ...taskPage(0, "First fork"), total: secondDeleted ? 1 : 2 };
+      return secondDeleted
+        ? { ...EMPTY_PAGE, total: 1, limit: 1, offset: query.offset }
+        : taskPage(1, "Second fork");
+    });
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-one",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: null,
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      secondDeleted = true;
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("First fork");
+    await user.click(screen.getByRole("button", { name: "Next forks" }));
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+    expect(await screen.findByText("First fork")).toBeInTheDocument();
+    expect(screen.queryByText("Second fork")).toBeNull();
   });
 
   // Review (PR 890): the API deletes private versions only, so others offer no Delete.

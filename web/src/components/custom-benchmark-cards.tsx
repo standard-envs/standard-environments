@@ -36,6 +36,7 @@ export function CustomBenchmarkCards({
     ReadonlyMap<string, { readonly name: string; readonly note: string }>
   >(new Map());
   const listed = new Set(benchmarks.map((benchmark) => benchmark.benchmarkId));
+  const label = useTaxonomyLabels();
   return (
     <>
       {benchmarks.length > 0 ? (
@@ -44,6 +45,7 @@ export function CustomBenchmarkCards({
           <BenchmarkCard
             key={benchmark.benchmarkId}
             benchmark={benchmark}
+            label={label}
             onLeftover={(note) =>
               setLeftovers((current) =>
                 new Map(current).set(benchmark.benchmarkId, { name: benchmark.name, note }),
@@ -70,12 +72,13 @@ export function CustomBenchmarkCards({
 /** One benchmark's card; its menu previews a delete in place, and a deleted card leaves the list. */
 function BenchmarkCard({
   benchmark,
+  label,
   onLeftover,
 }: {
   benchmark: CustomBenchmark;
+  label: (key: string) => string;
   onLeftover: (note: string) => void;
 }) {
-  const label = useTaxonomyLabels();
   const { identity, capabilities } = useIdentity();
   const removal = useBenchmarkDeletion(identity.userId, benchmark.benchmarkId);
   return (
