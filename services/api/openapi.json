@@ -871,6 +871,17 @@
         "title": "AgentRosterRead",
         "type": "object"
       },
+      "Aggregation": {
+        "enum": [
+          "weighted_mean",
+          "all_pass",
+          "any_pass",
+          "threshold",
+          "required_pass",
+          "reported"
+        ],
+        "type": "string"
+      },
       "AgyJobEnvSelectors": {
         "additionalProperties": false,
         "description": "`agy`, registered by the pinned RewardKit fork alongside the other two.",
@@ -6523,16 +6534,7 @@
       "DraftCriteriaRead": {
         "properties": {
           "aggregation": {
-            "enum": [
-              "weighted_mean",
-              "all_pass",
-              "any_pass",
-              "threshold",
-              "required_pass",
-              "reported"
-            ],
-            "title": "Aggregation",
-            "type": "string"
+            "$ref": "#/components/schemas/Aggregation"
           },
           "criteria": {
             "items": {
@@ -6563,6 +6565,7 @@
         "type": "object"
       },
       "DraftCriterionRead": {
+        "description": "One criterion with its source and supported editing capabilities.",
         "properties": {
           "config": {
             "additionalProperties": {
@@ -18354,18 +18357,10 @@
         "type": "string"
       },
       "TaskCriteriaRead": {
+        "description": "Structured criteria and preserved native rubric documents.",
         "properties": {
           "aggregation": {
-            "enum": [
-              "weighted_mean",
-              "all_pass",
-              "any_pass",
-              "threshold",
-              "required_pass",
-              "reported"
-            ],
-            "title": "Aggregation",
-            "type": "string"
+            "$ref": "#/components/schemas/Aggregation"
           },
           "criteria": {
             "items": {
