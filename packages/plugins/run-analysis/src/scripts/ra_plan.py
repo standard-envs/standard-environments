@@ -51,6 +51,11 @@ def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _mappings(value: Any) -> list[dict[str, Any]]:
+    """The objects in *value* when it is a list, else none: a trace's nested fields are run data."""
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
 def tail(path: Path) -> str:
     """The last bytes of a text file, empty when it is missing."""
     if not path.is_file():
@@ -77,9 +82,10 @@ def outline(steps: list[dict[str, Any]]) -> str:
     for step in steps:
         lines.append(f"{step.get('step_id')}. [{step.get('source')}] {clip(step.get('message') or '', 600)}")
         results = {
-            r.get("source_call_id"): r.get("content") for r in (step.get("observation") or {}).get("results") or []
+            r.get("source_call_id"): r.get("content")
+            for r in _mappings(_mapping(step.get("observation")).get("results"))
         }
-        for call in step.get("tool_calls") or []:
+        for call in _mappings(step.get("tool_calls")):
             lines.append(f"   - {call.get('function_name')}({clip(call.get('arguments') or {}, 240)})")
             if call.get("tool_call_id") in results:
                 lines.append(f"     -> {clip(results[call['tool_call_id']] or '', 320)}")

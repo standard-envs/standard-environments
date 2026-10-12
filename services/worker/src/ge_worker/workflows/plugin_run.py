@@ -81,6 +81,9 @@ class PluginRunWorkflow:
             seen = Seen(state=ExecutionState.CANCELLED)
             raise
         finally:
+            # Review (PR 827), edge case: a terminated workflow skips this; operators
+            # cancel, which runs it. The secret is labelled `ge-plugin-run` for a manual
+            # sweep, and a sweep worker would add infrastructure for that one action.
             await workflow.execute_activity(
                 "plugin_run_finish",
                 args=[analysis_id, seen, launched],

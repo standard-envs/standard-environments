@@ -223,7 +223,13 @@ class Run:
                 scope += f"; {hidden} members are other contributors' runs this key cannot read, left out"
             return scope
         if self.index["mode"] == "job":
-            return "jobs " + ", ".join(job_id[:8] for job_id in self.index.get("job_ids") or [])
+            scope = "jobs " + ", ".join(job_id[:8] for job_id in self.index.get("job_ids") or [])
+            # Jobs ra_fetch left out are not in the numbers either; the scope names them.
+            for field, why in (("jobs_not_run", "never ran a trial"), ("jobs_without_task", "draft runs")):
+                left = [job_id[:8] for job_id in self.index.get(field) or []]
+                if left:
+                    scope += f"; {', '.join(left)} left out ({why})"
+            return scope
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
 
     def recommendations(self) -> dict[str, Any]:

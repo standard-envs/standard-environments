@@ -324,6 +324,26 @@ def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, caps
     assert "outline" not in timed_out["transcript"]
 
 
+def test_a_trajectory_with_malformed_nested_fields_still_outlines(api, out, capsys):
+    """CI review (PR 827): an observation that is a list, or calls and results that are
+    scalars, are read as none, and planning goes on with an outline."""
+    index = fetch(out, EARLY, RERUN)
+    written = list((out / "raw").rglob("trajectory.json"))
+    assert written
+    steps = [
+        {"step_id": 1, "source": "agent", "message": "look", "observation": [1], "tool_calls": 3},
+        {"step_id": 2, "source": "agent", "message": "go", "observation": {"results": [4, "x"]}, "tool_calls": [5]},
+    ]
+    for path in written:
+        path.write_text(json.dumps({"steps": steps}))
+
+    plan(out, capsys)
+
+    timed_out = facts(out, index, TASK_THREE_FAILURES)["executions"][0]
+    assert timed_out["transcript"]["steps"] == 2
+    assert (out / timed_out["transcript"]["outline"]).is_file()
+
+
 def test_result_metadata_that_is_not_an_object_is_read_as_unknown(api, out, capsys):
     """Codex (PR 827): a result.json, exception_info or verifier_result that is valid
     JSON but no object is read as unknown, and planning goes on."""

@@ -302,6 +302,9 @@ async def _stage_file(
     storage: ObjectStorage, resolved: ResolvedTrialArtifacts, path: str
 ) -> LayerEntry | None:
     """One served file into the CAS: a pass to size it, then a streamed store."""
+    # Review (PR 827), shown invalid: both passes read one stored tree, whose files are
+    # digest-named blobs a running job cannot grow; an unfinished trial has no shipped
+    # tree yet, so it lists no files to stage.
     size = await asyncio.to_thread(_served_size, resolved, path)
     if size is None:
         return None

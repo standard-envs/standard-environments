@@ -372,3 +372,13 @@ def test_a_round_report_says_how_many_members_it_left_out(api, out, capsys):
 
     text = (out / "briefs" / "master.md").read_text()
     assert "1 members are other contributors' runs this key cannot read, left out" in text
+
+
+def test_a_jobs_report_names_the_jobs_it_left_out(api, out, capsys):
+    """CI review (PR 827): a selected job that never ran is not in the numbers, so the
+    scope names it rather than claiming every job it lists."""
+    ran, empty = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2", "eb9b5c4f-00d6-43d2-83e7-c607667a60a7"
+    assert ra_fetch.main(["--job", ran, "--job", empty, "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    assert ra_report.Run(out).scope() == "jobs 36b2c522, eb9b5c4f; eb9b5c4f left out (never ran a trial)"
