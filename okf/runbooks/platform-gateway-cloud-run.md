@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Platform Gateway on Cloud Run"
-description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway."
+description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the four apply failures met on its deploys and the interim tunnel topology for a laptop gateway."
 resource: "infra/litellm/gcp/main.tf"
 tags:
   - runbook
