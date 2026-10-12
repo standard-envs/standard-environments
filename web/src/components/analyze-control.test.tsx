@@ -28,7 +28,6 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
     groupId: GROUP_ID,
     jobIds: [],
     status: "ready",
-    jobId: null,
     agent: null,
     error: null,
     canCancel: true,

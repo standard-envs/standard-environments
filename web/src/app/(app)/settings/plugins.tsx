@@ -12,6 +12,7 @@ import { useVault } from "@/data/hooks";
 import {
   fetchPluginSettings,
   pickFromRequest,
+  routeRefusal,
   savePluginSettings,
   selectionOf,
   type PluginLaunch,
@@ -28,12 +29,8 @@ const PLUGINS_KEY = ["settings", "plugins"] as const;
 const UNSET: PluginPick = {
   agent: null,
   model: null,
-  exact: false,
   credentialId: null,
-  gateway: null,
   agentOptions: {},
-  harnessVersion: null,
-  compaction: null,
   pickedModel: null,
 };
 
@@ -50,10 +47,10 @@ export function Plugins() {
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Plugins ship with the app and run as ordinary jobs on GCP Batch. Choose who may launch
-        each one, and the agent, model and credential its runs use. Runs are submitted as the
-        credential&apos;s owner, so pick one of your own. Each run&apos;s agent holds the credential while it reads the
-        run&apos;s files, which their launcher wrote.
+        Plugins ship with the app and run on their own: one CLI with the plugin installed, in a
+        container of its own, with no benchmark job. Choose who may launch each one, and the CLI,
+        model and credential its runs use: one of your own sign-ins or API keys. Each run&apos;s agent
+        holds the credential while it reads the run&apos;s files, which their launcher wrote.
       </p>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
       {plugins.data?.map((plugin) => (
@@ -87,12 +84,14 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
     sandboxProvider: "gcpbatch",
   });
   const first = pick.selectedTargets[0];
-  const saved = request && first && !pick.pickRefusal ? pickFromRequest(request, first) : null;
+  const refusal = pick.pickRefusal ?? (request ? routeRefusal(request) : null);
+  const saved = request && first && !refusal ? pickFromRequest(request, first) : null;
+  const agents = pick.picker.agents.filter((agent) => plugin.clis.includes(agent.name));
   const save = useMutation({
     mutationFn: () => savePluginSettings(plugin.plugin, { launch, ...(saved ?? UNSET) }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY }),
   });
-  const setUp = Boolean(plugin.agent && plugin.model && (plugin.credentialId || plugin.gateway));
+  const setUp = Boolean(plugin.agent && plugin.model && plugin.credentialId);
 
   return (
     <section aria-label={plugin.title} className="surface-card space-y-3 p-4">
@@ -123,7 +122,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
         <fieldset className="grid min-w-0 max-w-[340px] gap-3">
           <legend className="mb-2 font-mono text-[10.5px] text-faint">how its runs are made</legend>
           <AgentSelector
-            agents={pick.picker.agents}
+            agents={agents}
             rows={pick.picker.rows}
             rowErrors={pick.picker.rowErrors}
             unreadable={pick.picker.unreadable}
@@ -138,16 +137,19 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
             onLoadAgentModels={pick.agents.loadAgentModels}
             onRelist={pick.agents.relist}
           />
-          {pick.pickRefusal ? (
-            <span role="alert" className="font-mono text-[11px] text-warn">{pick.pickRefusal}</span>
+          {refusal && first ? (
+            <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
           ) : null}
+          <span className="font-mono text-[11px] text-faint">
+            Runs with {plugin.clis.join(", ")}; other CLIs cannot run plugins yet.
+          </span>
         </fieldset>
         <div className="flex items-center gap-3 sm:col-span-2">
           <Button type="submit" variant="primary" disabled={save.isPending || (chosen !== null && !saved)}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
           {!setUp ? (
-            <span className="font-mono text-[11px] text-warn">Launches wait until a harness and model are picked.</span>
+            <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
           ) : null}
           {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
           {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}

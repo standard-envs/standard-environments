@@ -34,7 +34,6 @@ export interface Analysis {
   readonly groupId: string | null;
   readonly jobIds: readonly string[];
   readonly status: AnalysisStatus;
-  readonly jobId: string | null;
   readonly agent: string | null;
   readonly error: string | null;
   /** Whether the viewer may cancel this queued run: its launcher or an admin. */
@@ -79,7 +78,6 @@ const analysisWireSchema = z.object({
   group_id: z.string().uuid().nullable().optional(),
   job_ids: z.array(z.string().uuid()).optional(),
   status: z.enum(["queued", "ready", "failed", "cancelled"]).optional(),
-  run_job_id: z.string().uuid().nullable().optional(),
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
@@ -118,7 +116,6 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     groupId: wire.group_id ?? null,
     jobIds: wire.job_ids ?? [],
     status: wire.status ?? "ready",
-    jobId: wire.run_job_id ?? null,
     agent: wire.agent ?? null,
     error: wire.error ?? null,
     canCancel: wire.can_cancel ?? false,

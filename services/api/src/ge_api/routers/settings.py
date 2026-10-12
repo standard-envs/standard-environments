@@ -90,6 +90,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
+    PLUGIN_CLIS,
     PluginPick,
     PluginRunRefused,
     load,
@@ -891,12 +892,9 @@ def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRea
         agent=row.agent if row else None,
         model=row.model if row else None,
         credential_id=row.credential_id if row else None,
-        gateway="litellm" if row and row.gateway == "litellm" else None,
         agent_options=row.agent_options if row else {},
-        harness_version=row.harness_version if row else None,
-        compaction=row.compaction if row else None,
-        exact=row.exact if row else False,
         picked_model=row.picked_model if row else None,
+        clis=list(PLUGIN_CLIS),
         updated_at=row.updated_at if row else None,
     )
 
@@ -938,18 +936,17 @@ async def put_plugin_settings(
                 agent=body.agent,
                 model=body.model,
                 credential_id=body.credential_id,
-                gateway=body.gateway,
                 agent_options=body.agent_options,
-                harness_version=body.harness_version,
-                compaction=body.compaction,
-                exact=body.exact,
                 picked_model=body.picked_model,
             ),
         )
     except PluginRunRefused as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if exc.code == "unknown_plugin"
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
     except (CredentialNotFound, CredentialForbidden) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

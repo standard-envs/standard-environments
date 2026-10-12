@@ -1,5 +1,5 @@
-"""An analysis may be launched in the app as a plugin run, and each plugin has admin
-settings: who may launch it, and the agent, model and credential its runs use."""
+"""An analysis may be launched in the app as a plugin run, recording its Cloud Run
+execution, and each plugin has admin settings: who may launch it and how it runs."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -20,6 +20,7 @@ CHECKS = (
     ),
 )
 TREE_COLUMNS = ("manifest_digest", "file_count", "unpacked_bytes")
+TOKEN_COLUMNS = ("input_tokens", "cached_input_tokens", "output_tokens")
 
 
 def upgrade() -> None:
@@ -30,22 +31,18 @@ def upgrade() -> None:
             "status", sa.Text(), nullable=False, server_default=sa.text("'ready'")
         ),
     )
-    op.add_column(
-        "analyses",
-        sa.Column(
-            "job_id",
-            sa.Uuid(),
-            sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL"),
-            nullable=True,
-        ),
-    )
-    for column in ("agent", "error"):
+    for column in ("agent", "error", "execution"):
         op.add_column("analyses", sa.Column(column, sa.Text(), nullable=True))
+    for column in ("started_at", "ended_at"):
+        op.add_column(
+            "analyses", sa.Column(column, sa.DateTime(timezone=True), nullable=True)
+        )
+    for column in TOKEN_COLUMNS:
+        op.add_column("analyses", sa.Column(column, sa.BigInteger(), nullable=True))
     for column in TREE_COLUMNS:
         op.alter_column("analyses", column, nullable=True)
     for name, condition in CHECKS:
         op.create_check_constraint(op.f(f"ck_analyses_{name}"), "analyses", condition)
-    op.create_index("ix_analyses_job", "analyses", ["job_id"])
     op.create_table(
         "plugin_settings",
         sa.Column("plugin", sa.Text(), primary_key=True),
@@ -54,17 +51,11 @@ def upgrade() -> None:
         ),
         sa.Column("agent", sa.Text(), nullable=True),
         sa.Column("model", sa.Text(), nullable=True),
-        sa.Column("gateway", sa.Text(), nullable=True),
         sa.Column(
             "agent_options",
             postgresql.JSONB(),
             nullable=False,
             server_default=sa.text("'{}'::jsonb"),
-        ),
-        sa.Column("harness_version", sa.Text(), nullable=True),
-        sa.Column("compaction", sa.Boolean(), nullable=True),
-        sa.Column(
-            "exact", sa.Boolean(), nullable=False, server_default=sa.text("false")
         ),
         sa.Column("picked_model", sa.Text(), nullable=True),
         sa.Column(
@@ -95,11 +86,18 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Drop launched analyses that never filed a report, then the launch columns."""
     op.drop_table("plugin_settings")
-    op.drop_index("ix_analyses_job", table_name="analyses")
     for name, _ in CHECKS:
         op.drop_constraint(op.f(f"ck_analyses_{name}"), "analyses", type_="check")
     op.execute("DELETE FROM analyses WHERE manifest_digest IS NULL")
     for column in TREE_COLUMNS:
         op.alter_column("analyses", column, nullable=False)
-    for column in ("error", "agent", "job_id", "status"):
+    for column in (
+        *TOKEN_COLUMNS,
+        "ended_at",
+        "started_at",
+        "execution",
+        "error",
+        "agent",
+        "status",
+    ):
         op.drop_column("analyses", column)

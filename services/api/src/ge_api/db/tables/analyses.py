@@ -65,7 +65,6 @@ class Analysis(Base):
             "AND (file_count IS NULL) = (unpacked_bytes IS NULL)",
             name="tree_columns_together",
         ),
-        sa.Index("ix_analyses_job", "job_id"),
         sa.Index("ix_analyses_round_created", "round_id", "created_at"),
         sa.Index("ix_analyses_group_created", "group_id", "created_at"),
     )
@@ -88,12 +87,16 @@ class Analysis(Base):
     status: Mapped[AnalysisStatus] = mapped_column(
         sa.Text, nullable=False, server_default=sa.text("'ready'")
     )
-    #: The plugin run that writes this analysis; NULL for an upload.
-    job_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
-    )
     agent: Mapped[str | None] = mapped_column(sa.Text)
     error: Mapped[str | None] = mapped_column(sa.Text)
+    #: The Cloud Run execution running this plugin run; NULL for an upload.
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: Token counts the CLI reported for the run; NULL when it reported none.
+    input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     producer: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str | None] = mapped_column(sa.Text)
     submitted_by: Mapped[str | None] = mapped_column(
@@ -135,26 +138,17 @@ class PluginSettings(Base):
     launch: Mapped[PluginLaunch] = mapped_column(
         sa.Text, nullable=False, server_default=sa.text("'everyone'")
     )
-    #: The run form's resolved request: `exact` sends `targets` (agent, model), else
-    #: `agents` and `models`, as `configuredRunRequest` chose for the pick.
+    #: The CLI (a pinned row with run instructions) and the model id it is run with.
     agent: Mapped[str | None] = mapped_column(sa.Text)
     model: Mapped[str | None] = mapped_column(sa.Text)
-    exact: Mapped[bool] = mapped_column(
-        sa.Boolean, nullable=False, server_default=sa.false()
-    )
     #: The picker's own model id (`model` may be the catalog's Harbor name instead),
     #: so the settings page reopens on the pick.
     picked_model: Mapped[str | None] = mapped_column(sa.Text)
-    #: `litellm` for a platform-gateway route, else None (a credential route).
-    gateway: Mapped[str | None] = mapped_column(sa.Text)
-    #: Launch options keyed by Harbor kwarg (effort among them), as `agent_options`.
+    #: The picker's launch options; `reasoning_effort` becomes the CLI's effort.
     agent_options: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
     )
-    harness_version: Mapped[str | None] = mapped_column(sa.Text)
-    #: False switches compaction off for the agent; None is on, as on the run form.
-    compaction: Mapped[bool | None] = mapped_column(sa.Boolean)
-    #: An admin's own saved credential; its runs are submitted as that admin.
+    #: An admin's own saved sign-in or API key, the only credential its runs use.
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
     )

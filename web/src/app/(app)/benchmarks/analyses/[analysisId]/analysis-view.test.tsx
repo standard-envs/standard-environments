@@ -26,7 +26,6 @@ const DETAIL: analysesApi.AnalysisDetail = {
   groupId: null,
   jobIds: [],
   status: "ready",
-  jobId: null,
   agent: null,
   error: null,
   canCancel: true,

@@ -22,13 +22,10 @@ const UNSET: pluginsApi.PluginSettings = {
   launch: "everyone",
   agent: null,
   model: null,
-  exact: false,
   credentialId: null,
-  gateway: null,
   agentOptions: {},
-  harnessVersion: null,
-  compaction: null,
   pickedModel: null,
+  clis: ["codex"],
   updatedAt: null,
 };
 
@@ -45,7 +42,8 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText("Launches wait until a harness and model are picked.")).toBeInTheDocument();
+  expect(await screen.findByText("Launches wait until a CLI, model and credential are picked.")).toBeInTheDocument();
+  expect(screen.getByText("Runs with codex; other CLIs cannot run plugins yet.")).toBeInTheDocument();
   expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "how its runs are made" })).toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
@@ -55,12 +53,8 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
     launch: "admins",
     agent: null,
     model: null,
-    exact: false,
     credentialId: null,
-    gateway: null,
     agentOptions: {},
-    harnessVersion: null,
-    compaction: null,
     pickedModel: null,
   });
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");

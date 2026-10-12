@@ -16,7 +16,6 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
-    HarnessRegistry,
     ModelCatalogs,
     Storage,
     UploadSlot,
@@ -159,7 +158,6 @@ def analysis_read(
         can_cancel=row.analysis_id in facts.cancellable,
         agent=row.agent,
         error=row.error,
-        run_job_id=row.job_id,
         # A null publisher is a deleted account.
         author=contributor_label(name, attributed=True),
         created_at=row.created_at,
@@ -360,11 +358,10 @@ async def launch_analysis(
     services: CoreServices,
     settings: ApiConfig,
     catalogs: ModelCatalogs,
-    harness_registry: HarnessRegistry,
     body: PluginRunLaunch,
 ) -> AnalysisRead:
-    """Queue the analysis and its run on the admin's agent, model and credential;
-    the same target still running returns that launch."""
+    """Queue the analysis for a plugin run on the admin's CLI, model and credential;
+    the same target still queued returns that launch."""
     # Review (Codex, PR 827), by design: no job, file or byte cap on a launch. The
     # principal asked that selecting a whole run analyze all of it; the admin who pays
     # limits use with the launch switch and their ceiling, and the walk is bounded per
@@ -372,14 +369,7 @@ async def launch_analysis(
     spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
     try:
         row = await launch_plugin_run(
-            session,
-            services,
-            settings,
-            spec,
-            principal,
-            body.plugin,
-            catalogs=catalogs,
-            harness_registry=harness_registry,
+            session, services, settings, spec, principal, body.plugin, catalogs=catalogs
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc

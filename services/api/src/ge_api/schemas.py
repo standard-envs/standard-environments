@@ -3751,9 +3751,6 @@ class AnalysisRead(BaseModel):
     error: str | None = None
     #: Whether the caller may cancel this queued run: its launcher or an admin.
     can_cancel: bool = False
-    run_job_id: UUID | None = Field(
-        default=None, description="The plugin run writing it; null for an upload."
-    )
     author: str = Field(description="`contributor_label` of the publisher, never an id")
     created_at: datetime
 
@@ -3786,19 +3783,15 @@ class PluginSettingsWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     launch: PluginLaunch = PluginLaunch.EVERYONE
-    #: The run form's resolved one-target request in `POST /jobs` terms: `exact`
-    #: sends `targets`, else `agents` and `models`; `picked_model` reopens the picker.
+    #: The CLI and model id its runs use; `picked_model` reopens the picker on it.
     agent: str | None = Field(default=None, min_length=1, max_length=200)
     model: str | None = Field(default=None, min_length=1, max_length=200)
-    exact: bool = False
     picked_model: str | None = Field(default=None, min_length=1, max_length=200)
+    #: One of the admin's own sign-ins or API keys; gateway routes are not offered.
     credential_id: UUID | None = None
-    gateway: Literal["litellm"] | None = None
     agent_options: dict[str, LaunchOptionValue] = Field(
         default_factory=dict, max_length=16
     )
-    harness_version: str | None = Field(default=None, min_length=1, max_length=64)
-    compaction: bool | None = None
 
 
 class PluginSettingsRead(PluginSettingsWrite):
@@ -3811,6 +3804,8 @@ class PluginSettingsRead(PluginSettingsWrite):
     version: str
     description: str
     targets: list[AnalysisTarget]
+    #: The CLIs that can run a plugin (pinned rows with run instructions).
+    clis: list[str]
     updated_at: datetime | None = None
 
 

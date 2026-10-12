@@ -24,7 +24,6 @@ function wire(overrides: Record<string, unknown>) {
     file_count: 7,
     unpacked_bytes: 2048,
     status: "ready",
-    run_job_id: null,
     agent: null,
     error: null,
     producer: "run-analysis@0.3.0",
@@ -41,7 +40,6 @@ it("lists a round whose newest analysis is an in-app launch still running", asyn
     file_count: null,
     unpacked_bytes: null,
     status: "queued",
-    run_job_id: "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
     agent: "claude-code",
   });
   vi.stubGlobal(
@@ -51,8 +49,8 @@ it("lists a round whose newest analysis is an in-app launch still running", asyn
 
   const analyses = await fetchAnalyses({ kind: "round", roundId: "0f6c8a32-2b41-4c55-9d7e-3a1f2e4b5c6d" });
 
-  expect(analyses.map((analysis) => [analysis.status, analysis.fileCount, analysis.jobId])).toEqual([
-    ["queued", null, "5f0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"],
+  expect(analyses.map((analysis) => [analysis.status, analysis.fileCount, analysis.agent])).toEqual([
+    ["queued", null, "claude-code"],
     ["ready", 7, null],
   ]);
 });
