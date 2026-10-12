@@ -192,6 +192,9 @@ no publisher; the refusal now names `ge-ingest dataset-images publish <org>` and
 start failed.
 A Docker run group starts the publish only after every task resolved, so a later task's
 refusal starts none.
+A draft never holds: its image is not in the saved tasks a publish inventories, so it keeps the
+immediate refusal, which says to publish the image or save the draft as a version. A replay
+of a held job's request ignores the `images` map while the job waits on its publish.
 
 A failed workflow is read to the activity's own error (ticket 458). Temporal wraps
 it under "Activity task failed", and until 458 that wrapper was the whole error a job

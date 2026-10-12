@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
-from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.task_runtime import (
@@ -1033,6 +1033,13 @@ async def _hold_on_publish(
 ) -> ImagePublishPending:
     """Start *task*'s dataset publish and hold on it, or raise *refusal*, naming why a
     start failed, when there is no publisher or it cannot start."""
+    if isinstance(task, DraftRunSubject):
+        # The publish inventories saved tasks, never a draft revision's bundle.
+        refusal.args = (
+            f"{refusal} (a draft's image cannot be published from the draft: publish "
+            "it, or save the draft as a task version first)",
+        )
+        raise refusal
     started, failure = await _start_publish(task.org, publisher)
     if started is None:
         if failure:

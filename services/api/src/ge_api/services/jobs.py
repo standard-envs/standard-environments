@@ -2603,9 +2603,16 @@ def _incompatible_active_fields(
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
-    if (active.environment_kwargs or {}) != stored_sandbox_kwargs(
-        environment, environment_kwargs
-    ):
+    held = {"images"} if active.wait_reason == "image_publish" else set()
+    # A job held on a publish keeps only the images frozen at submit; the rest are
+    # added when the publish lands, so a replay differs from it by that map alone.
+    if {
+        k: v for k, v in (active.environment_kwargs or {}).items() if k not in held
+    } != {
+        k: v
+        for k, v in stored_sandbox_kwargs(environment, environment_kwargs).items()
+        if k not in held
+    }:
         fields.append("sandbox")
     if active.estimated_usd != estimated_usd and (
         active.model_route is None or model_route is None

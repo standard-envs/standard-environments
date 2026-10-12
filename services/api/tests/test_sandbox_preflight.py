@@ -1487,3 +1487,32 @@ async def test_docker_group_starts_no_publish_when_a_later_task_refuses(
             image_publisher=start,
         )
     assert started == []
+
+
+async def test_docker_draft_keeps_the_immediate_refusal_for_an_unrecorded_image(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A draft's image is not in the saved tasks a publish inventories, so no hold."""
+    from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
+
+    root = _docker_bundle(tmp_path, 'docker_image = "pinchbench-grader:0.1.1"')
+    started: list[str] = []
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return "wf", None
+
+    draft = DraftRunSubject(
+        task_id=None,
+        draft_id=uuid4(),
+        draft_revision_id=uuid4(),
+        archive_digest="sha256:archive",
+        digest="sha256:" + "d" * 64,
+        org="example",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="save the draft as a task version"):
+        await _docker_resolve(
+            monkeypatch, root, session, task=draft, image_publisher=start
+        )
+    assert started == []
