@@ -3279,12 +3279,22 @@ def test_okf_resolver_leaves_files_outside_okf_and_deleted_notes(
     )
     git("commit", "-qam", "ours")
     subprocess.run(["git", "merge", "-q", "theirs"], cwd=tmp_path, capture_output=True)
+    before = readme.read_text(), note.read_text()
 
     assert _run_resolver(tmp_path, monkeypatch) == 1
 
     left = capsys.readouterr().err
     assert "README.md: not an OKF note" in left
     assert "okf/note.md: one side deleted the note" in left
+    assert (readme.read_text(), note.read_text()) == before
+    unmerged = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=U"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert unmerged.stdout.split() == ["README.md", "okf/note.md"]
 
 
 @pytest.mark.parametrize("style", ["diff3", "zdiff3"])
