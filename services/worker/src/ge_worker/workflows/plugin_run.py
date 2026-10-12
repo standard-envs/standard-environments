@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -71,6 +71,10 @@ class PluginRunWorkflow:
                     return
                 await workflow.sleep(_LOOK_EVERY)
         except ActivityError as exc:
+            if isinstance(exc.cause, CancelledError):
+                # An operator cancelled the workflow mid-activity: as below.
+                seen = Seen(state=ExecutionState.CANCELLED)
+                raise
             seen = Seen(state=ExecutionState.FAILED, message=_reason(exc))
         except asyncio.CancelledError:
             # An operator cancelled the workflow; finish still runs and stops the run.
