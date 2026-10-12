@@ -1,0 +1,60 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as analysesApi from "@/data/analyses-client";
+import * as api from "@/data/client";
+import * as hooks from "@/data/hooks";
+
+import { TrialReview } from "./trial-review";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+const TRIAL = "47601005-1236-4425-9c77-c713e1f56d09";
+const RUN_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
+function renderPage(trialId: string) {
+  vi.spyOn(hooks, "useWorkspace").mockReturnValue({
+    resources: {},
+    actions: {},
+    isLoading: false,
+    error: null,
+  } as unknown as ReturnType<typeof hooks.useWorkspace>);
+  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+  vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded" } as api.PlatformJob);
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "run-analysis",
+    version: "0.3.0",
+    targets: ["round", "run_group", "jobs"],
+    refusal: null,
+  });
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  // The page's other reads (verifier, traces, grading retry) are not this test's subject.
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return render(
+    <QueryClientProvider client={queries}>
+      <TrialReview trialId={trialId} />
+    </QueryClientProvider>,
+  );
+}
+
+it("mounts GE analyze on an API trial's page, beside Harbor's controls", async () => {
+  renderPage(TRIAL);
+
+  expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+});
+
+it("offers no GE analyze on a replay trial, which has no run of its own", async () => {
+  renderPage("retained-trial");
+
+  expect(await screen.findByText("No transcript yet")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(api.fetchTrialLinks).not.toHaveBeenCalled();
+});

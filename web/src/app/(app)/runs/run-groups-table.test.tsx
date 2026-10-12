@@ -1922,7 +1922,7 @@ it.each([
   await screen.findByText("execution lineage");
   if (pending > 0) await screen.findByText(/await automatic retry exhaustion/);
 
-  const analyze = await screen.findByRole("button", { name: "Analyze runs" });
+  const analyze = await screen.findByRole("button", { name: "GE analyze" });
   if (offered) expect(analyze).toBeEnabled();
   else expect(analyze).toBeDisabled();
 });
