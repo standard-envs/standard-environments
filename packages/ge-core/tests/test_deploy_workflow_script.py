@@ -575,7 +575,8 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
     )
     (bin_dir / "gcloud").write_text(
         "#!/bin/bash\n"
-        f'if [[ "$1 $2 $3" == "compute instances describe" ]]; then echo {described!r}; '
+        'if [[ "$1 $2 $3" == "compute instances describe" ]]; then '
+        f"echo {described!r}; "
         f'else echo "$*" >> {calls}; fi\n'
     )
     (bin_dir / "gcloud").chmod(0o755)
