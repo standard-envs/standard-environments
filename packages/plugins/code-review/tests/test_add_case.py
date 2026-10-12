@@ -1,0 +1,194 @@
+"""add_case.py: a reviewed pull request becomes a case in each repository that should hold it.
+
+Fixtures are the shapes production holds: the miner's outputs as code_review_private writes them
+under private/pr-cases/pr-<n>/ (pr.json, case.json, golden.json with non-ASCII kept), its
+registry, mapping and rubric-bundle rows, and the committed case ge-d02 (pull request 720).
+The miner itself is replaced by a recorder that writes those outputs.
+"""
+
+import importlib.util
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+PACKAGE = Path(__file__).resolve().parents[1]
+GE_D02 = PACKAGE / "generator" / "cases" / "ge-d02"
+GE_REPO = "davidbzyk/general-environments"
+
+
+def _load(name: str, path: Path):
+    """Import a script by path, as the skill runs it."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ADD = _load("code_review_add_case", PACKAGE / "generator" / "add_case.py")
+
+
+def _private_root(tmp_path: Path) -> Path:
+    """A code_review_private checkout holding the files add_case reads and writes."""
+    root = tmp_path / "private-repo"
+    clone = tmp_path / "ge.git"
+    clone.mkdir()
+    (root / "private/key").mkdir(parents=True)
+    (root / "private/key/cases.private.toml").write_text(
+        f'\n[repos.ge]\nclone = "{clone}"\n', encoding="utf-8"
+    )
+    (root / "src/targets").mkdir(parents=True)
+    (root / "src/targets/cases.toml").write_text(
+        '[repos.ge]\nprivate = true\nproject = "general-environments"\n\n'
+        '[[cases]]\nslug = "ge-d01"\nset = "dev"\ncontrol = false\nrepo = "ge"\n',
+        encoding="utf-8",
+    )
+    (root / "src/harbor/voiceover-review").mkdir(parents=True)
+    (root / "src/harbor/voiceover-review/rubric-bundle.toml").write_text(
+        'version = "0.1.0"\n\n[[cases]]\nslug = "ge-x766"\nsource = "general-environments"\n'
+        'golden = "pr-comments"\npr = 766\n',
+        encoding="utf-8",
+    )
+    return root
+
+
+class FakeMiner:
+    """Records every command and writes what each miner stage writes, for pull request 720."""
+
+    def __init__(self, root: Path, golden: dict, title: str) -> None:
+        """root is the private checkout; golden and title are what the stages produce."""
+        self.root, self.golden, self.title = root, golden, title
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], cwd: Path) -> None:
+        """Run one command: git fetches are recorded, miner stages write their output."""
+        self.calls.append(argv)
+        if argv[0] == "git":
+            return
+        stage = argv[argv.index("targets.pr_cases") + 1]
+        folder = Path(argv[argv.index("--dir") + 1] if "--dir" in argv else argv[-1])
+        case = tomllib.loads((GE_D02 / "case.toml").read_text(encoding="utf-8"))
+        if stage == "fetch":
+            folder.mkdir(parents=True)
+            pr = {"number": 720, "title": self.title, "base": "main", "head": "x", "commits": []}
+            (folder / "pr.json").write_text(json.dumps(pr), encoding="utf-8")
+        elif stage == "draft":
+            slug = argv[argv.index("--slug") + 1]
+            doc = {"slug": slug, "pull_request": 720, "base": case["base"],
+                   "head": case["head"], "fixed": "3" * 40, "changed_lines": 268,
+                   "files": []}  # fmt: skip
+            (folder / "case.json").write_text(json.dumps(doc), encoding="utf-8")
+        elif stage == "first-review":
+            (folder / "first-review.json").write_text("[]", encoding="utf-8")
+        elif stage == "golden":
+            text = json.dumps(self.golden, indent=2, ensure_ascii=False) + "\n"
+            (folder / "golden.json").write_text(text, encoding="utf-8")
+        elif stage == "register":
+            slug = json.loads((folder / "case.json").read_text())["slug"]
+            with (self.root / "src/targets/cases.toml").open("a", encoding="utf-8") as f:
+                f.write(
+                    f'\n[[cases]]\nslug = "{slug}"\nset = "dev"\ncontrol = false\nrepo = "ge"\n'
+                )
+            (self.root / "private/intents").mkdir(parents=True, exist_ok=True)
+            intent = (GE_D02 / "intent.md").read_text(encoding="utf-8")
+            (self.root / f"private/intents/{slug}.md").write_text(intent, encoding="utf-8")
+
+
+def _miner(tmp_path: Path, comments: list | None = None) -> tuple[Path, FakeMiner]:
+    """A private checkout and a miner whose golden is ge-d02's, or comments when given."""
+    root = _private_root(tmp_path)
+    golden = json.loads((GE_D02 / "golden.json").read_text(encoding="utf-8"))
+    if comments is not None:
+        golden["comments"] = comments
+    return root, FakeMiner(root, golden, golden["pr_title"])
+
+
+def test_a_mined_case_is_written_here_byte_for_byte_as_the_committed_ones(tmp_path):
+    """Pull request 720 mined and written again reproduces generator/cases/ge-d02 exactly."""
+    root, run = _miner(tmp_path)
+    golden = ADD.mine(720, GE_REPO, "ge-d02", root, run=run)
+    assert golden["comments"]
+    ge = tmp_path / "ge"
+    done = ADD.write(720, GE_REPO, "ge-d02", root, ge, run=run)
+    written = ge / "packages/plugins/code-review/generator/cases/ge-d02"
+    for name in ("case.toml", "golden.json", "intent.md"):
+        assert (written / name).read_bytes() == (GE_D02 / name).read_bytes(), name
+    assert any("registered ge-d02" in line for line in done)
+    bundle = tomllib.loads((root / ADD.BUNDLE).read_text(encoding="utf-8"))
+    assert {"slug": "ge-d02", "source": "general-environments", "golden": "pr-comments",
+            "pr": 720} in bundle["cases"]  # fmt: skip
+
+
+def test_mine_fetches_the_pull_request_and_resumes_where_it_stopped(tmp_path):
+    """The source clone gets main and the PR head; a stage whose output exists is not rerun."""
+    root, run = _miner(tmp_path)
+    ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    fetch = run.calls[0]
+    assert fetch[:3] == ["git", "-C", str(tmp_path / "ge.git")]
+    assert "+refs/pull/720/head:refs/remotes/add-case/pull/720" in fetch
+    stages = [c[c.index("targets.pr_cases") + 1] for c in run.calls if c[0] != "git"]
+    assert stages == ["fetch", "draft", "first-review", "golden"]
+    run.calls.clear()
+    ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    assert [c[0] for c in run.calls] == ["git"]
+
+
+def test_the_miner_runs_from_the_private_checkouts_src(tmp_path):
+    """Its package lives in src/, so a plain module run from the checkout cannot find it."""
+    root = _private_root(tmp_path)
+    command = ADD.miner(root)
+    assert command[:2] == ["env", f"PYTHONPATH={root / 'src'}"]
+    assert command[-2:] == ["-m", "targets.pr_cases"]
+
+
+def test_a_pull_request_with_no_accepted_finding_is_refused(tmp_path):
+    """A case needs at least one golden issue for the judge to grade against."""
+    root, run = _miner(tmp_path, comments=[])
+    with pytest.raises(ADD.CaseError, match="no accepted review finding"):
+        ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+
+
+def test_writing_twice_adds_one_bundle_row_and_refuses_the_existing_case(tmp_path):
+    """Registration and the bundle row happen once; an existing GE case folder is not replaced."""
+    root, run = _miner(tmp_path)
+    ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    ge = tmp_path / "ge"
+    ADD.write(720, GE_REPO, "ge-x720", root, ge, run=run)
+    with pytest.raises(ADD.CaseError, match="already exists"):
+        ADD.write(720, GE_REPO, "ge-x720", root, ge, run=run)
+    bundle = tomllib.loads((root / ADD.BUNDLE).read_text(encoding="utf-8"))
+    assert [c["slug"] for c in bundle["cases"]].count("ge-x720") == 1
+    registers = [c for c in run.calls if "register" in c]
+    assert len(registers) == 1
+
+
+def test_a_general_environments_case_is_never_published(tmp_path):
+    """Its golden comments and code stay private, whatever GitHub is asked."""
+    root = _private_root(tmp_path)
+    with pytest.raises(ADD.CaseError, match="never published"):
+        ADD.publish(GE_REPO, "ge-x720", root, tmp_path / "public", is_private=lambda _: False)
+    with pytest.raises(ADD.CaseError, match="never published"):
+        ADD.publish("owner/other", "ot-x1", root, tmp_path / "public", is_private=lambda _: True)
+
+
+def test_a_public_repositorys_case_is_copied_with_both_task_folders(tmp_path):
+    """The single-agent and team tasks the private repository regenerated reach the public one."""
+    root = _private_root(tmp_path)
+    for evals in ADD.EVAL_FOLDERS:
+        (root / evals / "vo-x9").mkdir(parents=True)
+        (root / evals / "vo-x9" / "task.toml").write_text("x\n", encoding="utf-8")
+    public = tmp_path / "public"
+    copied = ADD.publish("owner/voiceover", "vo-x9", root, public, is_private=lambda _: False)
+    assert [Path(p).relative_to(public).as_posix() for p in copied] == [
+        "evals/tasks/vo-x9", "evals/team-tasks/vo-x9"]  # fmt: skip
+    assert (public / "evals/team-tasks/vo-x9/task.toml").read_text() == "x\n"
+
+
+def test_a_repository_without_a_sources_row_is_refused(tmp_path):
+    """A new source is a row in sources.toml, never a guess."""
+    root, run = _miner(tmp_path)
+    with pytest.raises(ADD.CaseError, match="no row in sources.toml"):
+        ADD.mine(1, "owner/unknown", "un-x1", root, run=run)

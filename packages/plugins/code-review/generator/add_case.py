@@ -1,0 +1,237 @@
+"""Add a reviewed pull request as a code-review eval case, in every repository that holds one.
+
+    python3 add_case.py mine    --pr N [--repo OWNER/NAME] [--slug S] --private ROOT
+    python3 add_case.py write   --pr N [--repo OWNER/NAME] [--slug S] --private ROOT [--ge ROOT]
+    python3 add_case.py publish --pr N [--repo OWNER/NAME] [--slug S] --private ROOT --public ROOT
+
+`mine` runs code_review_private's miner (`targets.pr_cases`) through `golden` and prints the
+accepted findings for the owner to confirm. `write` registers the case there (cases.toml, the
+private mapping, the intent, a rubric-bundle row) and, for a source with `ge = true` in
+sources.toml, writes generator/cases/<slug>/ here. `publish` copies the private repository's
+regenerated tasks into the public one, and refuses any case from a private repository.
+The skill .claude/skills/code-review-eval-builder runs these with the regenerations between.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CASES = HERE / "cases"
+SOURCES = HERE / "sources.toml"
+GE_REPO = "davidbzyk/general-environments"
+BUNDLE = Path("src/harbor/voiceover-review/rubric-bundle.toml")
+REGISTRY = Path("src/targets/cases.toml")
+MAPPING = Path("private/key/cases.private.toml")
+PR_CASES = Path("private/pr-cases")
+INTENTS = Path("private/intents")
+EVAL_FOLDERS = ("evals/tasks", "evals/team-tasks")
+
+Run = Callable[[list[str], Path], None]
+
+
+class CaseError(Exception):
+    """The pull request cannot become a case, or a step was refused."""
+
+
+def run_command(argv: list[str], cwd: Path) -> None:
+    """Run one command, raising CaseError with its output when it fails."""
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise CaseError(f"{' '.join(argv[:6])} failed: {(done.stderr or done.stdout).strip()}")
+
+
+def is_private_repo(repo: str) -> bool:
+    """Whether GitHub reports the repository as private (asked with gh, signed in)."""
+    done = subprocess.run(["gh", "repo", "view", repo, "--json", "isPrivate"],
+                          capture_output=True, text=True, check=True)  # fmt: skip
+    return bool(json.loads(done.stdout)["isPrivate"])
+
+
+def source_row(repo: str, sources: Path = SOURCES) -> dict:
+    """The sources.toml row of repo; a repository without one is refused."""
+    rows = tomllib.loads(sources.read_text(encoding="utf-8"))
+    if repo not in rows:
+        raise CaseError(f"{repo} has no row in {sources.name}: add its key, source and main")
+    return rows[repo]
+
+
+def default_slug(repo: str, pr: int, row: dict) -> str:
+    """`<key>-x<pr>`, as ge-x540 and the other mined cases are named."""
+    return f"{row['key']}-x{pr}"
+
+
+def miner(private: Path) -> list[str]:
+    """The command that runs code_review_private's miner from its checkout (its code is in src/)."""
+    return ["env", f"PYTHONPATH={private / 'src'}", "uv", "run", "--project", str(private),
+            "python", "-m", "targets.pr_cases"]  # fmt: skip
+
+
+def _clone(private: Path, key: str) -> Path:
+    """The source repository's clone, from the private mapping (written on its first case)."""
+    mapping = tomllib.loads((private / MAPPING).read_text(encoding="utf-8"))
+    clone = mapping.get("repos", {}).get(key, {}).get("clone")
+    if not clone:
+        raise CaseError(f'no clone for {key!r} in {MAPPING}: add [repos.{key}] clone = "..."')
+    path = Path(os.path.expanduser(clone))
+    if not path.exists():
+        raise CaseError(f"the {key!r} clone in {MAPPING} does not exist: {path}")
+    return path
+
+
+def mine(pr: int, repo: str, slug: str, private: Path, run: Run = run_command) -> dict:
+    """Fetch, draft, list the first review and keep the accepted findings; returns golden.json.
+
+    A stage whose output is already in the case folder is skipped, so a refused run resumes.
+    """
+    row = source_row(repo)
+    folder = private / PR_CASES / f"pr-{pr}"
+    clone = _clone(private, row["key"])
+    main_ref = f"refs/remotes/add-case/{row['main']}"
+    run(["git", "-C", str(clone), "fetch", "-q", f"https://github.com/{repo}.git",
+         f"+refs/heads/{row['main']}:{main_ref}",
+         f"+refs/pull/{pr}/head:refs/remotes/add-case/pull/{pr}"], private)  # fmt: skip
+    cmd = miner(private)
+    stages = (
+        ("pr.json", ["fetch", "--repo", repo, "--pr", str(pr), "--out", str(folder)]),
+        (
+            "case.json",
+            [
+                "draft",
+                "--slug",
+                slug,
+                "--dir",
+                str(folder),
+                "--git-dir",
+                str(clone),
+                "--main",
+                main_ref,
+            ],
+        ),  # fmt: skip
+        ("first-review.json", ["first-review", "--dir", str(folder)]),
+        ("golden.json", ["golden", "--dir", str(folder)]),
+    )
+    for output, args in stages:
+        if not (folder / output).is_file():
+            run([*cmd, *args], private)
+    case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+    if case.get("slug") != slug:
+        raise CaseError(f"pr-{pr} was drafted as {case.get('slug')!r}, not {slug!r}")
+    golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
+    if not golden.get("comments"):
+        raise CaseError(f"pull request {pr} has no accepted review finding to grade against")
+    return golden
+
+
+def _append_bundle_row(private: Path, slug: str, source: str, pr: int) -> bool:
+    """Add the case's rubric-bundle row; False when the row is already there."""
+    path = private / BUNDLE
+    text = path.read_text(encoding="utf-8")
+    if any(c.get("slug") == slug for c in tomllib.loads(text).get("cases", [])):
+        return False
+    row = f'\n[[cases]]\nslug = "{slug}"\nsource = "{source}"\ngolden = "pr-comments"\npr = {pr}\n'
+    tomllib.loads(text + row)
+    path.write_text(text.rstrip("\n") + "\n" + row, encoding="utf-8")
+    return True
+
+
+def write_ge_case(slug: str, pr: int, case: dict, golden: dict, intent: str,
+                  cases: Path = CASES) -> Path:  # fmt: skip
+    """Write generator/cases/<slug>/ as committed cases are: case.toml, golden.json, intent.md."""
+    folder = cases / slug
+    if folder.exists():
+        raise CaseError(f"{folder} already exists")
+    folder.mkdir(parents=True)
+    (folder / "case.toml").write_text(
+        f'pr = {pr}\nset = "dev"\nbase = "{case["base"]}"\nhead = "{case["head"]}"\n',
+        encoding="utf-8",
+    )
+    (folder / "golden.json").write_text(json.dumps(golden, indent=2) + "\n", encoding="utf-8")
+    (folder / "intent.md").write_text(intent.rstrip("\n") + "\n", encoding="utf-8")
+    return folder
+
+
+def write(pr: int, repo: str, slug: str, private: Path, ge: Path | None,
+          run: Run = run_command) -> list[str]:  # fmt: skip
+    """Register a mined case in code_review_private and, for a GE source, write it here."""
+    row = source_row(repo)
+    folder = private / PR_CASES / f"pr-{pr}"
+    case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+    golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
+    if case.get("slug") != slug or not golden.get("comments"):
+        raise CaseError(f"pr-{pr} is not a mined case named {slug}: run mine first")
+    done: list[str] = []
+    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
+    if not any(c.get("slug") == slug for c in registry.get("cases", [])):
+        run([*miner(private), "register", "--dir", str(folder), "--repo", row["key"]], private)
+        done.append(f"registered {slug} in {REGISTRY} and {MAPPING}")
+    if _append_bundle_row(private, slug, row["source"], pr):
+        done.append(f"added {slug} to {BUNDLE}")
+    if row.get("ge"):
+        if ge is None:
+            raise CaseError(f"{repo} cases are also written to general-environments: pass --ge")
+        intent = (private / INTENTS / f"{slug}.md").read_text(encoding="utf-8")
+        cases = ge / "packages/plugins/code-review/generator/cases"
+        done.append(f"wrote {write_ge_case(slug, pr, case, golden, intent, cases)}")
+    return done
+
+
+def publish(repo: str, slug: str, private: Path, public: Path,
+            is_private: Callable[[str], bool] = is_private_repo) -> list[str]:  # fmt: skip
+    """Copy the private repository's regenerated tasks for slug into the public repository."""
+    if repo == GE_REPO or is_private(repo):
+        raise CaseError(f"{repo} is private: its cases are never published")
+    copied = []
+    for evals in EVAL_FOLDERS:
+        source = private / evals / slug
+        if not source.is_dir():
+            raise CaseError(f"{source} does not exist: regenerate the private evals first")
+        target = public / evals / slug
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source, target)
+        copied.append(str(target))
+    return copied
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one step; the exit code is 2 when it is refused."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("step", choices=("mine", "write", "publish"))
+    p.add_argument("--pr", type=int, required=True)
+    p.add_argument("--repo", default=GE_REPO)
+    p.add_argument("--slug")
+    p.add_argument("--private", type=Path, required=True)
+    p.add_argument("--ge", type=Path)
+    p.add_argument("--public", type=Path)
+    args = p.parse_args(argv)
+    try:
+        slug = args.slug or default_slug(args.repo, args.pr, source_row(args.repo))
+        if args.step == "mine":
+            golden = mine(args.pr, args.repo, slug, args.private)
+            print(f"{slug}: {len(golden['comments'])} accepted findings on pull request {args.pr}")
+            for c in golden["comments"]:
+                print(f"  {c['id']}  {c.get('severity', '?'):<8}  {c.get('title', '')}")
+        elif args.step == "write":
+            print("\n".join(write(args.pr, args.repo, slug, args.private, args.ge)))
+        else:
+            if args.public is None:
+                raise CaseError("publish needs --public")
+            print("\n".join(publish(args.repo, slug, args.private, args.public)))
+    except (CaseError, OSError, KeyError, ValueError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
