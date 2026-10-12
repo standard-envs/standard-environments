@@ -478,3 +478,21 @@ async def test_another_benchmarks_preview_cannot_confirm_this_delete(
     )
     stamps = await session.scalars(purged.execution_options(populate_existing=True))
     assert all(stamp is None for stamp in stamps)
+
+
+async def test_a_regrade_in_another_chunk_does_not_hold_its_source_back(
+    client, session, users, monkeypatch
+) -> None:
+    """Review: eligibility is asked in chunks, but a source's regrade elsewhere in
+    the selection still lets the source go in the same round."""
+    monkeypatch.setattr(owned_run_deletion, "_ELIGIBLE_CHUNK", 1)
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    runs = [await rounds._trial(session, group, tasks[0]) for _ in range(2)]
+    (_, source_trial), (regrade, _) = runs
+    regrade.retry_of_trial_id = source_trial.trial_id
+    await session.flush()
+
+    preview = (await _preview(client, benchmark)).json()
+
+    assert (preview["deletable"], preview["held_back"]) == (2, 0)

@@ -1527,3 +1527,23 @@ it("says another delete can run now when the cap left finished runs behind", asy
   expect(await screen.findByText(/Delete again now for the next batch/)).toBeInTheDocument();
   expect(screen.queryByText(/once they finish/)).toBeNull();
 });
+
+it("names another user's run among what can hold a delete back", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(
+    deletionPreview({ deletable: 1, held_back: 1 }),
+  );
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: ["a"],
+    failed_job_ids: [],
+    remaining: 1,
+    outcome: "archived",
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText(/another user's run/)).toBeInTheDocument();
+});

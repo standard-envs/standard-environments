@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -62,9 +63,10 @@ async def _eligible(
     *,
     lock: bool = False,
     submitters: Collection[str] = (),
+    selected: list[UUID] | None = None,
 ) -> list[JobSubmission]:
     """Only terminal runs submitted by the owner (or one of `submitters`) without
-    live evidence consumers qualify."""
+    live evidence consumers qualify; `selected` is the whole selection of `ids`."""
     analysis_job = aliased(JobSubmission)
     active_analysis = (
         sa.select(TrialAnalysis.job_id)
@@ -95,12 +97,18 @@ async def _eligible(
         .correlate(JobSubmission),
     )
     regrade = aliased(JobSubmission)
+    # One array bind, so a large selection stays inside Postgres's parameter limit.
+    elsewhere = (
+        regrade.job_id.not_in(ids)
+        if selected is None
+        else regrade.job_id != sa.all_(sa.literal(selected, ARRAY(sa.Uuid)))
+    )
     retained_regrade = (
         sa.exists()
         .where(
             regrade.purged_at.is_(None),
             # A regrade deleted in the same selection holds nothing back.
-            regrade.job_id.not_in(ids),
+            elsewhere,
             sa.or_(
                 regrade.source_agent_job_id == JobSubmission.job_id,
                 sa.exists()
@@ -211,7 +219,9 @@ async def freeze_deletable_runs(
             kept: list[JobSubmission] = []
             for start in range(0, len(jobs_ids), _ELIGIBLE_CHUNK):
                 chunk = jobs_ids[start : start + _ELIGIBLE_CHUNK]
-                kept += await _eligible(session, owner_id, chunk, submitters=submitters)
+                kept += await _eligible(
+                    session, owner_id, chunk, submitters=submitters, selected=jobs_ids
+                )
             if len(kept) == len(jobs_ids):
                 return kept
             jobs_ids = [job.job_id for job in kept]

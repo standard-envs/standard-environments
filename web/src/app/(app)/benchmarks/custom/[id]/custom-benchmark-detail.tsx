@@ -228,7 +228,7 @@ function CustomBenchmarkDetailView({
                 ? "Delete again now for the next batch."
                 : asked.still_running > 0
                   ? "Delete again once they finish."
-                  : "Some are held back by a share, an analysis or a public score."),
+                  : "Some are held back by another user's run, a share, an analysis or a public score."),
       );
     } catch (error) {
       // The confirm spends its preview token, so a refused one needs a fresh preview.
