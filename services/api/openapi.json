@@ -943,6 +943,17 @@
             "title": "Author",
             "type": "string"
           },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -1046,6 +1057,17 @@
             ],
             "title": "Group Id"
           },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
           "job_ids": {
             "items": {
               "format": "uuid",
@@ -1076,6 +1098,17 @@
               }
             ],
             "title": "Model"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
           },
           "producer": {
             "title": "Producer",
@@ -1116,19 +1149,6 @@
               }
             ],
             "title": "Round Revision"
-          },
-          "run_job_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The plugin run writing it; null for an upload.",
-            "title": "Run Job Id"
           },
           "stale": {
             "default": false,
@@ -1191,6 +1211,17 @@
             "title": "Author",
             "type": "string"
           },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -1248,6 +1279,17 @@
             ],
             "title": "Group Id"
           },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
           "job_ids": {
             "items": {
               "format": "uuid",
@@ -1279,6 +1321,17 @@
             ],
             "title": "Model"
           },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
           "producer": {
             "title": "Producer",
             "type": "string"
@@ -1306,19 +1359,6 @@
               }
             ],
             "title": "Round Revision"
-          },
-          "run_job_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The plugin run writing it; null for an upload.",
-            "title": "Run Job Id"
           },
           "stale": {
             "default": false,
@@ -12021,16 +12061,12 @@
             "title": "Agent Options",
             "type": "object"
           },
-          "compaction": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Compaction"
+          "clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clis",
+            "type": "array"
           },
           "credential_id": {
             "anyOf": [
@@ -12047,36 +12083,6 @@
           "description": {
             "title": "Description",
             "type": "string"
-          },
-          "exact": {
-            "default": false,
-            "title": "Exact",
-            "type": "boolean"
-          },
-          "gateway": {
-            "anyOf": [
-              {
-                "const": "litellm",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gateway"
-          },
-          "harness_version": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Version"
           },
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
@@ -12145,7 +12151,8 @@
           "title",
           "version",
           "description",
-          "targets"
+          "targets",
+          "clis"
         ],
         "title": "PluginSettingsRead",
         "type": "object"
@@ -12185,17 +12192,6 @@
             "title": "Agent Options",
             "type": "object"
           },
-          "compaction": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Compaction"
-          },
           "credential_id": {
             "anyOf": [
               {
@@ -12207,36 +12203,6 @@
               }
             ],
             "title": "Credential Id"
-          },
-          "exact": {
-            "default": false,
-            "title": "Exact",
-            "type": "boolean"
-          },
-          "gateway": {
-            "anyOf": [
-              {
-                "const": "litellm",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gateway"
-          },
-          "harness_version": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Version"
           },
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
@@ -22340,7 +22306,7 @@
     },
     "/analyses/launch": {
       "post": {
-        "description": "Queue the analysis and its run on the admin's agent, model and credential;\nthe same target still running returns that launch.",
+        "description": "Queue the analysis for a plugin run on the admin's CLI, model and credential;\nthe same target still queued returns that launch.",
         "operationId": "launchAnalysis",
         "requestBody": {
           "content": {

@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T21:19:24Z"
+timestamp: "2026-10-12T00:45:42Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T00:45:42Z"
+    details: "Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
+    method: "Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T21:19:24Z"
     details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
@@ -1449,8 +1454,10 @@ The import records that store's scope beside its private snapshot digest; the co
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
-  responses recorded for it, `plugin_inputs.record_inputs`). New code writes these
-  through the CAS client, never through `batch_cas`.
+  responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
+  layer; its result document is the bucket's one named object,
+  `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
+  these through the CAS client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -1917,38 +1924,35 @@ missing-value handling and score semantics.
 A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
 loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,
 report folder and files, instruction template and agent time. The control-plane image
-ships the folder at `/app/packages/plugins`. A second plugin is a second folder; one
-job kind, `plugin_run`, serves them all.
+ships the folder at `/app/packages/plugins`. A second plugin is a second folder. A plugin
+run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
-`POST /analyses/launch` queues an analysis for the caller and a `plugin_run` job. An admin picks
-how its runs are made on Settings → Plugins with the run form's own picker (`AgentSelector`,
-one target); the page saves the request the run form would send for that pick
-(`configuredRunRequest`): a native sign-in as its agent and the catalog's Harbor model name, an
-OpenRouter or gateway pick as one exact target, with its launch options (effort among them),
-harness version and compaction. The launch passes that request to `submit_task_job` with a
-`PluginRunSubject`, the same builder `POST /jobs` uses, so the run runs on `gcpbatch` and is
-submitted as the credential's owner (for a gateway route, the admin who saved it), because
-`resolve_for_run` binds a credential to its submitter. The task is the standard scaffold with the plugin's instruction appended,
-the manifest's agent time, and its report folder collected as an artifact, minus the
-downloads the manifest's `exclude` names. Runs still going or awaiting a retry do not hold a
-launch back. A launch reads every job it names; the upload's 200-job cap does not apply.
-A second launch of the same plugin on a target whose run is still going, and not cancelled,
-returns that run's analysis; that check holds its own lock, so `submit_task_job` skips its
-per-task lock and active-job lookup for a plugin subject. Everything else is the ordinary
-run's: credential selection and its refresh and probe, the model catalog check, launch
-options, the harness-version freeze, a gateway route, the estimate and the owner's ceiling.
-A refusal the launcher cannot act on (the credential, the ceiling) reads as a fixed message,
-and the run's own refusal reason is shown to admins only.
+An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
+row carries run instructions (`pinned_clis.toml` `[cli.run]`, codex today) are offered, on
+the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
+are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
+health, a live probe and the model against its catalog, then queues an analysis (status
+`queued`, no execution). A second launch of the same plugin on the same target while one is
+queued returns it. Cancel marks the analysis `cancelled`.
 
-At launch the worker records the target as the launcher (`plugin_inputs.prepare_plugin_run`):
-the run-group, round, job, trial, task and file-listing routes are called as that user and
-their bodies stored by path; each file the plugin would download is staged scrubbed, as the
-download route serves it. Both go inside the published skill folder, whose reference the
-job's agent then names. The plugin replays them (`ra_fetch.py --recorded`), so nothing on the
-lane calls the platform and no key is minted. A round analysis takes the revision and
-membership its inputs recorded, and the analysis and job config name the plugin version
-published then. A jobs target leaves out a job that never ran (`run.json` `jobs_not_run`).
-When the run ends, `plugin_results` files the report folder from the trial's stored tree by
-digest under the upload's limits and its credential check (`check_written_files`); a failed,
-cancelled or never-filed run ends its analysis failed or cancelled. `POST
-/analyses/{id}/cancel` stops the run for its launcher or an admin.
+The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
+(`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
+(`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
+download, scrubbed, inside the published skill folder. It writes the admin's credential to a
+per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
+and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
+when the analysis was cancelled, then files the result and deletes the secret whatever
+happened.
+
+In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
+the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
+environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
+entrypoint reads back only link-free regular files: it stores the report files the manifest
+records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
+the same account, as model listing decides) as a new secret version, and writes
+`plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+`plugin_results.file_plugin_result` files that under the upload's limits and credential
+check, records the token counts, and ends the analysis ready, failed or cancelled; the
+analysis page shows the counts.
