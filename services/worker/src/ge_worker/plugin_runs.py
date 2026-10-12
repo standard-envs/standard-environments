@@ -349,6 +349,15 @@ class PluginRunActivities:
         and delete the run's secret, whatever happened."""
         deps = self._ready()
         try:
+            if (
+                launched is not None
+                and launched.execution
+                and (seen.state is ExecutionState.FAILED)
+            ):
+                # Following failed, not the run: stop it before its secret goes.
+                view = await deps.jobs.get(launched.execution)
+                if view is not None and view.state is ExecutionState.RUNNING:
+                    await deps.jobs.cancel(launched.execution)
             result = await _result(deps.named, UUID(analysis_id))
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)

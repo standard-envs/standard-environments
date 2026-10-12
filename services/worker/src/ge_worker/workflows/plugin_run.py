@@ -19,6 +19,12 @@ _STEP_TIMEOUT = timedelta(minutes=5)
 _LOOK_EVERY = timedelta(seconds=30)
 #: A step that keeps failing ends the run failed rather than retrying for ever.
 _RETRY = RetryPolicy(maximum_attempts=3)
+#: A look at a long run outlasts a short Cloud Run API outage; half an hour of failed
+#: looks ends it, and finish then stops the execution.
+_POLL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=2)
+)
+_POLL_OUTAGE = timedelta(minutes=30)
 
 
 @workflow.defn(name="PluginRunWorkflow")
@@ -56,7 +62,8 @@ class PluginRunWorkflow:
                     "plugin_run_poll",
                     args=[analysis_id, launched.execution],
                     start_to_close_timeout=_STEP_TIMEOUT,
-                    retry_policy=_RETRY,
+                    schedule_to_close_timeout=_POLL_OUTAGE,
+                    retry_policy=_POLL_RETRY,
                     result_type=Seen,
                 )
                 if seen.state is not ExecutionState.RUNNING:

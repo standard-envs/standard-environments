@@ -31,10 +31,13 @@ class FakeRun:
         launched: Launched = LAUNCHED,
         states: tuple[ExecutionState, ...] = (ExecutionState.SUCCEEDED,),
         launch_error: str | None = None,
+        poll_failures: int = 0,
     ) -> None:
-        """A run that goes as these arguments say."""
+        """A run that goes as these arguments say; the first *poll_failures* looks
+        fail as a Cloud Run API outage would."""
         self.skill, self.launched, self.states = skill, launched, list(states)
         self.launch_error = launch_error
+        self.poll_failures = poll_failures
         self.calls: list[tuple[str, object]] = []
 
     @activity.defn(name="plugin_run_stage")
@@ -55,6 +58,9 @@ class FakeRun:
     async def poll(self, analysis_id: str, execution: str) -> Seen:
         """The next state."""
         self.calls.append(("poll", execution))
+        if self.poll_failures:
+            self.poll_failures -= 1
+            raise RuntimeError("503 Service Unavailable")
         return Seen(state=self.states.pop(0), message="exit 137")
 
     @activity.defn(name="plugin_run_finish")
@@ -131,3 +137,11 @@ async def test_a_run_cancelled_before_launch_is_filed_cancelled() -> None:
 
     assert [name for name, _ in calls] == ["stage", "launch", "finish"]
     assert calls[-1] == ("finish", (ExecutionState.CANCELLED, empty))
+
+
+async def test_a_short_cloud_run_outage_does_not_fail_a_running_run() -> None:
+    """CodeRabbit (PR 827): five failed looks in a row are an outage, not the run's
+    end; following resumes and the run is filed as it ended."""
+    calls = await _run(FakeRun(poll_failures=5))
+
+    assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
