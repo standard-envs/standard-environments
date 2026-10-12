@@ -66,6 +66,8 @@ services:
       # Set here so it arrives with the tmpfs, not at the next secret write.
       GE_WORKER_SERVES: '["shared","control","imports"]'
       # From Terraform through deploy.env; empty, plugin runs fail saying so.
+      # Review (PR 854): the job hands the admin's credential to an egress sandbox; that is
+      # the principal's accepted risk TM-30 (okf/architectures/security-threat-model.md).
       GE_WORKER_PLUGIN_RUN_PROJECT: ${GE_PLUGIN_RUN_PROJECT:-}
       GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT: ${GE_PLUGIN_RUN_SERVICE_ACCOUNT:-}
     volumes:
