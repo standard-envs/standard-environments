@@ -1547,3 +1547,22 @@ it("names another user's run among what can hold a delete back", async () => {
 
   expect(await screen.findByText(/another user's run/)).toBeInTheDocument();
 });
+
+it("says the delete failed for runs whose cleanup failed", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(deletionPreview());
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: ["a", "b"],
+    failed_job_ids: ["c"],
+    remaining: 1,
+    outcome: "archived",
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText(/1 run failed to delete; Delete again to retry/)).toBeInTheDocument();
+  expect(screen.queryByText(/held back/)).toBeNull();
+});

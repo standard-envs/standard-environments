@@ -225,7 +225,9 @@ function CustomBenchmarkDetailView({
           ? "Its runs were deleted, but the benchmark changed meanwhile and was kept."
           : `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
               "the benchmark is archived until then. " +
-              (asked.later > 0
+              (result.failed_job_ids.length > 0
+                ? `${result.failed_job_ids.length} run${result.failed_job_ids.length === 1 ? "" : "s"} failed to delete; Delete again to retry.`
+                : asked.later > 0
                 ? "Delete again now for the next batch."
                 : asked.still_running > 0
                   ? "Delete again once they finish."
