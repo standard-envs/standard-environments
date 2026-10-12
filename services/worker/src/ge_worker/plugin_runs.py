@@ -48,7 +48,7 @@ from ge_core.plugin_exec import (
 )
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import plugin, plugins_root
+from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
@@ -288,7 +288,7 @@ class PluginRunActivities:
                     within=REFRESH_LEAD,
                 )
             secret_ref = credential.secret_ref
-            order_fields = {
+            order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
                 "target": analysis.target_kind,
@@ -456,7 +456,7 @@ class PluginRunUnavailable(RuntimeError):
     """A run cannot start here; the workflow files it failed with this reason."""
 
 
-def _plugin(analysis: Analysis) -> Any:
+def _plugin(analysis: Analysis) -> Plugin:
     """The shipped plugin *analysis* names in its producer (`<name>@<version>`)."""
     root = plugins_root()
     if root is None:
