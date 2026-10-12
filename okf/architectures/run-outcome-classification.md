@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-12T09:20:00Z"
+timestamp: "2026-10-12T12:58:57.515593+00:00"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/versioned-leaderboard"
+    at: "2026-10-12T12:58:57Z"
+    details: "Versioned leaderboard (2026-10-12): the community_scope sentence now describes the version-based match (own indexed task row, a version of the member's org/name not above the pinned one, by-name runs off), round numbering per task, configuration and version with the newest version representing the task, older_version_task_count, task_version on round members, and the runs-list and catalog counts; the Show leaderboard paragraph names the Evidence cell and panel text."
+    method: "Read the new paragraph against community_scope and eligible_round_trials in dataset_leaderboard.py, round_members in completed_rounds.py, dataset_run_filter and the catalog counts in dataset_reads.py and _membership in runs.py; test_leaderboard_versions.py (8 tests) and the leaderboard, round-completion and runs suites pass. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T09:20:00Z"
     details: "Round report visibility (2026-10-12): a round analysis is open to all only while every run it read is its launcher's own (analyses.public_inputs); one that read another member's run, as an admin's launch can, is read and listed only by admins and its launcher."
@@ -650,7 +655,8 @@ The benchmark-library card's **Show leaderboard** disclosure renders only the
 strict community leaderboard, which admits complete-publication rounds with a
 comparable persisted configuration identity. Each row averages one primary
 score per task for one completed round; later complete rounds retain their own
-ordinal. The disclosure also identifies the earliest reachable comparable
+ordinal. A round that counts tasks from an older task version says so in its Evidence
+cell, and the incomplete-round panel names the count and each missing task's version. The disclosure also identifies the earliest reachable comparable
 incomplete round among those with the greatest task coverage, whoever ran it, links every
 public task it still needs, and lets the viewer navigate to each less-complete
 reachable round. Individual
@@ -820,8 +826,20 @@ the public row sums one judge's shares across credential routes it does not show
 with a more lenient judge is the accepted cost of this; the list is how a reader sees it.
 
 The round computation is scope-parameterised (`RoundScope` in `dataset_leaderboard.py`):
-`community_scope(dataset_id)` is everything above (exact dataset members, the public-task
-clause, the `community` pool). `private_group_scope` in
+`community_scope(dataset_id)` is everything above (the dataset's tasks, the public-task
+clause, the `community` pool). It is version-based (2026-10-12): a trial fills a dataset
+task when its own indexed task row (`Trial.task_id` with `Trial.task_digest` equal to that
+row's digest) is a version of the member's `org/name` that is not newer than the version the
+dataset pins, so a republish with changed bytes keeps earlier runs. A run attached by name
+carries bytes no task row names, has no version to show, and stays off. Rounds number runs
+per task, configuration and task version by time; in round n a task is represented by its
+highest-version trial that has an nth run, so a rerun on the newer version replaces the
+older-version trial in that round and a round that counted yesterday never renumbers. Each
+round row carries `older_version_task_count`, the progress panel the same count and the
+version each missing task still needs, and a stored round's members carry `task_version`.
+`dataset_run_filter` and the runs list's dataset label take runs of every version up to the
+pinned one, and the catalog `scored_run_count` counts them; regrades (`_regradable`) stay
+on the exact bytes. `private_group_scope` in
 `custom_benchmark_run_scores.py` serves `GET /custom-benchmarks/{id}/rounds` with the
 owner's run groups of one custom benchmark and the group id as the pool, so a private
 round is one group's attempt at one target and is computed on read, never registered.

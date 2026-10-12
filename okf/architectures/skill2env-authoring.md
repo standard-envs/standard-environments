@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/versioned-leaderboard"
+    at: "2026-10-12T14:00:00Z"
+    details: "Dependency-only (versioned leaderboard, 2026-10-12): run_visibility.py adds pinned_version_of, a predicate that a pinned task row is the same org/name at the same or a newer version; job_visible_to and task_graded_run_count are unchanged."
+    method: "Dependency-only: searched the body for run_visibility, visible, graded run and version; the hits describe revalidation and the per-version graded-run count (task_versions), not the new predicate. The rest of the note was not read against the change."
+    status: unknown
   - by: "claude/main-suite-red"
     at: "2026-10-12T11:00:31Z"
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."

@@ -3315,6 +3315,18 @@
             "title": "Task Id",
             "type": "string"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The task version this trial ran.",
+            "title": "Task Version"
+          },
           "trial_id": {
             "format": "uuid",
             "title": "Trial Id",
@@ -4979,11 +4991,18 @@
             "format": "uuid",
             "title": "Task Id",
             "type": "string"
+          },
+          "task_version": {
+            "description": "The dataset's version of the task a run must cover.",
+            "minimum": 1.0,
+            "title": "Task Version",
+            "type": "integer"
           }
         },
         "required": [
           "task_id",
-          "name"
+          "name",
+          "task_version"
         ],
         "title": "DatasetLeaderboardMissingTaskRead",
         "type": "object"
@@ -5274,6 +5293,12 @@
             "title": "Missing Tasks",
             "type": "array"
           },
+          "older_version_task_count": {
+            "description": "Covered tasks counted from a version older than the dataset's.",
+            "minimum": 0.0,
+            "title": "Older Version Task Count",
+            "type": "integer"
+          },
           "round_number": {
             "minimum": 1.0,
             "title": "Round Number",
@@ -5290,6 +5315,7 @@
           "contributors",
           "round_number",
           "covered_task_count",
+          "older_version_task_count",
           "task_count",
           "latest_completed_at",
           "missing_task_total",
@@ -5399,6 +5425,12 @@
             "description": "The round's newest published analysis, if it has one.",
             "title": "Latest Analysis Id"
           },
+          "older_version_task_count": {
+            "description": "Tasks this round counts from a version older than the dataset's.",
+            "minimum": 0.0,
+            "title": "Older Version Task Count",
+            "type": "integer"
+          },
           "round_id": {
             "anyOf": [
               {
@@ -5453,7 +5485,8 @@
           "cost_covered_tasks",
           "runtime_covered_tasks",
           "attempt_count",
-          "imported_task_count"
+          "imported_task_count",
+          "older_version_task_count"
         ],
         "title": "DatasetLeaderboardRow",
         "type": "object"

@@ -621,6 +621,7 @@ describe("fetchDatasetLeaderboard", () => {
         runtime_covered_tasks: 0,
         attempt_count: 243,
         imported_task_count: 2,
+        older_version_task_count: 1,
         round_id: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
       }],
       total: 1,
@@ -713,6 +714,7 @@ describe("fetchDatasetLeaderboard", () => {
         runtimeSeconds: null,
         attemptCount: 243,
         importedTaskCount: 2,
+        olderVersionTaskCount: 1,
         roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
         configuration: {
           harnessVersion: "1.2.3",
