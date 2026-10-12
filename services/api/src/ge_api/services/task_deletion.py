@@ -306,8 +306,9 @@ async def delete_task(
                 "the task was kept, so preview again to retry them"
             )
         deleted = list(outcome["deleted_job_ids"])
-    # Benchmarks first, in id order, as forks and imports lock them: a launch holds its
-    # benchmark FOR SHARE and then needs the task, so the reverse order deadlocks.
+    # Identity, benchmarks by id, then the task, so a version save (identity first) and
+    # a launch (benchmark FOR SHARE, then the task) each meet it without a cycle.
+    await lock_task_identity(session, org, name)
     await session.execute(
         sa.select(CustomBenchmark.benchmark_id)
         .where(
@@ -322,7 +323,6 @@ async def delete_task(
     )
     # The row lock blocks a launch's foreign-key check until the delete ends, so
     # nothing references the version between this last check and the commit.
-    await lock_task_identity(session, org, name)
     await session.execute(
         sa.select(Task.task_id).where(Task.task_id == task_id).with_for_update()
     )

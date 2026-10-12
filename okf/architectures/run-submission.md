@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T05:47:05Z"
+timestamp: "2026-10-12T06:11:22Z"
 status: stable
 verified:
+  - by: "claude/task-delete"
+    at: "2026-10-12T06:11:22Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section's lock sentence now says identity, then benchmarks by id, then the task row and groups, and why that meets both a version save and a launch."
+    method: "Read the sentence against task_deletion.delete_task, private_versions.save_private_version (identity, task NO KEY UPDATE, benchmarks by id) and run_groups._select_custom_tasks (benchmark FOR SHARE); test_a_delete_locks_identity_then_benchmarks_then_the_task fails on the previous order and passes after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T05:47:05Z"
     details: "Task delete review (PR 844, 2026-10-12): the delete section says the confirm locks the version's custom benchmarks before the identity lock and the task row, the order launches, forks and imports use."
@@ -972,9 +977,10 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. The confirm locks the version's custom benchmarks `FOR UPDATE` in id order first (a launch
-holds its benchmark `FOR SHARE` and then needs the task, so the reverse order deadlocks), then
-takes the task-identity lock and the `tasks` row and its run groups `FOR UPDATE` before its last check, so a launch's foreign-key check waits for it, and a
+deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
+save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
+before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
 reference that still lands answers 409 "preview again". An unknown task, or another
 person's, answers 404 as the other task routes do. A failed run purge keeps the task
 and asks for a fresh preview, which the page fetches itself. Removing the import row

@@ -1193,11 +1193,11 @@ async def test_another_persons_retry_request_refuses_the_delete(
     assert rows == 1
 
 
-async def test_a_delete_locks_its_benchmarks_before_the_task_like_a_launch(
+async def test_a_delete_locks_identity_then_benchmarks_then_the_task(
     client, session, users
 ) -> None:
-    """Review (PR 844): a launch holds its benchmark FOR SHARE and then needs the task,
-    so the delete takes the benchmarks first, or the two deadlock."""
+    """Review (PR 844): a version save locks the identity before its benchmarks and a
+    launch its benchmark before the task, so the delete takes them in that order."""
     task = await _imported_task(session)
     task_id = task.task_id
     await session.commit()
@@ -1226,4 +1226,4 @@ async def test_a_delete_locks_its_benchmarks_before_the_task_like_a_launch(
     )
     identity = first(lambda sql: "pg_advisory_xact_lock" in sql)
     version = first(lambda sql: "FROM tasks" in sql and "FOR UPDATE" in sql)
-    assert benchmarks < identity < version
+    assert identity < benchmarks < version
