@@ -62,7 +62,9 @@ Management isolation is a two-stage cutover. First plan/apply with
 facade without removing the old invocation grant. Point and restart the API and
 workers using section 2, prove mint/infer/usage/revoke, then unset that variable
 and review the final plan that removes the management `allUsers` member. Never
-leave the legacy switch enabled after the final negative-route checks.
+leave the legacy switch enabled after the final negative-route checks. The POC finished the second stage on 2026-10-12:
+an anonymous `/health/liveliness` now returns 403, and the main VM's runtime
+account holds the invoker grant.
 
 > The provider keys reach Terraform as variables and are written into
 > `google_secret_manager_secret_version` resource, so it is persisted in the
