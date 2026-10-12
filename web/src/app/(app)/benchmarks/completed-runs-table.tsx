@@ -131,14 +131,18 @@ export function CompletedRunsTable({
   runs,
   ariaLabel,
   showTask = false,
+  currentTaskId,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
   showTask?: boolean;
+  /** Set for one task's runs across its versions: each row names the version it ran. */
+  currentTaskId?: string;
 }) {
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
+    ...(currentTaskId ? ["Version"] : []),
     "Runtime",
     "Model",
     "Harness",
@@ -189,6 +193,14 @@ export function CompletedRunsTable({
                         {run.org ? `${run.org}/` : ""}{run.taskName ?? run.taskId}
                       </Link>
                     ) : run.taskName ?? "—"}
+                  </td>
+                ) : null}
+                {currentTaskId ? (
+                  <td className="whitespace-nowrap px-3 py-2">
+                    {run.taskVersion === null ? "—" : `v${run.taskVersion}`}
+                    {run.taskId === currentTaskId ? (
+                      <span className="text-faint"> · this version</span>
+                    ) : null}
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">{runtime}</td>

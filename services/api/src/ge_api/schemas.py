@@ -3491,6 +3491,8 @@ class RunRead(BaseModel):
     #: `ON DELETE SET NULL`, and a run outliving its task is still a run.
     task_org: str | None = None
     task_name: str | None = None
+    #: Which version of the task ran, so runs listed across versions say so.
+    task_version: int | None = None
     task_title: str | None = None
     task_visibility: TaskVisibility | None = None
     #: The canonical dataset this run's task belongs to, when it belongs to

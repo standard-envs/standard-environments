@@ -64,6 +64,7 @@ from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
+from ge_api.services.run_visibility import task_graded_run_count
 from ge_api.services.runs import (
     HARBOR_RUN_KIND,
     config_agents,
@@ -2006,3 +2007,108 @@ async def test_only_the_owner_reads_which_skill_overlay_a_run_used(
 
     assert theirs["skill_overlay"] is None
     assert mine["skill_overlay"]["label"] == "unreleased security prompt"
+
+
+async def _version(session: AsyncSession, of: Task, *, owner: str) -> Task:
+    """A later private version of `of`, as a repository re-import writes it."""
+    task = Task(
+        org=of.org,
+        name=of.name,
+        version=of.version + 1,
+        digest=_digest(f"{of.name}-v{of.version + 1}-{owner}"),
+        contributor_id=owner,
+        title=of.title,
+        domain=of.domain,
+        difficulty=of.difficulty,
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def _graded(session: AsyncSession, task: Task, *, by: str) -> JobSubmission:
+    """A succeeded run on `task` whose one trial finished with a host-attested grade."""
+    job = await _run(session, task=task, submitted_by=by, status=RunStatus.SUCCEEDED)
+    await _stats(session, job, cost_usd=0.5)
+    trial = await _trial(
+        session, job=job, task=task, submitted_by=by, rewards={"reward": 0.6}
+    )
+    trial.finished_at = NOW
+    trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+    return job
+
+
+async def test_a_task_row_lists_and_counts_the_runs_of_every_version(
+    client, session: AsyncSession, corpus
+) -> None:
+    """A re-import writes a new version; its row still shows the earlier version's
+    graded runs, each marked with the version it ran."""
+    first = corpus["private_task"]
+    corpus["succeeded_trial"].finished_at = NOW
+    corpus["succeeded_trial"].harbor_payload = {
+        "_ge_evidence_authority": "host_attested"
+    }
+    second = await _version(session, first, owner=RUNNER)
+    latest = await _graded(session, second, by=RUNNER)
+    earlier = corpus["private_succeeded"]
+
+    batch = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(second.task_id)], "limit": 20},
+    )
+    across = await _page(client, RUNNER, f"?task_id={second.task_id}&all_versions=true")
+    one = await _page(client, RUNNER, f"?task_id={second.task_id}")
+    counted = await session.scalar(
+        sa.select(
+            task_graded_run_count(Principal(user_id=RUNNER, role=Role.CONTRIBUTOR))
+        )
+        .select_from(Task)
+        .where(Task.task_id == second.task_id)
+    )
+
+    assert batch.status_code == 200, batch.text
+    [page] = batch.json()["tasks"]
+    assert page["task_id"] == str(second.task_id)
+    assert {(row["job_id"], row["task_version"]) for row in page["items"]} == {
+        (str(latest.job_id), 2),
+        (str(earlier.job_id), 1),
+    }
+    assert {str(latest.job_id), str(earlier.job_id)} <= _ids(across)
+    assert str(corpus["own_failed"].job_id) in _ids(across)
+    assert _ids(one) == {str(latest.job_id)}
+    assert counted == 2
+
+
+async def test_another_persons_private_version_stays_hidden_across_versions(
+    client, session: AsyncSession, corpus
+) -> None:
+    """Runs are read across versions under each run's own visibility, so a
+    stranger's private version of a public task never shows its runs."""
+    public = corpus["benchmark_task"]
+    theirs = await _version(session, public, owner=STRANGER)
+    hidden = await _graded(session, theirs, by=STRANGER)
+
+    batch = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(public.task_id)], "limit": 20},
+    )
+    across = await _page(client, RUNNER, f"?task_id={public.task_id}&all_versions=true")
+    counted = await session.scalar(
+        sa.select(
+            task_graded_run_count(Principal(user_id=RUNNER, role=Role.CONTRIBUTOR))
+        )
+        .select_from(Task)
+        .where(Task.task_id == public.task_id)
+    )
+
+    assert str(hidden.job_id) not in {
+        row["job_id"] for row in batch.json()["tasks"][0]["items"]
+    }
+    assert str(hidden.job_id) not in _ids(across)
+    assert counted == 0

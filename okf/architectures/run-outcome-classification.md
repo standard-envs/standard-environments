@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T08:10:00Z"
+    details: "Runs across versions (2026-10-12): the by-tasks paragraph says the batch read covers every version sharing the requested task's org/name, and later pages use the task-filtered runs read with all_versions=true."
+    method: "Read the Benchmark task-run batch paragraph against runs._graded_runs_by_tasks_statement (requested_versions CTE), list_runs (all_versions) and task-graded-runs.tsx (allVersions); test_runs_surface red then green. The rest of the note was not re-read."
+    status: pass
   - by: "claude/repo-import-owner-trust"
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): web/src/data/dataset-client.ts drops canTrust from RunReadiness; the body's sentence that CorpusTask carries run_readiness as runReadiness still holds."
@@ -650,13 +655,14 @@ while no task is selected, so unselecting every task keeps its harness, credenti
 and model picks (keyed by benchmark and user).
 Its first pages come from one bounded `POST /runs/by-tasks` read: the server
 applies the same visibility and completed-grade predicate per requested task,
+reading the runs of every version sharing its `org/name` (2026-10-12),
 fetches one look-ahead row to report `has_more`, and caps both task count and
 total requested rows. Completion eligibility is materialized once across the
 requested tasks before their per-task limits are applied. The route serializes
 reads per principal, admits at most four process-wide, and applies one ten-second
 deadline to slot wait plus query and hydration; expiry returns `503` with a
 one-second retry hint. Later pages keep using the ordinary task-filtered runs
-read. Expansion changes presentation only; it does not select tasks, create
+read, with `all_versions=true`. Expansion changes presentation only; it does not select tasks, create
 runs, or combine grades across tasks. Each row renders its persisted evaluation
 configuration, including reasoning effort, and labels unresolved historical
 identity rather than inferring it from the current catalog. Run and leaderboard

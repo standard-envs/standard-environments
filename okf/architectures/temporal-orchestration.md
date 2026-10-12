@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T08:10:00Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions (task_graded_run_count, POST /runs/by-tasks, GET /runs all_versions). Nothing this note describes changes."
+    method: "Searched this body for task versions, GET /runs and graded runs: it describes workflows, not run reads."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."

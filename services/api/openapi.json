@@ -16169,6 +16169,17 @@
             ],
             "title": "Task Title"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
+          },
           "task_visibility": {
             "anyOf": [
               {
@@ -28988,6 +28999,18 @@
                 }
               ],
               "title": "Task Id"
+            }
+          },
+          {
+            "description": "With task_id: runs of every version of that task",
+            "in": "query",
+            "name": "all_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "With task_id: runs of every version of that task",
+              "title": "All Versions",
+              "type": "boolean"
             }
           },
           {

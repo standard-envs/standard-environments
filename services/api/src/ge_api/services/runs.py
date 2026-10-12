@@ -73,7 +73,11 @@ from ge_api.services.evaluation_config import (
     public_reasoning_effort,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
-from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.run_visibility import (
+    HARBOR_RUN_KIND,
+    job_visible_to,
+    task_versions,
+)
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
@@ -407,6 +411,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         task_id=job.task_id,
         task_org=row.task.org if row.task else None,
         task_name=row.task.name if row.task else None,
+        task_version=row.task.version if row.task else None,
         task_title=row.task.title if row.task else None,
         task_visibility=row.task.visibility if row.task else None,
         dataset_id=row.dataset.dataset_id if row.dataset else None,
@@ -537,6 +542,7 @@ async def list_runs(
     *,
     statuses: Sequence[RunStatus] | None = None,
     task_id: UUID | None = None,
+    all_versions: bool = False,
     dataset_id: UUID | None = None,
     custom_benchmark_id: UUID | None = None,
     grouped: bool | None = None,
@@ -577,7 +583,13 @@ async def list_runs(
         conditions.append(JobSubmission.purged_at.is_(None))
     if statuses:
         conditions.append(JobSubmission.status.in_(list(statuses)))
-    if task_id is not None:
+    if task_id is not None and all_versions:
+        # Every version of the task: the runs a row tracks across imports.
+        named = sa.select(Task.org, Task.name).where(Task.task_id == task_id).subquery()
+        conditions.append(
+            JobSubmission.task_id.in_(task_versions(named.c.org, named.c.name))
+        )
+    elif task_id is not None:
         conditions.append(JobSubmission.task_id == task_id)
     if submitted_by:
         # A filter, not a widening: it narrows what the predicate already
@@ -695,14 +707,26 @@ def _graded_runs_by_tasks_statement(
         .data([(task_id,) for task_id in task_ids])
         .alias()
     )
+    # Each requested task with every version sharing its org/name, so a row
+    # lists the runs of all its versions under the id it asked with.
+    asked, version = sa.orm.aliased(Task), sa.orm.aliased(Task)
+    versions = (
+        sa.select(
+            requested_tasks.c.task_id.label("requested_id"),
+            version.task_id.label("version_id"),
+        )
+        .join(asked, asked.task_id == requested_tasks.c.task_id)
+        .join(version, sa.and_(version.org == asked.org, version.name == asked.name))
+        .cte("requested_versions")
+    )
     eligible_runs = (
         sa.select(
             JobSubmission.job_id.label("job_id"),
-            JobSubmission.task_id.label("task_id"),
+            versions.c.requested_id.label("task_id"),
             JobSubmission.submitted_at.label("submitted_at"),
         )
+        .join(versions, versions.c.version_id == JobSubmission.task_id)
         .where(
-            JobSubmission.task_id.in_(sa.select(requested_tasks.c.task_id)),
             JobSubmission.kind == HARBOR_RUN_KIND,
             job_visible_to(principal),
             completed_graded_run(),

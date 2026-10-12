@@ -18,6 +18,7 @@ function run(overrides: Partial<Run> = {}): Run {
     jobId: "1a2b3c4d-0000-4000-8000-000000000001",
     taskId: null,
     taskName: null,
+    taskVersion: null,
     org: null,
     dataset: null,
     agent: "opencode",

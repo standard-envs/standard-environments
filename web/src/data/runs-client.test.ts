@@ -126,6 +126,7 @@ describe("fetchRuns", () => {
       jobId: JOB_ID,
       taskId: TASK_ID,
       taskName: "world131-ib-05",
+      taskVersion: null,
       org: "apex-agents",
       dataset: "apex-agents/apex-agents",
       agent: "codex",

@@ -124,6 +124,7 @@ export function TaskRunExpansion({
   const usesBatchPage = batchResult !== undefined && offset === 0;
   const runs = useRuns(devUserId, {
     taskId,
+    allVersions: true,
     gradedOnly: true,
     sort: "submitted_at",
     order: "desc",
@@ -157,7 +158,11 @@ export function TaskRunExpansion({
       {page.items.length === 0 ? (
         <p className="text-faint">No completed graded runs on this page.</p>
       ) : (
-        <CompletedRunsTable runs={page.items} ariaLabel="Completed graded runs" />
+        <CompletedRunsTable
+          runs={page.items}
+          ariaLabel="Completed graded runs"
+          currentTaskId={taskId}
+        />
       )}
       <div className="flex items-center gap-3 text-faint">
         <span>{pageSummary}</span>

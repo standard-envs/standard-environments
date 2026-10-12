@@ -17,6 +17,11 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T08:10:00Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions; the worker loop is unchanged."
+    method: "Searched this note for runs.py, list_runs, GET /runs and versions; it describes the worker, not run listing reads."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."

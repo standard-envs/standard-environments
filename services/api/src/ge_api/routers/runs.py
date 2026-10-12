@@ -104,6 +104,10 @@ async def list_runs_route(
         ),
     ] = None,
     task_id: Annotated[UUID | None, Query()] = None,
+    all_versions: Annotated[
+        bool,
+        Query(description="With task_id: runs of every version of that task"),
+    ] = False,
     dataset: Annotated[
         UUID | None,
         Query(description="Canonical dataset (benchmark) the task belongs to"),
@@ -181,6 +185,7 @@ async def list_runs_route(
         principal,
         statuses=status,
         task_id=task_id,
+        all_versions=all_versions,
         dataset_id=dataset,
         custom_benchmark_id=custom_benchmark,
         grouped=grouped,
