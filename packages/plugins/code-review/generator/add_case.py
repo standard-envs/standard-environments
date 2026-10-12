@@ -97,7 +97,7 @@ def check_slug(slug: str) -> str:
     return slug
 
 
-def default_slug(repo: str, pr: int, row: dict) -> str:
+def default_slug(pr: int, row: dict) -> str:
     """`<key>-x<pr>`, as ge-x540 and the other mined cases are named."""
     return f"{row['key']}-x{pr}"
 
@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--public", type=Path)
     args = p.parse_args(argv)
     try:
-        slug = check_slug(args.slug or default_slug(args.repo, args.pr, source_row(args.repo)))
+        slug = check_slug(args.slug or default_slug(args.pr, source_row(args.repo)))
         if args.step == "mine":
             golden = mine(args.pr, args.repo, slug, args.private)
             print(f"{slug}: {len(golden['comments'])} accepted findings on pull request {args.pr}")
