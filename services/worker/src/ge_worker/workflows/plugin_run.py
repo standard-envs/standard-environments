@@ -3,6 +3,7 @@ every 30 seconds until it ends, then file it and delete its secret whatever happ
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
@@ -71,6 +72,10 @@ class PluginRunWorkflow:
                 await workflow.sleep(_LOOK_EVERY)
         except ActivityError as exc:
             seen = Seen(state=ExecutionState.FAILED, message=_reason(exc))
+        except asyncio.CancelledError:
+            # An operator cancelled the workflow; finish still runs and stops the run.
+            seen = Seen(state=ExecutionState.CANCELLED)
+            raise
         finally:
             await workflow.execute_activity(
                 "plugin_run_finish",

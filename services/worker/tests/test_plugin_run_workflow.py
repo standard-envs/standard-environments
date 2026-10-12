@@ -3,6 +3,7 @@ and deletes its secret, whether it finished, failed to start or was cancelled.""
 
 from __future__ import annotations
 
+import contextlib
 from uuid import uuid4
 
 from temporalio import activity
@@ -145,3 +146,32 @@ async def test_a_short_cloud_run_outage_does_not_fail_a_running_run() -> None:
     calls = await _run(FakeRun(poll_failures=5))
 
     assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+
+
+async def test_a_cancelled_workflow_still_files_and_cleans_up() -> None:
+    """Review (PR 827): an operator cancelling the workflow mid-run still gets the
+    finish step, told the run was cancelled so it stops the execution."""
+    import asyncio
+
+    fake = FakeRun(states=(ExecutionState.RUNNING,) * 1000)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not any(name == "poll" for name, _ in fake.calls):
+                await asyncio.sleep(0.05)
+            await handle.cancel()
+            with contextlib.suppress(Exception):
+                await handle.result()
+
+    assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, LAUNCHED))

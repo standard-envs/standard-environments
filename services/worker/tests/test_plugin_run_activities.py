@@ -659,3 +659,21 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
         await activities.launch(str(analysis_id), "cas:x/y")
 
     assert jobs.cancelled == [EXECUTION]
+
+
+async def test_a_cancelled_run_is_stopped_before_its_secret_goes(
+    sessions, store, tmp_path
+) -> None:
+    """Review (PR 827): a run whose workflow was cancelled while it still ran has its
+    execution cancelled by finish, not only its secret deleted."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.CANCELLED), launched
+    )
+
+    assert jobs.cancelled == [EXECUTION]
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]

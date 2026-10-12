@@ -361,7 +361,7 @@ class PluginRunActivities:
             if (
                 launched is not None
                 and launched.execution
-                and (seen.state is ExecutionState.FAILED)
+                and seen.state is not ExecutionState.SUCCEEDED
             ):
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.
