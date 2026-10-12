@@ -224,6 +224,7 @@ describe("BenchmarksPage", () => {
         ],
         roundNumber: 2,
         coveredTaskCount: 479,
+        olderVersionTaskCount: 3,
         taskCount: 480,
         latestCompletedAt: "2026-09-23T10:00:00Z",
         missingTaskTotal: 1,
@@ -232,6 +233,7 @@ describe("BenchmarksPage", () => {
         missingTasks: [{
           taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
           name: "128-jr-1-f7f95d92",
+          taskVersion: 1,
         }],
       },
       items: [{
@@ -268,6 +270,7 @@ describe("BenchmarksPage", () => {
         runtimeCoveredTasks: 480,
         attemptCount: 482,
         importedTaskCount: 0,
+        olderVersionTaskCount: 2,
         roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
         latestAnalysisId: "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
       }],
@@ -291,6 +294,7 @@ describe("BenchmarksPage", () => {
     );
     expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
+    expect(screen.getByText(/attested · 2\/480 on an older task version/)).toBeInTheDocument();
     // A round's frozen values follow its model, so two rounds that differ only in
     // them do not read alike.
     expect(
@@ -314,7 +318,9 @@ describe("BenchmarksPage", () => {
     expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
+      "479/480 tasks complete · 1 remaining · 3 counted from an older task version",
+    );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default (479) · Options: reasoning_effort="xhigh"',
     );
@@ -376,6 +382,7 @@ describe("BenchmarksPage", () => {
       contributors: [],
       roundNumber: 1,
       coveredTaskCount: 479,
+      olderVersionTaskCount: 0,
       taskCount: 480,
       latestCompletedAt: "2026-09-23T10:00:00Z",
       missingTaskTotal: 1,
@@ -384,6 +391,7 @@ describe("BenchmarksPage", () => {
       missingTasks: [{
         taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
         name: "128-jr-1-f7f95d92",
+        taskVersion: 1,
       }],
     };
     const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
@@ -443,6 +451,7 @@ describe("BenchmarksPage", () => {
       contributors: [{ name: "Ada", taskCount: 236 }],
       roundNumber: 1,
       coveredTaskCount: 236,
+      olderVersionTaskCount: 0,
       taskCount: 240,
       latestCompletedAt: "2026-10-01T10:00:00Z",
       missingTaskTotal: 4,
@@ -692,9 +701,10 @@ describe("BenchmarksPage", () => {
       ...completionProgress(),
       missingTaskTotal: 2,
       coveredTaskCount: 238,
+      olderVersionTaskCount: 0,
       missingTasks: [
-        { taskId: FINISHED, name: "codebase-navigation" },
-        { taskId: UNSTARTED, name: "gh-issue-triage" },
+        { taskId: FINISHED, name: "codebase-navigation", taskVersion: 1 },
+        { taskId: UNSTARTED, name: "gh-issue-triage", taskVersion: 1 },
       ],
     });
 
@@ -937,6 +947,7 @@ describe("BenchmarksPage", () => {
     const missingTask = {
       taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
       name: "128-jr-1-f7f95d92",
+      taskVersion: 1,
     };
     const progress = (
       roundNumber: number,
@@ -947,6 +958,7 @@ describe("BenchmarksPage", () => {
       contributors: [],
       roundNumber,
       coveredTaskCount: roundNumber === 1 ? 459 : 479,
+      olderVersionTaskCount: 0,
       taskCount: 480,
       latestCompletedAt: "2026-09-23T10:00:00Z",
       missingTaskTotal: roundNumber === 1 ? 21 : 1,
@@ -1008,6 +1020,7 @@ describe("BenchmarksPage", () => {
     const missingTask = {
       taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
       name: "128-jr-1-f7f95d92",
+      taskVersion: 1,
     };
     const progress = (
       missingTaskTotal: number,
@@ -1018,6 +1031,7 @@ describe("BenchmarksPage", () => {
       contributors: [],
       roundNumber: 1,
       coveredTaskCount: 480 - missingTaskTotal,
+      olderVersionTaskCount: 0,
       taskCount: 480,
       latestCompletedAt: "2026-09-23T10:00:00Z",
       missingTaskTotal,

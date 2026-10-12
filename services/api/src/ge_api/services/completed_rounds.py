@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CompletedRound,
     JobSubmission,
+    Task,
     Trial,
 )
 from ge_api.db.tables.run_groups import RunGroupJob
@@ -193,8 +194,15 @@ async def round_members(
     """Each unpurged member `principal` may see, by trial id: the run routes' own rule,
     so a task made private or a run purged since the sweep drops out."""
     rows = await session.execute(
-        sa.select(Trial.trial_id, Trial.task_id, Trial.job_id, RunGroupJob.group_id)
+        sa.select(
+            Trial.trial_id,
+            Trial.task_id,
+            Task.version,
+            Trial.job_id,
+            RunGroupJob.group_id,
+        )
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .outerjoin(Task, Task.task_id == Trial.task_id)
         .outerjoin(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
         .where(
             Trial.trial_id.in_(round_row.member_trial_ids),
@@ -205,7 +213,11 @@ async def round_members(
     )
     return [
         CompletedRoundMemberRead(
-            trial_id=trial_id, task_id=task_id, job_id=job_id, run_group_id=group_id
+            trial_id=trial_id,
+            task_id=task_id,
+            task_version=version,
+            job_id=job_id,
+            run_group_id=group_id,
         )
-        for trial_id, task_id, job_id, group_id in rows.all()
+        for trial_id, task_id, version, job_id, group_id in rows.all()
     ]

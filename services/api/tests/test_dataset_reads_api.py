@@ -556,6 +556,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         {
             "task_id": str(memberships[2].task_id),
             "name": memberships[2].harbor_name,
+            "task_version": 1,
         }
     ]
 
@@ -857,6 +858,7 @@ async def test_incomplete_round_missing_tasks_are_paginated(
         {
             "task_id": str(memberships[2].task_id),
             "name": memberships[2].harbor_name,
+            "task_version": 1,
         }
     ]
 
@@ -967,6 +969,7 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
         {
             "task_id": str(memberships[2].task_id),
             "name": memberships[2].harbor_name,
+            "task_version": 1,
         }
     ]
 
@@ -1329,6 +1332,7 @@ async def test_leaderboard_progress_counts_only_eligible_scores_as_round_attempt
         {
             "task_id": str(memberships[2].task_id),
             "name": memberships[2].harbor_name,
+            "task_version": 1,
         }
     ]
 

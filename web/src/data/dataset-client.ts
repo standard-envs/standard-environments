@@ -198,6 +198,8 @@ export interface DatasetLeaderboardRow {
   readonly runtimeCoveredTasks: number;
   readonly attemptCount: number;
   readonly importedTaskCount: number;
+  /** Tasks this round counts from a version older than the dataset's. */
+  readonly olderVersionTaskCount: number;
   /** The round's stored id; null until the server's round registry records it. */
   readonly roundId: string | null;
   /** The round's newest published analysis, if it has one. */
@@ -207,6 +209,8 @@ export interface DatasetLeaderboardRow {
 export interface DatasetLeaderboardMissingTask {
   readonly taskId: string;
   readonly name: string;
+  /** The dataset's version of the task, which a run must cover. */
+  readonly taskVersion: number;
 }
 
 export interface DatasetLeaderboardProgress {
@@ -214,6 +218,8 @@ export interface DatasetLeaderboardProgress {
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
   readonly coveredTaskCount: number;
+  /** Covered tasks counted from a version older than the dataset's. */
+  readonly olderVersionTaskCount: number;
   readonly taskCount: number;
   readonly latestCompletedAt: string;
   readonly missingTaskTotal: number;
@@ -343,6 +349,7 @@ const datasetLeaderboardWireSchema = z.object({
     runtime_covered_tasks: z.number().int().nonnegative(),
     attempt_count: z.number().int().positive(),
     imported_task_count: z.number().int().nonnegative(),
+    older_version_task_count: z.number().int().nonnegative().default(0),
     round_id: z.string().uuid().nullable().optional(),
     latest_analysis_id: z.string().uuid().nullable().optional(),
   })),
@@ -357,6 +364,7 @@ const datasetLeaderboardWireSchema = z.object({
     contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
     covered_task_count: z.number().int().positive(),
+    older_version_task_count: z.number().int().nonnegative().default(0),
     task_count: z.number().int().positive(),
     latest_completed_at: z.string().datetime({ offset: true }),
     missing_task_total: z.number().int().positive(),
@@ -365,6 +373,7 @@ const datasetLeaderboardWireSchema = z.object({
     missing_tasks: z.array(z.object({
       task_id: z.string().uuid(),
       name: z.string().min(1),
+      task_version: z.number().int().positive().default(1),
     })),
   }).nullable().optional(),
 });
@@ -706,6 +715,7 @@ export async function fetchDatasetLeaderboard(
       contributors: contributorsFromWire(page.nearest_incomplete_round.contributors),
       roundNumber: page.nearest_incomplete_round.round_number,
       coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
+      olderVersionTaskCount: page.nearest_incomplete_round.older_version_task_count,
       taskCount: page.nearest_incomplete_round.task_count,
       latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
       missingTaskTotal: page.nearest_incomplete_round.missing_task_total,
@@ -714,6 +724,7 @@ export async function fetchDatasetLeaderboard(
       missingTasks: page.nearest_incomplete_round.missing_tasks.map((task) => ({
         taskId: task.task_id,
         name: task.name,
+        taskVersion: task.task_version,
       })),
     } : null,
     items: page.items.map((row) => ({
@@ -729,6 +740,7 @@ export async function fetchDatasetLeaderboard(
       runtimeCoveredTasks: row.runtime_covered_tasks,
       attemptCount: row.attempt_count,
       importedTaskCount: row.imported_task_count,
+      olderVersionTaskCount: row.older_version_task_count,
       roundId: row.round_id ?? null,
       latestAnalysisId: row.latest_analysis_id ?? null,
     })),

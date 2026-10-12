@@ -34,7 +34,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
 from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
@@ -175,22 +175,38 @@ class RoundScope:
     restrict_lineage: Callable[[sa.Select[Any]], sa.Select[Any]]
     restrict_rounds: Callable[[sa.Select[Any], Any], sa.Select[Any]]
     round_pool: sa.ColumnElement[str]
+    #: The task a trial fills in its round, the version it ran, and whether that
+    #: version is older than the one the scope's task pins.
+    slot_task_id: sa.SQLColumnExpression[Any] = Trial.task_id
+    task_version: sa.SQLColumnExpression[Any] = sa.literal(0, sa.Integer)
+    is_outdated: sa.SQLColumnExpression[Any] = sa.literal(0, sa.Integer)
 
 
 def community_scope(dataset_id: UUID) -> RoundScope:
-    """The public scope: the dataset's exact public tasks, in one communal pool."""
+    """The public scope: the dataset's public tasks, in one communal pool, each filled
+    by a run of any indexed version of that task up to the pinned one."""
+    ran = sa.orm.aliased(Task, name="ran_task")
+    pinned = sa.orm.aliased(Task, name="pinned_task")
 
     def members(statement: sa.Select[Any]) -> sa.Select[Any]:
-        """*statement* kept to trials of the dataset's exact public task revisions."""
-        return statement.join(
-            CanonicalDatasetTask,
-            sa.and_(
-                CanonicalDatasetTask.dataset_id == dataset_id,
-                CanonicalDatasetTask.task_id == Trial.task_id,
-                # Exact on purpose: a run attached by name ran another task revision,
-                # so its score is not comparable and stays off the leaderboard.
-                CanonicalDatasetTask.task_digest == Trial.task_digest,
-            ),
+        """*statement* kept to trials of a version of a dataset task, never newer than
+        the one the dataset pins."""
+        return (
+            statement.join(
+                ran,
+                # The run's own indexed version: a run attached by name carries bytes
+                # no task row names, so its score is not comparable and stays off.
+                sa.and_(ran.task_id == Trial.task_id, ran.digest == Trial.task_digest),
+            )
+            .join(pinned, pinned_version_of(ran, pinned))
+            .join(
+                CanonicalDatasetTask,
+                sa.and_(
+                    CanonicalDatasetTask.dataset_id == dataset_id,
+                    CanonicalDatasetTask.task_id == pinned.task_id,
+                    CanonicalDatasetTask.task_digest == pinned.digest,
+                ),
+            )
         )
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
@@ -203,6 +219,9 @@ def community_scope(dataset_id: UUID) -> RoundScope:
         # Rounds are communal: every comparable run joins one pool. A solo-round
         # option would change only this key, e.g. to the submitter for solo launches.
         round_pool=sa.literal_column("'community'", sa.Text),
+        slot_task_id=CanonicalDatasetTask.task_id,
+        task_version=ran.version,
+        is_outdated=sa.cast(ran.version < pinned.version, sa.Integer),
     )
 
 
@@ -366,7 +385,8 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         partition_by=(
             Trial.evaluation_config_digest,
             round_pool,
-            Trial.task_id,
+            scope.slot_task_id,
+            scope.task_version,
         ),
         order_by=(
             sa.func.coalesce(agent_root_order.c.finished_at, root_trial.finished_at),
@@ -407,7 +427,9 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             Trial.evaluation_config["judge"].label("judge"),
             round_pool.label("round_pool"),
             root_agent_job.submitted_by.label("contributor_user_id"),
-            Trial.task_id.label("task_id"),
+            scope.slot_task_id.label("task_id"),
+            scope.task_version.label("task_version"),
+            scope.is_outdated.label("is_outdated"),
             ordinal.label("round_number"),
         )
         .select_from(Trial)
@@ -429,6 +451,26 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         ),
         root_agent_job,
     ).cte("numbered_community_trials")
+    # A task run on several versions is one trial per round: the newest version's.
+    represented = sa.select(
+        numbered,
+        sa.func.row_number()
+        .over(
+            partition_by=(
+                numbered.c.config_digest,
+                numbered.c.round_pool,
+                numbered.c.task_id,
+                numbered.c.round_number,
+            ),
+            order_by=numbered.c.task_version.desc(),
+        )
+        .label("version_rank"),
+    ).cte("represented_trials")
+    numbered = (
+        sa.select(represented)
+        .where(represented.c.version_rank == 1)
+        .cte("numbered_round_representatives")
+    )
     imported = sa.exists().where(
         CliJobImport.source_trial_id == numbered.c.root_trial_id,
         CliJobImport.canonical_task_id == numbered.c.task_id,
@@ -443,6 +485,8 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             numbered.c.round_pool,
             numbered.c.contributor_user_id,
             numbered.c.task_id,
+            numbered.c.task_version,
+            numbered.c.is_outdated,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
             Trial.n_input_tokens.label("n_input_tokens"),
@@ -526,6 +570,7 @@ async def dataset_leaderboard(
             eligible.c.round_number,
             *round_score_columns(eligible),
             sa.func.sum(eligible.c.is_imported).label("imported_task_count"),
+            sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
         )
         .group_by(
             eligible.c.config_digest,
@@ -733,6 +778,7 @@ async def dataset_leaderboard(
             CanonicalDatasetTask.task_id.label("missing_task_id"),
             CanonicalDatasetTask.harbor_name.label("missing_task_name"),
             CanonicalDatasetTask.ordinal.label("missing_task_ordinal"),
+            Task.version.label("missing_task_version"),
         )
         .select_from(CanonicalDatasetTask)
         .join(
@@ -775,6 +821,8 @@ async def dataset_leaderboard(
                         missing_window.c.missing_task_id,
                         "name",
                         missing_window.c.missing_task_name,
+                        "task_version",
+                        missing_window.c.missing_task_version,
                     ),
                     missing_window.c.missing_task_ordinal,
                 )
@@ -813,6 +861,7 @@ async def dataset_leaderboard(
             nearest.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
+            nearest.c.older_version_task_count.label("progress_older_version_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
             nearest.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
@@ -867,6 +916,7 @@ async def dataset_leaderboard(
                 runtime_covered_tasks=row["runtime_covered_tasks"],
                 attempt_count=row["attempt_count"],
                 imported_task_count=row["imported_task_count"],
+                older_version_task_count=row["older_version_task_count"],
                 round_id=row["round_id"],
                 latest_analysis_id=row["latest_analysis_id"],
             )
@@ -883,6 +933,7 @@ async def dataset_leaderboard(
             contributors=_contributors(candidate["progress_contributors"]),
             round_number=candidate["progress_round_number"],
             covered_task_count=candidate["progress_covered_tasks"],
+            older_version_task_count=candidate["progress_older_version_tasks"],
             task_count=task_count,
             latest_completed_at=candidate["progress_completed_at"],
             missing_task_total=task_count - candidate["progress_covered_tasks"],
