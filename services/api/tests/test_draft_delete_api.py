@@ -1,0 +1,264 @@
+"""Deleting a draft with everything that only exists because of it (2026-10-12 plan).
+
+Drafts, revisions and draft runs are written as `test_run_groups_drafts` writes them
+(revision 1 reuses the task's manifest, revision 2 derives from it), and gate records as
+`test_draft_gate_schema` inserts them, the shapes the gate and launch paths write."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+import test_custom_benchmark_rounds_api as rounds
+import test_draft_gate_schema as gates
+import test_run_groups_drafts as drafts
+
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
+    GateHistory,
+    Job,
+    JobSubmission,
+    Submission,
+    Task,
+    TaskDraft,
+    ValidityGateRun,
+)
+from ge_api.services import owned_run_deletion
+from ge_api.testing import as_user
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+OWNER = drafts.OWNER
+STRANGER = rounds.STRANGER
+
+
+@pytest.fixture(autouse=True)
+def no_files(monkeypatch):
+    """Bucket and local cleanup stay hermetic; the database lifecycle is real."""
+
+    async def nothing(*args):
+        """Report no objects removed."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", nothing)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", nothing)
+
+
+async def _draft(session, bundle_storage) -> tuple[Task, DraftRevision]:
+    """An owner's task and its draft at revision 2 with an edited instruction."""
+    _, tasks = await drafts._benchmark(session, bundle_storage, count=1)
+    revision = await drafts._draft(
+        session, bundle_storage, tasks[0], {"instruction.md": b"Edited.\n"}
+    )
+    return tasks[0], revision
+
+
+async def _draft_run(
+    session, task: Task, revision: DraftRevision, *, status=RunStatus.SUCCEEDED
+) -> JobSubmission:
+    """A harbor run of the revision, as `jobs.py` binds a draft run to its bytes."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=task.task_id,
+        status=status,
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add(Job(job_id=job.job_id, n_total_trials=1, harbor_payload={}))
+    session.add(
+        DraftRevisionRun(
+            job_id=job.job_id,
+            revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+        )
+    )
+    await session.commit()
+    return job
+
+
+async def _preview(client, draft_id, user: str = OWNER):
+    """POST the delete preview as `user`."""
+    return await client.post(
+        f"/drafts/{draft_id}/delete/preview", headers=as_user(user)
+    )
+
+
+async def _confirm(client, draft_id, token: str, user: str = OWNER):
+    """POST the delete confirmation as `user`."""
+    return await client.post(
+        f"/drafts/{draft_id}/delete",
+        json={"preview_token": token},
+        headers=as_user(user),
+    )
+
+
+async def _gone(session, model, where) -> bool:
+    """Whether no row matches, read past this session's cached rows."""
+    row = await session.scalar(
+        sa.select(model).where(where).execution_options(populate_existing=True)
+    )
+    return row is None
+
+
+async def test_the_owner_deletes_a_draft_with_its_revisions_and_runs(
+    client, session, users, bundle_storage
+) -> None:
+    """The finished run goes, then the draft and both revisions; its base task stays."""
+    task, revision = await _draft(session, bundle_storage)
+    job = await _draft_run(session, task, revision)
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["deletable"] == 1
+    assert preview.json()["revisions"] == 2
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["outcome"] == "deleted"
+    assert confirm.json()["deleted_job_ids"] == [str(job.job_id)]
+    assert await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
+    assert await _gone(
+        session, DraftRevision, DraftRevision.draft_id == revision.draft_id
+    )
+    assert await _gone(session, DraftRevisionRun, DraftRevisionRun.job_id == job.job_id)
+    assert not await _gone(session, Task, Task.task_id == task.task_id)
+
+
+async def test_a_run_still_going_keeps_the_draft_for_a_later_delete(
+    client, session, users, bundle_storage
+) -> None:
+    """A queued run is counted as still running; the draft stays until it is gone."""
+    task, revision = await _draft(session, bundle_storage)
+    await _draft_run(session, task, revision, status=RunStatus.PENDING)
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.json()["still_running"] == 1
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json() | {"deleted_job_ids": []} == {
+        "deleted_job_ids": [],
+        "failed_job_ids": [],
+        "remaining": 1,
+        "outcome": "kept",
+    }
+    assert not await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
+
+
+async def test_someone_elses_draft_is_not_found(
+    client, session, users, bundle_storage
+) -> None:
+    """Another user cannot preview the delete of a draft they do not own."""
+    _, revision = await _draft(session, bundle_storage)
+
+    assert (await _preview(client, revision.draft_id, STRANGER)).status_code == 404
+
+
+async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
+    client, session, users, bundle_storage
+) -> None:
+    """Q2: an open submission refuses the delete; a rejected one is deleted with it."""
+    _, revision = await _draft(session, bundle_storage)
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=OWNER,
+        state=ReviewState.SUBMITTED,
+    )
+    session.add(submission)
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+    assert refused.status_code == 409
+    assert "in review" in refused.json()["detail"]
+
+    submission.state = ReviewState.REJECTED
+    await session.commit()
+    preview = await _preview(client, revision.draft_id)
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(
+        session, Submission, Submission.submission_id == submission.submission_id
+    )
+
+
+async def test_a_private_version_published_from_the_draft_goes_with_it(
+    client, session, users, bundle_storage
+) -> None:
+    """Q1: a private version promoted from a revision is deleted with the draft."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    await session.commit()
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["published_versions"] == [
+        f"{OWNER}/{published.name} v{published.version}"
+    ]
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, Task, Task.task_id == published.task_id)
+
+
+async def test_a_shared_version_published_from_the_draft_refuses_the_delete(
+    client, session, users, bundle_storage
+) -> None:
+    """Q1: a non-private published version is someone else's to read, so it refuses."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.contributor_id = OWNER
+    published.visibility = TaskVisibility.SHARED
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "shared" in refused.json()["detail"]
+
+
+async def test_the_drafts_gate_history_goes_with_it(
+    client, session, users, bundle_storage
+) -> None:
+    """The revision's append-only gate records go, inside the draft delete only."""
+    _, revision = await _draft(session, bundle_storage)
+    job = await gates._job(session)
+    job.status = RunStatus.SUCCEEDED
+    await gates._insert_run(
+        session,
+        job_id=job.job_id,
+        digest=revision.harbor_digest,
+        revision_id=revision.revision_id,
+    )
+    history_id = await gates._insert_history(
+        session, digest=revision.harbor_digest, revision_id=revision.revision_id
+    )
+    await gates._insert_rung(session, history_id=history_id, job_id=job.job_id)
+    await session.commit()
+
+    preview = await _preview(client, revision.draft_id)
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, GateHistory, GateHistory.history_id == history_id)
+    assert await _gone(session, ValidityGateRun, ValidityGateRun.job_id == job.job_id)
+
+
+async def test_revisions_stay_append_only_outside_a_draft_delete(
+    session, users, bundle_storage
+) -> None:
+    """The migration opens DELETE to the draft delete's transaction alone."""
+    _, revision = await _draft(session, bundle_storage)
+
+    with pytest.raises(Exception, match="append-only"):
+        await session.execute(
+            sa.delete(DraftRevision).where(
+                DraftRevision.revision_id == revision.revision_id
+            )
+        )
+    await session.rollback()

@@ -3,6 +3,7 @@ then the version and the rows that only exist because of it."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
@@ -90,8 +91,14 @@ async def _owned_task(session: AsyncSession, owner_id: str, task_id: UUID) -> Ta
     return task
 
 
-async def _blockers(session: AsyncSession, task: Task) -> list[str]:
-    """`table (rows)` for each reference the delete does not clear."""
+async def _blockers(
+    session: AsyncSession,
+    task: Task,
+    cleared: Mapping[str, sa.ColumnElement[bool] | None] | None = None,
+) -> list[str]:
+    """`table (rows)` for each reference the delete does not clear; `cleared` maps a
+    table the caller empties itself to the rows it removes (None: all of them)."""
+    cleared = cleared or {}
     tasks = Base.metadata.tables["tasks"]
     row = (
         (await session.execute(sa.select(tasks).where(tasks.c.task_id == task.task_id)))
@@ -103,11 +110,12 @@ async def _blockers(session: AsyncSession, task: Task) -> list[str]:
     held = []
     for table, column, target in _blocking_columns():
         value = row[target]
-        if value is None:
+        if value is None or (table.name in cleared and cleared[table.name] is None):
             continue
-        count = await session.scalar(
-            sa.select(sa.func.count()).select_from(table).where(column == value)
-        )
+        rows = sa.select(sa.func.count()).select_from(table).where(column == value)
+        if (theirs := cleared.get(table.name)) is not None:
+            rows = rows.where(sa.not_(theirs))
+        count = await session.scalar(rows)
         if count:
             held.append(f"{table.name} ({count})")
     return sorted(set(held))
@@ -339,6 +347,19 @@ async def delete_task(
     task, remaining = await _admit(session, owner_id, task_id)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
+    await remove_version(session, task)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise TaskDeletionRefused("the task changed; preview again") from exc
+    return {"task_id": task_id, "deleted_job_ids": deleted}
+
+
+async def remove_version(session: AsyncSession, task: Task) -> None:
+    """Delete one version and the rows that only exist because of it, without
+    committing; the caller has locked it and deleted its runs."""
+    task_id = task.task_id
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
     await session.execute(
@@ -366,12 +387,6 @@ async def delete_task(
         .values(superseded_by_task_id=task.superseded_by_task_id)
     )
     await session.delete(task)
-    try:
-        await session.commit()
-    except IntegrityError as exc:
-        await session.rollback()
-        raise TaskDeletionRefused("the task changed; preview again") from exc
-    return {"task_id": task_id, "deleted_job_ids": deleted}
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

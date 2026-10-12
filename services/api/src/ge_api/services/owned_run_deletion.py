@@ -56,6 +56,26 @@ MAX_SELECTED_RUNS = 200
 _ELIGIBLE_CHUNK = 1000
 
 
+def regrade_lineage(seed: sa.Select[tuple[UUID]]) -> sa.Select[tuple[UUID]]:
+    """The jobs *seed* selects, and every regrade or retry of one of them, however deep
+    the chain runs; an owner delete passes it as `within_job_ids`."""
+    lineage = seed.cte("lineage", recursive=True)
+    child = aliased(JobSubmission)
+    lineage = lineage.union(
+        sa.select(child.job_id)
+        .select_from(lineage)
+        .outerjoin(Trial, Trial.job_id == lineage.c.job_id)
+        .join(
+            child,
+            sa.or_(
+                child.source_agent_job_id == lineage.c.job_id,
+                child.retry_of_trial_id == Trial.trial_id,
+            ),
+        )
+    )
+    return sa.select(lineage.c.job_id)
+
+
 async def _eligible(
     session: AsyncSession,
     owner_id: str,
