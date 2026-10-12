@@ -57,6 +57,7 @@ let fileText = "# Orchestrator\n";
 const calls: { method: string; url: string; body?: unknown }[] = [];
 
 beforeEach(() => {
+  window.localStorage.clear();
   launched.length = 0;
   calls.length = 0;
   listing = twoTasks();
@@ -151,6 +152,30 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   await waitFor(() =>
     expect(calls.find((call) => call.method === "PUT")).toMatchObject({ body: "tighter" }),
   );
+});
+
+it("reopens the files ticked on this benchmark at the last visit", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  cleanup();
+
+  renderWorkspace();
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+});
+
+it("drops a remembered file the benchmark no longer lists", async () => {
+  window.localStorage.setItem(
+    `ge.prompts.open.${BENCHMARK}`,
+    JSON.stringify(["src/plugin/skills/removed/SKILL.md", SKILL]),
+  );
+  renderWorkspace();
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
 });
 
 it("holds the GitHub redirect while an editor has unsaved text", async () => {
