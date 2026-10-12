@@ -79,7 +79,7 @@ class InputSpec(_Strict):
 
 
 class ReportSpec(_Strict):
-    """The folder the plugin writes in the run's HOME, and which files the app records."""
+    """The folder the plugin writes in the run's HOME, and the files the app records."""
 
     folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     exclude: tuple[str, ...] = ()
@@ -256,7 +256,7 @@ def _shipped(path: str) -> bool:
     )
 
 
-def _file_entry(path: str, source: Path) -> LayerEntry:
+def file_entry(path: str, source: Path) -> LayerEntry:
     """A file's layer entry, its digest streamed rather than read whole."""
     hasher = hashlib.sha256()
     size = 0
@@ -274,7 +274,7 @@ async def publish_skill(
     (entries already stored there) under its inputs folder; returns its reference."""
     name = found.skill.name
     entries = [LayerEntry(name, directory=True)]
-    files = [(_file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
+    files = [(file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
     for folder in found.skill_folders:
         prefix = f"{name}/{folder.name}"
         entries.append(LayerEntry(prefix, directory=True))

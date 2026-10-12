@@ -9,8 +9,10 @@ import json
 import logging
 import os
 import shutil
+import stat
 import sys
 import tempfile
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -18,16 +20,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.bundle import skill_reference_parts
-from ge_core.layer_manifest import (
-    CONTENT_TYPE,
-    REGULAR_MODE,
-    LayerEntry,
-    encode_layer_manifest,
-    tree_entries,
-)
+from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
 from ge_core.pinned_clis import child_env, make_home, pinned_cli
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, plugin, plugins_root
+from ge_core.run_plugins import Plugin, file_entry, plugin, plugins_root
 
 logger = logging.getLogger(__name__)
 
@@ -116,13 +112,28 @@ def _tail(path: Path) -> str:
         return handle.read().decode("utf-8", errors="replace").strip()
 
 
+def _plain_file(root: Path, path: Path) -> bool:
+    """Whether *path* is a regular file under *root* reached through no link: the
+    agent wrote this tree, and the trusted side must never read through its links."""
+    try:
+        info = path.lstat()
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(info.st_mode)
+        and resolved == path
+        and resolved.is_relative_to(root)
+    )
+
+
 async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
     """The files *found* records from *out*, stored as one layer; None when none."""
-    files = [
-        entry
-        for entry in tree_entries(out)
-        if not entry.directory and found.records(entry.path)
-    ]
+    files = []
+    for path in sorted(out.rglob("*")):  # never descends a linked folder
+        relative = path.relative_to(out).as_posix()
+        if found.records(relative) and _plain_file(out, path):
+            files.append(file_entry(relative, path))
     if not files:
         return None
     for entry in files:
@@ -134,13 +145,7 @@ async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str 
         for parent in PurePosixPath(entry.path).parents
         if str(parent) != "."
     }
-    entries = [
-        *(
-            LayerEntry(entry.path, entry.digest, entry.size, mode=REGULAR_MODE)
-            for entry in files
-        ),
-        *(LayerEntry(folder, directory=True) for folder in folders),
-    ]
+    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
     manifest = await storage.put_bytes(
         encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
         content_type=CONTENT_TYPE,
@@ -153,6 +158,9 @@ def sandboxed(
 ) -> list[str]:
     """*argv* as `sandbox do` runs it: egress on, the run's HOME mounted at the same
     path, and only *env* set (no metadata server, no container environment)."""
+    # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
+    # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
+    # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
     flags = [
         "do",
         "--allow-egress",
@@ -175,6 +183,7 @@ async def run_plugin(
     work: Path,
     binary: Path,
     launcher: Path = SANDBOX,
+    on_rotation: Callable[[str], Awaitable[None]] | None = None,
 ) -> PluginResult:
     """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
     that HOME, and store its report."""
@@ -220,6 +229,14 @@ async def run_plugin(
                 *launch, stdout=stdout, stderr=stderr
             )
             exit_code = await process.wait()
+        if signin is not None and row.signin_file and on_rotation is not None:
+            # The CLI may have refreshed its sign-in; the worker publishes it back.
+            path = home / row.signin_file
+            current = (
+                path.read_text(encoding="utf-8") if _plain_file(home, path) else signin
+            )
+            if current != signin:
+                await on_rotation(current)
         usage = parse_usage(stdout_path)
         if exit_code != 0:
             return PluginResult(
@@ -254,6 +271,20 @@ def main(argv: list[str] | None = None) -> int:
     storage = GcsStorage(order.cas_bucket, project=order.cas_project)
     named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
 
+    async def rotated(signin: str) -> None:
+        """Add the CLI's refreshed sign-in as a new version of the run's secret."""
+        from google.cloud import secretmanager
+
+        client = secretmanager.SecretManagerServiceClient()
+        try:
+            await asyncio.to_thread(
+                client.add_secret_version,
+                parent=order.secret_version.rsplit("/versions/", 1)[0],
+                payload=secretmanager.SecretPayload(data=signin.encode()),
+            )
+        finally:
+            client.transport.close()
+
     async def _run() -> PluginResult:
         """Run the order and write its result, whatever the CLI did."""
         result = await run_plugin(
@@ -263,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
             secret=read_secret_version(order.secret_version),
             work=args.work,
             binary=Path(binary),
+            on_rotation=rotated,
         )
         await named.write(
             result_name(order.analysis_id), result.model_dump_json().encode()

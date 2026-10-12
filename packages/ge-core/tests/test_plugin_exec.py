@@ -36,12 +36,14 @@ CODEX_EVENTS = [
 ]
 
 
-def _fake_codex(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
+def _fake_codex(
+    tmp_path: Path, *, exit_code: int = 0, rotate: bool = False, then: str = ""
+) -> tuple[Path, Path]:
     """A `codex` that records what it saw in `seen.json`, writes a report into the
     folder its prompt names, prints codex's JSON events and exits *exit_code*."""
     seen = tmp_path / "seen.json"
     binary = tmp_path / "bin" / "codex"
-    binary.parent.mkdir()
+    binary.parent.mkdir(parents=True)
     binary.write_text(
         f"#!{sys.executable}\n"
         "import json, os, stat, sys\n"
@@ -61,13 +63,15 @@ def _fake_codex(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
         "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
         "}))\n"
-        "(out / 'sections').mkdir()\n"
+        + ('auth.write_text(\'{"tokens": "refreshed"}\')\n' if rotate else "")
+        + "(out / 'sections').mkdir()\n"
         "(out / 'raw').mkdir()\n"
         "(out / 'SUMMARY.md').write_text('# Summary\\n')\n"
         "(out / 'sections' / 'task-a.md').write_text('# Task a\\n')\n"
         "(out / 'sections' / 'draft-task-b.md').write_text('unfinished\\n')\n"
         "(out / 'raw' / 'trial.json').write_text('{}')\n"
-        f"for event in {CODEX_EVENTS!r}:\n"
+        + then
+        + f"for event in {CODEX_EVENTS!r}:\n"
         "    print(json.dumps(event))\n"
         "print('stderr says why', file=sys.stderr)\n"
         f"sys.exit({exit_code})\n"
@@ -134,12 +138,24 @@ def _order(skill: str, credential: CredentialKind) -> PluginOrder:
 
 
 async def _run(
-    tmp_path: Path, credential: CredentialKind, *, exit_code: int = 0
+    tmp_path: Path,
+    credential: CredentialKind,
+    *,
+    exit_code: int = 0,
+    rotate: bool = False,
+    rotations: list[str] | None = None,
+    then: str = "",
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
-    binary, seen = _fake_codex(tmp_path, exit_code=exit_code)
+    binary, seen = _fake_codex(tmp_path, exit_code=exit_code, rotate=rotate, then=then)
+
+    async def rotated(signin: str) -> None:
+        """Record the refreshed sign-in the run hands back."""
+        if rotations is not None:
+            rotations.append(signin)
+
     launcher = _fake_sandbox(tmp_path)
     result = await run_plugin(
         _order(skill, credential),
@@ -151,6 +167,7 @@ async def _run(
         work=tmp_path / "work",
         binary=binary,
         launcher=launcher,
+        on_rotation=rotated,
     )
     return result, json.loads(seen.read_text()), storage
 
@@ -287,3 +304,47 @@ async def test_an_api_key_never_appears_in_the_sandbox_command(tmp_path: Path) -
     flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
     assert seen["api_key"] == "sk-x"
     assert not any("sk-x" in flag for flag in flags)
+
+
+async def test_a_sign_in_the_cli_refreshed_is_handed_back(tmp_path: Path) -> None:
+    """When codex rewrites its sign-in during the run, the new file is handed back for
+    the worker to publish; an untouched sign-in hands nothing back."""
+    refreshed: list[str] = []
+    untouched: list[str] = []
+
+    await _run(tmp_path / "a", CredentialKind.SIGNIN, rotate=True, rotations=refreshed)
+    await _run(tmp_path / "b", CredentialKind.SIGNIN, rotations=untouched)
+
+    assert refreshed == ['{"tokens": "refreshed"}']
+    assert untouched == []
+
+
+async def test_links_the_agent_plants_are_never_read_back(tmp_path: Path) -> None:
+    """The trusted side reads back only regular files reached without a link: a linked
+    report file, a linked report folder, a link among the downloads and a linked
+    sign-in are all left alone, and the rest of the report is still stored."""
+    outside = tmp_path / "host-only.txt"
+    outside.write_text("host secret")
+    rotations: list[str] = []
+    then = (
+        f"(out / 'run.json').symlink_to({str(outside)!r})\n"
+        f"(out / 'raw' / 'link.json').symlink_to({str(outside)!r})\n"
+        f"elsewhere = Path({str(tmp_path / 'elsewhere')!r})\n"
+        "elsewhere.mkdir()\n"
+        "(elsewhere / 'task-z.md').write_text('host page')\n"
+        "(out / 'sections' / 'linked').symlink_to(elsewhere)\n"
+        "auth.unlink()\n"
+        f"auth.symlink_to({str(outside)!r})\n"
+    )
+
+    result, _, storage = await _run(
+        tmp_path, CredentialKind.SIGNIN, rotations=rotations, then=then
+    )
+
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert [entry.path for entry in entries if not entry.directory] == [
+        "SUMMARY.md",
+        "sections/task-a.md",
+    ]
+    assert rotations == []
