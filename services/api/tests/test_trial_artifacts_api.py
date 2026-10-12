@@ -3190,10 +3190,11 @@ async def test_stored_step_report_is_catalogued_and_normalized(tmp_path):
 def test_truncated_grading_report_is_incomplete(tmp_path):
     """A bounded partial read must never masquerade as absent reasoning."""
     from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 
     path = tmp_path / "verifier/reward-details.json"
     path.parent.mkdir()
-    path.write_bytes(b" " * (MAX_ARTIFACT_BYTES + 1))
+    path.write_bytes(b" " * (MAX_DETAILS_BYTES + 1))
     _private(path)
     resolved = ResolvedTrialArtifacts(
         trial_id=uuid4(),
@@ -3205,3 +3206,67 @@ def test_truncated_grading_report_is_incomplete(tmp_path):
     assert result.status == "incomplete"
     assert result.details is None
     assert result.errors
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "stored"])
+@pytest.mark.parametrize("oversized", [False, True], ids=["within-limit", "over-limit"])
+async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversized):
+    """Local and shipped reports use the ingest limit and still scrub explanations."""
+    import asyncio
+    from pathlib import PurePosixPath
+
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_api.services.run_outputs import StoredTree
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+    root = tmp_path / "source"
+    path = root / "trial/verifier/grade_details.json"
+    path.parent.mkdir(parents=True)
+    document = {
+        "verifier_results": [
+            {
+                "verifier_id": "city",
+                "score": 1,
+                "status": "ok",
+                "verifier_result_values": {"grade_rationale": f"Evidence {LEAKED}"},
+            }
+        ],
+        "scoring_results": {"final_score": 1},
+    }
+    size = MAX_DETAILS_BYTES + 1 if oversized else MAX_ARTIFACT_BYTES + 1
+    payload = json.dumps(document).encode()
+    path.write_bytes(payload + b" " * (size - len(payload)))
+    _private(path)
+    tree = None
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        tree = StoredTree(storage, {entry.path: entry for entry in entries})
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=PurePosixPath("trial") if stored else root / "trial",
+        job_dir=PurePosixPath(".") if stored else root,
+        agent_name="agent",
+        tree=tree,
+    )
+    try:
+        result = await asyncio.to_thread(
+            normalize_retained_grading, resolved, ["verifier/grade_details.json"], {}
+        )
+        if oversized:
+            assert result.status == "incomplete"
+            assert result.details is None
+            assert result.errors
+        else:
+            assert result.status == "available"
+            assert result.errors == []
+            reasoning = result.details["reward"]["criteria"][0]["reasoning"]
+            assert "Evidence" in reasoning
+            assert LEAKED not in reasoning
+    finally:
+        await resolved.aclose()

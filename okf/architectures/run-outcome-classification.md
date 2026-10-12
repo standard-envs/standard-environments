@@ -1282,7 +1282,7 @@ store. Each trial commits on its own. A trial that raises is rolled back, report
 and passed over, and the command exits 1. If the rollback itself fails the session is gone, so
 the run stops there and names that trial as the place to resume from. With `--limit`, the report names the last trial it
 considered, and `--after` resumes from it, so skipped trials cannot pin every page to the same
-rows.
+rows. A full restart can reconsider reports with unavailable text; programmatic checks remain eligible because their retained reports can contain inline descriptions.
 
 ## Custom benchmarks alongside (2026-09-30)
 

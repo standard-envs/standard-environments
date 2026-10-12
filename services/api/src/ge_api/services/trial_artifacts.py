@@ -70,7 +70,7 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
-from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
 from ge_core.live_trajectory import (
@@ -1120,7 +1120,12 @@ def read_artifact(
         if entry.kind == "output-file" and opened.size > MAX_OUTPUT_MEMBER_BYTES:
             return None
         try:
-            if entry.kind == "output-file":
+            if entry.kind == "reward-details":
+                if opened.size > MAX_DETAILS_BYTES:
+                    return None
+                payload = opened.read_exact()
+                truncated = False
+            elif entry.kind == "output-file":
                 payload = opened.read_exact()
                 truncated = opened.size > MAX_ARTIFACT_BYTES
             else:

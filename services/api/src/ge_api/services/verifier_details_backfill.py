@@ -208,6 +208,9 @@ async def backfill_verifier_details(
 
     Each trial commits on its own, and a trial that raises is recorded and passed over.
     """
+    # Missing text can be retried: programmatic checks also carry descriptions.
+    # Some reports never supply it; --after advances past those skipped trials.
+    # Filtering by judge kind would prevent recovery of inline check descriptions.
     authority = Trial.harbor_payload["_ge_evidence_authority"].astext
     query = (
         sa.select(Trial.trial_id)
