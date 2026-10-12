@@ -4,13 +4,18 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T11:46:02.133107+00:00"
+timestamp: "2026-10-12T13:37:16Z"
 status: stable
 verified:
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."
     method: "Searched the body for Analyze and GE analyze: no passage names the run group's button. Not re-read otherwise."
+    status: pass
+  - by: "claude/import-archives"
+    at: "2026-10-12T13:37:16Z"
+    details: "Import archives (2026-10-12): the credential-check paragraph says a repository import does not count a nested archive as a finding."
+    method: "Read the added sentence against upload_secrets._reasons/check_upload_secrets and repo_imports.import_task; test_a_folder_holding_a_code_snapshot_imports red then green, the upload-secret suite unchanged and passing. The rest of the note was not re-read."
     status: pass
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:40Z"
@@ -1281,7 +1286,7 @@ and counts every extended header against the unpacked-byte limit, never in the r
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
 with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
-holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. `ge push`
+holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. A repository import, which reads the owner's own repository and sends no globs, does not count an archive as a finding (`check_upload_secrets(archives=False)`, `repo-imports.md`). `ge push`
 opens nested archives on the author's machine, under one budget per shipped archive (512 MiB,
 100,000 members, 3 levels, 120 seconds, with skipped members, headers, zip directories and
 each archive opened charged) and parsing bounds: zip directories counted and capped at 64 MiB,

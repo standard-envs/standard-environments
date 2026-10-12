@@ -4,8 +4,10 @@ benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
+import tarfile
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -711,6 +713,40 @@ async def test_a_folder_holding_a_credential_is_refused(
     assert alpha["state"] == "done"
     assert beta["state"] == "failed"
     assert "environment/.env: credential file name" in beta["reason"]
+
+
+def _code_snapshot() -> bytes:
+    """A `repo.tar.gz` as the code-review generator's `_tarball` writes one: the
+    repository under repo/ with its git directory, and the change's diff."""
+    buffer = io.BytesIO()
+    members = {
+        "repo/.git/HEAD": b"ref: refs/heads/main\n",
+        "repo/src/settings.py": b'API_KEY = "sk-live-0123456789abcdefghijklmnop"\n',
+        "repo/.env.local.example": b"OPENAI_API_KEY=\n",
+        "change.diff": b"--- a/src/settings.py\n+++ b/src/settings.py\n",
+    }
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+async def test_a_folder_holding_a_code_snapshot_imports(
+    client, session, users, repo
+) -> None:
+    """An import reads the owner's own repository into a private version, so the code
+    snapshot a task carries is not opened or refused; the task's own files still are."""
+    (repo.folders["evals/tasks/beta"] / "environment" / "repo.tar.gz").write_bytes(
+        _code_snapshot()
+    )
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha, beta = done["tasks"]
+    assert (alpha["state"], beta["state"]) == ("done", "done"), beta["reason"]
 
 
 async def test_a_folder_holding_a_key_under_a_custom_prefix_is_refused(
