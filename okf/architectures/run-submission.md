@@ -11,6 +11,10 @@ verified:
     at: "2026-10-12T02:10:00Z"
     details: "Plugin-run infrastructure (2026-10-11): the plugin section adds a paragraph on the job's image, account and release step. Earlier: Plugin execution redesign (2026-10-11): the 'In-app plugin runs' section is rewritten: a plugin run is no job; settings take a run-capable CLI on the admin's own credential; the launch queues an analysis; PluginRunWorkflow stages, writes a per-run secret, runs the Cloud Run job with the CLI inside a sandbox, follows and files it. 'Where run files live' names the report layer and plugin-runs/<id>/result.json."
     method: "Read the new paragraph against images/plugin-run/Dockerfile, infra/control-plane/dev/plugin_run.tf, infra/gcpbatch/main.tf (ge-plugin- condition) and deploy.yml. Earlier: Read the section and the CAS bullet against plugin_runs.launch_plugin_run/_check_route/cancel_plugin_run, plugin_inputs.stage_plugin_run, ge_worker.plugin_runs and workflows/plugin_run.py, plugin_exec.run_plugin/sandboxed/store_report, plugin_results.file_plugin_result, and their tests (test_plugin_runs_api, test_plugin_results, test_plugin_run_activities, test_plugin_run_workflow, test_plugin_exec); the sandbox claims against the 2026-10-11 live probe. The rest of the body was not re-read."
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
+    method: "Read the added sentence against sandbox_columns and JobSubmission.environment_kwargs, the agent retry in jobs.py and the frozen replacement in run_group_retries.py (both copy the column), and the grading-retry builders, which stay behind stored_task_regrade_reasons; test_the_job_row_hands_grading_in_place_back_to_the_runner fails on the prior source."
     status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T21:23:41Z"
@@ -951,7 +955,8 @@ into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submi
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and compose files) plus, for an `on_demand` task, the
-Dockerfiles its compose names (`declared_build_files`, matched by exact path),
+Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
+each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
@@ -1052,7 +1057,10 @@ were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 (fixture `data/frontier-swe-v2-flash-fs`). Admission reads the bundle, but a
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
-`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`.
+`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`. Since
+2026-10-12 a step whose verifier runs separately is a role too, keyed
+`steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
+table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
@@ -1904,7 +1912,7 @@ length is outside it; the server applies nothing there either, on both lanes. A
 
 ## Declared GPUs (2026-10-02)
 
-A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.
+A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A task Harbor cannot regrade (`[[steps]]` or a shared verifier) is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it, and a grading retry never meets it, since such a task cannot be regraded.
 
 Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
 

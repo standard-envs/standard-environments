@@ -8586,6 +8586,36 @@ async def test_an_agent_retry_keeps_its_sources_deployment(
     assert replacement is not None and replacement.deployment == "prod"
 
 
+async def test_an_agent_retry_keeps_grading_in_place(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A retry of a job graded in place must grade in place too; without the flag
+    its agent phase would disable the verifier and a grader would try a regrade."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.sandbox_graded_in_place = True
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None and replacement.sandbox_graded_in_place
+
+
 async def test_a_grading_retry_keeps_its_sources_deployment(
     client, api_app, session, users, task, tmp_path
 ) -> None:

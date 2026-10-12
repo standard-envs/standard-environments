@@ -13,6 +13,9 @@ import {
   listingWire,
 } from "@/data/prompt-workspaces.test-support";
 
+import { fetchPromptListing } from "@/data/prompt-workspaces-client";
+import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
+
 import { PromptsWorkspace } from "./prompts-workspace";
 
 const launched: ComponentProps<typeof BenchmarkRunLauncher>[] = [];
@@ -57,6 +60,7 @@ let fileText = "# Orchestrator\n";
 const calls: { method: string; url: string; body?: unknown }[] = [];
 
 beforeEach(() => {
+  window.localStorage.clear();
   launched.length = 0;
   calls.length = 0;
   listing = twoTasks();
@@ -151,6 +155,277 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   await waitFor(() =>
     expect(calls.find((call) => call.method === "PUT")).toMatchObject({ body: "tighter" }),
   );
+});
+
+it("reopens the files ticked on this benchmark at the last visit", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  cleanup();
+
+  renderWorkspace();
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+});
+
+it("reopens a task instruction opened at the last visit", async () => {
+  const INSTRUCTION = "evals/tasks/ge-002/instruction.md";
+  const user = userEvent.setup();
+  listing = twoTasks();
+  renderWorkspace();
+  const [, open] = await screen.findAllByRole("button", { name: "Open" });
+  await user.click(open);
+  await screen.findByRole("textbox", { name: `Edit ${INSTRUCTION}` });
+  cleanup();
+
+  renderWorkspace();
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${INSTRUCTION}` })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", "true");
+});
+
+it("drops a remembered file the benchmark no longer lists", async () => {
+  window.localStorage.setItem(
+    `ge.prompts.open.${BENCHMARK}`,
+    JSON.stringify(["src/plugin/skills/removed/SKILL.md", SKILL]),
+  );
+  renderWorkspace();
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+});
+
+it("restores each benchmark's own open files when the workspace switches benchmark", async () => {
+  const user = userEvent.setup();
+  const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace for *benchmarkId* on the one shared query client. */
+  const view = (benchmarkId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(BENCHMARK));
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+
+  rerender(view(OTHER));
+
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${OTHER}`) ?? "[]")).toEqual([]);
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+  rerender(view(BENCHMARK));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
+});
+
+it("never carries an unsaved draft into another benchmark", async () => {
+  const user = userEvent.setup();
+  const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
+  window.localStorage.setItem(`ge.prompts.open.${OTHER}`, JSON.stringify([SKILL]));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The other benchmark was visited before, so its listing renders at once.
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", OTHER),
+    queryFn: () => fetchPromptListing(OTHER),
+  });
+  /** The workspace for *benchmarkId* on the one shared query client. */
+  const view = (benchmarkId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={benchmarkId} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(BENCHMARK));
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+
+  rerender(view(OTHER));
+
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\n"),
+  );
+});
+
+it("prunes remembered files against the fresh listing, not a cached one", async () => {
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [skill] = twoTasks().skills;
+  listing = listingWire({
+    skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
+    tasks: twoTasks().tasks,
+  });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  listing = twoTasks();
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+  expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull();
+});
+
+it("prunes on a return visit while the cached listing is still fresh", async () => {
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  // The app's QueryClient keeps a listing fresh for 30 seconds (providers.tsx).
+  // Review note (PR 839): the prune waits for a fetch made on this visit, never the cache,
+  // so without the hook's `refetchOnMount: "always"` storage stays [REMOVED, SKILL] (red).
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  listing = twoTasks();
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() =>
+    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+  );
+});
+
+/** Answers the listing GET with *answer*, every other request as the suite's stub. */
+function stubListing(answer: () => Promise<Response>): void {
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET"
+        ? answer()
+        : base(input, init),
+    ),
+  );
+}
+
+it("never prunes against the cached listing when this visit's fetch fails", async () => {
+  const ADDED = "src/plugin/skills/review-orchestrator/NEW.md";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  await client.fetchQuery({ queryKey: key, queryFn: () => fetchPromptListing(BENCHMARK) });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([ADDED, SKILL]));
+  stubListing(async () => Response.json({ detail: "unavailable" }, { status: 503 }));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(client.getQueryState(key)?.status).toBe("error"));
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([ADDED, SKILL]);
+});
+
+it("remembers a tick made before this visit's listing arrives", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  stubListing(() => new Promise<Response>(() => {}));
+
+  const { unmount } = render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  unmount();
+
+  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+});
+
+it("keeps a remembered editor typed in before this visit's listing arrives", async () => {
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [skill] = twoTasks().skills;
+  listing = listingWire({
+    skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
+    tasks: twoTasks().tasks,
+  });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED]));
+  let arrive: (response: Response) => void = () => {};
+  stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const editor = await screen.findByRole("textbox", { name: `Edit ${REMOVED}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+  await act(async () => arrive(Response.json(twoTasks())));
+
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: REMOVED })).toBeNull());
+  expect(screen.getByRole("textbox", { name: `Edit ${REMOVED}` })).toHaveValue("# Orchestrator\ndraft");
+});
+
+it("keeps the cached workspace and its drafts when this visit's fetch fails", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
+  let arrive: (response: Response) => void = () => {};
+  stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+  await act(async () => arrive(Response.json({ detail: "unavailable" }, { status: 503 })));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\ndraft");
+});
+
+it("keeps an editor with unsaved text open when a later listing drops its file", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "draft");
+
+  listing = listingWire({ skills: [], tasks: listingWire().tasks });
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: SKILL })).toBeNull());
+
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\ndraft");
 });
 
 it("holds the GitHub redirect while an editor has unsaved text", async () => {
