@@ -8,7 +8,11 @@ from typing import Any
 
 import pytest
 
-from ge_core.adapters.cloud_run_jobs import CloudRunJobs, ExecutionState
+from ge_core.adapters.cloud_run_jobs import (
+    CloudRunJobError,
+    CloudRunJobs,
+    ExecutionState,
+)
 
 RECORDED = Path(__file__).parent / "fixtures" / "cloud_run_jobs"
 EXECUTION = (
@@ -122,6 +126,22 @@ async def test_cancel_of_a_running_execution_posts_cancel() -> None:
 async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
     """The API refuses to cancel what is no longer running; that is the goal reached."""
     await _jobs(_Session("cancel-finished")).cancel(EXECUTION)
+
+
+@pytest.mark.parametrize("call", ["run", "get", "cancel"])
+async def test_a_server_error_is_raised_with_its_status(call: str) -> None:
+    """A 5xx from any call raises, so the poll retries it instead of reading a state."""
+    jobs = _jobs(_Session("unavailable"))
+    calls = {
+        "run": lambda: jobs.run({}, timeout_seconds=60),
+        "get": lambda: jobs.get(EXECUTION),
+        "cancel": lambda: jobs.cancel(EXECUTION),
+    }
+
+    with pytest.raises(
+        CloudRunJobError, match="Cloud Run 503: The service is currently"
+    ):
+        await calls[call]()
 
 
 @pytest.mark.parametrize(

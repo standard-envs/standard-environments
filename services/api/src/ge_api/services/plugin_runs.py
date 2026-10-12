@@ -32,6 +32,7 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialUnusable,
     credential_health,
+    lock_credential_admission_scope,
     read_credential,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -275,11 +276,14 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
-    credential = (
-        await session.get(UserCredential, row.credential_id)
-        if row.credential_id
-        else None
-    )
+    credential = None
+    if row.credential_id:
+        # As every credential-funded launch: a revoke and this queueing serialize, and
+        # the row is read again under the lock.
+        await lock_credential_admission_scope(session, credential_id=row.credential_id)
+        credential = await session.get(
+            UserCredential, row.credential_id, populate_existing=True
+        )
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
     _check_route(row.agent, credential)

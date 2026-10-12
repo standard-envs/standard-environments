@@ -725,6 +725,29 @@ async def test_revoking_the_credential_cancels_the_runs_spending_it(
     assert row is not None and row.status == "cancelled"
 
 
+async def test_a_launch_takes_the_credential_admission_lock_a_revoke_takes(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 827): like every credential-funded launch, queueing a run serializes
+    with a revoke of its credential, so a revoke cannot miss it."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+    locked: list[str] = []
+    real = plugin_runs.lock_credential_admission_scope
+
+    async def recording(session, *, credential_id):  # noqa: ANN001, ANN202
+        """Note the credential whose admission is locked, then lock it."""
+        locked.append(str(credential_id))
+        await real(session, credential_id=credential_id)
+
+    monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", recording)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    assert locked == [credential_id]
+
+
 async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
     client, session, users
 ) -> None:
