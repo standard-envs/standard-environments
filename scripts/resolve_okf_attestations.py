@@ -135,6 +135,8 @@ def _chained(base: Any, mine: Any, other: Any) -> str:
         return segments[: -len(shared)]
 
     ours_new = new(mine)
+    # A segment both sides added word for word is kept once: one mapping holds one
+    # `by`, so the copy adds nothing, and repeat merges never double it.
     theirs_new = [segment for segment in new(other) if segment not in ours_new]
     return _EARLIER.join(ours_new + theirs_new + shared)
 
