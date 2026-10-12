@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T21:39:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run start passages against ge_worker.plugin_runs (PluginRunActivities._unstarted, start_workflows, _fail_unrunnable), main.py's control-worker wiring, ge_api.db.base.current_deployment and the analyses.deployment column."
+  details: "Plugin runs are stamped with the launching deployment and started (or failed) only by that stack's worker."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T21:39:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run start passages against ge_worker.plugin_runs (PluginRunActivities._unstarted, start_workflows, _fail_unrunnable), main.py's control-worker wiring, ge_api.db.base.current_deployment and the analyses.deployment column."
+  details: "Plugin runs are stamped with the launching deployment and started (or failed) only by that stack's worker."

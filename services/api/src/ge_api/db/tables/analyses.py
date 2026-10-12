@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import Base, created_at, current_deployment, digest_check
 
 _TARGET_KINDS = ", ".join(repr(kind.value) for kind in AnalysisTarget)
 _STATUSES = ", ".join(repr(status.value) for status in AnalysisStatus)
@@ -100,6 +100,10 @@ class Analysis(Base):
     #: admins and its launcher (`analysis_facts`).
     public_inputs: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    #: The stack that launched this analysis; only its worker starts the plugin run.
+    deployment: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=current_deployment, server_default="local"
     )
     #: The Cloud Run execution running this plugin run; NULL for an upload.
     execution: Mapped[str | None] = mapped_column(sa.Text)

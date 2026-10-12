@@ -30,9 +30,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_api.db.base import Base, Timestamp, created_at, current_deployment, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
-from ge_core.config import get_settings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
@@ -261,10 +260,6 @@ class JobProviderPhase(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
 
 
-def _current_deployment() -> str:
-    return get_settings().deployment
-
-
 class JobSubmission(Base):
     """One job we accepted, from queue to completion."""
 
@@ -399,7 +394,7 @@ class JobSubmission(Base):
     )
     #: The stack whose dispatcher and sweeps own this row (`Settings.deployment`).
     deployment: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, default=_current_deployment, server_default="local"
+        sa.Text, nullable=False, default=current_deployment, server_default="local"
     )
     #: Launched keeping no per-run key copy: logs are scrubbed on read by pattern
     #: and vault material, never withheld for a missing copy (2026-09-29).

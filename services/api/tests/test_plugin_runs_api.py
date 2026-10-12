@@ -15,6 +15,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services import plugin_runs
 from ge_api.testing import as_user
+from ge_core.config import get_settings
 from ge_core.ports.runner import RunStatus
 
 ADMIN = "dev-admin"
@@ -139,6 +140,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) ->
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
+    assert row.deployment == get_settings().deployment  # only this stack starts it
     assert (row.execution, row.started_at) == (None, None)
     assert (await _counts(session))[1] == jobs_before
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -564,6 +565,79 @@ async def test_a_worker_with_no_plugin_job_fails_queued_runs_saying_why(
         analysis.error is not None and "GE_WORKER_PLUGIN_RUN_PROJECT" in analysis.error
     )
     assert analysis.ended_at is not None
+
+
+class _Starts:
+    """A Temporal client that records which plugin runs it was asked to start."""
+
+    def __init__(self) -> None:
+        """No starts yet."""
+        self.ids: list[str] = []
+
+    async def start_workflow(self, _name: str, analysis_id: str, **_: object) -> None:
+        """Record the start."""
+        self.ids.append(analysis_id)
+
+
+async def _two_stacks(sessions, store) -> tuple[UUID, UUID]:  # noqa: ANN001
+    """A queued run launched on this laptop (`local-djb`) and one on the VM (`prod`)."""
+    mine = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        first = await session.get(Analysis, mine)
+        assert first is not None
+        first.deployment = "local-djb"
+        theirs = Analysis(
+            target_kind=first.target_kind,
+            producer=first.producer,
+            submitted_by=first.submitted_by,
+            status=AnalysisStatus.QUEUED,
+            agent=first.agent,
+            model=first.model,
+            picked_model=first.picked_model,
+            effort=first.effort,
+            credential_id=first.credential_id,
+            deployment="prod",
+        )
+        session.add(theirs)
+    return mine, theirs.analysis_id
+
+
+async def test_a_worker_starts_only_the_plugin_runs_its_own_stack_launched(
+    sessions, store
+) -> None:
+    """Principal (2026-10-12): a laptop worker and the VM's share one database but not
+    one Temporal, so each starts only its own deployment's runs, never both."""
+    mine, theirs = await _two_stacks(sessions, store)
+    client = _Starts()
+
+    ready = SimpleNamespace(sessions=sessions)  # start_workflows reads only sessions
+    started = await PluginRunActivities(
+        ready,  # type: ignore[arg-type]
+        client,  # type: ignore[arg-type]
+        "control",
+        deployment="local-djb",
+    ).start_workflows()
+
+    assert (started, client.ids) == (1, [str(mine)])
+
+
+async def test_a_stack_with_no_plugin_job_fails_only_its_own_queued_runs(
+    sessions, store
+) -> None:
+    """Principal (2026-10-12): a stack that cannot run plugins never fails a run another
+    stack launched and can run."""
+    mine, theirs = await _two_stacks(sessions, store)
+
+    await PluginRunActivities(
+        None, sessions=sessions, deployment="local-djb"
+    ).start_workflows()
+
+    async with sessions() as session:
+        statuses = {
+            analysis_id: (await session.get(Analysis, analysis_id)).status
+            for analysis_id in (mine, theirs)
+        }
+    assert statuses == {mine: AnalysisStatus.FAILED, theirs: AnalysisStatus.QUEUED}
 
 
 @pytest.mark.parametrize(

@@ -2257,7 +2257,11 @@ health, a live probe and the model against its catalog, then queues an analysis 
 queued returns it. Cancel marks the analysis `cancelled`.
 
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
-(`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
+its own stack launched (`ge_worker.plugin_runs`). The launch stamps `analyses.deployment`
+with the API's `Settings.deployment`, as `job_submissions.deployment` scopes jobs, and a
+worker starts, or fails as unrunnable, only rows carrying its own name. A laptop stack and
+the VM share Cloud SQL but not one Temporal, so without the stamp both started the same
+run (two executions of `2f4c470b` on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
 download, scrubbed, inside the published skill folder. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,

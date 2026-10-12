@@ -37,6 +37,7 @@ from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
+from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.plugin_exec import (
@@ -165,13 +166,19 @@ class PluginRunActivities:
         client: Client | None = None,
         task_queue: str | None = None,
         sessions: async_sessionmaker[AsyncSession] | None = None,
+        deployment: str | None = None,
     ) -> None:
-        """*deps* is None when the deployment names no plugin job; queued runs are then
-        failed through *sessions* with the setting that is missing."""
+        """*deps* is None when this stack names no plugin job, and its queued runs fail
+        through *sessions*; only *deployment*'s own analyses are started or failed."""
         self._deps = deps
         self._client = client
         self._task_queue = task_queue
         self._sessions = sessions
+        self._deployment = deployment or get_settings().deployment
+
+    def _unstarted(self) -> tuple[sa.ColumnElement[bool], ...]:
+        """Queued plugin analyses this stack launched and has not started yet."""
+        return (*_UNSTARTED, Analysis.deployment == self._deployment)
 
     def _ready(self) -> PluginRunDeps:
         """The deps, or the reason a run cannot start here."""
@@ -192,7 +199,7 @@ class PluginRunActivities:
             ids = list(
                 await session.scalars(
                     sa.select(Analysis.analysis_id)
-                    .where(*_UNSTARTED)
+                    .where(*self._unstarted())
                     .order_by(Analysis.created_at)
                     .limit(_PASS_LIMIT)
                 )
@@ -221,7 +228,7 @@ class PluginRunActivities:
         async with self._sessions() as session, session.begin():
             await session.execute(
                 sa.update(Analysis)
-                .where(*_UNSTARTED)
+                .where(*self._unstarted())
                 .values(
                     status=AnalysisStatus.FAILED,
                     error=_NO_JOB,
