@@ -17,7 +17,13 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
     RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
     RunPurge,
 )
 from ge_api.services import benchmark_deletion, owned_run_deletion
@@ -39,33 +45,79 @@ def no_files(monkeypatch):
     monkeypatch.setattr(owned_run_deletion, "_purge_local", nothing)
 
 
-async def _seeded(session, *, running: bool = False):
-    """A benchmark with one group: a graded run, a failed run, maybe a running one."""
+async def _launched(session, group: RunGroup, task, *, submitted_by: str = OWNER):
+    """An unstarted run in its attempt slot, written as `run_groups.py` launches one."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        status=RunStatus.PENDING,
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add(Job(job_id=job.job_id, n_total_trials=1, harbor_payload={}))
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    session.add(
+        RunGroupTarget(
+            group_id=group.group_id, ordinal=0, harness="codex", model_name="model-a"
+        )
+    )
+    session.add(
+        RunGroupSampleOrdinal(
+            group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
+        )
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
+    session.add(RunGroupAttemptInitialJob(**ids, job_id=job.job_id))
+    await session.flush()
+    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=job.job_id))
+    await session.flush()
+    session.add(
+        RunGroupAttemptCurrentExecution(
+            slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+        )
+    )
+    await session.flush()
+    return job
+
+
+async def _seeded(session, *, running: bool = False, submitted_by: str = OWNER):
+    """A benchmark with one group: graded and failed runs, maybe an unstarted one."""
     benchmark, tasks = await rounds._benchmark(session, count=2)
-    group = await rounds._group(session, benchmark, tasks)
-    graded, _ = await rounds._trial(session, group, tasks[0], reward=1.0)
-    failed, _ = await rounds._trial(session, group, tasks[1], failed=True)
+    group = await rounds._group(session, benchmark, tasks, submitted_by=submitted_by)
+    graded, _ = await rounds._trial(
+        session, group, tasks[0], reward=1.0, submitted_by=submitted_by
+    )
+    failed, _ = await rounds._trial(
+        session, group, tasks[1], failed=True, submitted_by=submitted_by
+    )
     jobs = [graded, failed]
     if running:
-        job = JobSubmission(
-            job_id=uuid4(),
-            kind="harbor_run",
-            submitted_by=OWNER,
-            task_id=tasks[0].task_id,
-            status=RunStatus.RUNNING,
-            harbor_job_config={},
+        jobs.append(
+            await _launched(session, group, tasks[0], submitted_by=submitted_by)
         )
-        session.add(job)
-        await session.flush()
-        session.add(Job(job_id=job.job_id, n_total_trials=1, harbor_payload={}))
-        session.add(
-            RunGroupJob(
-                group_id=group.group_id, task_id=tasks[0].task_id, job_id=job.job_id
-            )
-        )
-        await session.flush()
-        jobs.append(job)
     return benchmark, group, jobs
+
+
+async def _column(session, column, where):
+    """One column read straight from the database, past this session's cached rows."""
+    return await session.scalar(
+        sa.select(column).where(where).execution_options(populate_existing=True)
+    )
 
 
 async def _preview(client, benchmark: CustomBenchmark, user: str = OWNER):
@@ -115,7 +167,7 @@ async def test_the_owner_deletes_the_benchmark_and_every_run_graded_or_not(
     )
     done = (await _confirm(client, benchmark, preview["preview_token"])).json()
 
-    assert done["benchmark_deleted"] is True
+    assert done["outcome"] == "deleted"
     assert sorted(done["deleted_job_ids"]) == sorted(str(job.job_id) for job in jobs)
     assert await session.get(CustomBenchmark, benchmark.benchmark_id) is None
     assert await session.get(RunGroup, group.group_id) is None
@@ -130,16 +182,28 @@ async def test_the_owner_deletes_the_benchmark_and_every_run_graded_or_not(
 async def test_a_run_still_going_keeps_the_benchmark_archived_for_a_later_round(
     client, session, users
 ) -> None:
-    """D3: finished runs go now; the running one stays, so the benchmark is archived."""
-    benchmark, _, _ = await _seeded(session, running=True)
+    """D3, D4: finished runs go now; the unstarted one is cancelled and stays, so the
+    benchmark is archived until a later round."""
+    benchmark, group, jobs = await _seeded(session, running=True)
+    benchmark_id, group_id, unstarted = (
+        benchmark.benchmark_id,
+        group.group_id,
+        jobs[2].job_id,
+    )
 
     preview = (await _preview(client, benchmark)).json()
     assert (preview["deletable"], preview["still_running"]) == (2, 1)
     done = (await _confirm(client, benchmark, preview["preview_token"])).json()
 
-    assert (done["benchmark_deleted"], done["remaining"]) == (False, 1)
-    row = await session.get(CustomBenchmark, benchmark.benchmark_id)
-    assert row is not None and row.archived_at is not None
+    assert (done["outcome"], done["remaining"]) == ("archived", 1)
+    archived = CustomBenchmark.archived_at
+    assert await _column(
+        session, archived, CustomBenchmark.benchmark_id == benchmark_id
+    )
+    group_cancel = RunGroup.cancel_requested_at
+    assert await _column(session, group_cancel, RunGroup.group_id == group_id)
+    job_cancel = JobSubmission.cancel_requested_at
+    assert await _column(session, job_cancel, JobSubmission.job_id == unstarted)
 
 
 async def test_an_archived_benchmark_can_still_be_deleted(
@@ -157,7 +221,7 @@ async def test_an_archived_benchmark_can_still_be_deleted(
     preview = (await _preview(client, benchmark)).json()
     done = (await _confirm(client, benchmark, preview["preview_token"])).json()
 
-    assert done["benchmark_deleted"] is True
+    assert done["outcome"] == "deleted"
 
 
 async def test_another_user_cannot_see_the_delete(client, session, users) -> None:
@@ -179,7 +243,7 @@ async def test_an_admin_deletes_someone_elses_benchmark_only_after_30_idle_days(
     preview = await _preview(client, benchmark, ADMIN)
     assert preview.status_code == 200
     done = await _confirm(client, benchmark, preview.json()["preview_token"], ADMIN)
-    assert done.json()["benchmark_deleted"] is True
+    assert done.json()["outcome"] == "deleted"
 
 
 async def test_a_public_benchmark_is_deleted_only_by_an_admin(
@@ -219,7 +283,7 @@ async def test_a_benchmark_that_never_ran_is_deleted_in_one_step(
         "deleted_job_ids": [],
         "failed_job_ids": [],
         "remaining": 0,
-        "benchmark_deleted": True,
+        "outcome": "deleted",
     }
     assert await session.get(CustomBenchmark, benchmark.benchmark_id) is None
 
@@ -250,20 +314,123 @@ async def test_a_benchmark_made_public_mid_delete_is_not_deleted(
     async def then_published(*args, **kwargs):
         """Deletes the runs, then the benchmark goes public before the last step."""
         outcome = await original(*args, **kwargs)
+        # Another request publishes it: this session's loaded row is not touched.
         await session.execute(
             sa.update(CustomBenchmark)
             .where(CustomBenchmark.benchmark_id == benchmark_id)
             .values(visibility="public")
+            .execution_options(synchronize_session=False)
         )
         return outcome
 
     monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", then_published)
     done = (await _confirm(client, benchmark, token)).json()
 
-    assert (done["benchmark_deleted"], done["remaining"]) == (False, 0)
+    assert (done["outcome"], done["remaining"]) == ("kept", 0)
     kept = await session.scalar(
         sa.select(CustomBenchmark.benchmark_id).where(
             CustomBenchmark.benchmark_id == benchmark_id
         )
     )
     assert kept is not None
+
+
+async def test_a_refused_confirm_cancels_nothing(client, session, users) -> None:
+    """Review: a stale or spent token is refused before any group is cancelled."""
+    benchmark, group, jobs = await _seeded(session, running=True)
+    group_id, unstarted = group.group_id, jobs[2].job_id
+
+    refused = await _confirm(client, benchmark, "not-a-preview")
+
+    assert refused.status_code == 409
+    group_cancel = RunGroup.cancel_requested_at
+    assert await _column(session, group_cancel, RunGroup.group_id == group_id) is None
+    job_cancel = JobSubmission.cancel_requested_at
+    assert await _column(session, job_cancel, JobSubmission.job_id == unstarted) is None
+
+
+async def test_the_owner_deletes_runs_an_admin_launched_on_the_benchmark(
+    client, session, users
+) -> None:
+    """Review: an admin's group and runs on the owner's benchmark go with it."""
+    benchmark, _, jobs = await _seeded(session, submitted_by=ADMIN)
+
+    preview = (await _preview(client, benchmark)).json()
+    assert (preview["deletable"], preview["held_back"]) == (2, 0)
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert done["outcome"] == "deleted"
+    assert sorted(done["deleted_job_ids"]) == sorted(str(job.job_id) for job in jobs)
+
+
+async def test_a_standalone_regrade_of_a_benchmark_run_goes_with_it(
+    client, session, users
+) -> None:
+    """Review: a regrade outside any group is one of the benchmark's runs, so its
+    source is not held back forever."""
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    source, _ = await rounds._trial(session, group, tasks[0])
+    regrade, _ = await rounds._trial(session, group, tasks[0], member=False)
+    regrade.source_agent_job_id = source.job_id
+    await session.flush()
+
+    preview = (await _preview(client, benchmark)).json()
+    assert (preview["deletable"], preview["held_back"]) == (2, 0)
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert done["outcome"] == "deleted"
+    assert str(regrade.job_id) in done["deleted_job_ids"]
+
+
+async def test_the_cap_never_freezes_a_run_apart_from_its_regrade(
+    client, session, users, monkeypatch
+) -> None:
+    """Review: past the 200-run cap a regrade goes in the first round and its source
+    in the next, instead of every confirm being refused."""
+    monkeypatch.setattr(owned_run_deletion, "MAX_SELECTED_RUNS", 1)
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    runs = [await rounds._trial(session, group, tasks[0]) for _ in range(2)]
+    # The lower id sorts first, so it is the source a plain cut would freeze alone.
+    (source, source_trial), (regrade, _) = sorted(runs, key=lambda run: run[0].job_id)
+    regrade.retry_of_trial_id = source_trial.trial_id
+    await session.flush()
+
+    first = (await _preview(client, benchmark)).json()
+    assert (first["deletable"], first["later"]) == (1, 1)
+    done = (await _confirm(client, benchmark, first["preview_token"])).json()
+    assert (done["outcome"], done["deleted_job_ids"]) == (
+        "archived",
+        [str(regrade.job_id)],
+    )
+
+    second = (await _preview(client, benchmark)).json()
+    done = (await _confirm(client, benchmark, second["preview_token"])).json()
+    assert (done["outcome"], done["deleted_job_ids"]) == (
+        "deleted",
+        [str(source.job_id)],
+    )
+
+
+async def test_eligibility_is_asked_in_bounded_chunks(
+    client, session, users, monkeypatch
+) -> None:
+    """Review: no eligibility query binds every run of a large benchmark at once."""
+    monkeypatch.setattr(owned_run_deletion, "_ELIGIBLE_CHUNK", 1)
+    monkeypatch.setattr(owned_run_deletion, "MAX_SELECTED_RUNS", 1)
+    sizes: list[int] = []
+    original = owned_run_deletion._eligible
+
+    async def counted(session, owner_id, ids, **kwargs):
+        """Records how many ids each eligibility query binds."""
+        sizes.append(len(ids))
+        return await original(session, owner_id, ids, **kwargs)
+
+    monkeypatch.setattr(owned_run_deletion, "_eligible", counted)
+    benchmark, _, _ = await _seeded(session)
+
+    preview = (await _preview(client, benchmark)).json()
+
+    assert (preview["deletable"], preview["later"]) == (1, 1)
+    assert sizes and max(sizes) == 1

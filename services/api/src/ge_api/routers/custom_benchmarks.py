@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -262,6 +262,8 @@ class BenchmarkDeletionPreviewRead(BaseModel):
     preview_token: str
     expires_at: datetime
     deletable: int
+    #: Deletable now but past the 200-run cap; a later delete takes them.
+    later: int
     still_running: int
     held_back: int
     last_activity_at: datetime
@@ -274,12 +276,13 @@ class BenchmarkDeletionConfirm(BaseModel):
 
 
 class BenchmarkDeletionRead(BaseModel):
-    """One round's outcome; the benchmark is gone once `benchmark_deleted`."""
+    """One round's outcome: `deleted`, `archived` until its remaining runs go, or
+    `kept` when the benchmark stopped being deletable while its runs went."""
 
     deleted_job_ids: list[UUID]
     failed_job_ids: list[UUID]
     remaining: int
-    benchmark_deleted: bool
+    outcome: Literal["deleted", "archived", "kept"]
 
 
 @router.post(

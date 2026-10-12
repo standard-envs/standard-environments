@@ -3,6 +3,7 @@ CAS protection."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -45,17 +46,25 @@ from ge_api.services.trial_policy import authoritative_trial, completed_graded_r
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.runner import RunStatus
 
-_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+TERMINAL_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 #: The most runs one confirmation deletes; each purge holds a connection while it runs.
 MAX_SELECTED_RUNS = 200
+#: Ids per eligibility query, well inside Postgres's 32,767 bind-parameter limit.
+_ELIGIBLE_CHUNK = 1000
 
 
 async def _eligible(
-    session: AsyncSession, owner_id: str, ids: list[UUID], *, lock: bool = False
+    session: AsyncSession,
+    owner_id: str,
+    ids: list[UUID],
+    *,
+    lock: bool = False,
+    submitters: Collection[str] = (),
 ) -> list[JobSubmission]:
-    """Only owned terminal runs without live evidence consumers qualify."""
+    """Only terminal runs submitted by the owner (or one of `submitters`) without
+    live evidence consumers qualify."""
     analysis_job = aliased(JobSubmission)
     active_analysis = (
         sa.select(TrialAnalysis.job_id)
@@ -127,9 +136,9 @@ async def _eligible(
         sa.select(JobSubmission)
         .where(
             JobSubmission.job_id.in_(ids),
-            JobSubmission.submitted_by == owner_id,
+            JobSubmission.submitted_by.in_({owner_id, *submitters}),
             JobSubmission.kind == "harbor_run",
-            JobSubmission.status.in_(_TERMINAL),
+            JobSubmission.status.in_(TERMINAL_STATUSES),
             JobSubmission.purged_at.is_(None),
             ~_feeds_an_active_regrade_clause(),
             ~active_analysis,
@@ -165,7 +174,15 @@ async def preview_owned_deletion(
             "sharing requests, retained regrades, recoverable group results, "
             "or public canonical scores"
         )
-    token, expires = await _store_preview(
+    token, expires = await _freeze(session, owner_id, ids, jobs)
+    return {"preview_token": token, "job_ids": ids, "expires_at": expires}
+
+
+async def _freeze(
+    session: AsyncSession, owner_id: str, ids: list[UUID], jobs: list[JobSubmission]
+) -> tuple[str, datetime]:
+    """Stores the ten-minute preview that binds exactly `ids` to the owner."""
+    return await _store_preview(
         session,
         ids,
         RunPurgeFilterValues(
@@ -175,7 +192,36 @@ async def preview_owned_deletion(
         ),
         owner_id=owner_id,
     )
-    return {"preview_token": token, "job_ids": ids, "expires_at": expires}
+
+
+async def freeze_deletable_runs(
+    session: AsyncSession,
+    owner_id: str,
+    ids: list[UUID],
+    *,
+    submitters: Collection[str] = (),
+) -> tuple[str, datetime, list[UUID], int]:
+    """Freezes up to 200 of `ids` that may go together, regrades before their sources;
+    returns the token, its expiry, the frozen ids and how many of `ids` qualify now."""
+    eligible: list[JobSubmission] = []
+    for start in range(0, len(ids), _ELIGIBLE_CHUNK):
+        chunk = ids[start : start + _ELIGIBLE_CHUNK]
+        eligible += await _eligible(session, owner_id, chunk, submitters=submitters)
+    by_id = {job.job_id: job for job in eligible}
+    chosen = [by_id[i] for i in (await _children_first(session, eligible))]
+    chosen = chosen[:MAX_SELECTED_RUNS]
+    # A source cut off from its regrade is held back by it; drop it to the next round.
+    while True:
+        kept = await _eligible(
+            session, owner_id, [job.job_id for job in chosen], submitters=submitters
+        )
+        if len(kept) == len(chosen):
+            break
+        kept_ids = {job.job_id for job in kept}
+        chosen = [job for job in chosen if job.job_id in kept_ids]
+    frozen = [job.job_id for job in chosen]
+    token, expires = await _freeze(session, owner_id, frozen, chosen)
+    return token, expires, frozen, len(eligible)
 
 
 async def _children_first(
@@ -223,10 +269,12 @@ async def delete_owned_runs(
     data_root: Path,
     expected_job_ids: set[UUID] | None = None,
     requested_by: str | None = None,
+    submitters: Collection[str] = (),
 ) -> dict:
     """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
     `expected_job_ids` refuses a preview that bound any other set of runs; the audit
-    names `requested_by` (default the owner) as who asked."""
+    names `requested_by` (default the owner) as who asked, and `submitters` widens
+    whose runs may go beyond the owner's."""
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -234,8 +282,8 @@ async def delete_owned_runs(
     ids = list(entry.job_ids)
     if expected_job_ids is not None and set(ids) != expected_job_ids:
         raise ValueError("the previewed runs changed; preview again")
-    jobs = await _eligible(session, owner_id, ids, lock=True)
-    fresh_jobs = await _eligible(session, owner_id, ids)
+    jobs = await _eligible(session, owner_id, ids, lock=True, submitters=submitters)
+    fresh_jobs = await _eligible(session, owner_id, ids, submitters=submitters)
     if {job.job_id for job in fresh_jobs} != set(ids):
         raise ValueError("selected runs changed; preview again")
     ids = await _children_first(session, jobs)
@@ -256,8 +304,10 @@ async def delete_owned_runs(
         lane = "unknown"
         step = "eligibility"
         try:
-            current = await _eligible(session, owner_id, [job_id], lock=True)
-            fresh = await _eligible(session, owner_id, [job_id])
+            current = await _eligible(
+                session, owner_id, [job_id], lock=True, submitters=submitters
+            )
+            fresh = await _eligible(session, owner_id, [job_id], submitters=submitters)
             if not current or not fresh:
                 raise ValueError("selected run changed before deletion")
             job = current[0]
