@@ -797,18 +797,52 @@ describe("TasksPage", () => {
 
   // Review (PR 890): deleting the only task on page 2 left "no tasks" with no way back.
   it("steps back a page when a delete empties a later one", async () => {
-    const load = mockTaskLists((offset) =>
-      offset === 0 ? taskPage(0, "Mine") : { ...EMPTY_PAGE, total: 1, limit: 1, offset },
+    let secondDeleted = false;
+    mockTaskLists((offset) =>
+      offset === 0
+        ? { ...taskPage(0, "Mine"), total: secondDeleted ? 1 : 2 }
+        : secondDeleted
+          ? { ...EMPTY_PAGE, total: 1, limit: 1, offset }
+          : taskPage(1, "Second"),
     );
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-one",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: null,
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      secondDeleted = true;
+    });
     const user = userEvent.setup();
 
     renderPage();
     await screen.findByText("Mine");
     await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
+    // The delete rereads the list, finds page 2 empty, and steps back to page 1.
     expect(await screen.findByText("Mine")).toBeInTheDocument();
-    expect(load.mock.calls.map(([query]) => query.offset)).toContain(1);
+    expect(screen.queryByText("Second")).toBeNull();
     expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();
+  });
+
+  // Review (PR 890): a task whose visibility is unknown offers no Delete.
+  it("offers no Delete task when a version's visibility is unknown", async () => {
+    mockTaskLists(() => ({
+      ...taskPage(0, "Mine"),
+      items: [ownTask({ title: "Mine", visibility: undefined })],
+    }));
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
   });
 
   // Review (PR 890): the API deletes private versions only, so others offer no Delete.

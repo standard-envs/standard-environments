@@ -120,9 +120,9 @@ export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> 
   return { deleting, start, confirm, keep: () => setDeleting(null) };
 }
 
-/** Whether the delete API takes this version: it deletes private versions only. */
+/** Whether the delete API takes this version: private ones only; unknown visibility offers none. */
 export function isDeletable(task: CorpusTask): boolean {
-  return task.visibility === undefined || task.visibility === "private";
+  return task.visibility === "private";
 }
 
 /** A task row's ⋯ menu holding Delete task…; the row shows the preview and confirm in place,
@@ -130,9 +130,11 @@ export function isDeletable(task: CorpusTask): boolean {
 export function TaskDeleteMenu({
   task,
   onDeleted,
+  held = false,
 }: {
   task: CorpusTask;
   onDeleted?: (taskId: string) => void;
+  held?: boolean;
 }) {
   const queryClient = useQueryClient();
   const removal = useTaskDeletion((taskId) => {
@@ -149,6 +151,7 @@ export function TaskDeleteMenu({
     return (
       <TaskDeleteConfirm
         {...removal.deleting}
+        busy={removal.deleting.busy || held}
         onDelete={(preview) => void removal.confirm(task.id, preview)}
         onKeep={removal.keep}
       />
@@ -157,6 +160,7 @@ export function TaskDeleteMenu({
   return (
     <RowMenu
       label={`Actions for ${task.org}/${task.name}`}
+      disabled={held}
       items={[{ label: "Delete task…", tone: "danger", onSelect: () => void removal.start(task.id) }]}
     />
   );

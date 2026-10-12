@@ -1039,6 +1039,29 @@ it("tells an empty benchmark how to fill it and offers no launch", async () => {
   expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });
 
+// Review (PR 890): moves and launches stayed live while a benchmark delete purged runs.
+it("holds the member table while a benchmark delete is in flight", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+    preview_token: "token",
+    expires_at: "2099-10-12T12:10:00Z",
+    deletable: 1,
+    later: 0,
+    still_running: 0,
+    held_back: 0,
+    last_activity_at: "2026-10-12T12:00:00Z",
+  });
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  await chooseHeader(user, "Delete…");
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
+});
+
 // Review (delete menus): a failed archive's message hid a later delete failure.
 it("shows the latest header failure, not an older one", async () => {
   serve([member(1)]);

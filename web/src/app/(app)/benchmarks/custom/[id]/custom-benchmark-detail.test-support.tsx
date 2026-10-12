@@ -24,6 +24,7 @@ export function member(index: number): CustomBenchmarkMember {
     category: null,
     difficulty: null,
     state: "accepted",
+    visibility: "private",
     version: 1,
     digest: `sha256:${"a".repeat(64)}`,
     tags: [],

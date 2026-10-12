@@ -191,6 +191,10 @@ describe("TasksPage selection runs", () => {
     expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+    // Review (PR 890): a delete confirmed mid-create would empty the new benchmark.
+    for (const menu of screen.getAllByRole("button", { name: /^Actions for / })) {
+      expect(menu).toBeDisabled();
+    }
     await act(async () => finishCreate(created));
 
     expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");

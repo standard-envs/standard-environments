@@ -555,7 +555,7 @@ function IdentityTasksPage({
             actions={({ task }) => (
               <span className="flex items-center gap-1.5">
                 <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} /> : null}
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
               </span>
             )}
             ariaLabel="Forks"
@@ -614,7 +614,7 @@ function IdentityTasksPage({
             actions={({ task }) => (
               <span className="flex items-center gap-1.5">
                 <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} /> : null}
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
               </span>
             )}
             ariaLabel="My tasks"

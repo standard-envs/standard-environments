@@ -376,7 +376,7 @@ function CustomBenchmarkDetailView({
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>
             {/* An archive or field save in flight holds the table and the launcher too. */}
-            <fieldset disabled={busy} className="contents">
+            <fieldset disabled={busy || removal.busy} className="contents">
               {!members.data ? (
                 members.error ? (
                   <LoadError error={members.error} onRetry={() => void members.refetch()} />
