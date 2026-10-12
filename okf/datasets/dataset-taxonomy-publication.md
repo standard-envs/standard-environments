@@ -35,6 +35,11 @@ sources:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "GE analyze (2026-10-12): the round button's label is GE analyze."
+    method: "Read the sentence against benchmarks-index.tsx (AnalyzeButton, default label). The rest of the note was not re-read."
+    status: pass
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:31:16Z"
     details: "Task storage unreachable (2026-10-12): the evidence-read sentence says the batch aborts on OSError, TimeoutError or what the store's ObjectStorage.is_transient calls transient."
@@ -637,5 +642,5 @@ wait time is now recorded separately from SQL execution.
 ## Round analyses on the benchmark page (2026-10-11)
 
 A benchmark card's community round links its newest analysis and, for a contributor or
-admin, offers Analyze, which launches an in-app analysis of that round unless an admin has
+admin, offers GE analyze, which launches an in-app analysis of that round unless an admin has
 switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).

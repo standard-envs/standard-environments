@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Attestation only (GE analyze, 2026-10-12): workbench.tsx renames a button, client.ts reads job_id on a trial and hooks.ts returns it; nothing here describes them."
+    method: "Searched the body for Analyze, job_id and trial links: the one hit is Harbor analyze in the audit paragraph, unchanged. Not re-read otherwise."
+    status: pass
   - by: "claude/main-suite-red"
     at: "2026-10-12T11:00:31Z"
     details: "Attestation only (main's suite, 2026-10-12): the allow-list row, the sandbox preflight stub, the owner-preview assertion and the purge-audit id order are test-only changes; no behaviour this note describes changed."

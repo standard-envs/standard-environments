@@ -181,6 +181,8 @@ export const judgeSelectorsWireSchema = z.object({
 export const trialWireSchema = z.object({
   task_name: z.string().nullable().optional().default(null),
   trial_id: z.string().uuid(),
+  /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
+  job_id: z.string().uuid().nullable().optional().default(null),
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),
   model_name: z.string().nullable(),
@@ -1503,12 +1505,14 @@ export async function fetchGrade(
 }
 
 /** Preserve the authoritative trial-to-task association for navigation. */
-export async function fetchTrialTaskId(
+/** The task and the run (job) a trial belongs to; a replay trial has the fixture task. */
+export async function fetchTrialLinks(
   trialId: string,
   devUserId: string,
-): Promise<string | null> {
-  if (!isApiTrialId(trialId)) return fixtures.TASK_ID;
-  return (await fetchApiTrial(trialId, devUserId)).task_id;
+): Promise<{ taskId: string | null; jobId: string | null }> {
+  if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null };
+  const trial = await fetchApiTrial(trialId, devUserId);
+  return { taskId: trial.task_id, jobId: trial.job_id };
 }
 
 /* ── mutations ────────────────────────────────────────────────────────── */

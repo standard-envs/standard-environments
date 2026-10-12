@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "GE analyze (2026-10-12): the benchmark card no longer launches an analysis of its newest run group."
+    method: "Read the sentence against custom-benchmark-cards.tsx (no AnalyzeBenchmark) and run-groups-table.tsx. The rest of the note was not re-read."
+    status: pass
   - by: "claude/upload-sessions"
     at: "2026-10-11T21:45:15Z"
     details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
@@ -342,9 +347,9 @@ share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private. The benchmark card's
-"Analyze latest run" launches an in-app analysis of its newest run group, finished or not
-(2026-10-11; `okf/architectures/run-submission.md`, In-app plugin runs).
+group's own 404, so a private benchmark's reports stay private. Since 2026-10-12 the
+benchmark card launches no analysis: GE analyze runs from an opened run group on the benchmark's Runs
+view, so an analysis reads a run someone picked (`okf/architectures/run-submission.md`).
 
 A launch may name `task_drafts`, a map from member task id to the caller's draft of
 that task and its expected current revision (`with_task_drafts` in

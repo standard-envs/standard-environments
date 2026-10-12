@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Dependency-only (GE analyze, 2026-10-12): run-submission.md, which this note depends on, gained only a frontmatter attestation."
+    method: "Dependency-only: diffed run-submission.md against origin/main (one verified entry, body unchanged). This note was not read."
+    status: unknown
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:40Z"
     details: "Attestation only (target reads, 2026-10-12): run-submission.md, which this note depends on, gained a sentence on how a target read releases its session row before signing and takes a target-read slot; this note describes no upload."

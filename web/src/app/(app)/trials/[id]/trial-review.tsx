@@ -22,6 +22,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
+import { AnalyzeControl } from "@/components/analyze-control";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder } from "@/components/run-folder";
@@ -77,7 +78,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const { capabilities, identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
-  const associatedTaskId = apiTrial ? association.data ?? undefined : TASK_ID;
+  const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
+  const runJobId = apiTrial ? association.data?.jobId ?? null : null;
 
   const intents = useMemo(
     () => ({
@@ -182,6 +184,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
             model={transcript.model}
           />
         ) : null}
+        {/* GE analyze reads this trial's whole run; Harbor's Analyze above reads the trial. */}
+        {runJobId ? <AnalyzeControl target={{ kind: "jobs", jobIds: [runJobId] }} /> : null}
         {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
           <DownloadTrace
             trialId={trialId}

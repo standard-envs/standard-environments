@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T11:46:02.133107+00:00"
 status: stable
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."
+    method: "Searched the body for Analyze and GE analyze: no passage names the run group's button. Not re-read otherwise."
+    status: pass
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:46:02Z"
     details: "Target reads (2026-10-12): the session passage says a target read locks the session row only to check it and note activity, commits before signing, and holds one of two target-read slots."
