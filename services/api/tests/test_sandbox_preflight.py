@@ -66,6 +66,25 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
     ]
 
 
+def test_a_python_import_in_a_dockerfile_heredoc_is_not_an_image(tmp_path) -> None:
+    """A heredoc's `from pkg import name` line once read as `FROM pkg`, so the task
+    named an image `megatron.core` that no registry holds and could not be submitted."""
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(BASE + "[environment]\n")
+    (tmp_path / "environment" / "Dockerfile").write_text(
+        "FROM python:3.12-slim AS base\n"
+        "RUN python - <<'PY'\n"
+        "from megatron.core import parallel_state\n"
+        "from __future__ import annotations\n"
+        "PY\n"
+        "FROM base\n"
+    )
+
+    assert local_image_references(tmp_path) == ["python:3.12-slim"]
+
+
 def test_a_prebuilt_docker_image_skips_its_roles_dockerfile(tmp_path) -> None:
     """Harbor pulls `docker_image` and never builds that role's Dockerfile."""
     from ge_api.services.sandbox import local_image_references

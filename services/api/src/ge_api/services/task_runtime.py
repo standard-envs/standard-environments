@@ -16,8 +16,9 @@ from ge_core.harbor.image_sources import (
 )
 from ge_core.task_tree import TaskPath
 
+# Anchored at the line end: a heredoc body's `from pkg import name` is not an image.
 _FROM = re.compile(
-    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
+    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?[ \t\r]*$",
     re.IGNORECASE | re.MULTILINE,
 )
 

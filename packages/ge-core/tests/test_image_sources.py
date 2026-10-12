@@ -83,6 +83,15 @@ def test_multistage_and_arg_dependencies():
         dockerfile_dependencies("FROM ${UNKNOWN}", {})
 
 
+def test_a_heredoc_python_import_is_not_a_stage():
+    """Source-build parsing keeps heredoc bodies inside their RUN instruction."""
+    text = (
+        "FROM alpine:3.22\nRUN python - <<'PY'\n"
+        "from megatron.core import parallel_state\nPY\n"
+    )
+    assert dockerfile_dependencies(text, {}) == ("alpine:3.22",)
+
+
 def test_compose_contexts_and_shared_images(tmp_path):
     source_task(tmp_path)
     (tmp_path / "environment/side").mkdir()
