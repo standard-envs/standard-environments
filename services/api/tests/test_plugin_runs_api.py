@@ -1115,3 +1115,21 @@ async def test_a_download_releases_its_database_session_before_streaming(
         api_app.dependency_overrides.pop(get_session, None)
 
     assert got.status_code == 200 and closes == 1
+
+
+async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
+    client, session, users
+) -> None:
+    """Codex (PR 883): `%` or `_` in the name is matched literally, never as a LIKE
+    wildcard, so it lists no run of another plugin."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    assert (await _launch(client, group_id=group_id)).status_code == 201
+
+    wild = await client.get("/settings/plugins/%25/runs", headers=as_user(ADMIN))
+    under = await client.get(
+        "/settings/plugins/run_analysis/runs", headers=as_user(ADMIN)
+    )
+
+    assert (wild.status_code, wild.json()) == (200, [])
+    assert (under.status_code, under.json()) == (200, [])

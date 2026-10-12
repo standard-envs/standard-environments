@@ -975,7 +975,10 @@ async def list_plugin_runs(
     """Admins only: every launched run of the plugin, whoever launched it."""
     rows = await session.scalars(
         sa.select(Analysis)
-        .where(Analysis.producer.like(f"{name}@%"), Analysis.agent.is_not(None))
+        .where(
+            Analysis.producer.startswith(f"{name}@", autoescape=True),
+            Analysis.agent.is_not(None),
+        )
         .order_by(Analysis.created_at.desc(), Analysis.analysis_id)
         .limit(limit)
     )
