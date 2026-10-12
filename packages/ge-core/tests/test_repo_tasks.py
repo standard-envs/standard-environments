@@ -3,6 +3,7 @@ against tree bodies recorded from GitHub on 2026-10-10."""
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import io
 import json
@@ -14,7 +15,13 @@ import httpx
 import pytest
 
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, TreeEntry
-from ge_core.repo_tasks import TaskFolder, folder_files, packed, task_folders
+from ge_core.repo_tasks import (
+    FILES_IN_FLIGHT,
+    TaskFolder,
+    folder_files,
+    packed,
+    task_folders,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github-app-2026-10-10"
 CONFIG = GithubAppConfig(
@@ -201,6 +208,49 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
         async for _ in stream:
             assert closed == []
     assert closed == ["task.toml"]
+
+
+async def test_a_folder_reads_several_files_from_github_at_once() -> None:
+    """GitHub's answers for the next files start while one file streams, so a folder of
+    many small files waits about one round trip per batch, not one per file."""
+    live: set[str] = set()
+    peak = 0
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte after a round trip, counting the reads open at once."""
+        nonlocal peak
+        live.add(file.path)
+        peak = max(peak, len(live))
+        try:
+            await asyncio.sleep(0.01)
+            yield b"x"
+        finally:
+            live.discard(file.path)
+
+    files = [entry(f"f{i}") for i in range(20)]
+    data = await _collect(packed(files, read))
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
+        assert archive.getnames() == [file.path for file in files]
+    assert peak == FILES_IN_FLIGHT and live == set()
+
+
+async def test_a_failed_read_closes_every_read_already_started() -> None:
+    """A refusal mid-folder releases the GitHub answers opened ahead of it."""
+    closed: list[str] = []
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """A short read for f2; every other file is whole."""
+        try:
+            yield b"" if file.path == "f2" else b"x"
+        finally:
+            closed.append(file.path)
+
+    files = [entry(f"f{i}") for i in range(FILES_IN_FLIGHT + 4)]
+    with pytest.raises(ValueError, match="f2 is not the 1 bytes"):
+        await _collect(packed(files, read))
+    await asyncio.sleep(0)
+    started = {f"f{i}" for i in range(3 + FILES_IN_FLIGHT)}
+    assert set(closed) <= started and {"f0", "f1", "f2"} <= set(closed)
 
 
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
