@@ -655,9 +655,9 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
     jobs.run = run_then_lose_the_row  # type: ignore[method-assign]
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
 
-    with pytest.raises(Exception):  # noqa: B017 -- the commit's own error
-        await activities.launch(str(analysis_id), "cas:x/y")
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
 
+    assert launched.execution == ""
     assert jobs.cancelled == [EXECUTION]
 
 
@@ -700,3 +700,37 @@ async def test_revoking_the_credential_stops_a_run_already_executing(
     await activities.poll(str(analysis_id), launched.execution)
 
     assert jobs.cancelled == [EXECUTION]
+
+
+async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
+    sessions, store, tmp_path
+) -> None:
+    """CI review (PR 827): Secret Manager and Cloud Run can be slow, so no connection
+    sits idle in a transaction while the execution starts."""
+    import sqlalchemy as sa
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    started = jobs.run
+    idle: list[int] = []
+
+    async def counting(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+        """Start the execution, counting open transactions meanwhile."""
+        async with sessions() as looking:
+            idle.append(
+                await looking.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                        " current_database() AND state LIKE 'idle in transaction%'"
+                    )
+                )
+            )
+        return await started(env, timeout_seconds=timeout_seconds)
+
+    jobs.run = counting  # type: ignore[method-assign]
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert idle == [0]
+    assert launched.execution == EXECUTION

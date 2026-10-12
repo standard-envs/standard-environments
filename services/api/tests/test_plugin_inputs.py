@@ -386,9 +386,10 @@ def test_a_round_is_recorded_with_a_contributors_reach_whoever_launched_it(
 async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     monkeypatch,
 ) -> None:
-    """CI review (PR 827): when one file fails, the others are cancelled and awaited
-    before the trial's artifact reference is closed, so none reads a closed one."""
+    """CI review and gitar (PR 827): when one file fails, reads already running in
+    threads finish before the trial's artifact reference closes, never after it."""
     import asyncio
+    import time
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -412,9 +413,14 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
         """One file fails at once; the others are still reading."""
         if path == "bad":
             raise OSError("read failed")
-        await asyncio.sleep(0.2)
-        if closed.is_set():
-            late.append(path)
+
+        def read() -> None:
+            """A read in a thread, as the real one is; a cancel does not stop it."""
+            time.sleep(0.2)
+            if closed.is_set():
+                late.append(path)
+
+        await asyncio.to_thread(read)
         return None
 
     listing = {

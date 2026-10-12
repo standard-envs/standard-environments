@@ -227,19 +227,23 @@ async def _stage_trial(
             if row["downloadable"] and not _omitted(row["path"], omit_suffixes)
         ]
         pool = asyncio.Semaphore(STAGE_CONCURRENCY)
+        failed = asyncio.Event()
 
         async def stage(path: str) -> LayerEntry | None:
-            """One file into the CAS, at most `STAGE_CONCURRENCY` at a time."""
+            """One file into the CAS, at most `STAGE_CONCURRENCY` at a time; none
+            starts once another has failed."""
             async with pool:
+                if failed.is_set():
+                    return None
                 return await _stage_file(reads.services.storage, resolved, path)
 
         tasks = [asyncio.create_task(stage(path)) for path in paths]
         try:
             staged = await asyncio.gather(*tasks)
         except BaseException:
-            # The siblings stop before `resolved` closes, so none reads a closed one.
-            for task in tasks:
-                task.cancel()
+            # In-flight reads run in threads a cancel cannot stop: they finish before
+            # `resolved` closes, and queued files skip.
+            failed.set()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         for path, entry in zip(paths, staged, strict=True):
