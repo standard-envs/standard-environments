@@ -2,7 +2,12 @@
 import { z } from "zod";
 
 import type { LaunchOptions, RunTargetSelection } from "@/contracts";
-import type { AnalysisStatus, AnalysisTargetKind } from "@/data/analyses-client";
+import {
+  analysisStatusSchema,
+  analysisTargetKindSchema,
+  type AnalysisStatus,
+  type AnalysisTargetKind,
+} from "@/data/analyses-client";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -143,8 +148,8 @@ export interface PluginRun {
 
 const pluginRunWireSchema = z.object({
   analysis_id: z.string(),
-  target_kind: z.enum(["round", "run_group", "jobs"]),
-  status: z.enum(["queued", "ready", "failed", "cancelled"]),
+  target_kind: analysisTargetKindSchema,
+  status: analysisStatusSchema,
   producer: z.string(),
   model: z.string().nullable(),
   error: z.string().nullable(),
