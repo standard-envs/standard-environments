@@ -467,3 +467,21 @@ def test_the_work_dir_is_one_the_sandbox_will_mount() -> None:
         Path(found).is_relative_to(refused)
         for refused in ("/root", "/home", "/var/lib")
     ), found
+
+
+def test_a_cut_message_drops_the_token_it_cut_through(tmp_path: Path) -> None:
+    """A key straddling the 4 KiB cut would survive as a prefix-less fragment the
+    credential check cannot recognise, so the cut drops the partial token."""
+    from ge_core.plugin_exec import ERROR_TAIL_BYTES, last_message
+
+    secret = "sk-ant-api03-" + "Q" * 80
+    filler = "x " * ERROR_TAIL_BYTES
+    text = f"{secret} {filler[: ERROR_TAIL_BYTES - 40]}done"
+    events = tmp_path / "events.jsonl"
+    item = {"id": "i0", "type": "agent_message", "text": text}
+    events.write_text(json.dumps({"type": "item.completed", "item": item}) + "\n")
+
+    said = last_message(events)
+
+    assert said is not None and said.endswith("done")
+    assert "QQQQ" not in said

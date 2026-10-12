@@ -134,14 +134,26 @@ def last_message(events: Path) -> str | None:
                 said = text.strip()
     if said is None:
         return None
-    return said.encode()[-ERROR_TAIL_BYTES:].decode("utf-8", errors="ignore")
+    data = said.encode()
+    return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
+
+
+def _cut(data: bytes, *, whole: bool) -> str:
+    """The text of *data*; when it is not *whole*, without the token the cut went
+    through, so a key split there leaves no fragment the credential check misses."""
+    text = data.decode("utf-8", errors="replace")
+    if not whole:
+        parts = text.split(None, 1)
+        text = parts[1] if len(parts) == 2 else ""
+    return text.strip()
 
 
 def _tail(path: Path) -> str:
     """The last `ERROR_TAIL_BYTES` of *path*, read from the end."""
+    size = path.stat().st_size
     with path.open("rb") as handle:
-        handle.seek(max(0, path.stat().st_size - ERROR_TAIL_BYTES))
-        return handle.read().decode("utf-8", errors="replace").strip()
+        handle.seek(max(0, size - ERROR_TAIL_BYTES))
+        return _cut(handle.read(), whole=size <= ERROR_TAIL_BYTES)
 
 
 async def store_report(found: Plugin, out: Path, storage: ObjectStorage) -> str | None:
