@@ -85,6 +85,8 @@ def source_row(repo: str, sources: Path = SOURCES) -> dict:
     rows = tomllib.loads(sources.read_text(encoding="utf-8"))
     if repo not in rows:
         raise CaseError(f"{repo} has no row in {sources.name}: add its key, source and main")
+    if rows[repo].get("ge") and repo != GE_REPO:
+        raise CaseError(f"{repo} has ge = true: only general-environments can be snapshot here")
     return rows[repo]
 
 

@@ -412,6 +412,15 @@ def test_a_ge_case_that_fails_to_write_leaves_no_folder_and_can_be_retried(tmp_p
     ]
 
 
+def test_only_general_environments_may_be_a_ge_source(tmp_path):
+    """generate.py snapshots this repository's history, so another repo's ge = true is refused."""
+    sources = tmp_path / "sources.toml"
+    sources.write_text('["owner/other"]\nkey = "ot"\nsource = "other"\nmain = "main"\nge = true\n')
+    with pytest.raises(ADD.CaseError, match="only general-environments"):
+        ADD.source_row("owner/other", sources)
+    assert ADD.source_row(GE_REPO)["ge"] is True
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""

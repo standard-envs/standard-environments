@@ -21,7 +21,7 @@ row is a reviewed change.
 | Source repo | general-environments | code_review_private | code_review (public) |
 |---|---|---|---|
 | general-environments (private) | yes | yes | **never** |
-| a public repo | only if its row has `ge = true` | yes | yes |
+| a public repo | no (`generate.py` snapshots only this repo's history) | yes | yes |
 
 `add_case.py publish` refuses general-environments and any repo GitHub reports as private.
 General-environments' golden comments and code are never published.
@@ -32,8 +32,9 @@ All work happens in worktrees: never write to a root checkout. `/tmp` is off lim
 `ADD=packages/plugins/code-review/generator/add_case.py`, `P` is the private worktree and `G` is
 the general-environments worktree.
 
-1. **Worktrees.** In `code_review_private` and in general-environments, fast-forward the root
-   `main` to `origin/main`, then create a worktree on a branch `evals/case-<slug>` off it.
+1. **Worktrees.** In `code_review_private`, general-environments and, for a public source,
+   `code_review`, fast-forward the root `main` to `origin/main`, then create a worktree on a branch
+   `evals/case-<slug>` off it.
 2. **Mine.** Run `python3 $ADD mine --pr N [--repo owner/repo] [--slug S] --private P`. It fetches the PR,
    drafts the case, lists the first review and keeps the accepted findings. Every run rereads the
    PR, so it picks up a new reply or a rules fix. If it reports the clone in
@@ -43,12 +44,12 @@ the general-environments worktree.
    the rule, not the output, and mine again. A PR with no accepted finding is refused.
 4. **Write.** Run `python3 $ADD write --pr N [--repo owner/repo] [--slug S] --private P --ge G`. It registers
    the case in the private repo (`cases.toml`, the mapping, `intents/<slug>.md`), adds its
-   rubric-bundle row, and for a `ge = true` source writes `generator/cases/<slug>/` in G.
+   rubric-bundle row, and for general-environments writes `generator/cases/<slug>/` in G.
 5. **Regenerate and check, private.** In P, run `uv run python scripts/regenerate_evals.py` and
    then `uv run pytest tests/harbor`.
 6. **Regenerate and check, general-environments.** In G, run
    `python3 packages/plugins/code-review/generator/generate.py`, then the plugin suite
-   (`pytest packages/plugins/code-review/tests`). That suite includes the staleness test.
+   (`uv run pytest packages/plugins/code-review/tests`). That suite includes the staleness test.
 7. **Prove the task.** Run Harbor's `oracle` and `nop` agents on
    `evals/team-tasks/<slug>` on beast, the build box, as the existing cases were validated. Oracle
    must score 1.0 and nop 0.0. Anything else means the case is broken: use the eval-builder
