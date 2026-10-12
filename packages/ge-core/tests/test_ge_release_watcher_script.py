@@ -200,6 +200,10 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         f"GE_CLOUD_SQL_INSTANCE={PROJECT}:us-east1:ge-dev-pg\n"
         "GE_TEMPORAL_ENDPOINT=10.122.0.2:7233\n"
         f"GE_RELEASE_BUCKET={BUCKET}\n"
+        f"GE_PLUGIN_RUN_PROJECT={PROJECT}\n"
+        f"GE_PLUGIN_RUN_SERVICE_ACCOUNT=ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com\n"
+        "GE_PLUGIN_RUN_JOB=ge-plugin-run\n"
+        "GE_PLUGIN_RUN_REGION=us-east1\n"
     )
     docker_log = tmp_path / "docker.log"
     env = {
@@ -246,6 +250,12 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         "GE_WEB_IMAGE": RELEASE["web"],
         "GE_CLOUD_SQL_INSTANCE": f"{PROJECT}:us-east1:ge-dev-pg",
         "GE_TEMPORAL_ENDPOINT": "10.122.0.2:7233",
+        "GE_PLUGIN_RUN_PROJECT": PROJECT,
+        "GE_PLUGIN_RUN_SERVICE_ACCOUNT": (
+            f"ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com"
+        ),
+        "GE_PLUGIN_RUN_JOB": "ge-plugin-run",
+        "GE_PLUGIN_RUN_REGION": "us-east1",
     }
     assert (watcher.root / "deploy.env").stat().st_mode & 0o777 == 0o600
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
@@ -312,6 +322,52 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
     previous = watcher.deploy_env("deploy.env.previous")
     assert previous["GE_CONTROL_PLANE_IMAGE"] == old["control_plane"]
     assert previous["GE_WEB_IMAGE"] == old["web"]
+
+
+def test_a_release_applies_without_the_plugin_run_settings(watcher: Watcher) -> None:
+    """Review (PR 854): the plugin-run settings are optional; a deployment without
+    them still releases, with empty entries that make plugin runs fail saying so."""
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    lines = conf.read_text().splitlines()
+    conf.write_text(
+        "\n".join([line for line in lines if not line.startswith("GE_PLUGIN_RUN_")])
+        + "\n"
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    written = watcher.deploy_env()
+    assert written["GE_PLUGIN_RUN_PROJECT"] == ""
+    assert written["GE_PLUGIN_RUN_SERVICE_ACCOUNT"] == ""
+    assert written["GE_PLUGIN_RUN_JOB"] == written["GE_PLUGIN_RUN_REGION"] == ""
+
+
+def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(
+    watcher: Watcher,
+) -> None:
+    """Review (plugin-run settings): a boot rerun re-applies the running release with
+    new release.conf values; deploy.env.previous must still name the release before."""
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    lines = conf.read_text().splitlines()
+    lines = [line for line in lines if not line.startswith("GE_PLUGIN_RUN_SERVICE")]
+    conf.write_text("\n".join([*lines, "GE_PLUGIN_RUN_SERVICE_ACCOUNT=rotated@x", ""]))
+
+    watcher.once()
+
+    assert watcher.deploy_env()["GE_PLUGIN_RUN_SERVICE_ACCOUNT"] == "rotated@x"
+    assert watcher.deploy_env("deploy.env.previous")["GE_RELEASE_COMMIT"] == "1111111"
 
 
 def test_none_takes_down_a_release_that_failed_after_a_stop(watcher: Watcher) -> None:

@@ -67,13 +67,23 @@ class FakeObject:
 class FakeBlob:
     """One fake GCS object: its bytes, metadata and generation."""
 
-    def __init__(self, bucket: FakeBucket, name: str) -> None:
-        """A blob named *name* in *bucket*."""
+    def __init__(
+        self, bucket: FakeBucket, name: str, generation: int | None = None
+    ) -> None:
+        """A blob named *name* in *bucket*, pinned to *generation* when one is given."""
         self._bucket = bucket
         self.name = name
         self.chunk_size: int | None = None
         # As on a real handle: known once this handle uploads, reloads or is listed.
-        self._generation: int | None = None
+        self._generation: int | None = generation
+
+    def _pinned(self) -> FakeObject:
+        """The stored object, or not found once it is no longer this handle's
+        generation, as a read or copy naming a generation answers."""
+        obj = self._bucket.objects.get(self.name)
+        if obj is None or self._generation not in (None, obj.generation):
+            raise FileNotFoundError(self.name)
+        return obj
 
     @property
     def size(self) -> int | None:
@@ -175,9 +185,7 @@ class FakeBlob:
             bucket.rewrite_calls.append(
                 {"source": source.name, "target": self.name, "token": token}
             )
-            obj = bucket.objects.get(source.name)
-            if obj is None:
-                raise FileNotFoundError(source.name)
+            obj = source._pinned()
             if if_generation_match == 0 and self.name in bucket.objects:
                 assert bucket.precondition_error is not None
                 raise bucket.precondition_error
@@ -240,15 +248,12 @@ class FakeBlob:
             failure = bucket._next_failure("download")
             if failure is not None:
                 raise failure
-            try:
-                data = bucket.objects[self.name].data
-                start = kwargs.get("start")
-                end = kwargs.get("end")
-                if start is not None or end is not None:
-                    return data[start or 0 : None if end is None else end + 1]
-                return data
-            except KeyError as exc:
-                raise FileNotFoundError(self.name) from exc
+            data = self._pinned().data
+            start = kwargs.get("start")
+            end = kwargs.get("end")
+            if start is not None or end is not None:
+                return data[start or 0 : None if end is None else end + 1]
+            return data
         finally:
             bucket._leave_remote()
 
@@ -302,8 +307,7 @@ class FakeBlob:
             failure = bucket._next_failure("delete")
             if failure is not None:
                 raise failure
-            if self.name not in bucket.objects:
-                raise FileNotFoundError(self.name)
+            self._pinned()
             del bucket.objects[self.name]
         finally:
             bucket._leave_remote()
@@ -415,8 +419,9 @@ class FakeBucket:
         self._generation = 0
         self._lock = threading.Lock()
 
-    def blob(self, name: str) -> FakeBlob:
-        return FakeBlob(self, name)
+    def blob(self, name: str, generation: int | None = None) -> FakeBlob:
+        """A handle on *name*, pinned to *generation* when one is given."""
+        return FakeBlob(self, name, generation)
 
     def list_blobs(
         self,

@@ -17,10 +17,25 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
+    method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
+  - by: "claude/plugin-run-settings"
+    at: "2026-10-12T10:50:00Z"
+    details: "Plugin-run settings from Terraform (2026-10-12): the plugin-run paragraph adds that on the main VM both settings come from Terraform through deploy.env."
+    method: "Read the added clause against compose.yaml's worker environment and ge-release.sh's deploy.env lines. The rest of the note was not re-read."
+    status: pass
   - by: "claude/rerun-cleanup"
     at: "2026-10-11T23:41:15Z"
     details: "Rerun cleanup (2026-10-11): attestation only. run-submission.md, which this note depends on, gained one clause on the web's rerun key; searched this note for rerun, Run again and idempotency key handling of a rerun, and nothing it describes changed."
     method: "Searched the note; not otherwise re-read."
+    status: pass
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
@@ -48,15 +63,6 @@ verified:
     details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."
     method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs and grader phase; its grader-phase passages (placement, the 182 capacity regrade) describe two-phase jobs, which keep that path; a job graded in place fails at the agent stage and never takes it. Not re-read otherwise."
     status: pass
-  - by: "claude/repo-import-owner-trust"
-    at: "2026-10-11T22:00:00Z"
-    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
-    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
-  - by: "claude/in-app-plugins"
-    at: "2026-10-12T03:00:00Z"
-    details: "In-app plugins (2026-10-11): the 'Plugin runs' section is rewritten for the redesign: no job kind or lane, PluginRunWorkflow on the control worker, the Cloud Run job and the two settings it needs."
-    method: "Read the section against ge_worker.plugin_runs (dispatch_start_plugin_runs, _ready's refusal), workflows/plugin_run.py and WorkerSettings.plugin_run_*; the rest of the body was not re-read."
-    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun and launch_request; the worker loop reads no stored launch, and a rerun's jobs are ordinary submitted jobs."
@@ -66,6 +72,10 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the 'Plugin runs' section is rewritten for the redesign: no job kind or lane, PluginRunWorkflow on the control worker, the Cloud Run job and the two settings it needs."
+    method: "Read the section against ge_worker.plugin_runs (dispatch_start_plugin_runs, _ready's refusal), workflows/plugin_run.py and WorkerSettings.plugin_run_*; the rest of the body was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T02:00:00Z"
@@ -964,4 +974,5 @@ of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls
 30 s, and always files the result and deletes the secret. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
-launch saying the deployment has no plugin run job.
+launch saying the deployment has no plugin run job; on the main VM both come from Terraform
+through `deploy.env` (`okf/runbooks/main-vm.md`).

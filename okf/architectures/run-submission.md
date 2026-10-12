@@ -7,6 +7,61 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
+  - by: "claude/upload-sessions"
+    at: "2026-10-12T00:29:36Z"
+    details: "Upload sessions PR round 3 (2026-10-12): the session passage says the pack writes a second hard link as a regular file, the list refuses a member that is not a regular file, and a repeated finalize answers with the archive digest of the session's own file list."
+    method: "Read against cli _push (_member, pack, pack_skills, bundle_files) and services/upload_sessions._indexed; test_a_file_hard_linked_twice_is_packed_and_listed_as_two_files, test_a_bundle_member_that_is_no_regular_file_is_refused_not_left_out and test_a_repeated_finalize_answers_with_the_archive_this_session_sent cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:58:03Z"
+    details: "Upload sessions PR round 2 (2026-10-11): the session passage says the file list is held to 1 MiB for every caller, allow globs are bounded by the request model, an open takes an upload slot, a user opens at most 1,000 sessions with a file to send in an hour, finalized sessions older than ten minutes go on the owner's next open, a session cancelled, refused or replaced has its staged files deleted at once, and the CLI re-sends on a 408 or 429 from storage."
+    method: "Read against services/upload_sessions (open_session, _count_open, _clear_staged, finalize, close_session), routers/uploads.create_upload and cancel_upload, schemas.UploadSessionCreate, web api-transport uploadBodyLimit and cli _push._send; test_upload_session_limits, api-transport.test and cli test_push cover each. The staged-file delete has run against the fake bucket and a local store only. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:23:13Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a target is a signed storage PUT of the exact size, why no resumable session is signed, and that the CLI re-sends a dropped file whole."
+    method: "Read against gcs_storage.upload_url, services/upload_sessions.upload_targets and cli _push (_send_file, _send); test_gcs_storage and cli test_push cover each. That storage honours the size header on a PUT only is Google's XML API header reference, not something run here. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:19:05Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says a file arriving through the API refreshes its session's activity, the bridge allows it 2 GiB, and a finalized session signs no targets."
+    method: "Read against services/upload_sessions.keeping_active and upload_targets, routers/uploads.put_upload_file and web api-transport uploadBodyLimit; test_upload_sessions and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T23:11:35Z"
+    details: "Upload sessions PR round 1 (2026-10-11): the session passage says the CLI's file list is read from the bundle it scanned and gated, and the packed route sends that bundle."
+    method: "Read against cli _push.bundle_files, upload and _upload_packed and main._push_one; test_the_upload_is_bound_to_the_bundle_that_was_checked covers both routes. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T22:43:00Z"
+    details: "Upload sessions third review (2026-10-11): the session passage says how finalize groups its read-back, that every refusal ends the session, that a NUL in a path is refused, and that the CLI asks the session again after a dropped request."
+    method: "Read each sentence against services/upload_sessions (_finalize, _batches, _fetch, _check, _publish, finalize), bundle_stream.unsafe_path and cli _push._resumable; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T21:45:14Z"
+    details: "Upload sessions review (2026-10-11): the session passage says finalize publishes only the staged version it read back, staged copies stay until the task is indexed, a missing skipped file is refused by name, the CLI keeps a session active and re-reads an old target, sends only files from its own list, and packs a task whose list is over the bridge cap."
+    method: "Read each sentence against services/upload_sessions (_finalize, _read_back, _drop_staged, upload_targets limit), routers/uploads, cli _push (upload, _Session, _own_file, _upload_packed, _resumable) and web api-transport; test_upload_sessions, cli test_push and api-transport.test cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T20:14:31Z"
+    details: "Upload sessions cap (2026-10-11): the session paragraph says an open at the cap replaces only a session idle for ten minutes and is otherwise refused (429), what counts as activity, that DELETE /uploads/{id} and a refused finalize end a session, and that ge push cancels on failure."
+    method: "Read the sentences against services/upload_sessions.open_session (IDLE_AFTER, UploadSessionLimit), upload_targets, needed_file, finalize and close_session, routers/uploads.cancel_upload and cli _push.upload; test_upload_sessions and cli test_push cover each. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T18:07:50Z"
+    details: "Upload sessions review (2026-10-11): the open-session cap sentence now says a further open replaces the oldest and that one caller's opens are serialized on the user row; the finalize sentence says a repeat answers with the same task and size."
+    method: "Read both sentences against services/upload_sessions.open_session and _indexed; test_upload_sessions covers the replaced session (404), the concurrent open staying at the cap, the out-of-range ordinal and start (422) and the repeat's size_bytes. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T17:58:09Z"
+    details: "Upload sessions rebuilt on main (2026-10-11): the upload-session passage read again after #810 merged; finalize runs the same credential check, with each file's size and the allow limits, and a session re-push repoints the pusher's benchmarks."
+    method: "Read the passage against services/upload_sessions.finalize (member_scan, check_upload_secrets, follow_pushed_version) and routers/uploads.py; test_upload_sessions passes, with the re-push test failing without the follow."
+    status: pass
+  - by: "claude/upload-sessions"
+    at: "2026-10-11T12:25:09Z"
+    details: "Upload sessions (2026-10-11): a section says how ge push uploads through POST /uploads, signed staging targets and finalize; schema head 9b4d2f6a8c15."
+    method: "Read the new section against routers/uploads.py, services/upload_sessions.py, bundle_stream.staged_upload, the migration and cli/_push.upload/_send/_resumable; test_upload_sessions.py and the new cli push tests pass. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T23:14:12Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a landing clears only the key it was sent under."
@@ -75,10 +130,20 @@ verified:
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
     method: "Read the added sentence against sandbox_columns and JobSubmission.environment_kwargs, the agent retry in jobs.py and the frozen replacement in run_group_retries.py (both copy the column), and the grading-retry builders, which stay behind stored_task_regrade_reasons; test_the_job_row_hands_grading_in_place_back_to_the_runner fails on the prior source."
     status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
+    method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T21:19:24Z"
     details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
     method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
+    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T19:05:00Z"
@@ -89,16 +154,6 @@ verified:
     at: "2026-10-11T17:37:40Z"
     details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
     method: "Read the new section against run_plugins.py, plugin_runs.launch_plugin_run, plugin_inputs.prepare_plugin_run/record_inputs, plugin_results.file_plugin_run/end_unfiled and their tests (test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job); the rest of the body was not re-read."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T21:23:41Z"
-    details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
-    method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T20:02:20Z"
-    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
-    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
@@ -1092,10 +1147,83 @@ special file is refused by name, and so is a bundle that unpacks past
 (100,000) members, each one counted, the archive root and repeated paths included. Since
 2026-10-08 it also refuses tar extended headers (PAX or GNU long name) past 1 MiB before
 tarfile reads them: global PAX headers summed over the upload, a member's own summed and at
-most 8, a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, and a tree that lists more than the reader's
+most 8, a regular file at the archive root, a member name that is not UTF-8 or holds a NUL, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need.
+`ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
+crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
+(several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
+executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
+path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
+open per user. At the cap a further open replaces a session with no activity for ten
+minutes, longest idle first, so an interrupted push never locks its owner out; activity is
+the client reading targets or sending a file through the API (`last_active_at`). Bytes
+sent to a signed URL never reach the API, so between the chunks it reads `ge push` reads one target
+(`limit=1`) once four minutes have passed without a request; a client that does not would
+count as idle after ten minutes on one file.
+A session whose row a request holds locked, as a finalize does while it reads files back,
+counts as in use whatever its last activity, and the open does not wait for it.
+With none idle the open is refused (429), so a push still going is never cut off. One
+caller's opens are serialized on their user row (a no-key lock) so the cap holds across API
+processes; the caller's expired sessions, and those finalized more than ten minutes ago
+with their file lists, are deleted on their next open).
+The bridge holds the list to 1 MiB for every caller, a key or a browser session; the
+request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
+caller's two upload slots (`deps.upload_slot`), as a finalize does.
+A user opens at most 1,000 sessions with a file to send in an hour, counted from their
+first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `ge push` opens
+one session for each task, so a folder of tasks counts each; an open that needs no file
+signs nothing and is not counted. The count is held in the API process, as the upload
+slots are, so a restart forgets it.
+`DELETE /uploads/{id}` ends the caller's open session, which `ge push` calls when a push
+fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
+session with the refusal. A session cancelled, refused or replaced as idle has its staged
+files deleted at once (`clear_staged` on the names that start with the session's id). What
+waits for the staging sweep: a file that arrives afterwards through a signed URL still
+inside its 15 minutes, the files of a session that expired, and any the store refused to
+list or delete (logged). Nothing caps the bytes signed for or staged by one user.
+A file is skipped only when it is in one of the caller's own five newest versions of that
+`org/name`, never because it exists in someone else's task. `GET /uploads/{id}/targets`
+pages up to 100 needed files with a signed storage PUT URL each (`signed-put`), bound to
+the file's exact size by `x-goog-content-length-range`. Storage honours that header on a
+PUT and ignores it on the POST that starts a resumable session, whose URL would also be a
+week-long bearer for the object, so no resumable session is signed; a
+store that signs nothing names `PUT /uploads/{id}/files/{n}` (`put`), which streams the
+body to staging and is refused where the store signs (the bridge streams that PUT as an
+upload route, under the same slots, up to the 2 GiB a task may unpack to). While such a
+file arrives its session's activity is refreshed every two minutes, so a long one is never
+taken for an idle upload. A finalized session signs no more targets (404). The CLI sends
+each file in one PUT, read 8 MiB at a time, and sends a file again whole after a dropped
+upload or a 408, 429 or 5xx answer from storage, four times at most; the platform key never goes
+to storage. A signed URL lasts 15 minutes, so a file reached more than ten minutes
+after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
+sends the file its own list holds at the target's ordinal and refuses a target naming
+another path or size, so the platform never chooses which local file is sent. That list is
+read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
+so a file edited since fails finalize's digest check, and the packed route sends that same
+bundle. The pack writes a path that is a second hard link to a file already packed as the
+regular file it is, and the list refuses a member that is not a regular file, so no path
+the task holds is left out of an upload.
+`POST /uploads/{id}/finalize` (holding an upload slot) reads every file back,
+staged ones from staging and skipped ones from their content address, refusing any whose
+sha256 or size differs from the list (422) or that was never sent, runs the byte scan on the
+same pass, publishes the staged files, writes the layer manifest and then runs the same
+credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
+as it does (201, or 200 when already indexed; a repeated finalize answers with the same
+task, size and archive digest, the digest being that of the session's own file list, which
+differs from the task's when the task was stored earlier with other file modes). The client can still write a staged file while finalize runs, so finalize
+publishes the version it read back and no other (`publish_staged(version=...)`): a file
+written again in between is refused (422) and its digest key is never written. Staged
+copies stay until the task is indexed and are then deleted, so a finalize that failed
+partway on a storage error runs again over the same files. A skipped file whose stored
+copy is missing is refused by name (422), also on a store that finds that only on read.
+The read-back takes files in order: those of at most 1 MiB are fetched from storage eight
+at a time and then hashed and scanned one at a time (the scan has one time budget), a larger
+file streams by itself, and a group's publishes run together, so a task of many small files
+does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
+for the task's org or an open draft included: a session is one push.
+
 The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take

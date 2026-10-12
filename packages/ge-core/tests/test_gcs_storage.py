@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
+import hashlib
+import io
 import math
 import sys
 import tarfile
@@ -28,6 +31,7 @@ from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend
 from ge_core.layer_manifest import LayerEntry
+from ge_core.storage_stream import CorruptObject
 
 BUCKET = "ticket-119-cas"
 PROJECT = "ticket-119-project"
@@ -1499,6 +1503,81 @@ def test_fake_blob_delete_takes_the_real_parameters() -> None:
 
     real = list(inspect.signature(Blob.delete).parameters)
     assert list(inspect.signature(FakeBlob.delete).parameters) == real
+
+
+async def test_an_upload_url_signs_one_put_of_the_exact_size_to_staging() -> None:
+    """The client PUTs `staging/uploads/<name>`, never a content address it could
+    poison, and the signed size header, which a PUT alone honours, fixes its length."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=AdcLikeCredentials(valid=True),
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+
+    url = await storage.upload_url("abc-3", size=12, expires_seconds=5000)
+
+    call = bucket.signed_calls[-1]
+    assert call["key"] == "staging/uploads/abc-3"
+    assert call["method"] == "PUT"
+    assert call["headers"] == {"x-goog-content-length-range": "12,12"}
+    assert _ttl_seconds(call["expiration"]) == 900
+    assert "staging/uploads/abc-3" in url
+    with pytest.raises(ValueError, match="letters, digits and dashes"):
+        await storage.upload_url("../sha256/x", size=1)
+
+
+async def test_a_staged_upload_publishes_to_its_digest_and_leaves_no_copy() -> None:
+    """Bytes put in staging read back as written, then move to their content address."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    data = b"staged bytes\n"
+    digest = digest_of(data)
+
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+    staged = storage.open_staged("s1-0")
+    with staged.stream as stream:
+        assert stream.read() == data
+    md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+    stored = await storage.publish_staged(
+        "s1-0", version=staged.version, digest=digest, size=len(data), md5=md5
+    )
+    kept = "staging/uploads/s1-0" in bucket.objects
+    await storage.drop_staged("s1-0", version=staged.version)
+
+    assert stored.digest == digest
+    assert bucket.objects[key_for(digest)].data == data
+    # The copy outlives the publish, so a finalize that fails later can run again.
+    assert kept and "staging/uploads/s1-0" not in bucket.objects
+    with pytest.raises(FileNotFoundError):
+        storage.open_staged("s1-0")
+    with pytest.raises(CorruptObject):
+        await storage.put_staged("s1-1", io.BytesIO(data), size=len(data) + 1)
+
+
+async def test_a_staged_read_back_survives_a_transient_storage_error(
+    monkeypatch,
+) -> None:
+    """One 503 or reset on the metadata read or on a range does not fail the read
+    back: both are tried again, as every other read of the store is."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    data = b"staged bytes\n"
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+    bucket.failures["reload"] = [google_exception("ServiceUnavailable", "try again")]
+    bucket.failures["download"] = [_connection_reset(), _read_timeout()]
+
+    with storage.open_staged("s1-0").stream as stream:
+        read = stream.read()
+
+    assert read == data
+    assert bucket.failures == {"reload": [], "download": []}
 
 
 async def test_a_streamed_upload_retries_a_token_refresh_that_loses_the_network(

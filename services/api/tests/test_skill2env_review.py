@@ -432,7 +432,8 @@ async def test_later_database_failure_retains_earlier_purge_audit(
     task = await generated_task(session, users)
     first, _ = await owned_trial(session, task)
     second, _ = await owned_trial(session, task)
-    ids = [first.job_id, second.job_id]
+    # The purge visits jobs in id order, and the ids are random.
+    ids = sorted([first.job_id, second.job_id], key=str)
     deleted_files = []
 
     async def remove_bucket(job, *args):
@@ -1013,7 +1014,10 @@ async def test_owner_preview_is_scoped_and_consumed_once_across_sessions(
 
     results = await asyncio.gather(confirm(), confirm())
     assert sum(isinstance(result, dict) for result in results) == 1
-    assert "deletion preview expired" in results
+    assert any(
+        isinstance(result, str) and "deletion preview expired" in result
+        for result in results
+    )
     async with factory() as verify:
         assert (await verify.get(JobSubmission, job_id)).purged_at is not None
 

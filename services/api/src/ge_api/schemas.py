@@ -120,6 +120,7 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReas
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
+from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
 LaunchOptionValue = str | int | bool
@@ -1684,6 +1685,61 @@ class BundleIngestResponse(BaseModel):
     #: thing (201 vs 200); this makes it readable without inspecting it.
     created: bool
     validity_gate: ValidityGateRead
+
+
+class UploadFileRef(BaseModel):
+    """One file of a task to upload: its path in the task, sha256, size and mode."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=4096)
+    digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    size: int = Field(ge=0)
+    executable: bool = False
+
+
+class UploadSessionCreate(BaseModel):
+    """A task's file list, sent ahead of its bytes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The `org/name` being pushed; only the caller's versions of it skip files.
+    task: str | None = Field(default=None, max_length=512)
+    files: list[UploadFileRef] = Field(min_length=1, max_length=100_000)
+    #: `ge push --allow` globs, applied by the credential check at finalize.
+    allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
+        Field(default_factory=list, max_length=MAX_ALLOW_GLOBS)
+    )
+
+
+class UploadSessionRead(BaseModel):
+    """An open upload: what the client still has to send, and until when."""
+
+    session_id: UUID
+    expires_at: datetime
+    file_count: int
+    #: Files whose bytes the caller's own versions do not already hold.
+    needed_count: int
+    needed_bytes: int
+
+
+class UploadTargetRead(BaseModel):
+    """Where one needed file goes: an API PUT, or a signed storage PUT, which must
+    carry the header `x-goog-content-length-range: <size>,<size>`."""
+
+    ordinal: int
+    path: str
+    size: int
+    protocol: Literal["signed-put", "put"]
+    #: Absolute for `signed-put`; relative to the API for `put`.
+    url: str
+
+
+class UploadTargetPage(BaseModel):
+    """A page of upload targets; `next_start` asks for the next one."""
+
+    items: list[UploadTargetRead]
+    next_start: int | None = None
 
 
 class TaskFacetField(StrEnum):

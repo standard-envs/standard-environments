@@ -9,6 +9,7 @@ digests are comparable across the two systems without translation.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol, runtime_checkable
@@ -33,6 +34,15 @@ class StoredObject(BaseModel):
     digest: str  # "sha256:<hex>" -- matches Harbor's DatasetTaskRef.digest
     size_bytes: int
     content_type: str | None = None
+
+
+@dataclass(frozen=True)
+class StagedObject:
+    """A staging object as it was when opened: a blocking, unverified stream of its
+    bytes and the version they are, which `publish_staged` copies and no other."""
+
+    stream: BinaryIO
+    version: str
 
 
 @runtime_checkable
@@ -152,6 +162,39 @@ class ObjectStorage(Protocol):
     ) -> StoredObject:
         """Store *size* bytes read from *reader* at their content address without
         a local file; the reader is consumed exactly once."""
+        ...
+
+    async def upload_url(
+        self, name: str, *, size: int, expires_seconds: int = 900
+    ) -> str | None:
+        """A signed URL for one PUT of exactly *size* bytes to staging object *name*;
+        None when the store signs nothing and the API takes the bytes."""
+        ...
+
+    async def put_staged(self, name: str, reader: IO[bytes], *, size: int) -> None:
+        """Write exactly *size* bytes of *reader* as staging object *name*, replacing
+        any earlier copy; a longer or shorter stream raises `CorruptObject`."""
+        ...
+
+    def open_staged(self, name: str) -> StagedObject:
+        """Staging object *name* at its current version; `FileNotFoundError` when
+        nothing is staged under it, also from a read after the object was replaced."""
+        ...
+
+    async def publish_staged(
+        self, name: str, *, version: str, digest: str, size: int, md5: str
+    ) -> StoredObject:
+        """Copy *version* of staging object *name*, read back as *digest*, to its
+        content address; `CorruptObject` when the object is no longer that version."""
+        ...
+
+    async def drop_staged(self, name: str, *, version: str) -> None:
+        """Delete *version* of staging object *name*; one already gone is left."""
+        ...
+
+    async def clear_staged(self, prefix: str) -> None:
+        """Delete every staging object whose name starts with *prefix*, at every
+        version; one the store refuses to list or delete is left to the sweep."""
         ...
 
     async def extract_dir(self, digest: str, target: Path) -> None:

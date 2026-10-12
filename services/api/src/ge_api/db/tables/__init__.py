@@ -298,6 +298,8 @@ __all__ = [
     "PluginSettings",
     "Org",
     "OrgMember",
+    "UploadSession",
+    "UploadSessionFile",
     "GithubInstallationGrant",
     "PromptWorkspace",
     "PromptWorkspaceDraft",
@@ -355,3 +357,4 @@ from ge_api.db.tables.skill2env import (
     Skill2EnvTaskOrigin,
 )
 from ge_api.db.tables.skill_overlays import SkillOverlay
+from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
