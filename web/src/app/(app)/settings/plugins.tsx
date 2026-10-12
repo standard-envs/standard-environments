@@ -145,7 +145,8 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
           </span>
         </fieldset>
         <div className="flex items-center gap-3 sm:col-span-2">
-          <Button type="submit" variant="primary" disabled={save.isPending || (chosen !== null && !saved)}>
+          {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
+          <Button type="submit" variant="primary" disabled={save.isPending || (chosen !== null && !saved && launch !== "off")}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
           {!setUp ? (

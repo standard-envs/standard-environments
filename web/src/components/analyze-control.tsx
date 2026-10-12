@@ -10,13 +10,13 @@ import {
   cancelAnalysis,
   fetchAnalyses,
   fetchAnalysisLaunchOptions,
-  LAUNCH_OPTIONS_KEY,
   launchAnalysis,
+  launchOptionsKey,
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { fetchRunGroups } from "@/data/run-groups-client";
-import { FINISHED_RUN_STATUSES, fetchRuns } from "@/data/runs-client";
+import { FINISHED_RUN_STATUSES, fetchRuns, type Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
 /** What to do about each refusal a launch can give, per its code. */
@@ -30,8 +30,9 @@ const REPAIR: Record<string, string> = {
 /** Whether the caller may launch, from the shared launch options: hidden when an admin
  *  switched it off or limited it to admins, disabled until it is set up. */
 function useLaunchable(): { shown: boolean; ready: boolean } {
+  const { identity } = useIdentity();
   const options = useQuery({
-    queryKey: LAUNCH_OPTIONS_KEY,
+    queryKey: launchOptionsKey(identity.userId, identity.role),
     queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal),
     staleTime: 60_000,
   });
@@ -171,20 +172,29 @@ export interface PickedTask {
   readonly label: string;
 }
 
-/** Each task's newest finished run of the caller's, and the tasks that have none. */
+/** How many of a task's newest finished runs are searched for one the analysis can read. */
+const RUNS_SEARCHED = 20;
+
+/** Whether the analysis reads *run*: it ran trials, or it failed (its error is evidence);
+ *  a run cancelled before it started has neither. */
+function analyzable(run: Pick<Run, "status" | "trialIds">): boolean {
+  return run.status === "failed" || run.trialIds.length > 0;
+}
+
+/** Each task's newest analyzable finished run of the caller's, and the tasks with none. */
 export async function latestFinishedJobs(
   tasks: readonly PickedTask[],
   userId: string,
 ): Promise<{ jobIds: string[]; missing: PickedTask[] }> {
   const pages = await Promise.all(
     tasks.map((task) =>
-      fetchRuns({ taskId: task.id, submittedBy: userId, status: FINISHED_RUN_STATUSES, limit: 1 }),
+      fetchRuns({ taskId: task.id, submittedBy: userId, status: FINISHED_RUN_STATUSES, limit: RUNS_SEARCHED }),
     ),
   );
   const jobIds: string[] = [];
   const missing: PickedTask[] = [];
   pages.forEach((page, index) => {
-    const run = page?.items[0];
+    const run = page?.items.find(analyzable);
     if (run) jobIds.push(run.jobId);
     else missing.push(tasks[index]);
   });

@@ -214,8 +214,11 @@ export async function fetchAnalysisFile(
   ));
 }
 
-/** The key the launch options are cached under, shared by every Analyze control. */
-export const LAUNCH_OPTIONS_KEY = ["analyses", "launch-options"] as const;
+/** The launch options' cache key, shared by every Analyze control of one caller; it
+ *  names the caller because the answer differs by role. */
+export function launchOptionsKey(userId: string | undefined, role: string) {
+  return ["analyses", "launch-options", userId, role] as const;
+}
 
 /** Whether the caller may run the analysis plugin, and on which targets. */
 export async function fetchAnalysisLaunchOptions(

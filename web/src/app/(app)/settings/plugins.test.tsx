@@ -59,3 +59,29 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
   });
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
 });
+
+it("saves Off even when the saved pick is no longer runnable", async () => {
+  const user = userEvent.setup();
+  const broken: pluginsApi.PluginSettings = {
+    ...UNSET,
+    agent: "codex",
+    model: "openai/gpt-6-luna",
+    pickedModel: "gpt-6-luna",
+    credentialId: CREDENTIAL_ID,
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([broken]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(UNSET);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const button = await screen.findByRole("button", { name: "Save" });
+  expect(button).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("who can launch it"), "off");
+  await user.click(button);
+
+  expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
+});

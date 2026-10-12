@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as analysesApi from "@/data/analyses-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
+import * as identityStore from "@/lib/identity-store";
 
 import { AnalyzeBenchmark, AnalyzeButton, AnalyzeControl, AnalyzeTasks } from "./analyze-control";
 
@@ -14,7 +15,10 @@ const GROUP_ID = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
 const TASK_A = { id: "task-a", label: "acme/review-depth" };
 const TASK_B = { id: "task-b", label: "acme/voice-notes" };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.getServerSnapshot());
+});
 
 /** An analysis as the client maps one, overridden per test. */
 function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.Analysis {
@@ -104,6 +108,24 @@ it("hides Analyze when an admin switched it off or limited it to admins", async 
   expect(screen.queryByRole("button", { name: "Analyze" })).toBeNull();
 });
 
+it("asks the launch options again when the caller's role changes", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />, "admins_only");
+  await vi.waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("button", { name: "Analyze" })).toBeNull();
+
+  vi.mocked(analysesApi.fetchAnalysisLaunchOptions).mockResolvedValue({
+    plugin: "run-analysis",
+    version: "0.3.0",
+    targets: ["round", "run_group", "jobs"],
+    refusal: null,
+  });
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  expect(await screen.findByRole("button", { name: "Analyze" })).toBeEnabled();
+});
+
 it("holds Analyze until an admin sets the plugin up", async () => {
   renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />, "not_set_up");
 
@@ -145,7 +167,10 @@ it("keeps the last report one click away after a newer launch failed or was canc
 it("analyzes each selected task's newest finished run and names the ones left out", async () => {
   const user = userEvent.setup();
   const runs = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-    items: query?.taskId === "task-a" ? ([{ jobId: "job-finished", status: "failed" }] as unknown as runsApi.Run[]) : [],
+    items:
+      query?.taskId === "task-a"
+        ? ([{ jobId: "job-finished", status: "failed", trialIds: [] }] as unknown as runsApi.Run[])
+        : [],
     total: 0,
     limit: 1,
     offset: 0,
@@ -157,16 +182,35 @@ it("analyzes each selected task's newest finished run and names the ones left ou
 
   expect(await screen.findByRole("status")).toHaveTextContent("Left out, no finished run of yours: acme/voice-notes.");
   expect(runs).toHaveBeenCalledWith(
-    expect.objectContaining({ taskId: "task-a", status: runsApi.FINISHED_RUN_STATUSES, limit: 1 }),
+    expect.objectContaining({ taskId: "task-a", status: runsApi.FINISHED_RUN_STATUSES }),
   );
   expect(launch).toHaveBeenCalledWith({ kind: "jobs", jobIds: ["job-finished"] });
   expect(await screen.findByRole("link", { name: "Launched analysis" })).toBeInTheDocument();
 });
 
+it("passes over a run cancelled before it ran to the task's newest one with trials", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    items: [
+      { jobId: "job-cancelled", status: "cancelled", trialIds: [] },
+      { jobId: "job-ran", status: "succeeded", trialIds: ["t1"] },
+    ] as unknown as runsApi.Run[],
+    total: 2,
+    limit: 20,
+    offset: 0,
+  });
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  renderWith(<AnalyzeTasks tasks={[TASK_A]} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze 1 selected" }));
+
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledWith({ kind: "jobs", jobIds: ["job-ran"] }));
+});
+
 it("analyzes every selected task, past the old 200 limit", async () => {
   const user = userEvent.setup();
   vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-    items: [{ jobId: `job-${query?.taskId}`, status: "succeeded" }] as unknown as runsApi.Run[],
+    items: [{ jobId: `job-${query?.taskId}`, status: "succeeded", trialIds: ["t1"] }] as unknown as runsApi.Run[],
     total: 1,
     limit: 1,
     offset: 0,
