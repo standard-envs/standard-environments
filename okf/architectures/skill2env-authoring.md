@@ -30,10 +30,35 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
-  - by: "claude/trial-page-ungraded"
-    at: "2026-10-12T15:24:48Z"
-    details: "Trial page (2026-10-12): named only because web/src/data/client.ts and hooks.ts changed; fetchGrade and fetchTranscript now return null for an ungraded or unstarted trial, and the grade no longer gates the page."
-    method: "Dependency-only: searched the body for fetchGrade, fetchTranscript, loading trial, not available yet, gatingQueries and useWorkspace; no hits. The note was not otherwise re-read."
+  - by: "codex/benchmark-grading-request-budget"
+    at: "2026-10-12T15:46:01Z"
+    details: "Grading reads share report and companion byte/count limits with bounded companion concurrency; native task views hide undeclared weights."
+    method: "Dependency-only: searched grading, artifact and output references against the request budget and related note diffs; no full pipeline, workflow or hosted execution audit."
+    status: unknown
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Grading-detail requests discover registered reports without expanding unrelated output archives."
+    method: "Dependency-only: searched retained grading and output collection passages against the grading-only catalog reader; no full pipeline or hosted execution audit."
+    status: unknown
+  - by: "codex/benchmark-grading-artifact-review"
+    at: "2026-10-12T15:14:00Z"
+    details: "Oversized grading reports retain raw truncated previews; disappearing local step directories preserve root artifact discovery."
+    method: "Dependency-only: compared artifact listing and read changes with Normal Harbor runs and output collection; conversion and hosted execution were not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence-review"
+    at: "2026-10-12T14:44:00Z"
+    details: "Added component coverage for invalid-evidence warnings and preserved reported dimension scores when a criterion ID has the same spelling."
+    method: "Dependency-only: read Normal Harbor runs and output collection; inspected the shared verifier warning and its component tests. Conversion and hosted execution were not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "The shared verifier panel now displays retained explanations and explicit report-read errors while preserving scalar scores and validity distinctions."
+    method: "Dependency-only: read Normal Harbor runs and output collection against the verifier panel changes; conversion and hosted workflows were not re-verified."
+    status: unknown
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
     status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"

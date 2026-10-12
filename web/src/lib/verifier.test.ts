@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GateResult, RealTrialRecord, RewardDetails } from "@/contracts/atif";
 
-import { deriveVerdict, presentGate, rewardDetailsFromCriteria } from "./verifier";
+import { deriveVerdict, mergeRewardDetails, presentGate, rewardDetailsFromCriteria } from "./verifier";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
 
@@ -469,4 +469,39 @@ it("reports an errored criterion as a note, never as a failed criterion", () => 
   expect(details?.reward.criteria).toEqual([]);
   expect(details?.reward.note).toBe("verifier 1 errored: judge timed out");
   expect(deriveVerdict(reward, details).criteriaCount).toBe(0);
+});
+
+
+describe("mergeRewardDetails", () => {
+  it("retains indexed reasoning and missing criteria in a partial report", () => {
+    const criterion = { id: "city", name: "city", value: 1, weight: 1, reasoning: "Original explanation" };
+    const stored = { reward: { score: 1, criteria: [criterion, { ...criterion, id: "other" }] } };
+    const report = { reward: { score: 1, criteria: [{ ...criterion, reasoning: null }] } };
+    const merged = mergeRewardDetails(report, stored);
+    const verdict = deriveVerdict({ reward: 1 }, merged);
+    expect(verdict.criteriaCount).toBe(2);
+    expect(verdict.dimensions[0].criteria[0].reasoning).toBe("Original explanation");
+    expect(deriveVerdict({ reward: 1 }, mergeRewardDetails({}, stored)).criteriaCount).toBe(2);
+  });
+});
+
+
+it("retains judged criteria beside a native criterion error", () => {
+  const details = { reward: { score: 0.5, criteria: [
+    { id: "ok", name: "ok", value: 1, weight: 1, reasoning: "Matched" },
+    { id: "error", name: "error", value: null, weight: 1, error: "Judge timed out" },
+  ] } } as unknown as RewardDetails;
+  const verdict = deriveVerdict({ reward: 0.5 }, details);
+  expect(verdict.criteriaCount).toBe(1);
+  expect(verdict.dimensions[0].criteria[0].reasoning).toBe("Matched");
+  expect(verdict.dimensions[0].note).toContain("Judge timed out");
+});
+
+it.each(["", "   ", "\n\t"])("keeps a scored criterion with a blank error %j", (error) => {
+  const criterion = { id: "a", name: "a", value: 1, weight: 1, error };
+  const verdict = deriveVerdict({ reward: 1 }, {
+    reward: { score: 1, criteria: [criterion] },
+  });
+  expect(verdict.criteriaCount).toBe(1);
+  expect(verdict.dimensions[0].note ?? "").not.toContain("errored");
 });

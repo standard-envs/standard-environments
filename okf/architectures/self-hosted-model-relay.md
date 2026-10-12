@@ -28,11 +28,6 @@ sources:
   - "services/worker/src/ge_worker/store.py"
   - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
 verified:
-  - by: "claude/trial-page-ungraded"
-    at: "2026-10-12T15:24:48Z"
-    details: "Trial page (2026-10-12): named only because web/src/data/client.ts and hooks.ts changed; fetchGrade and fetchTranscript now return null for an ungraded or unstarted trial, and the grade no longer gates the page."
-    method: "Dependency-only: searched the body for fetchGrade, fetchTranscript, loading trial, not available yet, gatingQueries and useWorkspace; no hits. The note was not otherwise re-read."
-    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): client.ts reads a trial's job_id; nothing here describes trial reads."

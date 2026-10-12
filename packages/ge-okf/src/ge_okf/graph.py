@@ -12,6 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ge_okf.attestations import CONFIRMING, AttestationRecord, load_attestations
 from ge_okf.models import (
     ConfidenceLevel,
     GraphEdge,
@@ -90,6 +91,7 @@ class KnowledgeGraphBuilder:
         self._edges: list[GraphEdge] = []
         self._edge_keys: set[tuple[str, str, str]] = set()
         self._extracted_at: datetime | None = None
+        self._attested: dict[str, list[AttestationRecord]] = {}
 
         # Adjacency indices
         self._out_adj: dict[str, list[GraphEdge]] = {}
@@ -121,7 +123,13 @@ class KnowledgeGraphBuilder:
             },
             include_index_documents=True,
         )
-        return self.build_from_documents(documents)
+        self._attested = {}
+        for record in load_attestations(t_path)[0]:
+            self._attested.setdefault(record.note, []).append(record)
+        try:
+            return self.build_from_documents(documents)
+        finally:
+            self._attested = {}
 
     def build_from_documents(
         self, documents: list[OKFDocument] | tuple[OKFDocument, ...]
@@ -193,6 +201,16 @@ class KnowledgeGraphBuilder:
         self._out_adj.setdefault(edge.source, []).append(edge)
         self._in_adj.setdefault(edge.target, []).append(edge)
 
+    @staticmethod
+    def _clock(
+        own: datetime | date | None, attested: list[AttestationRecord]
+    ) -> datetime | date | None:
+        """A note's drift clock: its timestamp, or its latest attestation if later."""
+        latest = max((r.at for r in attested), default=None)
+        if latest is not None and (own is None or _as_utc(own) < latest):
+            return latest
+        return own
+
     def _create_node_from_doc(self, doc: OKFDocument, *, as_of: datetime) -> GraphNode:
         fm = doc.frontmatter
         rel_path = self._to_rel_path(doc.path)
@@ -201,11 +219,15 @@ class KnowledgeGraphBuilder:
         domain = self._extract_domain(rel_path)
         file_type = NodeType.OKF_INDEX if is_index else NodeType.OKF_CONCEPT
 
+        attested = self._attested.get(rel_path, [])
         # Determine trust tier
         trust_tier = TrustTier.UNVERIFIED
         if fm.status in ("deprecated", "superseded", "archived"):
             trust_tier = TrustTier.DEPRECATED
-        elif verified_list := [v for v in (fm.verified or []) if _claims_a_check(v)]:
+        elif verified_list := [
+            *(v for v in (fm.verified or []) if _claims_a_check(v)),
+            *(r for r in attested if r.status in CONFIRMING),
+        ]:
             has_human = any(
                 str(
                     v.by
@@ -259,8 +281,9 @@ class KnowledgeGraphBuilder:
             tags=fm.tags or [],
             description=fm.description or "",
             resource=fm.resource,
-            timestamp=(
-                fm.generated.at if fm.generated and fm.generated.at else fm.timestamp
+            timestamp=self._clock(
+                fm.generated.at if fm.generated and fm.generated.at else fm.timestamp,
+                attested,
             ),
             stale_after=fm.stale_after,
             is_stale=(

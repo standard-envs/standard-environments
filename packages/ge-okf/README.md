@@ -31,6 +31,13 @@ extension keys, and reports broken links without rejecting the bundle. The GE
 profile remains the default during the corpus migration and keeps title,
 description, typed-edge, anchor, cycle, orphan, and source checks.
 
+## Attestation files
+
+A PR records its stamps in one file of its own, so notes are not edited and nothing
+conflicts: `ge-okf attest okf/path/note.md --by claude/branch --method "..."`, or with
+`--dependency-only` for a note that was named but not re-read. See
+`okf/architectures/knowledge-integrity.md`.
+
 ## Critical coverage and freshness comparison
 
 The GE policy requires mappings for evaluation outcomes, submission/run groups,

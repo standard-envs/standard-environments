@@ -849,6 +849,7 @@ export interface ForkBundleDiff {
   readonly criteria: {
     readonly status: "changed" | "unchanged";
     readonly changes: readonly CriterionDiff[];
+    readonly documents?: readonly { readonly path: string; readonly status: "added" | "removed" | "changed"; readonly diff: TextFieldDiff }[];
   };
   readonly taskToml: TextFieldDiff & {
     readonly identityChange?: {
@@ -939,6 +940,7 @@ export interface Criterion {
   readonly config: Readonly<Record<string, JsonValue>>;
   readonly rubric?: JudgeRubric;
   readonly shared?: boolean;
+  readonly editable?: boolean;
 }
 
 /** `tests/reward.toml` — how the dimension's criteria combine. */
@@ -947,9 +949,11 @@ export type Aggregation =
   | "all_pass"
   | "any_pass"
   | "threshold"
-  | "required_pass";
+  | "required_pass"
+  | "reported";
 
 export interface CriteriaSet {
+  readonly rubricDocuments?: readonly { readonly path: string; readonly content: string }[];
   readonly aggregation: Aggregation;
   readonly criteria: readonly Criterion[];
 }

@@ -1719,6 +1719,20 @@ describe("fetchTranscript / fetchGrade", () => {
     await expect(client.fetchTranscript(wire.trial_id, "dev-admin")).resolves.toBeNull();
   });
 
+  it("keeps the error status of a trial that failed before it started", async () => {
+    const wire = apiTrialWire({
+      started_at: null,
+      finished_at: "2026-08-19T10:01:00Z",
+      attempt_outcome: "failed",
+      exception_type: "EnvironmentStartTimeoutError",
+      rewards: [],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    const transcript = present(await client.fetchTranscript(wire.trial_id, "dev-admin"));
+    expect(transcript.status).toBe("error");
+    expect(transcript.durationMs).toBe(0);
+  });
+
   it("retains the authoritative task name for trial orientation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(apiTrialWire({ task_name: "pinchbench/earnings-analysis" }))));
     const transcript = present(await client.fetchTranscript("36af7554-ad7d-4141-b9bb-d31b12933aa0", "dev-contributor"));

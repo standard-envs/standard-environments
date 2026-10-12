@@ -114,9 +114,32 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
   );
 }
 
+/** Identify a recorded criterion error in either representation. */
+function isErrored(error: unknown): boolean {
+  return typeof error === "string" && error.trim().length > 0;
+}
+
+/** Use the same diagnostic wording for retained and indexed criteria. */
+function erroredNote(name: string, error: unknown): string {
+  return `${name} errored: ${typeof error === "string" && error ? error : "no score"}`;
+}
+
 /** RewardKit's list form (one detail per retry) is one dimension with pooled
  *  criteria, as reward_details.py reads it; its score is the summary's (Codex P2, PR 415 r5). */
 function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimension | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const raw = value as Record<string, unknown>;
+    if (Array.isArray(raw.criteria)) {
+      const errors = raw.criteria.filter((item) => item && typeof item === "object" && (isErrored(item.error) || item.value === null));
+      if (errors.length) {
+        const notes = errors.map((item) => erroredNote(typeof item.name === "string" ? item.name : "Criterion", item.error));
+        value = { ...raw,
+          criteria: raw.criteria.filter((item) => !errors.includes(item)),
+          note: [typeof raw.note === "string" ? raw.note : "", ...notes].filter(Boolean).join("; "),
+        };
+      }
+    }
+  }
   if (isDimensionShaped(value)) return value;
   // A list item without `criteria` is a task's own record (pi's case_outcomes), not a retry.
   const judged = (item: unknown): item is RewardDimension =>
@@ -223,9 +246,9 @@ export function rewardDetailsFromCriteria(
       criteria: [],
     };
     // An errored criterion was never judged: it is a note, not a failed criterion.
-    if (row.error !== null || row.score === null) {
+    if (row.score === null || isErrored(row.error)) {
       const name = row.criterion_name ?? row.criterion_id;
-      const errored = `${name} errored: ${row.error ?? "no score"}`;
+      const errored = erroredNote(name, row.error);
       details[row.dimension] = {
         ...dimension,
         note: dimension.note ? `${dimension.note}; ${errored}` : errored,
@@ -249,6 +272,36 @@ export function rewardDetailsFromCriteria(
     };
   }
   return Object.keys(details).length > 0 ? details : null;
+}
+
+/** Retain indexed criteria when a report omits a dimension or individual result. */
+export function mergeRewardDetails(
+  report: RewardDetails | null,
+  stored: RewardDetails | null,
+): RewardDetails | null {
+  if (!stored) return report;
+  if (!report) return stored;
+  const merged: Record<string, unknown> = { ...stored, ...report };
+  for (const [name, value] of Object.entries(stored)) {
+    const indexed = normalizedDimension(value, undefined);
+    const recorded = normalizedDimension(report[name], undefined);
+    if (!indexed) continue;
+    if (!recorded) {
+      merged[name] = indexed;
+      continue;
+    }
+    const criteria = new Map((indexed.criteria ?? []).map((item) => [item.id, item]));
+    for (const item of recorded.criteria ?? []) {
+      const previous = criteria.get(item.id);
+      criteria.set(item.id, {
+        ...previous, ...item,
+        description: item.description ?? previous?.description,
+        reasoning: item.reasoning ?? previous?.reasoning,
+      });
+    }
+    merged[name] = { ...indexed, ...recorded, criteria: [...criteria.values()] };
+  }
+  return merged as RewardDetails;
 }
 
 /**

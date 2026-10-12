@@ -31,10 +31,20 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
-  - by: "claude/trial-page-ungraded"
-    at: "2026-10-12T15:24:48Z"
-    details: "Trial page (2026-10-12): named only because web/src/data/client.ts and hooks.ts changed; fetchGrade and fetchTranscript now return null for an ungraded or unstarted trial, and the grade no longer gates the page."
-    method: "Dependency-only: searched the body for fetchGrade, fetchTranscript, loading trial, not available yet, gatingQueries and useWorkspace; no hits. The note was not otherwise re-read."
+  - by: "codex/benchmark-step-manifest-review"
+    at: "2026-10-12T15:20:00Z"
+    details: "Documented the existing server-side transport logging boundary beside the retained-grading client fallback."
+    method: "Dependency-only: inspected the retained-grading fallback, its explicit UI diagnostic and api-transport connection logging; outcome classification was not re-verified."
+    status: unknown
+  - by: "codex/benchmark-grading-evidence"
+    at: "2026-10-12T13:44:03Z"
+    details: "Historical repair fills absent criterion descriptions and reasoning without replacing scores or admitting invalid evidence."
+    method: "Read the amended verifier-details-backfill paragraph against the repair selection, immutable companion loader and idempotence tests; no full outcome audit."
+    status: pass
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
     status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T14:20:00Z"
@@ -1241,7 +1251,7 @@ exceed `MAX_DETAILS_BYTES`, since ingest scrubs each copy in full before it cuts
 `MAX_TEXT_BYTES`. The same holds one step later, for every format: `parse_reward_details`
 raised `UnicodeEncodeError` on a lone surrogate in any grader text (a judge's emoji cut in
 half), and a NUL would have failed the row's insert. Such text is refused, never rewritten:
-`_bounded`, the criterion id and the dimension name each raise `InvalidRewardDetails`, so the
+`bounded_reward_text`, the criterion id and the dimension name each raise `InvalidRewardDetails`, so the
 trial keeps its reward and stores no criteria. Cleaning the text instead was tried and
 dropped: removing a NUL after the scrub could rejoin a key the scrubber had not matched, and
 could turn an error made of such characters into no error. PinchBench's
@@ -1259,13 +1269,16 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
-The verifier panel still prefers the RewardKit file. When the trial has none, it rebuilds the
-same document from the stored criterion rows the trial read already carries
-(`rewardDetailsFromCriteria`), so ingestion is the single path for every other format. A stored
-criterion that errored was never judged: it becomes the dimension's note, not a failed criterion.
+Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
+Retained reads stop at the first present report in each verifier directory, including malformed or oversized reports, matching ingestion precedence. Criterion text uses the shared bounded ingestion representation; blank errors do not mark scored criteria as errored.
+Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
+The verifier panel reads the registered retained report through `grading-details` and merges
+indexed criterion rows beneath it. Errored criteria become dimension notes. Task-declared
+judge defaults are not reported as the model that judged an attempt, across ingest, repair,
+and retained reads.
 
 `ge-ingest verifier-details-backfill [--job-id] [--limit] [--after] [--dry-run]` stores criteria for
-attested, non-failed trials that have none. A worker-local tree is re-attested before and
+attested, non-failed trials that have none or lack criterion descriptions or reasoning. It loads task companions through the trial’s pinned task version and passes that tree directly to report collection, so archive restoration to a layered digest does not break the historical task reference. It adds missing rows, and fills missing text only when the recorded score and error agree; existing scores and text stay unchanged. A worker-local tree is re-attested before and
 after the read, as the no-answer repair does. A tree the API fetched from the lane bucket
 cannot be re-attested that way, because the batch attestation inspects the worker's two-phase
 layout and the API holds one phase tree. It is trusted by content address instead: it was
@@ -1294,7 +1307,7 @@ store. Each trial commits on its own. A trial that raises is rolled back, report
 and passed over, and the command exits 1. If the rollback itself fails the session is gone, so
 the run stops there and names that trial as the place to resume from. With `--limit`, the report names the last trial it
 considered, and `--after` resumes from it, so skipped trials cannot pin every page to the same
-rows.
+rows. The command contract includes missing-row insertion and text repair on existing rows. A full restart can reconsider reports with unavailable text; programmatic checks remain eligible because their retained reports can contain inline descriptions.
 
 ## Custom benchmarks alongside (2026-09-30)
 

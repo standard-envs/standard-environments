@@ -10,6 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
+from ge_okf.attestations import (
+    ATTESTATIONS_DIR,
+    AttestationRecord,
+    load_attestations,
+    parse_records,
+)
 from ge_okf.parser import OKFParser, ParserError
 
 
@@ -366,6 +372,45 @@ def _coverage_rules_at_revision(
         return _coverage_index(snapshot_okf, snapshot_root)
 
 
+def _record_key(record: AttestationRecord) -> tuple[object, ...]:
+    """What makes a record the same stamp when it is read from two revisions."""
+    return (
+        record.note,
+        record.by,
+        record.at,
+        record.kind,
+        record.status,
+        record.method,
+    )
+
+
+def _base_records(
+    workspace_root: Path, merge_base: str, folder: str
+) -> set[tuple[object, ...]]:
+    """Every stamp the attestation files held at the merge base, so a copied or
+    renamed file brings no old record in as new."""
+    listed = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", "-z", merge_base, "--", f"{folder}/"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+    )
+    keys: set[tuple[object, ...]] = set()
+    for repo_path in _decode_git_paths(listed.stdout):
+        if not repo_path.endswith(".yaml"):
+            continue
+        shown = subprocess.run(
+            ["git", "show", f"{merge_base}:{repo_path}"],
+            cwd=workspace_root,
+            capture_output=True,
+            check=False,
+        )
+        if shown.returncode == 0:
+            held, _ = parse_records(shown.stdout.decode(errors="replace"), repo_path)
+            keys.update(_record_key(old) for old in held)
+    return keys
+
+
 def check_impact(
     okf_root: str | Path,
     *,
@@ -394,15 +439,35 @@ def check_impact(
     current_coverage = _coverage_index(target, workspace)
     base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
     known_concepts = current_coverage.concept_paths | base_coverage.concept_paths
-    changed_concepts = frozenset(path for path in changed if path in known_concepts)
+    folder = (okf_relative / ATTESTATIONS_DIR).as_posix()
+    attestation_files = frozenset(
+        path
+        for path in changed
+        if path.startswith(f"{folder}/") and path.endswith(".yaml")
+    )
+    # A note a record the PR adds names counts as updated, as an edit to it does.
+    changed_files = {(workspace / path).resolve() for path in attestation_files}
+    held = _base_records(workspace, merge_base, folder) if changed_files else set()
+    attested = frozenset(
+        record.note
+        for record in load_attestations(target)[0]
+        if (target.parent / record.source_file).resolve() in changed_files
+        and _record_key(record) not in held
+    )
+    changed_concepts = frozenset(path for path in changed if path in known_concepts) | (
+        attested & known_concepts
+    )
     rules = current_coverage.rules
     base_rules = base_coverage.rules
     all_rules = rules + base_rules
     source_changes = tuple(
         path
         for path in changed
-        if path not in known_concepts
-        or any(_rule_matches(path, rule) for rule in all_rules)
+        if path not in attestation_files
+        and (
+            path not in known_concepts
+            or any(_rule_matches(path, rule) for rule in all_rules)
+        )
     )
 
     missing: list[MissingConceptUpdate] = []

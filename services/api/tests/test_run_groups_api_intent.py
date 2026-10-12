@@ -1595,6 +1595,45 @@ async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
 
 
+async def test_a_docker_task_whose_publish_started_is_held_on_the_docker_lane(
+    client, session, users, monkeypatch
+) -> None:
+    """A held Docker task is created on the Docker lane, not rewritten to gcpbatch."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "docker", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        return [
+            ("docker", {}),
+            ImagePublishPending(
+                dataset="example",
+                workflow_id="dataset-images/plain/example",
+                run_id="run-7",
+                environment_kwargs={},
+                environment="docker",
+            ),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="docker-held-task")
+    request["run"]["sandbox"] = {"provider": "docker"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    held: dict[UUID, bool] = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        assert job.environment == "docker"
+        held.setdefault(job.task_id, job.wait_reason == "image_publish")
+    assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
+
+
 # --- 427: defer the gcpbatch registry liveness probe to the worker ----------
 
 

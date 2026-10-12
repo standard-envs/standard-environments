@@ -121,6 +121,7 @@ weight = 2.0
         "task_toml": expected_task_toml,
         "criteria": {
             "aggregation": "weighted_mean",
+            "rubric_documents": [],
             "criteria": [
                 {
                     "id": "quality",
@@ -144,6 +145,7 @@ weight = 2.0
                         "optional": False,
                     },
                     "shared": False,
+                    "editable": True,
                 }
             ],
         },
@@ -935,3 +937,43 @@ def test_a_rootless_multi_step_bundle_projects_its_first_declared_step(
     )
 
     assert instruction == "Step a.\n"
+
+
+@pytest.mark.parametrize(
+    "path,content,structured",
+    [
+        (
+            "tests/grading_config.json",
+            '{"verifiers":[{"verifier_id":"city","verifier_values":'
+            '{"criteria":"States RMS is 1.00"}}]}',
+            True,
+        ),
+        ("tests/rubric.md", "# Rubric\nStates RMS is 1.00", False),
+        (
+            "steps/research/tests/rubrics.json",
+            '[{"rubric_text":"States RMS is 1.00"}]',
+            False,
+        ),
+    ],
+)
+async def test_layered_workspace_fetches_native_rubric_blobs(
+    client, session, users, bundle_storage, tmp_path, path, content, structured
+):
+    """The manifest selection must fetch every source the projection reads."""
+    root = write_bundle(tmp_path / "native-workspace")
+    source = root / path
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(content)
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    ingested = await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    await session.flush()
+    response = await client.get(
+        f"/tasks/{ingested.task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 200, response.text
+    projection = response.json()["criteria"]
+    if structured:
+        assert projection["criteria"][0]["statement"] == "States RMS is 1.00"
+    else:
+        assert projection["rubric_documents"] == [{"path": path, "content": content}]

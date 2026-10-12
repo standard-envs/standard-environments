@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-12T00:14:40.253483+00:00"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "codex/benchmark-step-manifest-review"
+    at: "2026-10-12T15:20:00Z"
+    details: "The retained-grading client catch now explains its existing logging boundary; no identity or bridge behavior changed."
+    method: "Dependency-only: searched bridge, transport and trial-stream references and read api-transport logging; WorkOS login and the rest of this runbook were not re-verified."
+    status: unknown
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:40Z"
     details: "Create with tasks (2026-10-12): the custom benchmark routes section says a create carrying tasks validates their ownership against the caller."

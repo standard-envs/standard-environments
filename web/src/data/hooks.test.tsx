@@ -1735,6 +1735,7 @@ describe("useWorkspace with a trial that has no grade or transcript", () => {
     return Wrapper;
   }
 
+  /** Stubs the trial detail with `wire` (read on every request) and a hidden stream. */
   function serveTrial(wire: Record<string, unknown>) {
     // A hidden stream (404) is the stream's own absence; resolving would make the hook reconnect in a loop.
     vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
@@ -1785,6 +1786,81 @@ describe("useWorkspace with a trial that has no grade or transcript", () => {
     expect(mounted.result.current.error).toBeNull();
     expect(mounted.result.current.resources.grade).toBeUndefined();
     expect(mounted.result.current.resources.transcript).toBeUndefined();
+  });
+});
+
+describe("useWorkspace grade and queued polling", () => {
+  /** Mirrors providers.tsx (retry: 1); a rejected query then stays pending through its retry. */
+  function retryingWrapper() {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 600_000, gcTime: 0, staleTime: 0 } },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    return Wrapper;
+  }
+
+  /** Serves whatever trial `current()` returns at request time, and a hidden stream. */
+  function serveCurrent(current: () => Record<string, unknown>) {
+    vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
+      new streamApi.TrialStreamError("no stream", 404, false),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const wire = current();
+        return String(input).endsWith(`/trials/${wire.trial_id}`)
+          ? Response.json(wire)
+          : new Response(JSON.stringify({ detail: "not found" }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+      }),
+    );
+  }
+
+  it("settles while a failing grade request is still retrying", async () => {
+    const wire = failedTrialWire();
+    serveCurrent(() => wire);
+    vi.spyOn(api, "fetchGrade").mockRejectedValue(new Error("grade service down"));
+    const mounted = renderHook(
+      () => useWorkspace(undefined, wire.trial_id as string, intents, "dev-admin"),
+      { wrapper: retryingWrapper() },
+    );
+
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    expect(mounted.result.current.resources.transcript?.status).toBe("error");
+    expect(mounted.result.current.resources.grade).toBeUndefined();
+  });
+
+  it("polls a queued trial until it starts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let wire = failedTrialWire({
+        started_at: null,
+        finished_at: null,
+        attempt_outcome: null,
+        rewards: [],
+      });
+      serveCurrent(() => wire);
+      const mounted = renderHook(
+        () => useWorkspace(undefined, wire.trial_id as string, intents, "dev-admin"),
+        { wrapper: retryingWrapper() },
+      );
+      await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+      expect(mounted.result.current.resources.transcript).toBeUndefined();
+
+      wire = { ...wire, started_at: "2026-08-19T10:00:00Z" };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      await waitFor(() =>
+        expect(mounted.result.current.resources.transcript?.status).toBe("running"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

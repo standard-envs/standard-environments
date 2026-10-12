@@ -925,6 +925,9 @@ export function useForkComparison(
  * place modules requiring them. The host makes that mismatch visible instead
  * of silently rendering an empty panel.
  */
+/** How often a queued trial's transcript is re-read until the trial starts. */
+const TRANSCRIPT_QUEUED_POLL_MS = 5_000;
+
 export function useWorkspace(
   taskId: string | undefined,
   trialId: string | undefined,
@@ -1026,7 +1029,7 @@ export function useWorkspace(
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
     queryFn: async () => {
       const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
-      // A trial that never started has no transcript yet; that is absence, not an error.
+      // A queued trial has no transcript yet; that is absence, not an error.
       if (recorded === null) return null;
       // `fetchTranscript` returns authoritative run metadata with an empty
       // timeline: the trials API promotes rewards, never ATIF steps. The
@@ -1059,6 +1062,8 @@ export function useWorkspace(
       };
     },
     enabled: Boolean(recordedTrialId),
+    // A queued trial is polled until it starts, so the page leaves "queued" by itself.
+    refetchInterval: (query) => (query.state.data === null ? TRANSCRIPT_QUEUED_POLL_MS : false),
   });
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),

@@ -37,3 +37,9 @@ describe("criterionForGrade", () => {
     expect(criterionForGrade([only], { criterionId: "c2", dimension: "reward" })).toBeUndefined();
   });
 });
+
+it("labels native aggregation for every task inspector", async () => {
+  const { aggregationLabel } = await import("./criterion-key");
+  expect(aggregationLabel("reported")).toBe("verifier-defined scoring");
+  expect(aggregationLabel("weighted_mean")).toBe("weighted_mean");
+});

@@ -7841,6 +7841,71 @@ async def test_submit_task_job_holds_a_pending_image_publish(
     assert job.wait_reason == "image_publish"
 
 
+async def test_a_replay_during_an_image_publish_hold_returns_the_held_job(
+    api_app, session, task
+) -> None:
+    """The held job stores only the images frozen at submit, so a replay whose images
+    now resolve in full is the same request, not an incompatible sandbox."""
+    frozen = "docker.io/acme/env@sha256:" + "e" * 64
+    published = "us-east1-docker.pkg.dev/p/ge/x@sha256:" + "a" * 64
+    submit = dict(
+        meter=api_app.state.services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    held = await submit_task_job(
+        session,
+        task,
+        environment_kwargs={"images": {frozen: frozen}},
+        image_publish_workflow_id="dataset-images/plain/example",
+        **submit,
+    )
+
+    replay = await submit_task_job(
+        session,
+        task,
+        environment_kwargs={"images": {frozen: frozen, "x:1": published}},
+        **submit,
+    )
+
+    assert replay.job_id == held.job_id
+
+
+async def test_a_replay_during_a_hold_cannot_change_a_frozen_digest(
+    api_app, session, task
+) -> None:
+    """Only image references the held job lacks may be added; a changed digest it
+    already froze is a different sandbox."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    frozen = "docker.io/acme/env@sha256:" + "e" * 64
+    other = "docker.io/acme/env@sha256:" + "f" * 64
+    submit = dict(
+        meter=api_app.state.services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    await submit_task_job(
+        session,
+        task,
+        environment_kwargs={"images": {frozen: frozen}},
+        image_publish_workflow_id="dataset-images/plain/example",
+        **submit,
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="sandbox"):
+        await submit_task_job(
+            session,
+            task,
+            environment_kwargs={"images": {frozen: other}},
+            **submit,
+        )
+
+
 async def test_a_gcpbatch_job_keeps_its_tasks_declared_gpus(
     api_app, session, task
 ) -> None:
@@ -8088,6 +8153,46 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
     assert job.environment_kwargs == {"project_id": "p", "region": "r"}
     assert job.wait_reason == "image_publish"
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
+
+
+async def test_a_docker_job_whose_publish_started_is_held_on_the_docker_lane(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """The held row keeps the lane and the images the pending exception carries."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    frozen = "docker.io/acme/env@sha256:" + "e" * 64
+
+    async def pending(*_a, **_k):
+        raise ImagePublishPending(
+            dataset="example",
+            workflow_id="dataset-images/plain/example",
+            run_id="run-7",
+            environment_kwargs={"images": {frozen: frozen}},
+            environment="docker",
+        )
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "sandbox": {"provider": "docker"},
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.environment == "docker"
+    assert job.environment_kwargs == {"images": {frozen: frozen}}
+    assert job.wait_reason == "image_publish"
 
 
 async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(

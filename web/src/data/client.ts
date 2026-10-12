@@ -1408,7 +1408,8 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
   return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
 }
 
-/** Load a trial transcript with its retained task identity; null when the trial never started. */
+/** Load a trial transcript with its retained task identity; null while the trial is still
+    queued, never for one that ended (a failure before start keeps its error status). */
 export async function fetchTranscript(
   trialId: string,
   devUserId?: string,
@@ -1419,8 +1420,10 @@ export async function fetchTranscript(
      no metered cost exists. Requiring it here told the principal his first
      successful antigravity trial was "not available yet", forever
      (2026-08-26). Only a missing start time means not-yet. */
-  if (trial.started_at === null) return null;
-  const started = Date.parse(trial.started_at);
+  const failed = Boolean(trial.exception_type) || trial.attempt_outcome === "failed";
+  if (trial.started_at === null && !failed && trial.finished_at === null) return null;
+  const startedAt = trial.started_at ?? trial.finished_at ?? new Date(0).toISOString();
+  const started = Date.parse(startedAt);
   const finished = trial.finished_at ? Date.parse(trial.finished_at) : started;
   return {
     trialId: trial.trial_id,
@@ -1434,15 +1437,14 @@ export async function fetchTranscript(
     modelProvider: trial.model_provider,
     credentialSource: trial.credential_source,
     judge: trial.judge,
-    status:
-      trial.exception_type || trial.attempt_outcome === "failed"
+    status: failed
         ? "error"
         : trial.finished_at
           ? "complete"
           : "running",
     attemptFailure: trial.attempt_failure ?? null,
     canAnalyze: trial.can_analyze,
-    startedAt: trial.started_at,
+    startedAt,
     durationMs: Math.max(0, finished - started),
     costUsd: trial.cost_usd,
     costMeasurementSource: trial.cost_measurement_source,

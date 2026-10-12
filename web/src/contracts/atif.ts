@@ -243,6 +243,8 @@ export interface GateResult {
 
 /** One trial's verifier output, exactly as the two files carry it. */
 export interface VerifierArtifacts {
+  readonly detailsError?: string | null;
+  readonly evidenceInvalid?: boolean;
   readonly trialId: string;
   /** The task's declared grading method, not proof of which checks ran. */
   readonly gradingType?: string | null;

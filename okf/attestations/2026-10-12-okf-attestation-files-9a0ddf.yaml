@@ -1,0 +1,56 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new Attestation files section against attestations.py (the record contract), validator.validate_attestations, impact.check_impact, graph._clock and the trust-tier branch, and the new tests, which fail with each half removed. Only that section was re-read."
+  details: "Attestation files (2026-10-12): the section replaces the dependency-only paragraph and says where stamps go, what the records are, and how validate, impact, the trust tier and the drift clock read them."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trust_tier sentence against graph.py (the trust-tier branch, _clock) and attestations.load_attestations. Only that passage was re-read."
+  details: "Trust tier and timestamp now also read attestation records."
+- note: "okf/schemas/okf-frontmatter-v02.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the new attestation-files section in knowledge-integrity.md. Only that sentence was re-read."
+  details: "A PR may record a stamp in an attestation file instead of the note's verified."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for rule 2, false attestation, OKF rule and cheat; only a citation of OKF rule 3 matches, and rule 3 is unchanged. The rest of the note was not re-read."
+  details: "CLAUDE.md OKF rule 2 now points stamps at attestation files; the note cites OKF rule 3 only."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/okf-attestation-files"
+  at: "2026-10-12T13:33:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Attestation files section and maintenance step 6 against the review round's changes: ATT-002 dropped from validate (attest refuses a missing note), the file name gains a hash of the branch name, and note ids are relative to the repository root. Only that section and step 6 were re-read."
+  details: "Review round 1 (2026-10-12): validate no longer reports a record for a renamed note; step 6 says stamps go in attestation files and the resolve script is for old-style edits."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/lane5"
+  at: "2026-10-12T14:18:51Z"
+  kind: reread
+  status: pass
+  method: "Read the Attestation files section against attestations.py (attestation_path, parse_records), cli.py attest_cmd (blank by, parsed-note and symlink refusals) and impact.py (_base_records); the eight new test_attestations tests fail on 7961cb98c and pass here. The rest of the note was not re-read."
+  details: "Review round 2: the file name carries a hash; attest refuses a blank author, non-notes and symlinks; impact counts only records new since the merge base."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/lane5"
+  at: "2026-10-12T14:38:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Attestation files section against attestations.py (attestation_path reuse, symlink skip) and impact.py (_base_records over every attestation file at the merge base, yaml-only exclusion); four new test_attestations tests fail on fcc2d173c and pass here. Passages outside that section were not re-read."
+  details: "Review round 3: impact compares against all base records; symlinked attestation files are not read; a branch keeps one file."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/lane5"
+  at: "2026-10-12T14:52:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attestations.py (_faults prefix rule, load_attestations folder check) and cli.py attest_cmd; two new test_attestations tests fail on d05be467e and pass here. The rest of the note was not re-read."
+  details: "Review round 4: a symlinked attestations folder is not read; a reread method may not start Dependency-only:."

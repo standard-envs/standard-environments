@@ -51,7 +51,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
@@ -155,9 +155,9 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
-    TASK_COMPANION_FILES,
     InvalidVerifierDetails,
     collect_verifier_details,
+    companion_patterns,
 )
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
@@ -605,6 +605,7 @@ async def _task_trees(
     if job is None or storage is None:
         return {}
     trees: dict[str, TaskPath] = {}
+    patterns = companion_patterns()
     for task in job.harbor_job_config.get("tasks") or []:
         path = task.get("path") if isinstance(task, Mapping) else None
         digest = task_reference_digest(path) if isinstance(path, str) else None
@@ -614,8 +615,8 @@ async def _task_trees(
             tree = await load_manifest_tree(
                 storage,
                 digest,
-                TASK_COMPANION_FILES,
-                caps=dict.fromkeys(TASK_COMPANION_FILES, MAX_COMPANION_BYTES),
+                patterns,
+                caps=dict.fromkeys(patterns, MAX_COMPANION_BYTES),
             )
         except (OSError, ValueError, LayerManifestError) as exc:
             logger.warning("task %s unreadable for details: %s", digest, exc)
@@ -656,25 +657,33 @@ def _collect_reward_details[P: TaskPath](
     *,
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
+    task_tree: TaskPath | None = None,
 ) -> dict[str, Any] | None:
     """Read root and step details, in any registered format, by TrialReward's names."""
     verifiers = [
         trial_dir / "verifier",
         *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
     ]
-    task_dir = _task_dir(trial_dir, task_trees or {}, task_bundle_root)
+    task_dir = (
+        task_tree
+        if task_tree is not None
+        else _task_dir(trial_dir, task_trees or {}, task_bundle_root)
+    )
     found = False
     collected: dict[str, Any] = {}
     for verifier in verifiers:
+        prefix = None if verifier.parent == trial_dir else verifier.parent.name
+        companion_root = (
+            task_dir / "steps" / prefix if task_dir is not None and prefix else task_dir
+        )
         try:
-            document = collect_verifier_details(verifier, task_dir=task_dir)
+            document = collect_verifier_details(verifier, task_dir=companion_root)
         except InvalidVerifierDetails:
             logger.warning("invalid verifier details at %s", verifier)
             return {}
         if document is None:
             continue
         found = True
-        prefix = None if verifier.parent == trial_dir else verifier.parent.name
         try:
             merge_reward_detail_document(collected, document, prefix)
         except InvalidRewardDetails:
@@ -2095,6 +2104,11 @@ async def storable_criterion_rows(
     return rows
 
 
+def criterion_row_values(trial_id: UUID, row: CriterionResult) -> dict[str, Any]:
+    """Database values for a validated criterion from ingest or historical repair."""
+    return {"trial_id": trial_id, **asdict(row), "status": row.status.value}
+
+
 async def _ingest_criterion_results(
     session: AsyncSession,
     trial_id: UUID,
@@ -2126,27 +2140,7 @@ async def _ingest_criterion_results(
     if rows:
         await session.execute(
             sa.insert(TrialCriterionResult),
-            [
-                {
-                    "trial_id": trial_id,
-                    "dimension": row.dimension,
-                    "criterion_id": row.criterion_id,
-                    "criterion_name": row.criterion_name,
-                    "score": row.score,
-                    "weight": row.weight,
-                    "passed": row.passed,
-                    "raw": row.raw,
-                    "reasoning": row.reasoning,
-                    "description": row.description,
-                    "status": row.status.value,
-                    "error": row.error,
-                    "attempts": row.attempts,
-                    "kind": row.kind,
-                    "judge_agent": row.judge_agent,
-                    "judge_model": row.judge_model,
-                }
-                for row in rows
-            ],
+            [criterion_row_values(trial_id, row) for row in rows],
         )
 
 

@@ -3,18 +3,27 @@ against tree bodies recorded from GitHub on 2026-10-10."""
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import io
 import json
 import tarfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
 import pytest
 
+from ge_core import repo_tasks
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, TreeEntry
-from ge_core.repo_tasks import TaskFolder, folder_files, packed, task_folders
+from ge_core.repo_tasks import (
+    FILES_IN_FLIGHT,
+    TaskFolder,
+    bounded,
+    folder_files,
+    packed,
+    task_folders,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github-app-2026-10-10"
 CONFIG = GithubAppConfig(
@@ -201,6 +210,188 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
         async for _ in stream:
             assert closed == []
     assert closed == ["task.toml"]
+
+
+@pytest.mark.parametrize("window", [1, 2, FILES_IN_FLIGHT])
+async def test_a_folder_reads_several_files_from_github_at_once(
+    window: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub's answers for the next files start while one file streams, so a folder of
+    many small files waits a round trip per batch, never past FILES_IN_FLIGHT."""
+    live: set[str] = set()
+    peak = 0
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Two chunks a round trip apart, counting the reads open at once."""
+        nonlocal peak
+        live.add(file.path)
+        peak = max(peak, len(live))
+        try:
+            await asyncio.sleep(0.01)
+            yield b"x"
+            await asyncio.sleep(0.01)
+            yield b"y"
+        finally:
+            live.discard(file.path)
+
+    monkeypatch.setattr(repo_tasks, "FILES_IN_FLIGHT", window)
+    files = [entry(f"f{i}", size=2) for i in range(20)]
+    data = await _collect(packed(files, read))
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
+        assert archive.getnames() == [file.path for file in files]
+    assert peak == window and live == set()
+
+
+def _tracked() -> tuple[
+    set[str], set[str], Callable[[TreeEntry], AsyncGenerator[bytes]]
+]:
+    """A reader recording which reads began and which were closed; f2 is short."""
+    started: set[str] = set()
+    closed: set[str] = set()
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte, none for f2, and a record of its start and close."""
+        started.add(file.path)
+        try:
+            await asyncio.sleep(0)
+            yield b"" if file.path == "f2" else b"x"
+        finally:
+            closed.add(file.path)
+
+    return started, closed, read
+
+
+async def test_a_failed_read_closes_every_read_already_started() -> None:
+    """A refusal mid-folder releases every GitHub answer opened ahead of it."""
+    started, closed, read = _tracked()
+    files = [entry(f"f{i}") for i in range(FILES_IN_FLIGHT + 4)]
+    with pytest.raises(ValueError, match="f2 is not the 1 bytes"):
+        await _collect(packed(files, read))
+    assert len(started) > 3 and closed == started
+
+
+async def test_a_pack_stopped_at_a_header_closes_every_read_started() -> None:
+    """A consumer that stops after the first header leaves no GitHub answer open."""
+    started, closed, read = _tracked()
+    stream = packed([entry(f"f{i}", size=4096) for i in range(4)], read)
+    assert await anext(stream)
+    await stream.aclose()
+    assert started and closed == started
+
+
+async def test_a_pack_cancelled_as_a_read_opens_closes_it_at_once() -> None:
+    """Cancelled just after GitHub's first chunk arrives but before the pack resumes,
+    the read is closed then, not later by the garbage collector."""
+    started: set[str] = set()
+    closed: set[str] = set()
+    opened = asyncio.Event()
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte after a round trip, signalling the moment it is ready."""
+        started.add(file.path)
+        try:
+            await asyncio.sleep(0.01)
+            opened.set()
+            yield b"x"
+        finally:
+            closed.add(file.path)
+
+    async def consume() -> None:
+        """Drain the pack."""
+        await _collect(packed([entry("f0")], read))
+
+    task = asyncio.create_task(consume())
+    await opened.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == started == {"f0"}
+
+
+async def test_a_github_error_opening_a_file_ahead_reaches_the_import_unchanged() -> (
+    None
+):
+    """A read that GitHub refuses before its first chunk raises its own error, which the
+    import retries or reports, and every other read opened ahead is closed."""
+    started: set[str] = set()
+    closed: set[str] = set()
+    refused = httpx.HTTPStatusError(
+        "503",
+        request=httpx.Request("GET", "https://api.github.com"),
+        response=httpx.Response(503),
+    )
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """One byte, but GitHub answers 503 for f3."""
+        started.add(file.path)
+        try:
+            await asyncio.sleep(0.01)
+            if file.path == "f3":
+                raise refused
+            yield b"x"
+        finally:
+            closed.add(file.path)
+
+    files = [entry(f"f{i}") for i in range(FILES_IN_FLIGHT + 4)]
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await _collect(packed(files, read))
+    assert raised.value is refused
+    assert "f3" in started and closed == started
+
+
+async def test_folders_packing_at_once_share_one_github_bound() -> None:
+    """Concurrent folders, and concurrent imports, never hold more GitHub reads open
+    than one shared bound, and they all finish."""
+    live = 0
+    peak = 0
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Two chunks a round trip apart, counting reads open across every folder."""
+        nonlocal live, peak
+        live += 1
+        peak = max(peak, live)
+        try:
+            await asyncio.sleep(0.005)
+            yield b"x"
+            await asyncio.sleep(0.005)
+            yield b"y"
+        finally:
+            live -= 1
+
+    slots = asyncio.Semaphore(5)
+    folders = [[entry(f"{n}/f{i}", size=2) for i in range(12)] for n in range(4)]
+    packs = await asyncio.gather(
+        *(_collect(packed(files, bounded(read, slots))) for files in folders)
+    )
+    assert all(packs) and peak == 5 and live == 0
+
+
+async def test_a_failed_or_cancelled_folder_gives_back_its_github_slots() -> None:
+    """Reads closed by a refusal or a cancel free their shared slots, so the next
+    folder on the worker can still take every slot."""
+    slots = asyncio.Semaphore(3)
+    held = asyncio.Event()
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Short for f1; waits forever on g files once all three slots are held."""
+        if file.path.startswith("g"):
+            held.set()
+            await asyncio.Event().wait()
+        yield b"" if file.path == "f1" else b"x"
+
+    with pytest.raises(ValueError, match="f1 is not the 1 bytes"):
+        await _collect(packed([entry(f"f{i}") for i in range(6)], bounded(read, slots)))
+    stuck = asyncio.create_task(
+        _collect(packed([entry(f"g{i}") for i in range(6)], bounded(read, slots)))
+    )
+    await held.wait()
+    stuck.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stuck
+    assert slots._value == 3
+    async with asyncio.timeout(1):
+        for _ in range(3):
+            await slots.acquire()
 
 
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
