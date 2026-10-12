@@ -181,6 +181,9 @@ export async function fetchPluginRunFiles(analysisId: string, signal?: AbortSign
 }
 
 /** One kept file's bytes and the name to save it under. */
+// Fetched, not linked (Gitar, PR 883, edge case): a plain link cannot carry the switcher's
+// identity header (lib/download.ts), trial trace downloads do the same, and Chrome keeps
+// a large Blob on disk rather than in the tab's memory.
 export async function fetchPluginRunFile(
   analysisId: string,
   path: string,

@@ -487,24 +487,32 @@ def harbor_trajectory(
     scratch: Path,
 ) -> Path | None:
     """The ATIF trajectory Harbor's own *agent* writes from one trace file, linked into
-    a fresh logs folder at *place*; None when it writes none. The caller removes it."""
+    a fresh logs folder at *place*; None when it writes none. The caller removes a
+    returned one; any other path removes the folder here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
 
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
-    linked = logs / place / path.name
-    linked.parent.mkdir(parents=True, exist_ok=True)
-    os.link(path, linked, follow_symlinks=False)
-    info = linked.lstat()
-    if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
-        raise ValueError("not the file that was checked")
-    made = AgentFactory.get_agent_class(AgentName(agent))(
-        logs_dir=logs, model_name=model
-    )
-    made.populate_context_post_run(AgentContext())
-    out = logs / "trajectory.json"
-    return out if out.is_file() else None
+    try:
+        linked = logs / place / path.name
+        linked.parent.mkdir(parents=True, exist_ok=True)
+        os.link(path, linked, follow_symlinks=False)
+        info = linked.lstat()
+        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+            raise ValueError("not the file that was checked")
+        made = AgentFactory.get_agent_class(AgentName(agent))(
+            logs_dir=logs, model_name=model
+        )
+        made.populate_context_post_run(AgentContext())
+        out = logs / "trajectory.json"
+        if out.is_file():
+            return out
+    except BaseException:
+        shutil.rmtree(logs, ignore_errors=True)
+        raise
+    shutil.rmtree(logs, ignore_errors=True)
+    return None
 
 
 async def store_traces(

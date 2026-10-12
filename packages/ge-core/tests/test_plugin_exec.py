@@ -1148,6 +1148,36 @@ async def test_each_rollout_is_kept_with_harbors_own_trajectory_beside_it(
     assert trajectory["schema_version"].startswith("ATIF") and trajectory["steps"]
 
 
+@pytest.mark.parametrize("wrong_inode", [False, True])
+def test_harbor_leaves_no_scratch_when_it_hands_back_no_trajectory(
+    tmp_path: Path, wrong_inode: bool
+) -> None:
+    """Gitar (PR 883): a rollout Harbor writes nothing for, or one that fails the inode
+    check, leaves no `harbor-*` folder (and no link to the raw rollout) in /work."""
+    from ge_core.plugin_exec import harbor_trajectory
+
+    rollout = tmp_path / "rollout-empty.jsonl"
+    rollout.write_text("")
+    info = rollout.stat()
+    identity = (info.st_dev, info.st_ino + 1 if wrong_inode else info.st_ino)
+    scratch = tmp_path / "work"
+    scratch.mkdir()
+
+    try:
+        made = harbor_trajectory(
+            rollout,
+            identity,
+            agent="codex",
+            place="sessions/run",
+            model="gpt-6-luna",
+            scratch=scratch,
+        )
+    except ValueError:
+        made = None
+
+    assert made is None and list(scratch.iterdir()) == []
+
+
 async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:
     """Codex (PR 883): an API-key run's key, echoed into a rollout and its name, never
     reaches the bucket."""
