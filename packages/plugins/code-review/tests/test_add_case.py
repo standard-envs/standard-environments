@@ -31,6 +31,11 @@ def _load(name: str, path: Path):
 ADD = _load("code_review_add_case", PACKAGE / "generator" / "add_case.py")
 
 
+def _mine(*args, merged: bool = True, **kwargs):
+    """ADD.mine for a pull request GitHub reports merged (or open, with merged=False)."""
+    return ADD.mine(*args, is_merged=lambda *_: merged, **kwargs)
+
+
 def _private_root(tmp_path: Path) -> Path:
     """A code_review_private checkout holding the files add_case reads and writes."""
     root = tmp_path / "private-repo"
@@ -89,9 +94,12 @@ class FakeMiner:
         elif stage == "register":
             slug = json.loads((folder / "case.json").read_text())["slug"]
             with (self.root / "src/targets/cases.toml").open("a", encoding="utf-8") as f:
+                key = argv[argv.index("--repo") + 1]
                 f.write(
-                    f'\n[[cases]]\nslug = "{slug}"\nset = "dev"\ncontrol = false\nrepo = "ge"\n'
+                    f'\n[[cases]]\nslug = "{slug}"\nset = "dev"\ncontrol = false\nrepo = "{key}"\n'
                 )
+            with (self.root / ADD.MAPPING).open("a", encoding="utf-8") as f:
+                f.write(f"\n[cases.{slug}]\npull_request = 720\n")
             (self.root / "private/intents").mkdir(parents=True, exist_ok=True)
             intent = (GE_D02 / "intent.md").read_text(encoding="utf-8")
             (self.root / f"private/intents/{slug}.md").write_text(intent, encoding="utf-8")
@@ -109,7 +117,7 @@ def _miner(tmp_path: Path, comments: list | None = None) -> tuple[Path, FakeMine
 def test_a_mined_case_is_written_here_byte_for_byte_as_the_committed_ones(tmp_path):
     """Pull request 720 mined and written again reproduces generator/cases/ge-d02 exactly."""
     root, run = _miner(tmp_path)
-    golden = ADD.mine(720, GE_REPO, "ge-d02", root, run=run)
+    golden = _mine(720, GE_REPO, "ge-d02", root, run=run)
     assert golden["comments"]
     ge = tmp_path / "ge"
     done = ADD.write(720, GE_REPO, "ge-d02", root, ge, run=run)
@@ -125,7 +133,7 @@ def test_a_mined_case_is_written_here_byte_for_byte_as_the_committed_ones(tmp_pa
 def test_mine_rereads_the_pull_request_so_a_rules_fix_or_a_new_reply_counts(tmp_path):
     """Every run fetches main and the PR head and reruns all four stages: nothing stale is kept."""
     root, run = _miner(tmp_path)
-    ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
     fetch = run.calls[0]
     assert fetch[:3] == ["git", "-C", str(tmp_path / "ge.git")]
     assert "+refs/pull/720/head:refs/remotes/add-case/pull/720" in fetch
@@ -133,7 +141,7 @@ def test_mine_rereads_the_pull_request_so_a_rules_fix_or_a_new_reply_counts(tmp_
     assert stages == ["fetch", "draft", "first-review", "golden"]
     run.golden = {**run.golden, "comments": run.golden["comments"][:1]}
     run.calls.clear()
-    again = ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    again = _mine(720, GE_REPO, "ge-x720", root, run=run)
     assert len(again["comments"]) == 1
     stages = [c[c.index("targets.pr_cases") + 1] for c in run.calls if c[0] != "git"]
     assert stages == ["fetch", "draft", "first-review", "golden"]
@@ -150,11 +158,11 @@ def test_the_miner_runs_from_the_private_checkouts_src(tmp_path):
 def test_a_pull_request_that_is_already_a_case_keeps_its_slug(tmp_path):
     """Mining PR 720 as ge-x720 would rewrite case ge-d02's folder; it is refused untouched."""
     root, run = _miner(tmp_path)
-    ADD.mine(720, GE_REPO, "ge-d02", root, run=run)
+    _mine(720, GE_REPO, "ge-d02", root, run=run)
     before = (root / ADD.PR_CASES / "pr-720" / "case.json").read_bytes()
     run.calls.clear()
     with pytest.raises(ADD.CaseError, match="already case ge-d02"):
-        ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+        _mine(720, GE_REPO, "ge-x720", root, run=run)
     assert run.calls == []
     assert (root / ADD.PR_CASES / "pr-720" / "case.json").read_bytes() == before
 
@@ -163,13 +171,13 @@ def test_a_pull_request_with_no_accepted_finding_is_refused(tmp_path):
     """A case needs at least one golden issue for the judge to grade against."""
     root, run = _miner(tmp_path, comments=[])
     with pytest.raises(ADD.CaseError, match="no accepted review finding"):
-        ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+        _mine(720, GE_REPO, "ge-x720", root, run=run)
 
 
 def test_writing_twice_adds_one_bundle_row_and_refuses_the_existing_case(tmp_path):
     """Registration and the bundle row happen once; an existing GE case folder is not replaced."""
     root, run = _miner(tmp_path)
-    ADD.mine(720, GE_REPO, "ge-x720", root, run=run)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
     ge = tmp_path / "ge"
     ADD.write(720, GE_REPO, "ge-x720", root, ge, run=run)
     with pytest.raises(ADD.CaseError, match="already exists"):
@@ -193,6 +201,8 @@ def _public_source(tmp_path: Path, root: Path, private: bool = False) -> Path:
     """A sources.toml row for owner/voiceover and its registry row, private or not."""
     sources = tmp_path / "sources.toml"
     sources.write_text('["owner/voiceover"]\nkey = "vo"\nsource = "voiceover"\nmain = "main"\n')
+    with (root / ADD.MAPPING).open("a", encoding="utf-8") as f:
+        f.write(f'\n[repos.vo]\nclone = "{tmp_path / "ge.git"}"\n')
     with (root / ADD.REGISTRY).open("a", encoding="utf-8") as f:
         f.write(f'\n[repos.vo]\nprivate = {str(private).lower()}\nproject = "voiceover"\n')
         f.write('\n[[cases]]\nslug = "vo-x9"\nset = "dev"\ncontrol = false\nrepo = "vo"\n')
@@ -253,6 +263,77 @@ def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
     assert ADD.main([*args, "--private", str(root), "--public", str(tmp_path / "pub")]) == 2
 
 
+def test_an_open_pull_request_is_refused(tmp_path):
+    """A case is a merged change: an open PR's findings and code may still move."""
+    root, run = _miner(tmp_path)
+    with pytest.raises(ADD.CaseError, match="not merged"):
+        _mine(720, GE_REPO, "ge-x720", root, run=run, merged=False)
+    assert run.calls == []
+
+
+def test_write_is_bound_to_the_repository_the_case_was_mined_from(tmp_path):
+    """A --repo on write that differs from mine's is refused, so the registry names the source."""
+    root, run = _miner(tmp_path)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
+    sources = _public_source(tmp_path, root)
+    with pytest.raises(ADD.CaseError, match="was mined from davidbzyk/general-environments"):
+        ADD.write(720, "owner/voiceover", "ge-x720", root, None, run=run, sources=sources)
+
+
+def test_mine_refuses_a_pr_folder_recorded_for_another_source(tmp_path):
+    """pr-<n> folders are per number, so another source's PR 720 must not overwrite this one."""
+    root, run = _miner(tmp_path)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
+    sources = _public_source(tmp_path, root)
+    run.calls.clear()
+    with pytest.raises(ADD.CaseError, match="was mined from davidbzyk/general-environments"):
+        _mine(720, "owner/voiceover", "ge-x720", root, run=run, sources=sources)
+    assert run.calls == []
+
+
+def test_write_refuses_a_slug_registered_to_another_pull_request(tmp_path):
+    """An existing registry row for the slug must be this PR, or nothing is written."""
+    root, run = _miner(tmp_path)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
+    with (root / ADD.REGISTRY).open("a", encoding="utf-8") as f:
+        f.write('\n[[cases]]\nslug = "ge-x720"\nset = "dev"\ncontrol = false\nrepo = "ge"\n')
+    with (root / ADD.MAPPING).open("a", encoding="utf-8") as f:
+        f.write("\n[cases.ge-x720]\npull_request = 999\n")
+    bundle = (root / ADD.BUNDLE).read_bytes()
+    with pytest.raises(ADD.CaseError, match="pull request 999"):
+        ADD.write(720, GE_REPO, "ge-x720", root, tmp_path / "ge", run=run)
+    assert (root / ADD.BUNDLE).read_bytes() == bundle
+
+
+def test_a_public_source_is_registered_without_a_general_environments_case(tmp_path):
+    """A source without ge = true needs no --ge and writes no case folder here."""
+    root, run = _miner(tmp_path)
+    sources = _public_source(tmp_path, root)
+    (root / ADD.REGISTRY).write_text(
+        (root / ADD.REGISTRY).read_text().replace('slug = "vo-x9"', 'slug = "vo-old"')
+    )
+    _mine(720, "owner/voiceover", "vo-x720", root, run=run, sources=sources)
+    done = ADD.write(720, "owner/voiceover", "vo-x720", root, None, run=run, sources=sources)
+    assert any("registered vo-x720" in line for line in done)
+    bundle = tomllib.loads((root / ADD.BUNDLE).read_text(encoding="utf-8"))
+    assert {"slug": "vo-x720", "source": "voiceover", "golden": "pr-comments",
+            "pr": 720} in bundle["cases"]  # fmt: skip
+    assert not (tmp_path / "ge").exists()
+
+
+def test_a_refused_publish_leaves_the_public_tree_untouched(tmp_path):
+    """Both task folders are checked before either public copy is replaced."""
+    root = _private_root(tmp_path)
+    sources = _public_source(tmp_path, root)
+    (root / "evals/tasks/vo-x9").mkdir(parents=True)
+    public = tmp_path / "public"
+    (public / "evals/tasks/vo-x9").mkdir(parents=True)
+    (public / "evals/tasks/vo-x9/task.toml").write_text("old\n")
+    with pytest.raises(ADD.CaseError, match="regenerate the private evals first"):
+        ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
+    assert (public / "evals/tasks/vo-x9/task.toml").read_text() == "old\n"
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""
@@ -264,4 +345,4 @@ def test_a_repository_without_a_sources_row_is_refused(tmp_path):
     """A new source is a row in sources.toml, never a guess."""
     root, run = _miner(tmp_path)
     with pytest.raises(ADD.CaseError, match="no row in sources.toml"):
-        ADD.mine(1, "owner/unknown", "un-x1", root, run=run)
+        _mine(1, "owner/unknown", "un-x1", root, run=run)

@@ -36,6 +36,8 @@ MAPPING = Path("private/key/cases.private.toml")
 PR_CASES = Path("private/pr-cases")
 INTENTS = Path("private/intents")
 EVAL_FOLDERS = ("evals/tasks", "evals/team-tasks")
+# Written beside the miner's outputs: which repository the pr-<n> folder was mined from.
+MARKER = "add-case.json"
 # A slug names folders and TOML rows, so it is a plain name: no dots, separators or quotes.
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -60,6 +62,22 @@ def is_private_repo(repo: str) -> bool:
     if done.returncode != 0:
         raise CaseError(f"gh repo view {repo} failed: {done.stderr.strip()}")
     return bool(json.loads(done.stdout)["isPrivate"])
+
+
+def pr_is_merged(repo: str, pr: int) -> bool:
+    """Whether GitHub reports the pull request merged (asked with gh, signed in)."""
+    argv = ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "state"]
+    done = subprocess.run(argv, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise CaseError(f"gh pr view {pr} --repo {repo} failed: {done.stderr.strip()}")
+    return json.loads(done.stdout)["state"] == "MERGED"
+
+
+def _mined_from(folder: Path) -> str | None:
+    """The repository a pr-<n> folder was mined from; GE for folders mined before the marker."""
+    if (folder / MARKER).is_file():
+        return json.loads((folder / MARKER).read_text(encoding="utf-8"))["repo"]
+    return GE_REPO if (folder / "pr.json").is_file() else None
 
 
 def source_row(repo: str, sources: Path = SOURCES) -> dict:
@@ -100,17 +118,30 @@ def _clone(private: Path, key: str) -> Path:
     return path
 
 
-def mine(pr: int, repo: str, slug: str, private: Path, run: Run = run_command) -> dict:
+def mine(
+    pr: int,
+    repo: str,
+    slug: str,
+    private: Path,
+    run: Run = run_command,
+    is_merged: Callable[[str, int], bool] = pr_is_merged,
+    sources: Path = SOURCES,
+) -> dict:
     """Fetch, draft, list the first review and keep the accepted findings; returns golden.json.
 
     Every stage runs each time, so a new reply on the PR or a fix to pr_rules.toml is picked up.
     """
-    row = source_row(repo)
+    row = source_row(repo, sources)
     folder = private / PR_CASES / f"pr-{pr}"
+    mined_from = _mined_from(folder)
+    if mined_from not in (None, repo):
+        raise CaseError(f"pr-{pr} was mined from {mined_from}: another source's PR {pr}")
     if (folder / "case.json").is_file():
         mined = json.loads((folder / "case.json").read_text(encoding="utf-8")).get("slug")
         if mined != slug:
             raise CaseError(f"pull request {pr} is already case {mined}: pass --slug {mined}")
+    if not is_merged(repo, pr):
+        raise CaseError(f"pull request {pr} of {repo} is not merged: a case is a merged change")
     clone = _clone(private, row["key"])
     main_ref = f"refs/remotes/add-case/{row['main']}"
     run(["git", "-C", str(clone), "fetch", "-q", f"https://github.com/{repo}.git",
@@ -129,6 +160,7 @@ def mine(pr: int, repo: str, slug: str, private: Path, run: Run = run_command) -
     case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     if case.get("slug") != slug:
         raise CaseError(f"pr-{pr} was drafted as {case.get('slug')!r}, not {slug!r}")
+    (folder / MARKER).write_text(json.dumps({"repo": repo, "slug": slug}) + "\n", "utf-8")
     golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
     if not golden.get("comments"):
         raise CaseError(f"pull request {pr} has no accepted review finding to grade against")
@@ -163,20 +195,36 @@ def write_ge_case(slug: str, pr: int, case: dict, golden: dict, intent: str,
     return folder
 
 
-def write(pr: int, repo: str, slug: str, private: Path, ge: Path | None,
-          run: Run = run_command) -> list[str]:  # fmt: skip
+def write(
+    pr: int,
+    repo: str,
+    slug: str,
+    private: Path,
+    ge: Path | None,
+    run: Run = run_command,
+    sources: Path = SOURCES,
+) -> list[str]:
     """Register a mined case in code_review_private and, for a GE source, write it here."""
-    row = source_row(repo)
+    row = source_row(repo, sources)
     folder = private / PR_CASES / f"pr-{pr}"
+    if (mined_from := _mined_from(folder)) != repo:
+        raise CaseError(f"pr-{pr} was mined from {mined_from}, not {repo}: run mine for it")
     case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
     if case.get("slug") != slug or not golden.get("comments"):
         raise CaseError(f"pr-{pr} is not a mined case named {slug}: run mine first")
     done: list[str] = []
     registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
-    if not any(c.get("slug") == slug for c in registry.get("cases", [])):
+    registered = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
+    if registered is None:
         run([*miner(private), "register", "--dir", str(folder), "--repo", row["key"]], private)
         done.append(f"registered {slug} in {REGISTRY} and {MAPPING}")
+    else:
+        mapping = tomllib.loads((private / MAPPING).read_text(encoding="utf-8"))
+        other = mapping.get("cases", {}).get(slug, {}).get("pull_request")
+        if registered.get("repo") != row["key"] or other != pr:
+            where = f"{registered.get('repo')} pull request {other}"
+            raise CaseError(f"slug {slug} is already registered to {where}")
     if _append_bundle_row(private, slug, row["source"], pr):
         done.append(f"added {slug} to {BUNDLE}")
     if row.get("ge"):
@@ -211,11 +259,12 @@ def publish(
         raise CaseError(f"{slug} was mined from {row.get('repo') or 'voiceover'}, not {repo}")
     if registry.get("repos", {}).get(key, {}).get("private", True):
         raise CaseError(f"{key} is marked private in {REGISTRY}: its cases are never published")
+    missing = [str(private / e / slug) for e in EVAL_FOLDERS if not (private / e / slug).is_dir()]
+    if missing:
+        raise CaseError(f"{', '.join(missing)} missing: regenerate the private evals first")
     copied = []
     for evals in EVAL_FOLDERS:
         source = private / evals / slug
-        if not source.is_dir():
-            raise CaseError(f"{source} does not exist: regenerate the private evals first")
         target = public / evals / slug
         if target.exists():
             shutil.rmtree(target)
