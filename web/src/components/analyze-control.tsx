@@ -181,16 +181,29 @@ function analyzable(run: Pick<Run, "status" | "trialIds">): boolean {
   return run.status === "failed" || run.trialIds.length > 0;
 }
 
+/** How many tasks' runs are looked up at once: a 500-task pick must not open 500 requests. */
+const LOOKUPS_AT_ONCE = 8;
+
 /** Each task's newest analyzable finished run of the caller's, and the tasks with none. */
 export async function latestFinishedJobs(
   tasks: readonly PickedTask[],
   userId: string,
 ): Promise<{ jobIds: string[]; missing: PickedTask[] }> {
-  const pages = await Promise.all(
-    tasks.map((task) =>
-      fetchRuns({ taskId: task.id, submittedBy: userId, status: FINISHED_RUN_STATUSES, limit: RUNS_SEARCHED }),
-    ),
-  );
+  const pages: Awaited<ReturnType<typeof fetchRuns>>[] = new Array(tasks.length);
+  let next = 0;
+  /** Look up tasks in turn until none are left; a failed lookup fails the click. */
+  async function lookUp(): Promise<void> {
+    while (next < tasks.length) {
+      const index = next++;
+      pages[index] = await fetchRuns({
+        taskId: tasks[index].id,
+        submittedBy: userId,
+        status: FINISHED_RUN_STATUSES,
+        limit: RUNS_SEARCHED,
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(LOOKUPS_AT_ONCE, tasks.length) }, lookUp));
   const jobIds: string[] = [];
   const missing: PickedTask[] = [];
   pages.forEach((page, index) => {

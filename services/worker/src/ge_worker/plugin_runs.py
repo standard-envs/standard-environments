@@ -263,6 +263,12 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
+            if f"{found.name}@{found.version}" != analysis.producer:
+                # A deploy between staging and launch: the skill is the older version's.
+                raise PluginRunUnavailable(
+                    f"{analysis.producer} staged this run; this deployment ships"
+                    f" {found.version}, so launch it again"
+                )
             # The pick frozen at the click runs if the launch's rules still allow.
             refusal = await queued_run_refusal(session, analysis, found.name)
             if refusal is not None or not analysis.agent:
@@ -291,6 +297,7 @@ class PluginRunActivities:
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
+                "version": found.version,
                 "target": analysis.target_kind,
                 "target_ids": _target_ids(analysis, await _job_ids(session, analysis)),
                 "skill": skill,

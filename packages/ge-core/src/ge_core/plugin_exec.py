@@ -64,6 +64,8 @@ class PluginOrder(BaseModel):
 
     analysis_id: UUID
     plugin: str
+    #: The manifest version that staged the skill; the image must ship the same one.
+    version: str
     target: str
     target_ids: tuple[str, ...]
     #: The staged skill overlay, `cas:<digest>/<folder>`.
@@ -90,14 +92,30 @@ class PluginResult(BaseModel):
     error: str | None = None
 
 
+def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
+    """The plugin *order* names, refused when this image ships another version of it
+    than the one that staged the run."""
+    found = plugin(order.plugin, root)
+    if found.version != order.version:
+        raise SystemExit(
+            f"{order.plugin} {order.version} staged this run; this image ships"
+            f" {found.version}, so launch it again"
+        )
+    return found
+
+
 def result_name(analysis_id: UUID) -> str:
     """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
     return f"plugin-runs/{analysis_id}/result.json"
 
 
+#: The token columns are BIGINT; a count past this is no count, and is dropped.
+MAX_TOKEN_COUNT = 2**63 - 1
+
+
 def parse_usage(events: Path) -> dict[str, int] | None:
     """Token counts summed over the `turn.completed` events of a JSONL stream, read
-    line by line; None when the CLI reported none."""
+    line by line; None when the CLI reported none or a valid total."""
     totals: dict[str, int] = {}
     with events.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -111,8 +129,14 @@ def parse_usage(events: Path) -> dict[str, int] | None:
             if event.get("type") != "turn.completed" or not isinstance(usage, dict):
                 continue
             for key, value in usage.items():
-                if isinstance(value, int) and not isinstance(value, bool):
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value >= 0
+                ):
                     totals[key] = totals.get(key, 0) + value
+    if any(total > MAX_TOKEN_COUNT for total in totals.values()):
+        return None  # usage the columns cannot hold is lost, never the report
     return totals or None
 
 
@@ -425,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     binary = shutil.which(order.cli)
     if binary is None:
         raise SystemExit(f"this image carries no {order.cli}")
-    found = plugin(order.plugin, root)
+    found = ordered_plugin(order, root)
     storage = GcsStorage(order.cas_bucket, project=order.cas_project)
     named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
 

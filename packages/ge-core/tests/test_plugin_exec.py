@@ -17,6 +17,7 @@ from ge_core.plugin_exec import (
     CredentialKind,
     PluginOrder,
     PluginResult,
+    ordered_plugin,
     parse_usage,
     run_plugin,
 )
@@ -150,11 +151,19 @@ async def _staged(storage: LocalFileStorage) -> tuple[Plugin, str]:
     return found, await publish_skill(found, storage, [entry])
 
 
+def _shipped() -> Plugin:
+    """run-analysis as this checkout ships it."""
+    root = plugins_root()
+    assert root is not None
+    return plugin("run-analysis", root)
+
+
 def _order(skill: str, credential: CredentialKind) -> PluginOrder:
     """An order as the worker writes one for a round."""
     return PluginOrder(
         analysis_id=uuid4(),
         plugin="run-analysis",
+        version=_shipped().version,
         target="round",
         target_ids=("r1",),
         skill=skill,
@@ -377,6 +386,28 @@ def test_a_stream_without_usage_records_none(tmp_path: Path) -> None:
     assert parse_usage(events) is None
 
 
+def test_usage_the_token_columns_cannot_hold_is_dropped(tmp_path: Path) -> None:
+    """Codex (PR 827): a negative count is skipped, and totals past BIGINT drop usage,
+    so filing never fails on the columns and the report is kept."""
+    events = tmp_path / "events.jsonl"
+    turns = [
+        {"input_tokens": 3, "output_tokens": -5},
+        {"input_tokens": 2},
+    ]
+    events.write_text(
+        "".join(
+            json.dumps({"type": "turn.completed", "usage": u}) + "\n" for u in turns
+        )
+    )
+    huge = tmp_path / "huge.jsonl"
+    huge.write_text(
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 2**63}}) + "\n"
+    )
+
+    assert parse_usage(events) == {"input_tokens": 5}
+    assert parse_usage(huge) is None
+
+
 def test_non_object_events_are_skipped_when_summing_usage(tmp_path: Path) -> None:
     """Codex (PR 827): a JSON line that is not an object (null, a string, a list) is
     skipped, so one odd vendor event does not lose the run's report."""
@@ -427,6 +458,18 @@ async def test_a_report_with_too_many_files_is_refused_before_any_upload(
 
     assert (result.exit_code, result.report) == (0, None)
     assert result.error == "the report holds more than 1 files"
+
+
+def test_an_order_staged_by_another_version_is_refused() -> None:
+    """Codex (PR 827): a deploy between staging and the run must not prompt and collect
+    under another version's contract and file it as the staged one."""
+    root = plugins_root()
+    assert root is not None
+    order = _order("cas:x/y", CredentialKind.SIGNIN)
+
+    assert ordered_plugin(order, root).version == order.version
+    with pytest.raises(SystemExit, match="staged this run"):
+        ordered_plugin(order.model_copy(update={"version": "0.0.0-old"}), root)
 
 
 def test_an_order_carries_no_secret_value() -> None:

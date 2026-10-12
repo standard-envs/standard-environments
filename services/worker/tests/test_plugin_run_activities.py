@@ -222,6 +222,27 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     assert row.started_at is not None
 
 
+async def test_a_launch_after_a_deploy_changed_the_plugin_starts_nothing(
+    sessions, store, tmp_path
+) -> None:
+    """Codex (PR 827): a skill staged by one manifest version is never run under
+    another's contract; the run fails and asks for a new launch."""
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        analysis.producer = "run-analysis@0.0.0-old"
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(PluginRunUnavailable, match="staged this run"):
+        await activities.launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/x")
+
+    assert jobs.runs == []
+
+
 async def test_a_launch_after_a_cancel_starts_nothing(
     sessions, store, tmp_path
 ) -> None:

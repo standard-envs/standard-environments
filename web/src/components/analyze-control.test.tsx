@@ -226,6 +226,34 @@ it("analyzes every selected task, past the old 200 limit", async () => {
   expect(target.kind === "jobs" && target.jobIds.length).toBe(201);
 });
 
+it("looks up a large selection's runs at most eight at a time", async () => {
+  const user = userEvent.setup();
+  let open = 0;
+  let most = 0;
+  vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => {
+    open += 1;
+    most = Math.max(most, open);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    open -= 1;
+    return {
+      items: [{ jobId: `job-${query?.taskId}`, status: "succeeded", trialIds: ["t1"] }] as unknown as runsApi.Run[],
+      total: 1,
+      limit: 1,
+      offset: 0,
+    };
+  });
+  const launch = vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(analysis({ status: "queued" }));
+  const tasks = Array.from({ length: 40 }, (_, index) => ({ id: `task-${index}`, label: `acme/t${index}` }));
+  renderWith(<AnalyzeTasks tasks={tasks} />);
+
+  await user.click(await screen.findByRole("button", { name: "Analyze 40 selected" }));
+
+  await vi.waitFor(() => expect(launch).toHaveBeenCalled());
+  const [target] = launch.mock.calls[0];
+  expect(target.kind === "jobs" && target.jobIds).toEqual(tasks.map((task) => `job-${task.id}`));
+  expect(most).toBe(8);
+});
+
 it("analyzes a benchmark's newest run group even while some of its runs still go", async () => {
   const user = userEvent.setup();
   vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue({
