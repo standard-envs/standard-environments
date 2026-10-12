@@ -32101,6 +32101,43 @@
         ]
       }
     },
+    "/settings/plugins/runs/{analysis_id}/archive": {
+      "get": {
+        "description": "Admins only: the run's folder zipped as it streams; 404 until a file is kept.",
+        "operationId": "downloadPluginRunArchive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download every file a plugin run kept, as one .zip",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/settings/plugins/runs/{analysis_id}/files": {
       "get": {
         "description": "Admins only: paths under the run's folder, in name order; none before it ends.",
