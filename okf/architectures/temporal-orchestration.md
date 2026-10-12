@@ -19,7 +19,7 @@ sources:
   - "okf/architectures/run-submission.md"
 verified:
   - by: "claude/task-delete"
-    at: "2026-10-12T07:40:00Z"
+    at: "2026-10-12T03:59:31Z"
     details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs (POST /tasks/{id}/delete), which reuses owner-confirmed run deletion unchanged. Searched this body for deletion: its owner-run-deletion paragraph still holds; no workflow or schedule changes."
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"

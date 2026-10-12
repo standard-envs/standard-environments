@@ -943,8 +943,16 @@ trials keep their tombstones with `task_id` nulled. Any other reference that wou
 block the delete, read from the schema's foreign keys (`_blocking_columns`), refuses
 it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
 queued or running run, and any job, trial, benchmark, run group or import of another
-person (`_others`). The confirm takes the task-identity lock before its last check. Removing the import row means the next import reads the
-folder again and makes a fresh version. Tests: `services/api/tests/test_task_deletion.py`.
+person (`_others`). A job that also ran another task's trial refuses too, since run
+deletion purges whole jobs. Each owned run group pinning the version drops it from
+`selected_task_count` and `planned_trial_count`; a group whose only member it was is
+deleted. The confirm takes the task-identity lock and then the `tasks` row
+`FOR UPDATE` before its last check, so a launch's foreign-key check waits for it, and a
+reference that still lands answers 409 "preview again". An unknown task, or another
+person's, answers 404 as the other task routes do. A failed run purge keeps the task
+and asks for a fresh preview, which the page fetches itself. Removing the import row
+means the next import reads the folder again and makes a fresh version. Tests:
+`services/api/tests/test_task_deletion.py`.
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 

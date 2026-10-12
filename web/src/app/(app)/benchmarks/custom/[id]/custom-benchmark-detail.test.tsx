@@ -152,6 +152,41 @@ it("deletes a task version only after a preview that counts what goes", async ()
   await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
 });
 
+it("retries a failed delete with a fresh preview, since the first token is spent", async () => {
+  // Review (PR task-delete): the dialog kept the spent token, so Delete task never retried.
+  serve([member(1)]);
+  const counts = {
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+  };
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({ ...counts, previewToken: "token-1" })
+    .mockResolvedValueOnce({ ...counts, runCount: 1, previewToken: "token-2" });
+  const remove = vi
+    .spyOn(customBenchmarksApi, "deleteTask")
+    .mockRejectedValueOnce(
+      new customBenchmarksApi.CustomBenchmarkRequestError(
+        "1 runs could not be deleted; the task was kept, so preview again to retry them",
+        409,
+      ),
+    )
+    .mockResolvedValueOnce(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be deleted");
+  expect(await screen.findByText(/with 1 run and 2 trials/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+  expect(remove).toHaveBeenLastCalledWith(member(1).task.id, "token-2");
+});
+
 it("shows why a task version cannot be deleted, and Keep closes it", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockRejectedValue(

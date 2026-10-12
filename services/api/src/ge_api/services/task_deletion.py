@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import Base
@@ -44,6 +45,10 @@ class TaskDeletionRefused(ValueError):
     """The version cannot be deleted; the message says why."""
 
 
+class TaskDeletionNotFound(LookupError):
+    """No such task, or not the caller's: the same answer as the other task routes."""
+
+
 def _blocking_columns() -> list[tuple[sa.Table, sa.Column, str]]:
     """Each reference to a task row that would block its delete or take someone
     else's rows with it, with the `tasks` column it names; derived from the schema."""
@@ -66,7 +71,7 @@ async def _owned_task(session: AsyncSession, owner_id: str, task_id: UUID) -> Ta
     """The caller's own deletable version, or a refusal naming why it is not."""
     task = await session.get(Task, task_id, populate_existing=True)
     if task is None or task.contributor_id != owner_id:
-        raise TaskDeletionRefused(f"no task {task_id} of yours to delete")
+        raise TaskDeletionNotFound(f"no task {task_id} of yours to delete")
     if task.visibility not in DELETABLE:
         raise TaskDeletionRefused(
             f"task {task.org}/{task.name} v{task.version} is {task.visibility.value}; "
@@ -165,6 +170,18 @@ async def _admit(
         raise TaskDeletionRefused(
             "a run of this task is still queued or running; cancel it or let it finish"
         )
+    # Run deletion purges a whole job, so a job that also ran other tasks is refused.
+    shared = await session.scalar(
+        sa.select(sa.func.count(sa.distinct(Trial.job_id))).where(
+            Trial.job_id.in_([run.job_id for run in runs]),
+            Trial.task_id.is_distinct_from(task_id),
+        )
+    )
+    if shared:
+        raise TaskDeletionRefused(
+            f"{shared} of this task's runs also ran other tasks; "
+            "delete those runs from the runs page first"
+        )
     return task, runs
 
 
@@ -242,25 +259,46 @@ async def delete_task(
         if outcome["failed_job_ids"]:
             raise TaskDeletionRefused(
                 f"{len(outcome['failed_job_ids'])} runs could not be deleted; "
-                "the task was kept, so deleting again retries them"
+                "the task was kept, so preview again to retry them"
             )
         deleted = list(outcome["deleted_job_ids"])
-    # Lock the identity first, then check again, so nothing lands between the two.
+    # The row lock blocks a launch's foreign-key check until the delete ends, so
+    # nothing references the version between this last check and the commit.
     await lock_task_identity(session, org, name)
+    await session.execute(
+        sa.select(Task.task_id).where(Task.task_id == task_id).with_for_update()
+    )
     task, remaining = await _admit(session, owner_id, task_id)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
-    await session.execute(
-        sa.delete(CustomBenchmarkTask).where(CustomBenchmarkTask.task_id == task_id)
-    )
-    await session.execute(
-        sa.delete(RunGroupTask).where(RunGroupTask.task_id == task_id)
-    )
-    # An import reuses a done row's version by folder and tree; with the row gone the
+    await _shrink_run_groups(session, task_id)
+    # An import reuses a done row's version by folder and tree; with its row gone the
     # next import reads the folder again and makes a fresh version.
-    await session.execute(
-        sa.delete(RepoImportTask).where(RepoImportTask.task_id == task_id)
-    )
+    for model in CLEARED:
+        await session.execute(sa.delete(model).where(model.task_id == task_id))
     await session.delete(task)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise TaskDeletionRefused("the task changed; preview again") from exc
     return {"task_id": task_id, "deleted_job_ids": deleted}
+
+
+async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
+    """Take this version out of each run group's frozen counts; a group pinning only
+    this version is deleted, since its runs went with the version's."""
+    groups = await session.scalars(
+        sa.select(RunGroup)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(RunGroupTask.task_id == task_id)
+        .with_for_update(of=RunGroup)
+    )
+    for group in groups:
+        if group.selected_task_count <= 1:
+            await session.delete(group)
+            continue
+        group.selected_task_count -= 1
+        group.planned_trial_count = (
+            group.selected_task_count * group.target_count * group.n_attempts
+        )

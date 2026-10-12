@@ -31,7 +31,7 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "claude/task-delete"
-    at: "2026-10-12T07:40:00Z"
+    at: "2026-10-12T03:59:31Z"
     details: "Attestation only: main.py mounts one more router (task_deletion). Read the owned-deletion paragraph against services/owned_run_deletion.py: unchanged; the new task delete calls preview_owned_deletion and delete_owned_runs as they stand."
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"

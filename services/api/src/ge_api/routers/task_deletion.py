@@ -7,7 +7,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
-from ge_api.services.task_deletion import delete_task, preview_task_deletion
+from ge_api.services.task_deletion import (
+    TaskDeletionNotFound,
+    delete_task,
+    preview_task_deletion,
+)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -44,6 +48,8 @@ async def preview(task_id: UUID, principal: Contributor, session: DbSession) -> 
     """Count what deleting this version removes, changing nothing."""
     try:
         return await preview_task_deletion(session, principal.user_id, task_id)
+    except TaskDeletionNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -67,5 +73,7 @@ async def confirm(
             live_relay_store=relays,
             data_root=services.settings.runner_work_dir,
         )
+    except TaskDeletionNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

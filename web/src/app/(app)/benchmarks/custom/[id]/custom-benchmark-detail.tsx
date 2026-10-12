@@ -422,8 +422,9 @@ function TaskDeleteConfirm({
           {preview.runCount === 1 ? "run" : "runs"} and {preview.trialCount}{" "}
           {preview.trialCount === 1 ? "trial" : "trials"} (scores included)? It leaves{" "}
           {preview.benchmarkCount} {preview.benchmarkCount === 1 ? "benchmark" : "benchmarks"} and{" "}
-          {preview.runGroupCount} run {preview.runGroupCount === 1 ? "group" : "groups"}; a repository
-          import brings it back while the folder is there.
+          {preview.runGroupCount} run {preview.runGroupCount === 1 ? "group" : "groups"} (a group
+          with only this task is deleted); a repository import brings it back while the folder is
+          there.
         </span>
       ) : busy ? (
         <span>Counting what goes…</span>
@@ -562,7 +563,13 @@ function MemberTable({
       setDeleting(null);
       await onSaved();
     } catch (error) {
-      setDeleting({ taskId, preview, error: errorText(error, "Delete failed"), busy: false });
+      const message = errorText(error, "Delete failed");
+      // Any attempt spends the preview's token, so a retry needs a fresh preview.
+      try {
+        setDeleting({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
+      } catch {
+        setDeleting({ taskId, error: message, busy: false });
+      }
     }
   }
 

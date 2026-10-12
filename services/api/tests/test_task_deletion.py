@@ -16,18 +16,22 @@ import sqlalchemy as sa
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
+    AccessGrant,
     CustomBenchmark,
     CustomBenchmarkTask,
     Job,
     JobSubmission,
+    Listing,
+    ListingSampleTask,
     RunGroup,
     RunGroupTask,
+    Submission,
     Task,
     Trial,
     TrialReward,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
-from ge_api.services import owned_run_deletion
+from ge_api.services import owned_run_deletion, task_deletion
 from ge_api.services.task_deletion import _blocking_columns
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -308,7 +312,7 @@ async def test_only_the_owner_deletes_and_only_a_private_version(
         f"/tasks/{public.task_id}/delete/preview", headers=as_user(OWNER)
     )
 
-    assert stranger.status_code == 409
+    assert stranger.status_code == 404
     assert "of yours" in stranger.json()["detail"]
     assert benchmark.status_code == 409
     assert "only a private version" in benchmark.json()["detail"]
@@ -361,3 +365,293 @@ def test_what_refuses_a_delete_is_read_from_the_schema() -> None:
         "trials",
         "tasks",
     }
+
+
+async def test_an_unknown_task_is_not_found_like_the_other_task_routes(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): gone or not yours is 404, as tasks.py answers; 409
+    stays for a version that is held, running or has runs."""
+    response = await client.post(
+        f"/tasks/{uuid4()}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 404
+
+
+async def test_a_job_that_also_ran_another_task_refuses(client, session, users) -> None:
+    """Review (PR task-delete): run deletion purges a whole job, so a job holding
+    another task's trial (corpus ingest writes such jobs) keeps this version."""
+    task = await _imported_task(session)
+    other = await _imported_task(session)
+    task_id = task.task_id
+    job = await _run(session, task)
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name="ge-d03__1",
+            task_id=other.task_id,
+            task_name=f"{other.org}/{other.name}",
+            task_digest=other.digest,
+            agent_name="claude-code",
+            submitted_by=OWNER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409
+    assert "also ran other tasks" in response.json()["detail"]
+
+
+async def test_deleting_a_member_shrinks_its_run_groups(client, session, users) -> None:
+    """Review (PR task-delete): a group pinning other tasks keeps a consistent count,
+    and a group whose only member was this version goes with it."""
+    task = await _imported_task(session)
+    other = await _imported_task(session)
+    alone = await session.scalar(
+        sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task.task_id)
+    )
+    shared = RunGroup(
+        custom_benchmark_id=await session.scalar(
+            sa.select(CustomBenchmarkTask.benchmark_id).where(
+                CustomBenchmarkTask.task_id == task.task_id
+            )
+        ),
+        dataset_manifest_digest=_digest("manifest"),
+        submitted_by=OWNER,
+        idempotency_key=uuid4().hex,
+        request_digest=_digest(f"request-{uuid4()}"),
+        task_set_digest=_digest("set-2"),
+        n_attempts=2,
+        selected_task_count=2,
+        target_count=3,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=12,
+        environment="gcpbatch",
+    )
+    session.add(shared)
+    await session.flush()
+    session.add_all(
+        RunGroupTask(
+            group_id=shared.group_id,
+            ordinal=ordinal,
+            task_id=member.task_id,
+            task_digest=member.digest,
+            archive_digest=member.archive_digest,
+        )
+        for ordinal, member in enumerate((task, other))
+    )
+    task_id, shared_id, other_id = task.task_id, shared.group_id, other.task_id
+    await session.commit()
+
+    deleted = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+    assert await session.get(RunGroup, alone) is None
+    kept = await session.get(RunGroup, shared_id)
+    assert kept is not None
+    assert (kept.selected_task_count, kept.planned_trial_count) == (1, 6)
+    members = await session.scalars(
+        sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == shared_id)
+    )
+    assert list(members) == [other_id]
+
+
+async def _held(session, task: Task, table: str) -> None:
+    """One row of `table` referencing `task`, as the marketplace writes it."""
+    if table == "submissions":
+        session.add(Submission(contributor_id=STRANGER, task_id=task.task_id))
+    else:
+        listing = Listing(
+            task_id=task.task_id,
+            contributor_id=OWNER,
+            title="Team review",
+            price_usd_cents=100,
+            license="non_exclusive",
+        )
+        session.add(listing)
+        await session.flush()
+        if table == "listing_sample_tasks":
+            session.add(
+                ListingSampleTask(listing_id=listing.listing_id, task_id=task.task_id)
+            )
+        elif table == "access_grants":
+            # A sample grant names the listing it came from (its check constraint).
+            session.add(
+                AccessGrant(
+                    task_id=task.task_id,
+                    lab_id=STRANGER,
+                    source="sample",
+                    listing_id=listing.listing_id,
+                )
+            )
+    await session.flush()
+
+
+@pytest.mark.parametrize(
+    "table", ["submissions", "access_grants", "listing_sample_tasks", "listings"]
+)
+async def test_a_row_someone_else_holds_refuses_and_keeps_the_version(
+    client, session, users, table
+) -> None:
+    """Review (PR task-delete): held-by-others rows and RESTRICT references refuse by
+    table name, before anything is deleted."""
+    task = await _imported_task(session)
+    await _held(session, task, table)
+    task_id = task.task_id
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409
+    assert f"{table} (1)" in response.json()["detail"]
+    session.expire_all()
+    assert await session.get(Task, task_id) is not None
+
+
+@pytest.mark.parametrize("held", ["runs", "trials", "benchmarks", "imports"])
+async def test_another_persons_rows_refuse_the_delete(
+    client, session, users, held
+) -> None:
+    """Review (PR task-delete): each kind of row another person holds of the version
+    refuses it; the run group kind is covered above."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    if held == "runs":
+        session.add(
+            JobSubmission(
+                submitted_by=STRANGER,
+                kind="harbor_run",
+                status=RunStatus.SUCCEEDED,
+                environment="gcpbatch",
+                task_id=task_id,
+                harbor_job_config={},
+            )
+        )
+    elif held == "trials":
+        job = await _run(session, task)
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+        trial.submitted_by = STRANGER
+    elif held == "benchmarks":
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(
+                CustomBenchmark.benchmark_id.in_(
+                    sa.select(CustomBenchmarkTask.benchmark_id).where(
+                        CustomBenchmarkTask.task_id == task_id
+                    )
+                )
+            )
+            .values(owner_id=STRANGER)
+        )
+    else:
+        await session.execute(
+            sa.update(RepoSource)
+            .where(
+                RepoSource.source_id.in_(
+                    sa.select(RepoImport.source_id)
+                    .join(RepoImportTask)
+                    .where(RepoImportTask.task_id == task_id)
+                )
+            )
+            .values(owner_id=STRANGER)
+        )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409
+    assert f"1 of other people's {held}" in response.json()["detail"]
+
+
+async def test_a_run_that_fails_to_purge_keeps_the_version_until_a_fresh_preview(
+    client, session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR task-delete): a failed purge keeps the task and says to preview
+    again; the fresh preview then finishes the delete."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await _run(session, task)
+    failing = True
+
+    async def flaky(*_args) -> int:
+        """The bucket purge fails once, as an outage would."""
+        if failing:
+            raise OSError("bucket unreachable")
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", flaky)
+    first = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    failed = await client.post(
+        f"/tasks/{task_id}/delete",
+        json={"preview_token": first.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert failed.status_code == 409, failed.text
+    assert "preview again to retry" in failed.json()["detail"]
+    session.expire_all()
+    assert await session.get(Task, task_id) is not None
+
+    failing = False
+    again = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    done = await client.post(
+        f"/tasks/{task_id}/delete",
+        json={"preview_token": again.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+
+    assert done.status_code == 200, done.text
+    session.expire_all()
+    assert await session.get(Task, task_id) is None
+
+
+async def test_a_reference_that_lands_before_the_commit_refuses_cleanly(
+    client, session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR task-delete): a row referencing the version after the last check
+    answers 409 "preview again", never a 500."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await session.commit()
+    shrink = task_deletion._shrink_run_groups
+
+    async def racing(db, version_id) -> None:
+        """A listing lands between the final check and the commit."""
+        await shrink(db, version_id)
+        db.add(
+            Listing(
+                task_id=version_id,
+                contributor_id=OWNER,
+                title="Team review",
+                price_usd_cents=100,
+                license="non_exclusive",
+            )
+        )
+
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", racing)
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "preview again" in response.json()["detail"]
