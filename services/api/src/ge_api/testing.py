@@ -218,13 +218,19 @@ def migrate_test_database(url: sa.URL) -> None:
     except CommandError as exc:
         if "Can't locate revision" not in str(exc):
             raise
+        first: Exception = exc
     except sa.exc.ProgrammingError as exc:
         if getattr(exc.orig, "sqlstate", None) not in _FOREIGN_SCHEMA_STATES:
             raise
+        first = exc
     else:
         return
+    try:
+        _rebuild(url)
+    except (RuntimeError, ValueError) as refusal:
+        # The upgrade error that led here stays visible as the refusal's cause.
+        raise refusal from first
     # A second failure, on a database built from nothing, is this checkout's own.
-    _rebuild(url)
     _upgrade_to_head(url)
 
 

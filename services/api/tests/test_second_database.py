@@ -174,7 +174,7 @@ def test_a_database_another_run_is_using_is_never_rebuilt(
             )
         with (
             engine.connect() as other_run,
-            pytest.raises(RuntimeError, match=r"in use by 1 connection"),
+            pytest.raises(RuntimeError, match=r"in use by 1 connection") as refused,
         ):
             other_run.execute(sa.text("SELECT 1"))
             migrate_test_database(engine.url)
@@ -182,6 +182,7 @@ def test_a_database_another_run_is_using_is_never_rebuilt(
         with engine.connect() as connection:
             kept = connection.scalar(sa.text("SELECT to_regclass('evidence')"))
     assert kept == "evidence"
+    assert "feedfacecafe" in str(refused.value.__cause__)
 
 
 def test_only_a_ge_test_database_is_ever_rebuilt(migrated_database: str) -> None:

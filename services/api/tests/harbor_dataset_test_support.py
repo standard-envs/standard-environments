@@ -2297,7 +2297,7 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     fixtures; the mechanics are here.
 
     Kept between runs, since dropping one erases the evidence a suite just
-    committed; only one stamped outside this checkout is rebuilt. It is named from the
+    committed; only one another checkout migrated is rebuilt. It is named from the
     run's own database name, so a fresh run gets a fresh sibling and a
     repeated run against the same name appends -- harmless, because every
     identity written into either carries a UUID no other run will claim.
