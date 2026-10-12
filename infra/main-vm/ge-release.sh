@@ -33,6 +33,8 @@ report() {
   put_attribute release-generation "${generation}"
 }
 
+# The lines that name a release; deploy.env's other lines are config from release.conf.
+released() { grep -E '^GE_(RELEASE_COMMIT|CONTROL_PLANE_IMAGE|WEB_IMAGE)=' "$1" || true; }
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
 # `/<container> <restart count> <state>` per service, to compare across the settle window.
@@ -114,9 +116,10 @@ apply() {
       "GE_TEMPORAL_ENDPOINT=${temporal}" "GE_PLUGIN_RUN_PROJECT=${plugin_project}" \
       "GE_PLUGIN_RUN_SERVICE_ACCOUNT=${plugin_account}" >"${ROOT}/deploy.env.new"
   )
-  # The previous release stays on disk for a rollback by hand; only a retry of the
-  # identical release (same commit and digests) keeps the older one there.
-  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s "${ROOT}/deploy.env" "${ROOT}/deploy.env.new"; then
+  # The previous release stays on disk for a rollback by hand; a re-apply of the same
+  # commit and digests (a retry, or a boot rerun with new config) keeps the older one.
+  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s <(released "${ROOT}/deploy.env") \
+    <(released "${ROOT}/deploy.env.new"); then
     cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
   fi
   mv "${ROOT}/deploy.env.new" "${ROOT}/deploy.env"

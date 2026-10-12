@@ -320,6 +320,32 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
     assert previous["GE_WEB_IMAGE"] == old["web"]
 
 
+def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(
+    watcher: Watcher,
+) -> None:
+    """Review (plugin-run settings): a boot rerun re-applies the running release with
+    new release.conf values; deploy.env.previous must still name the release before."""
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    lines = conf.read_text().splitlines()
+    lines = [line for line in lines if not line.startswith("GE_PLUGIN_RUN_SERVICE")]
+    conf.write_text("\n".join([*lines, "GE_PLUGIN_RUN_SERVICE_ACCOUNT=rotated@x", ""]))
+
+    watcher.once()
+
+    assert watcher.deploy_env()["GE_PLUGIN_RUN_SERVICE_ACCOUNT"] == "rotated@x"
+    assert watcher.deploy_env("deploy.env.previous")["GE_RELEASE_COMMIT"] == "1111111"
+
+
 def test_none_takes_down_a_release_that_failed_after_a_stop(watcher: Watcher) -> None:
     """PR 525 review: after `none`, a release that fails at `up` can leave
     containers running, so the next `none` must still run `compose down`."""

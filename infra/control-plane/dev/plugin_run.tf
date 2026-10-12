@@ -94,6 +94,15 @@ resource "google_cloud_run_v2_job_iam_member" "deployer_updates_plugin_job" {
   member   = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
+# Cloud Run resolves a job's new image as the caller, so the deployer reads the repository.
+resource "google_artifact_registry_repository_iam_member" "deployer_reads_images" {
+  for_each   = local.main_vm
+  location   = var.region
+  repository = "ge"
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.deployer[each.key].email}"
+}
+
 resource "google_service_account_iam_member" "deployer_acts_as_plugin_run" {
   for_each           = local.main_vm
   service_account_id = google_service_account.plugin_run.name
