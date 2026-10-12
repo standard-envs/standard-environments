@@ -570,25 +570,36 @@ function MemberTable({
     }
   }
 
+  /** Takes a deleted version out of the order, the selection and the dialog, then reads again. */
+  async function dropDeleted(taskId: string) {
+    setOrder((ids) => ids.filter((id) => id !== taskId));
+    setBase((ids) => ids.filter((id) => id !== taskId));
+    setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
+    setDeleting(null);
+    await onDeleted();
+  }
+
   /** Deletes the previewed version and its runs, then reads the members again. */
   async function confirmDelete(taskId: string, preview: TaskDeletionPreview) {
     setDeleting({ taskId, preview, busy: true });
     try {
       await deleteTask(taskId, preview.previewToken);
-      setOrder((ids) => ids.filter((id) => id !== taskId));
-      setBase((ids) => ids.filter((id) => id !== taskId));
-      setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
-      setDeleting(null);
-      await onDeleted();
     } catch (error) {
       const message = errorText(error, "Delete failed");
       // Any attempt spends the preview's token, so a retry needs a fresh preview.
       try {
         setDeleting({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
-      } catch {
-        setDeleting({ taskId, error: message, busy: false });
+      } catch (previewError) {
+        // A 404 means the version is gone: the delete committed and its answer was lost.
+        if (previewError instanceof CustomBenchmarkRequestError && previewError.status === 404) {
+          await dropDeleted(taskId);
+        } else {
+          setDeleting({ taskId, error: message, busy: false });
+        }
       }
+      return;
     }
+    await dropDeleted(taskId);
   }
 
   /** Saves the local order against the order it started from, so a member added since is never dropped. */

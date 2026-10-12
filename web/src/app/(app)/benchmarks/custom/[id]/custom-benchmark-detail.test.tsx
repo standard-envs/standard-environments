@@ -194,6 +194,36 @@ it("retries a failed delete with a fresh preview, since the first token is spent
   expect(remove).toHaveBeenLastCalledWith(member(1).task.id, "token-2");
 });
 
+it("drops the row when a delete's response was lost but the version is gone", async () => {
+  // Review (PR 844): the 404 re-preview restored the deleted row with an error.
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({
+      name: "dev-contributor/task-1-fork",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 1,
+      runGroupCount: 0,
+      previewToken: null,
+    })
+    .mockRejectedValueOnce(
+      new customBenchmarksApi.CustomBenchmarkRequestError("no task of yours to delete", 404),
+    );
+  vi.spyOn(customBenchmarksApi, "deleteTask").mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  serve([member(2)]);
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+  await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+});
+
 it("keeps a dismissed delete closed when its slow preview arrives", async () => {
   // Review (PR task-delete): Keep during a slow preview was undone when it resolved.
   serve([member(1)]);
