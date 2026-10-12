@@ -213,8 +213,11 @@ jobs:
             echo "this release names no plugin-run image; the job keeps its image"
             exit 0
           fi
-          [[ "$image" =~ ^[a-z0-9.-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/plugin-run@sha256:[0-9a-f]{64}$ ]] \
-            || { echo "plugin_run is not a plugin-run digest: $image" >&2; exit 1; }
+          # The registry the VM accepted control_plane from (ge-release.sh pins it), no other.
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          [[ "$control" == "$registry/control-plane@"* && "$image" =~ ^"$registry"/plugin-run@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "plugin_run is not a plugin-run digest in $registry: $image" >&2; exit 1; }
           gcloud beta run jobs update ge-plugin-run --region us-east1 \
             --image "$image" --sandbox-launcher --quiet
 

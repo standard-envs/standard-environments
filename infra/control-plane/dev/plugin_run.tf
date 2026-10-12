@@ -83,6 +83,9 @@ resource "google_cloud_run_v2_job_iam_member" "worker_runs_plugin_job" {
 }
 
 # Each release points the job at its image, which deploys it as the job's account.
+# Review note: run.developer's run and delete add no reach. Whoever sets the image already
+# runs any code as ge-dev-plugin-run, as the deployer already does for the VM's runtime
+# account; only deploy.yml on main, in production, acts as it.
 resource "google_cloud_run_v2_job_iam_member" "deployer_updates_plugin_job" {
   for_each = local.main_vm
   name     = google_cloud_run_v2_job.plugin_run.name
