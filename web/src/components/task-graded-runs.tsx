@@ -161,7 +161,7 @@ export function TaskRunExpansion({
         <CompletedRunsTable
           runs={page.items}
           ariaLabel="Completed graded runs"
-          currentTaskId={taskId}
+          showVersion
         />
       )}
       <div className="flex items-center gap-3 text-faint">

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-12T03:00:00Z"
+timestamp: "2026-10-12T10:01:40Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -21,6 +21,16 @@ verified:
     at: "2026-10-11T17:58:09Z"
     details: "Attestation only (upload sessions, 2026-10-11): run-submission.md gained the upload-session passage (ge push lists files, sends the missing ones to storage, finalize checks and indexes); nothing this note describes changed."
     method: "Searched this note for upload, bundle and finalize; its passages describe job dispatch and the worker, which upload sessions do not touch."
+    status: pass
+  - by: "claude/rerun-cleanup"
+    at: "2026-10-11T23:41:15Z"
+    details: "Rerun cleanup (2026-10-11): attestation only. run-submission.md, which this note depends on, gained one clause on the web's rerun key; searched this note for rerun, Run again and idempotency key handling of a rerun, and nothing it describes changed."
+    method: "Searched the note; not otherwise re-read."
+    status: pass
+  - by: "claude/repo-import-owner-trust"
+    at: "2026-10-11T22:00:00Z"
+    details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+    method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"

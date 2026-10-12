@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-12T05:47:05Z"
+timestamp: "2026-10-12T10:08:33Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -24,6 +24,16 @@ verified:
     at: "2026-10-11T21:45:15Z"
     details: "Upload sessions review (2026-10-11): the push sentence names both routes ge push uses, the upload finalize and POST /bundles, as the two that follow the pushed version."
     method: "Read against services/upload_sessions._finalize and routers/bundles, both calling follow_pushed_version; test_a_session_repush_moves_the_pushers_benchmark_to_the_new_version covers the session route. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T23:14:12Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a first launch under a rerun's key is a 409 also when it repeats the rerun's launch exactly."
+    method: "Read against services/run_group_reruns.require_rerun_of and its two calls in routers/run_group_reruns; test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_either covers it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/selection-runs"
+    at: "2026-10-11T11:23:39Z"
+    details: "Selection runs (2026-10-11): My tasks' selected versions run as a reused or newly created custom benchmark. The rest of the note was not re-read."
+    method: "Read the My tasks bullet against tasks/selection-run.tsx and data/custom-benchmarks-client.ts (findExactBenchmark, appendOwnedTasks)."
     status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T05:47:05Z"
@@ -369,7 +379,9 @@ answers with that rerun before anything else is read, the same key on another ru
 reruns that run, and a key a first launch used never answers with that launch. A rerun's
 stored launch carries `rerun_of` (the run or comparison it reran), which only the server
 writes, and only a group carrying it replays: a first launch that happens to sit under a
-rerun's stored key is a key conflict (409), never passed off as the rerun. A launch
+rerun's stored key is a key conflict (409), never passed off as the rerun, also when it
+repeats the rerun's launch exactly (the rerun route checks the mark on what its submit
+answered with). A launch
 that selected all of its source runs all of it again, members added since included;
 a dataset subset runs the same task ids; a custom benchmark subset, even one that
 named every member, runs one member per task it ran: that version while it is still
@@ -448,8 +460,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move and remove
-  kept local until "Save order", a row's Delete (2026-10-12: a preview counting the
+  the reason and cannot be ticked) with move (`↑ ↓`) and a `⋯` menu
+  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Remove from benchmark",
+  kept local until "Save order", and "Delete task…" (2026-10-12: a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the

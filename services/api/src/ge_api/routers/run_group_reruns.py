@@ -24,6 +24,7 @@ from ge_api.schemas import RunGroupRead, RunGroupRerunRequest
 from ge_api.services.run_group_reruns import (
     ComparisonRerun,
     RerunReplay,
+    require_rerun_of,
     rerun_request,
 )
 from ge_api.services.run_groups import read_run_group
@@ -68,8 +69,12 @@ async def rerun_run_group(
                 image_liveness,
                 rerun_of=submit.rerun_of,
             )
+            # The submit replays by key and launch; only this source's rerun counts.
+            await require_rerun_of(
+                session, [group.group_id for group in compared.groups], submit.rerun_of
+            )
             return compared.groups[submit.position]
-        return await submit_group(
+        landed = await submit_group(
             principal,
             session,
             services,
@@ -81,3 +86,5 @@ async def rerun_run_group(
             image_liveness,
             rerun_of=group_id,
         )
+        await require_rerun_of(session, [landed.group_id], group_id)
+        return landed
