@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-11T12:00:00Z"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only (runs across versions, 2026-10-12): runs-client.ts adds the all_versions query parameter and the task_version field; GET /runs and POST /runs/by-tasks keep the same principal and visibility predicate."
+    method: "Read the Benchmark task-run batch reads paragraph; the change touches no session, cookie, API-key or role code. The rest of the note was not re-read."
+    status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T23:30:41Z"
     details: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays; nothing this note describes changed."

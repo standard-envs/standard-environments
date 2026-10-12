@@ -22,6 +22,10 @@ verified:
     at: "2026-10-12T04:46:08Z"
     details: "Attestation only: dataset-loading-pipeline.md, which this note depends on, gained only an attestation (the trial detail's regrade-eligibility outage handling). No workflow or schedule changes."
     method: "Searched this body for trials.py, regrade eligibility and storage outages; it describes workflows, not the trial page."
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions (task_graded_run_count, POST /runs/by-tasks, GET /runs all_versions). Nothing this note describes changes."
+    method: "Searched this body for task versions, GET /runs and graded runs: it describes workflows, not run reads."
     status: pass
   - by: "claude/task-delete"
     at: "2026-10-12T03:59:31Z"

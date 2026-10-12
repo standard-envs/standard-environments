@@ -446,8 +446,10 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
-  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member
-  repointed to a newer task version takes its older runs out of both lists. An empty benchmark says to fork into it, unless the reader cannot edit it
+  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's
+  Runs cell and its expansion count and list the runs of every version of its task, each
+  row naming its version (2026-10-12); the Runs tab still lists only the member versions' runs,
+  so a member repointed to a newer version takes its older runs out of that tab. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
   A repository benchmark also shows its repository, Import newest commit, and each

@@ -543,7 +543,8 @@ confirm opens with the model locked, that reason shown and "Choose another judge
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups
-completed graded runs back under those tasks and exposes whether an individual
+completed graded runs of every version of each task (same `org/name`, each run
+marked with its version) back under those tasks and exposes whether an individual
 task has another page. It does not widen task visibility, change publication
 membership, or treat the displayed page as the benchmark's full task set.
 

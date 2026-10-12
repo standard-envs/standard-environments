@@ -1187,6 +1187,16 @@ new launch default. When that strict identity is unresolved, the table still sho
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
 
+A task row tracks its task across versions (2026-10-12): the graded-run count
+(`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
+read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
+version still shows the earlier versions' scores. Each run is still filtered by
+`job_visible_to` against its own version, so another user's private version contributes
+nothing, and an asked id resolves to its family only when the caller can see that task
+(`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
+runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it,
+marking the asked version "this version". Plain `GET /runs?task_id=` still reads one version.
+
 ## Custom benchmark runs
 
 `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. Only the benchmark's owner or an admin may use it: a non-owner gets 404, a visitor 401, and naming `dataset` as well is 422.
