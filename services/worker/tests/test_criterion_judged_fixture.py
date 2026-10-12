@@ -58,8 +58,9 @@ def test_g2_manifest_binds_exact_source_lock_and_dependencies() -> None:
     # The capture remains immutable evidence from its recorded 0.21 source tree;
     # the current runtime is independently pinned and must not rewrite history.
     assert importlib.metadata.version("harbor") == "0.22.0"
+    assert importlib.metadata.version("litellm") == "1.99.4"
     for package, expected in manifest["versions"].items():
-        if package == "harbor":
+        if package in {"harbor", "litellm"}:
             continue
         assert importlib.metadata.version(package) == expected
 
