@@ -32,8 +32,8 @@ from ge_api.services.task_runtime import (
     inspect_image_references,
     inspect_task_runtime,
 )
+from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
-from ge_core.adapters.gcs_storage import TRANSIENT_ERRORS
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
@@ -78,22 +78,12 @@ def _timed_stage(stage: str, *, context: str):
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 
 
-class TaskStorageUnreachable(RuntimeError):
-    """The task store did not answer while a run was admitted; a retry may succeed."""
-
-    def __init__(self) -> None:
-        """The message the 503 shows."""
-        super().__init__("Can't reach task storage right now; retry in a moment.")
-
-
 async def _enter_view(
     stack: AsyncExitStack, storage: ObjectStorage, archive_digest: str
 ) -> TaskPath:
     """The task's admission view; an outage reaching the store is a 503, not a 500."""
-    try:
+    with task_storage_reachable():
         return await stack.enter_async_context(admission_view(storage, archive_digest))
-    except TRANSIENT_ERRORS as exc:
-        raise TaskStorageUnreachable() from exc
 
 
 @asynccontextmanager

@@ -333,3 +333,28 @@ async def test_unreadable_stored_bytes_are_a_named_refusal(
     refused = await trust(client, task_id)
     assert refused.status_code == 409
     assert "stored bundle" in refused.json()["detail"]
+
+
+async def test_trust_answers_503_when_task_storage_cannot_be_reached(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Review (PR storage-503): trust opens the same admission view as a launch."""
+    from contextlib import asynccontextmanager
+
+    import requests
+    from google.auth.exceptions import TransportError
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+
+    @asynccontextmanager
+    async def dropped(_storage, _digest):
+        """The store's token refresh lost its route."""
+        raise TransportError(requests.exceptions.ConnectionError("No route to host"))
+        yield  # pragma: no cover - never reached
+
+    monkeypatch.setattr("ge_api.services.owner_trust.admission_view", dropped)
+
+    response = await trust(client, task_id)
+
+    assert response.status_code == 503, response.text
+    assert "retry in a moment" in response.json()["detail"]

@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ge_api.services.task_storage import task_storage_reachable
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.harbor.continuation import (
     TaskContinuation,
@@ -41,7 +42,8 @@ async def read_task_continuation(
     if archive_digest is None:
         return _NO_FACTS
     try:
-        files = await read_bundle_files(storage, archive_digest, ("task.toml",))
+        with task_storage_reachable():
+            files = await read_bundle_files(storage, archive_digest, ("task.toml",))
         raw = tomllib.loads(files["task.toml"].decode("utf-8"))
     except (
         FileNotFoundError,

@@ -103,8 +103,8 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
-from ge_api.services.sandbox import TaskStorageUnreachable
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,

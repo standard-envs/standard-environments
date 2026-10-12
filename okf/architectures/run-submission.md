@@ -955,9 +955,12 @@ reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. When the store cannot be reached as a view opens (the GCS
 adapter's `TRANSIENT_ERRORS` after its retries, a token refresh's `TransportError`
-included), every lane's admission (`sandbox._enter_view`) raises
-`TaskStorageUnreachable`, and `POST /jobs` and `POST /run-groups` answer 503 "Can't
-reach task storage right now; retry in a moment." instead of a 500 (2026-10-12). Ingest now stores layered by default, uploads included,
+included), the read raises `TaskStorageUnreachable` (`services/task_storage.py`), and
+the API answers 503 "Can't reach task storage right now; retry in a moment." instead
+of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
+lane's admission view (`sandbox._enter_view`), the continuation `task.toml` read
+(`continuation.read_task_continuation`), a Skill2Env creation's receipt
+(`skill2env.runnable_generated_tasks`) and `POST /tasks/{id}/trust`'s view. Ingest now stores layered by default, uploads included,
 and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
 upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
 multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz
