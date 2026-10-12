@@ -20,7 +20,12 @@ from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, UserCredential
-from ge_api.plugin_inputs import RunReads, stage_plugin_run
+from ge_api.plugin_inputs import (
+    RunReads,
+    bind_recorded_round,
+    stage_plugin_run,
+    staging_target,
+)
 from ge_api.services.credentials import (
     credential_health,
     publish_rotated_sign_in,
@@ -235,9 +240,18 @@ class PluginRunActivities:
             refusal = await queued_run_refusal(session, analysis, found.name)
             if refusal is not None:
                 raise PluginRunUnavailable(refusal)
-            return await stage_plugin_run(
-                session, analysis, found, sessionmaker=deps.sessions, reads=deps.reads
-            )
+            target = await staging_target(session, analysis)
+        # No transaction is held while the inputs are read and uploaded.
+        skill, recorded = await stage_plugin_run(
+            target, found, sessionmaker=deps.sessions, reads=deps.reads
+        )
+        async with deps.sessions() as session, session.begin():
+            analysis = await session.get(Analysis, UUID(analysis_id))
+            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+                return ""
+            bind_recorded_round(analysis, recorded)
+            analysis.producer = f"{found.name}@{found.version}"
+        return skill
 
     @activity.defn(name="plugin_run_launch")
     async def launch(self, analysis_id: str, skill: str) -> Launched:

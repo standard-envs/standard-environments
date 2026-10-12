@@ -570,3 +570,38 @@ async def test_staging_obeys_the_launch_rules_before_it_reads_the_target(
 
     with pytest.raises(PluginRunUnavailable):
         await activities.stage(str(analysis_id))
+
+
+async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """Codex (PR 827): staging can take an hour, so the analysis is read and written in
+    short transactions and no connection sits idle in one during the upload."""
+    import sqlalchemy as sa
+
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    idle: list[int] = []
+
+    async def staged(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Stand in for the recording and upload; count open transactions meanwhile."""
+        async with sessions() as looking:
+            idle.append(
+                await looking.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                        " current_database() AND state LIKE 'idle in transaction%'"
+                    )
+                )
+            )
+        return "cas:x/y", {}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", staged)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    await activities.stage(str(analysis_id))
+
+    assert idle == [0]

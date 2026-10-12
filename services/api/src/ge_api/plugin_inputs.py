@@ -353,16 +353,16 @@ def recording_principal(kind: AnalysisTarget, user_id: str, role: Role) -> Princ
     return Principal(user_id=user_id, role=role)
 
 
-async def stage_plugin_run(
-    session: AsyncSession,
-    analysis: Analysis,
-    found: Plugin,
-    *,
-    sessionmaker: async_sessionmaker[AsyncSession],
-    reads: RunReads,
-) -> str:
-    """Record *analysis*'s target as its launcher and publish *found*'s skill with
-    those inputs inside; returns the skill's `cas:<digest>/<folder>` reference."""
+@dataclass(frozen=True)
+class StagingTarget:
+    """What staging reads, taken from the analysis in a short transaction."""
+
+    spec: AnalysisTargetSpec
+    principal: Principal
+
+
+async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
+    """*analysis*'s target and the principal its inputs are recorded as."""
     job_ids = await session.scalars(
         sa.select(AnalysisJob.job_id)
         .where(AnalysisJob.analysis_id == analysis.analysis_id)
@@ -379,13 +379,22 @@ async def stage_plugin_run(
         raise ValueError(f"analysis {analysis.analysis_id} has no launcher")
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
     principal = recording_principal(spec.kind, launcher, role or Role.CONTRIBUTOR)
+    return StagingTarget(spec, principal)
+
+
+async def stage_plugin_run(
+    target: StagingTarget,
+    found: Plugin,
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    reads: RunReads,
+) -> tuple[str, dict[str, Any]]:
+    """Record *target* and publish *found*'s skill with those inputs inside, holding no
+    transaction across the upload; the skill's reference and the recorded responses."""
     # The routes close their session before storage reads; this one is the recorder's.
     recorded: dict[str, Any] = {}
     async with sessionmaker() as reading:
         entries = await record_inputs(
-            reading, reads, principal, spec, found, seen=recorded
+            reading, reads, target.principal, target.spec, found, seen=recorded
         )
-    bind_recorded_round(analysis, recorded)
-    analysis.producer = f"{found.name}@{found.version}"
-    await session.flush()
-    return await publish_skill(found, reads.services.storage, entries)
+    return await publish_skill(found, reads.services.storage, entries), recorded
