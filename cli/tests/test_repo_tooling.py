@@ -3879,3 +3879,26 @@ def test_okf_resolver_refuses_a_field_only_theirs_changed_inside_the_hunk(
         check=True,
     )
     assert unmerged.stdout.split() == ["okf/note.md"]
+
+
+def test_okf_resolver_refuses_a_timestamp_theirs_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Theirs deleted `timestamp:` while ours bumped it: a person decides."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
+            timestamp="2026-10-12T04:00:00Z",
+        ).replace('timestamp: "2026-10-12T04:00:00Z"\n', ""),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before

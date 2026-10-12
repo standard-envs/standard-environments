@@ -294,6 +294,9 @@ def resolve(path: str) -> str:
     start, stop = _block("\n".join(lines))
     lines[start:stop] = _merged_block(base, ours, theirs)
     stamp = _timestamp(ours, theirs)
+    stamped = ["timestamp" in _meta(text) for text in (ours, theirs)]
+    if base and "timestamp" in _meta(base) and stamped.count(False) == 1:
+        raise ValueError("one side deleted `timestamp:`")
     end = lines.index("---", 1)
     if stamp is not None:
         if not any(line.startswith("timestamp:") for line in lines[:end]):
