@@ -567,7 +567,7 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
         {
             "metadata": {
                 "items": [
-                    {"key": "ge-plugin-run-job", "value": "ge-plugin-run"},
+                    {"key": "ge-plugin-run-job", "value": "ge-plugin-run-eu"},
                     {"key": "ge-plugin-run-region", "value": "europe-west4"},
                 ]
             }
@@ -646,4 +646,4 @@ def test_the_plugin_job_is_found_where_terraform_put_it(tmp_path: Path) -> None:
     )
 
     assert status == 0
-    assert "beta run jobs update ge-plugin-run --region europe-west4" in calls
+    assert "beta run jobs update ge-plugin-run-eu --region europe-west4" in calls
