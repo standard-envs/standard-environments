@@ -29,7 +29,8 @@ General-environments' golden comments and code are never published.
 ## Steps
 
 All work happens in worktrees: never write to a root checkout. `/tmp` is off limits. Below,
-`ADD=packages/plugins/code-review/generator/add_case.py`, `P` is the private worktree and `G` is
+`ADD=$G/packages/plugins/code-review/generator/add_case.py` (an absolute path, so it runs from any
+worktree), `P` is the private worktree and `G` is
 the general-environments worktree.
 
 1. **Worktrees.** In `code_review_private`, general-environments and, for a public source,
