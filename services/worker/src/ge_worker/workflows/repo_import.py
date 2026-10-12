@@ -43,6 +43,9 @@ class RepoImportWorkflow:
         except ActivityError:
             # Finish still runs and marks every folder unread, freeing the slot.
             paths = []
+        # Review note (PR 838): no pre-split control-queue run reaches this unpatched;
+        # imports moved queues on 2026-10-10 (#818), and one still running an hour
+        # later is superseded (repo_imports.STALE_AFTER), its folders writing nothing.
         if workflow.patched(_FOLDERS_IN_FLIGHT_PATCH):
             slots = asyncio.Semaphore(FOLDERS_IN_FLIGHT)
             await asyncio.gather(
