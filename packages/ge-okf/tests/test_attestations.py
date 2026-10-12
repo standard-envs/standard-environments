@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import subprocess
+from datetime import date
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from ge_okf.attestations import load_attestations
+from ge_okf.attestations import attestation_path, load_attestations
 from ge_okf.cli import app
-from ge_okf.graph import build_knowledge_graph
+from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
 from ge_okf.impact import check_impact
 from ge_okf.validator import validate_directory
 
@@ -192,10 +193,10 @@ def test_an_attestation_naming_another_note_does_not_satisfy_impact(
     assert not report.is_current
 
 
-def test_validation_reports_a_bad_record_and_a_note_that_does_not_exist(
+def test_validation_reports_a_bad_record_but_not_a_note_since_renamed(
     tmp_path: Path,
 ) -> None:
-    """A fault in a record is ATT-001; a record for a missing note is ATT-002."""
+    """A fault in a record is ATT-001; a record for a note since renamed is history."""
     okf = _bundle(tmp_path)
     _attest(okf, PASS.replace("claude/a", "''"), name="2026-10-12-bad.yaml")
     _attest(okf, PASS.replace("service.md", "missing.md"), name="2026-10-12-gone.yaml")
@@ -203,8 +204,133 @@ def test_validation_reports_a_bad_record_and_a_note_that_does_not_exist(
     report = validate_directory(okf, repo_root=tmp_path)
 
     rules = {(e.rule_id, Path(e.file_path).name) for e in report.errors}
-    assert ("ATT-001", "2026-10-12-bad.yaml") in rules
-    assert ("ATT-002", "2026-10-12-gone.yaml") in rules
+    assert rules == {("ATT-001", "2026-10-12-bad.yaml")}
+
+
+def test_a_file_that_is_not_utf8_is_a_problem_not_a_crash(tmp_path: Path) -> None:
+    """A corrupted attestation file is reported and the others still load."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS)
+    (okf / "attestations" / "2026-10-12-bad.yaml").write_bytes(b"- note: \xff\xfe\n")
+
+    records, problems = load_attestations(okf)
+
+    assert len(records) == 1
+    assert [Path(p.source_file).name for p in problems] == ["2026-10-12-bad.yaml"]
+
+
+def test_branch_names_that_slug_alike_write_to_files_of_their_own(
+    tmp_path: Path,
+) -> None:
+    """`okf/foo` and `okf-foo` are two PRs, so they never share a file."""
+    day = date(2026, 10, 12)
+
+    first = attestation_path(tmp_path, "okf/foo", day)
+    second = attestation_path(tmp_path, "okf-foo", day)
+
+    assert first != second
+    assert first == attestation_path(tmp_path, "okf/foo", day)
+
+
+def test_a_note_newer_than_its_attestations_keeps_its_own_clock(tmp_path: Path) -> None:
+    """The clock is the later of the two, so an older attestation does not move it."""
+    okf = _bundle(tmp_path, "timestamp: 2027-01-01T00:00:00Z\n")
+    _attest(okf, DEPENDENCY)
+
+    graph = build_knowledge_graph(okf, workspace_root=tmp_path)
+
+    node = next(n for n in graph.nodes if n.id == NOTE)
+    assert node.timestamp.isoformat().startswith("2027-01-01")
+
+
+def test_a_builder_reused_for_documents_does_not_keep_the_last_attestations(
+    tmp_path: Path,
+) -> None:
+    """Attestations belong to one directory build, not to the builder."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS)
+    builder = KnowledgeGraphBuilder(workspace_root=tmp_path, okf_root=okf)
+
+    builder.build_from_directory(okf)
+
+    assert builder._attested == {}
+
+
+def test_impact_sees_attestations_when_the_okf_root_is_the_workspace(
+    tmp_path: Path,
+) -> None:
+    """With the bundle at the repository root, attestations live in `attestations`."""
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    (tmp_path / "service.md").write_text(
+        "---\ntype: architecture\ntitle: Service\ndescription: Governs.\n"
+        "covers:\n  - src/**/*.py\n---\n# Service\n",
+        encoding="utf-8",
+    )
+    source = tmp_path / "src" / "a.py"
+    source.parent.mkdir()
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(tmp_path)
+    source.write_text("after\n", encoding="utf-8")
+    folder = tmp_path / "attestations"
+    folder.mkdir()
+    (folder / "2026-10-12-pr.yaml").write_text(
+        DEPENDENCY.replace("okf/architectures/service.md", "service.md"),
+        encoding="utf-8",
+    )
+
+    report = check_impact(tmp_path, base=base, workspace_root=tmp_path)
+
+    assert report.is_current
+
+
+def test_attest_names_the_note_from_the_repository_root(tmp_path: Path) -> None:
+    """With the bundle at the repository root, the note's id has no folder prefix."""
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    note = tmp_path / "service.md"
+    note.write_text(
+        "---\ntype: architecture\ntitle: Service\ndescription: Governs.\n---\n# S\n",
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        ["attest", str(note), "--by", "b", "--method", "m", "--name", "n"]
+        + ["--okf", str(tmp_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, _ = load_attestations(tmp_path)
+    assert [r.note for r in records] == ["service.md"]
+
+
+def test_attest_refuses_a_dependency_only_record_that_says_nothing(
+    tmp_path: Path,
+) -> None:
+    """A bare prefix is not evidence of what was searched."""
+    okf = _bundle(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["attest", str(tmp_path / NOTE), "--by", "b", "--dependency-only"]
+        + ["--method", "", "--name", "n", "--okf", str(okf)],
+    )
+
+    assert result.exit_code == 2
+    assert not (okf / "attestations").exists()
+
+
+def test_attest_starts_a_new_record_on_its_own_line(tmp_path: Path) -> None:
+    """A file with no final newline is not run into the next record."""
+    okf = _bundle(tmp_path)
+    args = ["attest", str(tmp_path / NOTE), "--by", "b", "--name", "n"]
+    runner.invoke(app, [*args, "--method", "first", "--okf", str(okf)])
+    [path] = (okf / "attestations").glob("*.yaml")
+    path.write_text(path.read_text().rstrip("\n"), encoding="utf-8")
+
+    runner.invoke(app, [*args, "--method", "second", "--okf", str(okf)])
+
+    records, problems = load_attestations(okf)
+    assert problems == [] and [r.method for r in records] == ["first", "second"]
 
 
 def test_attest_writes_this_prs_file_and_validation_accepts_it(tmp_path: Path) -> None:
@@ -230,7 +356,7 @@ def test_attest_writes_this_prs_file_and_validation_accepts_it(tmp_path: Path) -
     )
 
     assert first.exit_code == 0 and second.exit_code == 0, first.output + second.output
-    files = list((okf / "attestations").glob("*-my-branch.yaml"))
+    files = list((okf / "attestations").glob("*-my-branch-*.yaml"))
     assert len(files) == 1
     records, problems = load_attestations(okf)
     assert problems == []

@@ -32,7 +32,12 @@ from ge_okf.graph import (
     graph_export_formats,
 )
 from ge_okf.impact import ImpactConfigurationError, check_impact
-from ge_okf.validator import ValidationProfile, validate_directory, validate_file
+from ge_okf.validator import (
+    ValidationProfile,
+    find_repo_root,
+    validate_directory,
+    validate_file,
+)
 
 app = typer.Typer(
     name="ge-okf",
@@ -348,7 +353,11 @@ def attest_cmd(
     text = method
     if dependency_only and not method.startswith(DEPENDENCY_PREFIX):
         text = f"{DEPENDENCY_PREFIX} {method}"
+    if not method.removeprefix(DEPENDENCY_PREFIX).strip():
+        err_console.print("[bold red]error:[/bold red] --method says nothing.")
+        raise typer.Exit(code=2)
     target = attestation_path(root, name)
+    workspace = find_repo_root(root)
     lines = []
     for note in notes:
         if not note.resolve().is_file() or root not in note.resolve().parents:
@@ -357,7 +366,7 @@ def attest_cmd(
             )
             raise typer.Exit(code=2)
         record = AttestationRecord(
-            note=note.resolve().relative_to(root.parent).as_posix(),
+            note=note.resolve().relative_to(workspace).as_posix(),
             by=by,
             at=datetime.now(UTC),
             kind=kind,
@@ -368,8 +377,9 @@ def attest_cmd(
         )
         lines.append(render_record(record))
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as handle:
-        handle.write("".join(lines))
+    held = target.read_text(encoding="utf-8") if target.exists() else ""
+    separator = "" if not held or held.endswith("\n") else "\n"
+    target.write_text(held + separator + "".join(lines), encoding="utf-8")
     console.print(
         f"Recorded {len(lines)} {kind} record(s) in {target.relative_to(root.parent)}"
     )

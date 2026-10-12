@@ -50,7 +50,7 @@ because something it depends on changed: `status: unknown`, and a `method` start
 `Dependency-only:` that says what was searched and what was not read. It claims no
 re-verification.
 
-`ge-okf validate` checks each file (ATT-001) and that the note exists (ATT-002).
+`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a note that does not exist. A record for a note since renamed or deleted is harmless history and is not an error.
 `ge-okf impact` counts a note an attestation file in the diff names as updated, as an edit
 to it would. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose
@@ -145,8 +145,9 @@ operational reminder scheduler. Triage and review dates still need attention.
    the paragraph holding the link (`parser.parse_markdown_ast`), so exports are
    regenerated, never hand-edited.
 5. Keep unresolved findings in [freshness triage](../research/okf-freshness-triage.md).
-6. Two pull requests that attest the same note conflict in its frontmatter, since each
-   prepends a `verified:` entry and bumps `timestamp:`. After `git merge origin/main` stops,
+6. Stamps go in attestation files, which never conflict. Two branches that still edit the
+   same note's `verified:` block conflict in its frontmatter, since each prepends an
+   entry and bumps `timestamp:`. After `git merge origin/main` stops,
    `uv run python scripts/resolve_okf_attestations.py` resolves and stages each such note
    from git's three merge stages, taking our side of every frontmatter hunk (in the default,
    diff3 and zdiff3 conflict styles):

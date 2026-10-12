@@ -126,7 +126,10 @@ class KnowledgeGraphBuilder:
         self._attested = {}
         for record in load_attestations(t_path)[0]:
             self._attested.setdefault(record.note, []).append(record)
-        return self.build_from_documents(documents)
+        try:
+            return self.build_from_documents(documents)
+        finally:
+            self._attested = {}
 
     def build_from_documents(
         self, documents: list[OKFDocument] | tuple[OKFDocument, ...]

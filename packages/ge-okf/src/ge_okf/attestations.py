@@ -3,6 +3,7 @@ Each YAML file under `<okf>/attestations/` lists records, one file per PR."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -81,7 +82,9 @@ def _faults(entry: dict[str, Any]) -> list[str]:
     if status not in STATUSES:
         faults.append(f"`status` must be one of {', '.join(STATUSES)}")
     if kind == "dependency-only" and (
-        status != "unknown" or not method.startswith(DEPENDENCY_PREFIX)
+        status != "unknown"
+        or not method.startswith(DEPENDENCY_PREFIX)
+        or not method.removeprefix(DEPENDENCY_PREFIX).strip()
     ):
         faults.append(
             f"a dependency-only record is `unknown` with a `{DEPENDENCY_PREFIX}` method"
@@ -101,7 +104,7 @@ def load_attestations(
         source = path.relative_to(okf_dir.parent).as_posix()
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             problems.append(AttestationProblem(source, f"cannot be read: {exc}"))
             continue
         if not isinstance(data, list) or not data:
@@ -132,8 +135,10 @@ def load_attestations(
 def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Path:
     """The file one PR (named *name*, usually its branch) writes its records to."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "pr"
+    # The hash keeps names that slug alike (`okf/foo`, `okf-foo`) in files of their own.
+    tag = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:6]
     stamp = (today or datetime.now(UTC).date()).isoformat()
-    return okf_dir / ATTESTATIONS_DIR / f"{stamp}-{slug}.yaml"
+    return okf_dir / ATTESTATIONS_DIR / f"{stamp}-{slug}-{tag}.yaml"
 
 
 def render_record(record: AttestationRecord) -> str:

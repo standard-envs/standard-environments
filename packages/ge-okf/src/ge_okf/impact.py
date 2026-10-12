@@ -395,10 +395,9 @@ def check_impact(
     current_coverage = _coverage_index(target, workspace)
     base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
     known_concepts = current_coverage.concept_paths | base_coverage.concept_paths
+    folder = (okf_relative / ATTESTATIONS_DIR).as_posix()
     attestation_files = frozenset(
-        path
-        for path in changed
-        if path.startswith(f"{okf_relative.as_posix()}/{ATTESTATIONS_DIR}/")
+        path for path in changed if path.startswith(f"{folder}/")
     )
     # A note a changed attestation file names counts as updated, as an edit to it does.
     changed_files = {(workspace / path).resolve() for path in attestation_files}
