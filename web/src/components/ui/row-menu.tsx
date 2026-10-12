@@ -87,6 +87,8 @@ export function RowMenu({
     const tabbable = Array.from(
       document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"),
     ).filter((element) => element.tabIndex >= 0 && !element.hasAttribute("disabled"));
+    // Review note (PR 890): the portaled items are never picked here, since each menu item
+    // has tabIndex -1 and this keeps only tab stops (tabIndex >= 0).
     const at = trigger.current ? tabbable.indexOf(trigger.current) : -1;
     return at < 0 ? undefined : tabbable[at + 1];
   }

@@ -845,6 +845,32 @@ describe("TasksPage", () => {
     expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
   });
 
+  // Review (PR 890): an admin may delete a public benchmark, so its card offers Delete.
+  it("offers an admin delete on a public benchmark's card", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark({ visibility: "public" }),
+    ]);
+    const preview = vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 0,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+
+    expect(await screen.findByText(/Delete it and 0 runs/)).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledWith(customBenchmark().benchmarkId);
+  });
+
   // Review (PR 890): a kept benchmark changed under the delete, so no retry is offered.
   it("offers no retry link when a delete kept the benchmark", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
