@@ -16,11 +16,6 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
-  - by: "claude/image-lookup-retry"
-    at: "2026-10-12T19:00:00Z"
-    details: "Dependency-only (image lookup retry, 2026-10-12): dataset_images.py caps each registry lookup at 25 seconds and retries a timed-out one; this note's own text was not changed."
-    method: "Dependency-only: searched the body for registry_digest, imagetools, command_timeout and lookup; no passage was read against the change. The rest of the note was not read."
-    status: unknown
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
