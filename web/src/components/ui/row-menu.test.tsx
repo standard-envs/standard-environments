@@ -153,9 +153,18 @@ it("stays open and follows its button through a scroll or resize", async () => {
   renderMenu();
   const user = userEvent.setup();
 
-  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
-  fireEvent.scroll(window);
-  fireEvent(window, new Event("resize"));
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  const at = (bottom: number, right: number) =>
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({ bottom, right } as DOMRect);
+  at(100, window.innerWidth - 20);
+  await user.click(trigger);
+  expect(screen.getByRole("menu")).toHaveStyle({ top: "104px", right: "20px" });
 
-  expect(screen.getByRole("menu")).toBeInTheDocument();
+  // Review (PR 890): the menu is measured again, so it moves with its button.
+  at(300, window.innerWidth - 50);
+  fireEvent.scroll(window);
+  expect(screen.getByRole("menu")).toHaveStyle({ top: "304px", right: "50px" });
+  at(40, window.innerWidth - 10);
+  fireEvent(window, new Event("resize"));
+  expect(screen.getByRole("menu")).toHaveStyle({ top: "44px", right: "10px" });
 });

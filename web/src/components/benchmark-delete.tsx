@@ -10,7 +10,7 @@ import {
   type BenchmarkDeletionPreview,
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { repoImportKeys } from "@/components/repo-imports";
+import { rereadAfterDelete } from "@/data/delete-reread";
 
 /** The message a failed call carries, or *fallback*. */
 function errorText(error: unknown, fallback: string): string {
@@ -44,16 +44,8 @@ export function useBenchmarkDeletion(
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  /** Rereads every list a delete changes: benchmarks, tasks, runs, groups, imports. */
-  function reread() {
-    return Promise.all([
-      queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(userId) }),
-      ...["runs", "run-groups", "run-group", "tasks", "repo-sources"].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-      queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(userId) }),
-    ]);
-  }
+  /** Rereads every list a delete changes. */
+  const reread = () => rereadAfterDelete(queryClient);
 
   /** Counts what a confirm would delete, so the confirm can name it. */
   async function start() {

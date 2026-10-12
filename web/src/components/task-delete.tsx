@@ -12,6 +12,7 @@ import {
   type TaskDeletionPreview,
 } from "@/data/custom-benchmarks-client";
 import type { CorpusTask } from "@/data/dataset-client";
+import { rereadAfterDelete } from "@/data/delete-reread";
 
 /** A row's delete confirm: what the version takes with it, then Delete task or Keep. */
 export function TaskDeleteConfirm({
@@ -139,11 +140,7 @@ export function TaskDeleteMenu({
   const queryClient = useQueryClient();
   const removal = useTaskDeletion((taskId) => {
     onDeleted?.(taskId);
-    return Promise.all(
-      ["tasks", "custom-benchmarks", "runs", "run-groups", "run-group", "repo-sources"].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    );
+    return rereadAfterDelete(queryClient);
   });
 
   if (!isDeletable(task)) return null;

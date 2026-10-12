@@ -33,6 +33,7 @@ import {
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
+import { rereadAfterDelete } from "@/data/delete-reread";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
@@ -126,12 +127,7 @@ function CustomBenchmarkDetailView({
 
   /** After a task delete: the benchmark, the task and import lists, and every run and group read. */
   async function refreshAfterDelete() {
-    await Promise.all([
-      refresh(),
-      ...["runs", "run-groups", "run-group", "tasks", "repo-sources"].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    ]);
+    await rereadAfterDelete(queryClient);
   }
 
   /** Refetches the benchmark and the list only; members, which can run to 100,000, stay. */
