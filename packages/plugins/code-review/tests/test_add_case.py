@@ -364,6 +364,20 @@ def test_a_ge_case_refused_for_its_destination_writes_nothing_anywhere(tmp_path)
     assert (root / ADD.BUNDLE).read_bytes() == bundle
 
 
+def test_writing_a_public_source_case_again_changes_nothing(tmp_path):
+    """The second write finds its own registry, mapping and bundle rows and adds none."""
+    root, run = _miner(tmp_path)
+    sources = _public_source(tmp_path, root)
+    _mine(720, "owner/voiceover", "vo-x720", root, run=run, sources=sources)
+    ADD.write(720, "owner/voiceover", "vo-x720", root, None, run=run, sources=sources)
+    files = [root / ADD.REGISTRY, root / ADD.MAPPING, root / ADD.BUNDLE]
+    before = [f.read_bytes() for f in files]
+    assert ADD.write(720, "owner/voiceover", "vo-x720", root, None, run=run, sources=sources) == []
+    assert [f.read_bytes() for f in files] == before
+    registry = tomllib.loads((root / ADD.REGISTRY).read_text(encoding="utf-8"))
+    assert [c["slug"] for c in registry["cases"]].count("vo-x720") == 1
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""
