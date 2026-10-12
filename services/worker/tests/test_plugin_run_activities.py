@@ -776,3 +776,53 @@ async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_po
     assert launched.execution == EXECUTION
     assert analysis is not None and analysis.execution == EXECUTION
     assert jobs.cancelled == [EXECUTION]
+
+
+async def test_filing_reads_and_stores_the_report_before_it_locks_the_row(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """CI review (PR 827): the report's reads, scan and manifest upload can be slow,
+    so no transaction is open while the manifest is stored."""
+    import sqlalchemy as sa
+
+    from ge_core.plugin_exec import store_report
+    from ge_core.run_plugins import plugin, plugins_root
+
+    analysis_id = await _seed(sessions, store)
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    out = tmp_path / "analysis"
+    (out / "sections").mkdir(parents=True)
+    (out / "SUMMARY.md").write_text("# Summary\n")
+    root = plugins_root()
+    assert root is not None
+    report = await store_report(plugin("run-analysis", root), out, deps.storage)
+    await deps.named.write(
+        result_name(analysis_id),
+        PluginResult(exit_code=0, report=report).model_dump_json().encode(),
+    )
+    idle: list[int] = []
+    put_bytes = type(deps.storage).put_bytes
+
+    async def counting(self, data, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Store the manifest, counting open transactions meanwhile."""
+        async with sessions() as looking:
+            idle.append(
+                await looking.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                        " current_database() AND state LIKE 'idle in transaction%'"
+                    )
+                )
+            )
+        return await put_bytes(self, data, **kwargs)
+
+    monkeypatch.setattr(type(deps.storage), "put_bytes", counting)
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
+    )
+
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+    assert row is not None and row.status == AnalysisStatus.READY, row and row.error
+    assert idle == [0]

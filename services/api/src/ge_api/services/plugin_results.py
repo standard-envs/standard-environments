@@ -3,6 +3,7 @@ report layer the run stored, or the run's failure, and the CLI's token counts.""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -53,6 +54,8 @@ async def file_plugin_result(
 ) -> Analysis | None:
     """Record how a run ended on its queued analysis, once: ready with the report,
     failed with the reason, or cancelled; a cancelled or filed analysis stays as is."""
+    # The report is read, checked and its manifest stored before the row is locked.
+    outcome = await _outcome(storage, state, message, result)
     analysis = await session.scalar(
         sa.select(Analysis).where(Analysis.analysis_id == analysis_id).with_for_update()
     )
@@ -62,28 +65,50 @@ async def file_plugin_result(
     usage = (result.usage if result else None) or {}
     for column in TOKEN_COLUMNS:
         setattr(analysis, column, usage.get(column))
-    if state is ExecutionState.CANCELLED:
-        analysis.status = AnalysisStatus.CANCELLED
-    elif result is None:
-        _fail(analysis, message or "the plugin run ended without a result")
-    elif result.exit_code != 0:
-        _fail(analysis, result.error or f"the plugin's CLI exited {result.exit_code}")
-    elif result.report is None:
-        _fail(analysis, result.error or "report folder missing")
-    else:
-        try:
-            entries = await _report_entries(storage, result.report)
-            # The checks an uploaded report passes (store_analysis), and its paths.
-            if _looks_like_a_credential("\n".join(entry.path for entry in entries)):
-                raise ReportRefused(
-                    "a report file's path looks like it holds a credential"
-                )
-            await check_written_files(storage, entries)
-            await _record(storage, analysis, entries)
-        except (ReportRefused, UploadRefused) as exc:
-            _fail(analysis, str(exc))
+    analysis.status = outcome.status
+    analysis.error = outcome.error
+    analysis.manifest_digest = outcome.manifest_digest
+    analysis.file_count = outcome.file_count
+    analysis.unpacked_bytes = outcome.unpacked_bytes
     await session.flush()
     return analysis
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """How a run ended, worked out from storage alone: the analysis columns it sets."""
+
+    status: AnalysisStatus
+    error: str | None = None
+    manifest_digest: str | None = None
+    file_count: int | None = None
+    unpacked_bytes: int | None = None
+
+
+async def _outcome(
+    storage: ObjectStorage,
+    state: ExecutionState,
+    message: str | None,
+    result: PluginResult | None,
+) -> _Outcome:
+    """The run's outcome; for a report, its files checked and its manifest stored."""
+    if state is ExecutionState.CANCELLED:
+        return _Outcome(AnalysisStatus.CANCELLED)
+    if result is None:
+        return _failed(message or "the plugin run ended without a result")
+    if result.exit_code != 0:
+        return _failed(result.error or f"the plugin's CLI exited {result.exit_code}")
+    if result.report is None:
+        return _failed(result.error or "report folder missing")
+    try:
+        entries = await _report_entries(storage, result.report)
+        # The checks an uploaded report passes (store_analysis), and its paths.
+        if _looks_like_a_credential("\n".join(entry.path for entry in entries)):
+            raise ReportRefused("a report file's path looks like it holds a credential")
+        await check_written_files(storage, entries)
+        return await _record(storage, entries)
+    except (ReportRefused, UploadRefused) as exc:
+        return _failed(str(exc))
 
 
 async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntry]:
@@ -102,10 +127,8 @@ async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntr
     return files
 
 
-async def _record(
-    storage: ObjectStorage, analysis: Analysis, files: list[LayerEntry]
-) -> None:
-    """Store the report's manifest and mark *analysis* ready on it."""
+async def _record(storage: ObjectStorage, files: list[LayerEntry]) -> _Outcome:
+    """Store the report's manifest; the ready outcome that names it."""
     if ENTRY_FILE not in {entry.path for entry in files}:
         raise ReportRefused(f"the report has no {ENTRY_FILE}")
     try:
@@ -128,10 +151,12 @@ async def _record(
     if len(body) > MAX_MANIFEST_BYTES:
         raise ReportRefused("the report's manifest is past the 16 MiB a reader opens")
     manifest = await storage.put_bytes(body, content_type=CONTENT_TYPE)
-    analysis.manifest_digest = manifest.digest
-    analysis.file_count = len(files)
-    analysis.unpacked_bytes = unpacked
-    analysis.status = AnalysisStatus.READY
+    return _Outcome(
+        AnalysisStatus.READY,
+        manifest_digest=manifest.digest,
+        file_count=len(files),
+        unpacked_bytes=unpacked,
+    )
 
 
 def _looks_like_a_credential(text: str) -> bool:
@@ -149,10 +174,9 @@ def _public_error(error: str) -> str:
     return error
 
 
-def _fail(analysis: Analysis, error: str) -> None:
-    """Mark *analysis* failed with *error*, as `_public_error` lets it be shown."""
+def _failed(error: str) -> _Outcome:
+    """A failed outcome with *error*, as `_public_error` lets it be shown."""
     # Review note: a CLI's error tail is agent-written, but so is the report it would
     # have filed, read by the same readers; both pass the same credential check, so
     # showing the error widens nothing.
-    analysis.status = AnalysisStatus.FAILED
-    analysis.error = _public_error(error)
+    return _Outcome(AnalysisStatus.FAILED, error=_public_error(error))
