@@ -389,8 +389,10 @@ async def store_traces(
             masked = masked_dir / str(index)
             name = _masked(name, material)  # the agent names the files it writes
             try:
-                # An agent outliving a timeout may swap a link in after the check: the
-                # file opened must be the one checked, or it is not kept.
+                # Review (2026-10-12), shown invalid: the file opened must be the inode
+                # checked under HOME, and the sandbox sees only HOME, so no outside file
+                # can be linked in. A trace the agent spoils is skipped, never the run's
+                # failure: the principal's rule that traces never fail a run.
                 flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
                 with (
                     open(
