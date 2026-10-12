@@ -613,3 +613,38 @@ async def test_a_preview_alone_changes_nothing(client, session, users) -> None:
         .execution_options(populate_existing=True)
     )
     assert all(value is None for row in rows for value in row)
+
+
+async def test_a_retry_recorded_only_as_an_attempt_execution_goes_too(
+    client, session, users
+) -> None:
+    """Review: a retry lives in attempt executions without a run_group_jobs row, as
+    run_group_retries.py writes it, and still goes with the benchmark."""
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    group = await rounds._group(session, benchmark, tasks)
+    first = await _launched(session, group, tasks[0])
+    first.status = RunStatus.FAILED
+    retry, _ = await rounds._trial(session, group, tasks[0], member=False)
+    slot_id = await session.scalar(
+        sa.select(RunGroupAttemptExecution.slot_id).where(
+            RunGroupAttemptExecution.job_id == first.job_id
+        )
+    )
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot_id,
+            attempt_number=1,
+            group_id=group.group_id,
+            task_id=tasks[0].task_id,
+            job_id=retry.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=first.job_id,
+        )
+    )
+    await session.flush()
+    retry_id = str(retry.job_id)
+
+    preview = (await _preview(client, benchmark)).json()
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert retry_id in done["deleted_job_ids"]
