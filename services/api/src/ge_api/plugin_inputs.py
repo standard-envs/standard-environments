@@ -384,6 +384,9 @@ async def public_inputs(
     ]
     if not read:
         return True
+    # Review (PR 827), shown invalid: a job's owner is set when it is created and never
+    # moved (retries and imports copy it); only a deleted account clears it, and the
+    # report was already open while its launcher owned every run it read.
     others = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobSubmission)
