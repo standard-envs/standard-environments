@@ -28,7 +28,7 @@ verified:
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:50:47Z"
     details: "Tasks Harbor cannot regrade ([[steps]] or a shared verifier) run as one phase graded in place instead of being refused; Phase 1's credential sentence names the exception. The rest of the note was not re-read."
-    method: "Read the new section against sandbox.resolve_sandbox and resolve_run_group_sandboxes, regrade.regrade_reasons, JobSubmission.environment_kwargs and sandbox_columns, and GcpBatchRunner.submit, the agent-done branch, phase_tree and _output_dir; test_a_task_harbor_cannot_regrade_runs_and_grades_in_one_phase and test_gcpbatch_graded_in_place.py fail on the prior source."
+    method: "Read the new section against sandbox.resolve_sandbox and resolve_run_group_sandboxes, regrade.regrade_reasons, JobSubmission.environment_kwargs and sandbox_columns, and GcpBatchRunner.submit, the agent-done branch, phase_tree and _output_dir, and batch_evidence (batch_job_dir, _job_reason, _graded_in_place_reason, inspect_batch_runs); test_a_task_harbor_cannot_regrade_runs_and_grades_in_one_phase, test_gcpbatch_graded_in_place.py and test_a_job_graded_in_place_ingests_its_agent_tree_as_attested fail on the prior source."
     status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T01:30:00Z"
@@ -176,7 +176,7 @@ kwarg (`regrade.regrade_reasons`, from the bundle's task.toml or the task's inde
 then writes only the agent manifest with its verifier left on, records
 `GcpBatchHandle.graded_in_place` (handle schema 6), settles the job when the agent
 phase's `done.json` lands, and reads the agent tree as the job's output
-(`phase_tree`, `collect`). That is how `harbor run` grades the task on a single
+(`phase_tree`, `collect`, from `GcpBatchHandle.grading_phase()`). Ingest attests such a job from that one tree: `batch_evidence._job_reason` checks the agent record alone, and each trial must carry its own verifier result (`batch_grader_incomplete` otherwise), with no source-trial comparison. That is how `harbor run` grades the task on a single
 machine, so the judge role reaches the verifier on the agent VM: inside the agent's
 own container for a shared verifier, where a later step also runs. A failed in-place
 job reports `agent` as its stage, so Retry failed reruns it whole, and the Regrade

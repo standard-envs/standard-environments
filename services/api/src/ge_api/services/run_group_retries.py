@@ -815,6 +815,9 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     """A grader-stage failure regrades retained output only when the source
     structurally backs exactly one slot; Harbor's regrade otherwise
     reprocesses every trial the retained tree contains (Macroscope PR 244)."""
+    # Review note (graded in place): such a job never fails at stage "grader"; its one
+    # phase reports `agent` (GcpBatchRunner uses typed.phase), and the worker records
+    # "grader" only for a grading retry, which stored_task_regrade_reasons refuses.
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
     if _is_grading_replacement(source.harbor_job_config):

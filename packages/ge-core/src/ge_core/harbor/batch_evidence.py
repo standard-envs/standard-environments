@@ -75,16 +75,17 @@ _Reason = Literal[
 
 
 def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
-    """`<job_dir>` when `output_dir` is `<job_dir>/grader/jobs/<job_id>`, else None."""
+    """`<job_dir>` when `output_dir` is `<job_dir>/<phase>/jobs/<job_id>`, else None;
+    `inspect_batch_runs` checks the phase is the one the handle grades in."""
     output = output_dir
-    grader = output.parent.parent
+    phase = output.parent.parent
     if (
         output.parent.name != LOCAL_JOBS_SUBDIR
-        or grader.name != BatchPhase.GRADER.value
-        or not (grader.parent / _HANDLE_FILE).is_file()
+        or phase.name not in {BatchPhase.AGENT.value, BatchPhase.GRADER.value}
+        or not (phase.parent / _HANDLE_FILE).is_file()
     ):
         return None
-    return grader.parent
+    return phase.parent
 
 
 def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
@@ -295,29 +296,44 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
 
 
 def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
-    """Why a GCP Batch job's evidence is not attested, or None if every phase checks."""
-    grader = handle.grader
-    if (
-        handle.phase is not BatchPhase.GRADER
-        or grader is None
-        or handle.agent.state != "SUCCEEDED"
-        or grader.state != "SUCCEEDED"
-        or handle.agent.harbor_status != RunStatus.SUCCEEDED.value
-        or grader.harbor_status != RunStatus.SUCCEEDED.value
+    """Why a GCP Batch job's evidence is not attested, or None if every phase checks;
+    a job graded in place has only its agent phase."""
+    if handle.phase is not handle.grading_phase() or (
+        handle.graded_in_place and handle.grader is not None
     ):
         return "batch_phase_not_succeeded"
-    for phase, record in (
-        (BatchPhase.AGENT, handle.agent),
-        (BatchPhase.GRADER, grader),
-    ):
+    phases = [(BatchPhase.AGENT, handle.agent)]
+    if not handle.graded_in_place:
+        if handle.grader is None:
+            return "batch_phase_not_succeeded"
+        phases.append((BatchPhase.GRADER, handle.grader))
+    for _, record in phases:
+        if (
+            record.state != "SUCCEEDED"
+            or record.harbor_status != RunStatus.SUCCEEDED.value
+        ):
+            return "batch_phase_not_succeeded"
+    for phase, record in phases:
         root = job_dir / phase.value
         if record.output_digest is None or not attested_tree(
             root, record.output_digest
         ):
             return "batch_output_digest_mismatch"
-    for phase in BatchPhase:
+    for phase, _ in phases:
         if _shim_state_dir(job_dir / phase.value) is None:
             return "batch_shim_state_missing"
+    return None
+
+
+def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
+    """Why a trial graded in place has no reward to attest, or None when it has one."""
+    result = _read_json(trial / "result.json")
+    if (
+        result is None
+        or result.get("exception_info")
+        or not isinstance(result.get("verifier_result"), dict)
+    ):
+        return "batch_grader_incomplete"
     return None
 
 
@@ -395,6 +411,10 @@ def inspect_batch_runs(
         return refuse("batch_handle_missing")
     if output.name != str(handle.job_id):
         return refuse("batch_handle_missing")
+    grading = handle.grading_phase()
+    if output.parent.parent.name != grading.value:
+        # Only the grading phase's tree is the job's result.
+        return refuse("batch_handle_missing")
 
     job_reason = _job_reason(handle, job_dir)
     if job_reason is not None:
@@ -404,9 +424,10 @@ def inspect_batch_runs(
         job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / str(handle.job_id)
     )
     grader_trials = _trial_dirs(output)
-    grader_state = _shim_state_dir(job_dir / BatchPhase.GRADER.value)
-    assert grader_state is not None and handle.grader is not None
-    receipt_digest = handle.grader.output_digest
+    grader_state = _shim_state_dir(job_dir / grading.value)
+    grading_record = handle.agent if handle.graded_in_place else handle.grader
+    assert grader_state is not None and grading_record is not None
+    receipt_digest = grading_record.output_digest
 
     classified: dict[UUID | None, FilesystemEvidence] = {}
     for trial_id in ids:
@@ -430,7 +451,11 @@ def inspect_batch_runs(
                 "invalid", "batch_source_trial_mismatch", False
             )
             continue
-        reason = _trial_reason(trial_dir, agent_trials)
+        reason = (
+            _graded_in_place_reason(trial_dir)
+            if handle.graded_in_place
+            else _trial_reason(trial_dir, agent_trials)
+        )
         if reason is not None:
             classified[trial_id] = FilesystemEvidence("invalid", reason, False)
             continue

@@ -407,3 +407,77 @@ def tree_handle(tree: Tree) -> GcpBatchHandle:
     return GcpBatchHandle.model_validate_json(
         (tree.job_dir / "handle.json").read_text()
     )
+
+
+class InPlaceTree:
+    """A job graded in place: one agent phase whose own trial carries the verifier."""
+
+    def __init__(self, tmp_path: Path, *, verified: bool = True) -> None:
+        self.job_id = uuid4()
+        self.trial_id = uuid4()
+        self.job_dir = tmp_path / str(self.job_id)
+        self.agent_out = self.job_dir / "agent" / "jobs" / str(self.job_id)
+        trial = _trial(self.agent_out, self.trial_id)
+        if not verified:
+            (trial / "result.json").write_text(json.dumps({"id": str(self.trial_id)}))
+        (self.agent_out / "result.json").write_text(
+            json.dumps({"id": str(self.job_id)})
+        )
+        _shim_state(self.job_dir / "agent")
+        now = datetime(2026, 10, 12, tzinfo=UTC)
+        handle = GcpBatchHandle(
+            job_id=self.job_id,
+            project="p",
+            region="r",
+            bucket="b",
+            phase=BatchPhase.AGENT,
+            agent=PhaseRecord(
+                job_name=f"projects/p/locations/r/jobs/ge-{self.job_id}-agent",
+                state="SUCCEEDED",
+                harbor_status="succeeded",
+                harbor_exit_code=0,
+                output_digest=tree_digest(self.job_dir / "agent"),
+                created_at=now,
+                ended_at=now,
+            ),
+            materialised=True,
+            secret_deleted=True,
+            graded_in_place=True,
+        )
+        (self.job_dir / "handle.json").write_text(handle.model_dump_json())
+
+    def inspect(self) -> FilesystemEvidence:
+        return inspect_batch_runs(
+            self.agent_out,
+            expected_platform_job_id=self.job_id,
+            trial_ids=[self.trial_id],
+        )[self.trial_id]
+
+
+def test_a_job_graded_in_place_is_attested_from_its_agent_tree(tmp_path: Path) -> None:
+    """Its one phase both ran and graded the trial, so that tree is the evidence."""
+    tree = InPlaceTree(tmp_path)
+    assert batch_job_dir(tree.agent_out) == tree.job_dir
+    evidence = tree.inspect()
+    assert evidence == FilesystemEvidence("batch_attested", None, True)
+    assert evidence.receipt_digest == tree_digest(tree.job_dir / "agent")
+
+
+def test_an_in_place_trial_without_a_verifier_result_is_not_attested(
+    tmp_path: Path,
+) -> None:
+    tree = InPlaceTree(tmp_path, verified=False)
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_grader_incomplete", False
+    )
+
+
+def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:
+    """Only the grading phase's tree is a job's result: here, the grader's."""
+    tree = Tree(tmp_path)
+    evidence = inspect_batch_runs(
+        tree.agent_out,
+        expected_platform_job_id=tree.job_id,
+        trial_ids=[tree.agent_trial_id],
+    )[tree.agent_trial_id]
+    assert evidence == FilesystemEvidence("invalid", "batch_handle_missing", False)

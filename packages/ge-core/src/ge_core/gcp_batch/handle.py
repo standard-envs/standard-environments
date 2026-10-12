@@ -174,6 +174,11 @@ class GcpBatchHandle(BaseModel):
         self.schema_version = HANDLE_SCHEMA_VERSION
         return self
 
+    def grading_phase(self) -> BatchPhase:
+        """The phase whose tree is the job's result: the grader's, or the agent's
+        when the job grades in place."""
+        return BatchPhase.AGENT if self.graded_in_place else BatchPhase.GRADER
+
     def live(self) -> PhaseRecord:
         return (
             self.grader

@@ -1078,7 +1078,7 @@ class GcpBatchRunner:
 
     def _output_dir(self, typed: GcpBatchHandle) -> Path:
         """Where the job's Harbor result lands: the grading phase's tree."""
-        phase = BatchPhase.AGENT if typed.graded_in_place else BatchPhase.GRADER
+        phase = typed.grading_phase()
         return (
             self.job_dir(typed.job_id)
             / phase.value
@@ -3284,7 +3284,7 @@ class GcpBatchRunner:
             return await load_phase_tree(typed.job_id, phases, handle_json)
 
         tree = await self._provider_read("cas.read", read)
-        phase = BatchPhase.AGENT if typed.graded_in_place else BatchPhase.GRADER
+        phase = typed.grading_phase()
         return (
             tree.root
             / str(typed.job_id)

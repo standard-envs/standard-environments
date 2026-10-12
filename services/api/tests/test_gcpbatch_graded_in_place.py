@@ -172,3 +172,28 @@ def test_the_job_row_hands_grading_in_place_back_to_the_runner() -> None:
         environment="gcpbatch", **sandbox_columns({"project_id": "p"})
     )
     assert GRADED_IN_PLACE not in plain.environment_kwargs
+
+
+def test_a_run_group_replacement_keeps_grading_in_place() -> None:
+    """A failed slot's frozen replacement copies the flag with the other columns."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.services.run_group_retries import (
+        HARBOR_RUN_KIND,
+        _build_frozen_replacement,
+    )
+
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        sandbox_graded_in_place=True,
+        harbor_job_config={"agents": [{"name": "nop"}]},
+    )
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=0)
+
+    replacement = _build_frozen_replacement(source, slot, 0, None)
+
+    assert replacement.sandbox_graded_in_place is True
