@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: ge-verifier 0.4.2 (2026-10-12): searched each body for ge-verifier, 0.4.1, litellm and DEFAULT_VERIFIER_IMAGE; none appear outside earlier stamps. The bodies were not otherwise re-read."
   details: "ge-verifier 0.4.2 (2026-10-12): attestation only; the verifier README's litellm row now says the image pins the uv.lock version, and neither note names a verifier tag or the LiteLLM version."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/fix-verifier-litellm-pin"
+  at: "2026-10-12T19:55:59Z"
+  kind: reread
+  status: pass
+  method: "ge-verifier 0.4.2 (2026-10-12): the scaffold.py diff changes only DEFAULT_VERIFIER_IMAGE, which renders into tests/Dockerfile and never into task.toml; searched the body for ge-verifier and DEFAULT_VERIFIER_IMAGE: neither appears outside earlier stamps. The body was not otherwise re-read."
+  details: "ge-verifier 0.4.2 (2026-10-12): attestation only; DEFAULT_VERIFIER_IMAGE moves to ge-verifier:0.4.2 and this note names no verifier tag."
