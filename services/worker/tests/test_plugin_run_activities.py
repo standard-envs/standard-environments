@@ -357,38 +357,51 @@ async def test_a_sign_in_the_run_refreshed_is_stored_on_the_credential(
 
 
 async def test_a_refused_sign_in_hand_back_still_files_the_run(
-    sessions, store, tmp_path
+    sessions, store, tmp_path, monkeypatch
 ) -> None:
-    """Devin (PR 827): the refreshed sign-in is optional and the filing is not; a
-    credential revoked mid-run refuses the hand-back, and the run is still filed."""
-    from datetime import UTC, datetime
+    """Devin (PR 827): the refreshed sign-in is optional and the report is not; when
+    the store refuses the hand-back (a credential revoked or replaced meanwhile), the
+    run's report is still filed ready on the first attempt."""
+    from ge_api.services.credentials import CredentialUnusable
+    from ge_core.plugin_exec import store_report
+    from ge_core.run_plugins import plugin, plugins_root
+    from ge_worker import plugin_runs
 
     signed_in = _codex_auth("rt-seeded")
     analysis_id = await _seed(
         sessions, store, kind=CredentialKind.OAUTH_SUBSCRIPTION, secret=signed_in
     )
     secrets = FakeSecrets()
-    activities = PluginRunActivities(
-        _deps(sessions, store, tmp_path, FakeJobs(), secrets)
-    )
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    activities = PluginRunActivities(deps)
     launched = await activities.launch(str(analysis_id), "cas:x/y")
     secrets.versions[f"ge-plugin-{analysis_id}"].append(
         _codex_auth("rt-rotated-by-cli").encode()
     )
-    async with sessions() as session, session.begin():
-        analysis = await session.get(Analysis, analysis_id)
-        assert analysis is not None
-        credential = await session.get(UserCredential, analysis.credential_id)
-        assert credential is not None
-        credential.revoked_at = datetime.now(UTC)
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("# Summary\n")
+    root = plugins_root()
+    assert root is not None
+    report = await store_report(plugin("run-analysis", root), out, deps.storage)
+    await deps.named.write(
+        result_name(analysis_id),
+        PluginResult(exit_code=0, report=report).model_dump_json().encode(),
+    )
+
+    async def refused(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The store refuses the sign-in, as it does for a changed credential."""
+        raise CredentialUnusable("credential changed or was revoked during refresh")
+
+    monkeypatch.setattr(plugin_runs, "publish_rotated_sign_in", refused)
 
     await activities.finish(
-        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED), launched
     )
 
     async with sessions() as session:
         analysis = await session.get(Analysis, analysis_id)
-    assert analysis is not None and analysis.status == AnalysisStatus.FAILED
+    assert analysis is not None and analysis.status == AnalysisStatus.READY
 
 
 async def test_no_plugin_job_configured_fails_the_run_saying_so() -> None:
