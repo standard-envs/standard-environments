@@ -1026,6 +1026,8 @@ export function useWorkspace(
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
     queryFn: async () => {
       const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
+      // A trial that never started has no transcript yet; that is absence, not an error.
+      if (recorded === null) return null;
       // `fetchTranscript` returns authoritative run metadata with an empty
       // timeline: the trials API promotes rewards, never ATIF steps. The
       // recorded trajectory does exist — sealed in the trial directory — so an
@@ -1193,11 +1195,12 @@ export function useWorkspace(
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: withTranscriptContext(
-          withRecordedVersion(liveTranscript.transcript, transcript.data) ??
-            transcript.data,
+          withRecordedVersion(liveTranscript.transcript, transcript.data ?? undefined) ??
+            transcript.data ??
+            undefined,
           context,
         ),
-        grade: grade.data,
+        grade: grade.data ?? undefined,
       };
     },
     [
@@ -1294,7 +1297,8 @@ export function useWorkspace(
      query); every other resource renders its own absence. */
   const gatingQueries = queries.filter(
     // A live reference's stream gates loading; its recorded lookup only adds versions.
-    (q) => q !== trials && !(liveReference && q === transcript),
+    // The grade is optional per-panel data: a failed trial has none, and a grade error must not blank the page.
+    (q) => q !== trials && q !== grade && !(liveReference && q === transcript),
   );
   return {
     /* Runs column is auxiliary for loading too — a slow fetch must not

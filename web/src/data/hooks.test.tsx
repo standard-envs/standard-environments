@@ -1675,6 +1675,119 @@ describe("useWorkspace with a trial", () => {
   });
 });
 
+/** A finished trial as GET /trials/<id> returns it when the agent failed (trial 15514d03, 2026-10-12). */
+function failedTrialWire(overrides: Record<string, unknown> = {}) {
+  const errored = (dimension: string) => ({
+    dimension,
+    value: null,
+    status: "errored",
+    error: "agent_environment_error",
+    attempts: 1,
+    kind: "agent_failed",
+  });
+  return {
+    trial_id: "15514d03-1e75-4d6f-997a-c2b2bc9a9f05",
+    job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+    trial_name: "widget__failed",
+    trial_uri: null,
+    task_id: fixtures.TASK_ID,
+    task_name: "bookkeeping/q3-ledger-reconcile",
+    task_checksum: null,
+    task_digest: fixtures.task.digest,
+    dataset_source: null,
+    agent_name: "codex",
+    agent_version: "1.2.3",
+    model_name: "gpt-5.2",
+    model_provider: "openai",
+    credential_source: "byo_api_key",
+    verifier_environment_mode: "separate",
+    exception_type: null,
+    attempt_outcome: "failed",
+    started_at: "2026-08-19T10:00:00Z",
+    finished_at: "2026-08-19T10:01:00Z",
+    n_input_tokens: 0,
+    n_cache_tokens: 0,
+    n_output_tokens: 0,
+    cost_usd: 0,
+    cost_measurement_source: "harbor_context",
+    submitted_by: "dev-admin",
+    redacted: false,
+    can_analyze: false,
+    artifacts_digest: null,
+    rewards: ["findings", "format", "recall", "reward"].map(errored),
+    criterion_results: [],
+    harbor_payload: {},
+    ...overrides,
+  };
+}
+
+describe("useWorkspace with a trial that has no grade or transcript", () => {
+  /** Mirrors providers.tsx (retry: 1); a rejected query then stays pending through its retry. */
+  function retryingWrapper() {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: 1, retryDelay: 600_000, gcTime: 0, staleTime: 0 },
+      },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    return Wrapper;
+  }
+
+  function serveTrial(wire: Record<string, unknown>) {
+    // A hidden stream (404) is the stream's own absence; resolving would make the hook reconnect in a loop.
+    vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
+      new streamApi.TrialStreamError("no stream", 404, false),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        return url.endsWith(`/trials/${wire.trial_id}`)
+          ? Response.json(wire)
+          : new Response(JSON.stringify({ detail: "not found" }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+      }),
+    );
+  }
+
+  it("settles for a finished trial whose every reward dimension errored", async () => {
+    const wire = failedTrialWire();
+    serveTrial(wire);
+    const mounted = renderHook(
+      () => useWorkspace(undefined, wire.trial_id as string, intents, "dev-admin"),
+      { wrapper: retryingWrapper() },
+    );
+
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    expect(mounted.result.current.error).toBeNull();
+    expect(mounted.result.current.resources.grade).toBeUndefined();
+    expect(mounted.result.current.resources.transcript?.status).toBe("error");
+  });
+
+  it("settles for a trial that never started and has no transcript", async () => {
+    const wire = failedTrialWire({
+      started_at: null,
+      finished_at: null,
+      attempt_outcome: null,
+      rewards: [],
+    });
+    serveTrial(wire);
+    const mounted = renderHook(
+      () => useWorkspace(undefined, wire.trial_id as string, intents, "dev-admin"),
+      { wrapper: retryingWrapper() },
+    );
+
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    expect(mounted.result.current.error).toBeNull();
+    expect(mounted.result.current.resources.grade).toBeUndefined();
+    expect(mounted.result.current.resources.transcript).toBeUndefined();
+  });
+});
+
 describe("useWorkspace without a trial", () => {
   /**
    * The bug this prevents: a disabled query is `isPending` forever, so a naive

@@ -1677,6 +1677,12 @@ function apiTrialWire(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Narrow a fetcher result that is null only for an API trial with nothing to show. */
+function present<T>(value: T | null): T {
+  if (value === null) throw new Error("expected a present result");
+  return value;
+}
+
 describe("fetchTranscript / fetchGrade", () => {
   it("shows a successfully graded timeout as complete with its earned score", async () => {
     const wire = apiTrialWire({
@@ -1687,27 +1693,47 @@ describe("fetchTranscript / fetchGrade", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(wire), {
       status: 200, headers: { "content-type": "application/json" },
     })));
-    const transcript = await client.fetchTranscript(wire.trial_id, "dev-contributor");
-    const grade = await client.fetchGrade(wire.trial_id, "dev-contributor");
+    const transcript = present(await client.fetchTranscript(wire.trial_id, "dev-contributor"));
+    const grade = present(await client.fetchGrade(wire.trial_id, "dev-contributor"));
     expect(transcript.status).toBe("complete");
     expect(grade.reportedReward).toBe(0);
   });
 
+  it("returns no grade, not an error, when every reward dimension errored", async () => {
+    const errored = (dimension: string) => ({
+      dimension, value: null, status: "errored", error: "agent_environment_error",
+      attempts: 1, kind: "agent_failed",
+    });
+    const wire = apiTrialWire({
+      attempt_outcome: "failed",
+      rewards: ["findings", "format", "recall", "reward"].map(errored),
+      criterion_results: [],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    await expect(client.fetchGrade(wire.trial_id, "dev-admin")).resolves.toBeNull();
+  });
+
+  it("returns no transcript, not an error, for a trial that never started", async () => {
+    const wire = apiTrialWire({ started_at: null, finished_at: null, rewards: [] });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    await expect(client.fetchTranscript(wire.trial_id, "dev-admin")).resolves.toBeNull();
+  });
+
   it("retains the authoritative task name for trial orientation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(apiTrialWire({ task_name: "pinchbench/earnings-analysis" }))));
-    const transcript = await client.fetchTranscript("36af7554-ad7d-4141-b9bb-d31b12933aa0", "dev-contributor");
+    const transcript = present(await client.fetchTranscript("36af7554-ad7d-4141-b9bb-d31b12933aa0", "dev-contributor"));
     expect(transcript).toHaveProperty("taskName", "pinchbench/earnings-analysis");
   });
 
   it("stamps the requested trial id onto the transcript", async () => {
-    const transcript = await client.fetchTranscript("trl_whatever");
+    const transcript = present(await client.fetchTranscript("trl_whatever"));
     expect(() => transcriptSchema.parse(transcript)).not.toThrow();
     expect(transcript.trialId).toBe("trl_whatever");
     expect(transcript.steps.length).toBeGreaterThan(0);
   });
 
   it("stamps the requested trial id onto the grade report", async () => {
-    const grade = await client.fetchGrade("trl_whatever");
+    const grade = present(await client.fetchGrade("trl_whatever"));
     expect(() => gradeReportSchema.parse(grade)).not.toThrow();
     expect(grade.trialId).toBe("trl_whatever");
   });
@@ -1719,10 +1745,11 @@ describe("fetchTranscript / fetchGrade", () => {
    * an error state.
    */
   it("grades only criteria that exist in the criteria set", async () => {
-    const [grade, criteria] = await Promise.all([
+    const [gradeOrNull, criteria] = await Promise.all([
       client.fetchGrade(fixtures.TRIAL_ID),
       client.fetchCriteria(fixtures.TASK_ID),
     ]);
+    const grade = present(gradeOrNull);
     const known = new Set(criteria.criteria.map((c) => c.id));
     for (const entry of grade.entries) {
       expect(known).toContain(entry.criterionId);
@@ -1745,7 +1772,7 @@ describe("fetchTranscript / fetchGrade", () => {
       ),
     );
 
-    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
+    const transcript = present(await client.fetchTranscript(trialId, "dev-contributor"));
 
     expect(transcript.model).toBe("claude-sonnet-5");
     expect(transcript.resolvedModel).toBe("claude-sonnet-5");
@@ -1771,7 +1798,7 @@ describe("fetchTranscript / fetchGrade", () => {
       ),
     );
 
-    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
+    const transcript = present(await client.fetchTranscript(trialId, "dev-contributor"));
 
     expect(transcript).toMatchObject({
       agentVersion: "2.1.280",
@@ -1792,8 +1819,8 @@ describe("fetchTranscript / fetchGrade", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
-    const grade = await client.fetchGrade(trialId, "dev-contributor");
+    const transcript = present(await client.fetchTranscript(trialId, "dev-contributor"));
+    const grade = present(await client.fetchGrade(trialId, "dev-contributor"));
     const links = await client.fetchTrialLinks(trialId, "dev-contributor");
 
     expect(transcript).toMatchObject({
@@ -2593,7 +2620,7 @@ describe("criteria mutations", () => {
 describe("ground truth", () => {
   it("records a ground-truth score on one entry", async () => {
     await client.setGroundTruth(fixtures.TRIAL_ID, "no_orphans", 0.5);
-    const grade = await client.fetchGrade(fixtures.TRIAL_ID);
+    const grade = present(await client.fetchGrade(fixtures.TRIAL_ID));
 
     expect(
       grade.entries.find((e) => e.criterionId === "no_orphans")?.groundTruth,
@@ -2602,9 +2629,9 @@ describe("ground truth", () => {
   });
 
   it("leaves the machine score untouched", async () => {
-    const before = await client.fetchGrade(fixtures.TRIAL_ID);
+    const before = present(await client.fetchGrade(fixtures.TRIAL_ID));
     await client.setGroundTruth(fixtures.TRIAL_ID, "no_orphans", 1);
-    const after = await client.fetchGrade(fixtures.TRIAL_ID);
+    const after = present(await client.fetchGrade(fixtures.TRIAL_ID));
 
     const b = before.entries.find((e) => e.criterionId === "no_orphans");
     const a = after.entries.find((e) => e.criterionId === "no_orphans");
@@ -2620,7 +2647,7 @@ describe("ground truth", () => {
    */
   it("ignores the trial id when writing ground truth", async () => {
     await client.setGroundTruth("trl_some_other_trial", "workbook_exists", 0);
-    const grade = await client.fetchGrade(fixtures.TRIAL_ID);
+    const grade = present(await client.fetchGrade(fixtures.TRIAL_ID));
     expect(
       grade.entries.find((e) => e.criterionId === "workbook_exists")
         ?.groundTruth,

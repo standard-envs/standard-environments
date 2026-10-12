@@ -1408,20 +1408,18 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
   return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
 }
 
-/** Load a trial transcript with its retained task identity and outcome. */
+/** Load a trial transcript with its retained task identity; null when the trial never started. */
 export async function fetchTranscript(
   trialId: string,
   devUserId?: string,
-): Promise<Transcript> {
+): Promise<Transcript | null> {
   if (!isApiTrialId(trialId)) return delay({ ...fixtures.transcript, trialId });
   const trial = await fetchApiTrial(trialId, devUserId);
   /* cost_usd null is a FINISHED subscription-billed run (agy, oauth subs) --
      no metered cost exists. Requiring it here told the principal his first
      successful antigravity trial was "not available yet", forever
      (2026-08-26). Only a missing start time means not-yet. */
-  if (trial.started_at === null) {
-    throw new Error(`Authoritative trial ${trialId} is not available yet.`);
-  }
+  if (trial.started_at === null) return null;
   const started = Date.parse(trial.started_at);
   const finished = trial.finished_at ? Date.parse(trial.finished_at) : started;
   return {
@@ -1460,10 +1458,11 @@ export async function fetchTranscript(
   };
 }
 
+/** Load a trial's reported grade; null when no dimension was scored (a failed or unfinished trial). */
 export async function fetchGrade(
   trialId: string,
   devUserId?: string,
-): Promise<GradeReport> {
+): Promise<GradeReport | null> {
   if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
   const trial = await fetchApiTrial(trialId, devUserId);
   const reportedReward =
@@ -1475,11 +1474,7 @@ export async function fetchGrade(
       (reward) =>
         reward.dimension === "mean_score" && reward.status === "scored",
     )?.value ?? null;
-  if (reportedReward === null && meanScore === null) {
-    throw new Error(
-      `Authoritative grade for trial ${trialId} is not available yet.`,
-    );
-  }
+  if (reportedReward === null && meanScore === null) return null;
   return {
     trialId: trial.trial_id,
     aggregation: "reported",
