@@ -384,8 +384,7 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     assert guard == (  # exact: every condition must hold, and nothing may widen it
         "!github.event.pull_request.draft && "
         "github.event.pull_request.head.repo.full_name == github.repository && "
-        "github.event.pull_request.user.login != 'dependabot[bot]' && "
-        "(github.event.action != 'edited' || github.event.changes.base)"
+        "github.event.pull_request.user.login != 'dependabot[bot]'"
     )
     checkout = job["steps"][0]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
@@ -399,7 +398,6 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
         "synchronize",
         "reopened",
         "ready_for_review",
-        "edited",
     }
     review = job["steps"][1]
     assert review["uses"] == "./packages/plugins/code-review"
@@ -411,19 +409,31 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     }
 
 
-def test_code_review_title_or_body_edit_does_not_cancel_the_running_review() -> None:
-    """A title or body edit gets its own group, so it cancels no review (PR 835)."""
-    workflow = yaml.safe_load(
-        (
-            Path(__file__).parents[2] / ".github" / "workflows" / "code-review.yml"
-        ).read_text(encoding="utf-8")
+def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:
+    """Only the base-change workflow hears `edited`: a title or body edit neither
+    cancels the review (PR 835) nor posts a skipped `review` over it (PR 840)."""
+    workflows = Path(__file__).parents[2] / ".github" / "workflows"
+    review = yaml.safe_load((workflows / "code-review.yml").read_text(encoding="utf-8"))
+    rereview = yaml.safe_load(
+        (workflows / "code-review-base-change.yml").read_text(encoding="utf-8")
     )
-    assert workflow["concurrency"] == {
-        "group": "code-review-${{ github.event.pull_request.number }}"
-        "${{ github.event.action == 'edited' && !github.event.changes.base"
-        " && format('-edit-{0}', github.run_id) || '' }}",
+    # PyYAML reads the bare `on:` key as True.
+    assert "edited" not in review[True]["pull_request"]["types"]
+    assert "workflow_call" in review[True]
+    assert "concurrency" not in review  # workflow-level groups apply before `if:`
+    assert review["jobs"]["review"]["concurrency"] == {
+        "group": "code-review-${{ github.event.pull_request.number }}",
         "cancel-in-progress": True,
     }
+    assert rereview[True] == {"pull_request": {"types": ["edited"]}}
+    assert rereview["jobs"] == {
+        "rereview": {
+            "if": "github.event.changes.base",
+            "uses": "./.github/workflows/code-review.yml",
+            "secrets": "inherit",
+        }
+    }
+    assert rereview["permissions"] == review["permissions"]
 
 
 def test_no_file_is_tracked_under_docs() -> None:

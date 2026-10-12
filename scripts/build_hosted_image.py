@@ -2,7 +2,8 @@
 
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
-fork, as the batch runner does); `web` stages the Next app from `git archive`.
+fork, as the batch runner does); `web` stages the Next app from `git archive`;
+`plugin-run` stages nothing and builds on the same version's control-plane image.
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -23,7 +24,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import httpx
 from build_batch_runner_image import (
@@ -35,6 +36,7 @@ from build_batch_runner_image import (
 )
 
 from ge_core.baked_clis import baked_rows, render_rows
+from ge_core.run_plugins import MANIFEST_NAME
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
 
@@ -116,8 +118,28 @@ def _stage_clis(context: Path) -> None:
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
+def _plugin_paths() -> list[str]:
+    """Each in-app plugin's manifest and `src/` at HEAD, all the loader reads; its
+    tests and evals, and folders with no manifest, stay out of the image."""
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
+        + ["packages/plugins"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    manifests = [
+        PurePosixPath(path)
+        for path in listed
+        if PurePosixPath(path).name == MANIFEST_NAME
+        and len(PurePosixPath(path).parts) == 4
+    ]
+    return [str(path) for item in manifests for path in (item, item.parent / "src")]
+
+
 def _stage_app(context: Path) -> None:
-    """The image's WORKDIR; the committed smoke ledger proves gateway harnesses."""
+    """The image's WORKDIR: the committed smoke ledger proves gateway harnesses, and
+    `packages/plugins` holds the in-app plugins the worker publishes and runs."""
     app = context / "app"
     app.mkdir()
     _archive(
@@ -125,6 +147,7 @@ def _stage_app(context: Path) -> None:
         "scripts/temporal-dev.sh",
         "services/api/scripts",
         "okf/research/gateway-smokes.json",
+        *_plugin_paths(),
     )
 
 
@@ -167,11 +190,19 @@ def _stage_web(context: Path) -> None:
     )
 
 
+def _stage_nothing(context: Path) -> None:
+    """An image built only from its base needs no files."""
+
+
 @dataclass(frozen=True)
 class HostedImage:
+    """One image: its repository, Dockerfile, staging step and, when it builds on
+    another row's image of the same version, that row's repository."""
+
     repository: str
     dockerfile: Path
     stage: Callable[[Path], None]
+    base: str | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -181,12 +212,27 @@ IMAGES: dict[str, HostedImage] = {
         _stage_control_plane,
     ),
     "web": HostedImage("web", REPO_ROOT / "images" / "web" / "Dockerfile", _stage_web),
+    "plugin-run": HostedImage(
+        "plugin-run",
+        REPO_ROOT / "images" / "plugin-run" / "Dockerfile",
+        _stage_nothing,
+        base="control-plane",
+    ),
 }
+
+
+def base_tag(image: HostedImage, tag: str) -> str | None:
+    """The base row's tag in *tag*'s registry and version, or None without a base."""
+    if image.base is None:
+        return None
+    repository, version = tag.rsplit(":", 1)
+    return f"{repository.rsplit('/', 1)[0]}/{image.base}:{version}"
 
 
 def build_command(
     image: HostedImage, tag: str, source_commit: str, context: Path, *, push: bool
 ) -> list[str]:
+    """The buildx command for *image* at *tag*, pushing or loading it."""
     command = [
         "docker",
         "buildx",
@@ -200,6 +246,9 @@ def build_command(
         "--build-arg",
         f"GE_SOURCE_COMMIT={source_commit}",
     ]
+    base = base_tag(image, tag)
+    if base is not None:
+        command += ["--build-arg", f"BASE={base}"]
     if push:
         command += ["--metadata-file", str(context / "metadata.json"), "--push"]
     else:

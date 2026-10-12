@@ -1,0 +1,251 @@
+"""In-app plugins: the shipped run-analysis manifest, a second plugin by folder alone,
+and the manifests the loader refuses."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from ge_core import runner_contract
+from ge_core.run_plugins import PluginManifestError, load_plugins, plugin, plugins_root
+
+REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
+
+
+def _write_plugin(
+    root: Path, name: str, extra: str = "", targets: str = '["jobs"]'
+) -> Path:
+    """A minimal plugin folder with a skill entry and one included folder."""
+    folder = root / name
+    (folder / "src" / "skills" / "go").mkdir(parents=True)
+    (folder / "src" / "skills" / "go" / "SKILL.md").write_text("---\nname: go\n---\n")
+    (folder / "src" / "scripts").mkdir()
+    (folder / "src" / "config").mkdir()
+    (folder / "src" / "config" / "rules.toml").write_text(
+        'archive_suffixes = [".zip"]\n'
+    )
+    (folder / "src" / "go.md").write_text(
+        "Run {target} on {inputs} into {out} with {model}.\n"
+    )
+    (folder / "plugin.toml").write_text(
+        f'name = "{name}"\ntitle = "T"\nversion = "1.0.0"\ndescription = "d"\n'
+        f"targets = {targets}\nagent_timeout_sec = 60\n"
+        f"{extra}"
+        '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
+        'include = ["src/scripts"]\n'
+        '[inputs]\nfolder = "in"\nomit_suffixes_from = "src/config/rules.toml"\n'
+        '[report]\nfolder = "out"\nfiles = ["SUMMARY.md"]\n'
+        "dirs = []\n"
+        '[instruction]\ntemplate = "src/go.md"\n'
+        '[instruction.target]\njobs = "-j {id}"\n'
+    )
+    return folder
+
+
+def test_the_shipped_run_analysis_manifest_loads() -> None:
+    """The repo's own plugin, read through the loader the launch uses."""
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    assert found.version == "0.3.0"
+    assert found.targets == ("round", "run_group", "jobs")
+    assert found.skill.name == "analyze-runs"
+    assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()
+    assert [path.name for path in found.skill_folders] == ["scripts", "config"]
+    assert "SUMMARY.md" in found.report.files
+    assert ".tar.gz" in found.omit_suffixes
+
+
+def test_a_second_plugin_is_a_folder_and_a_manifest(tmp_path: Path) -> None:
+    """R2: the loader lists every manifest under the root, with no code naming them."""
+    _write_plugin(tmp_path, "alpha")
+    _write_plugin(tmp_path, "beta")
+
+    assert [found.name for found in load_plugins(tmp_path)] == ["alpha", "beta"]
+    assert plugin("beta", tmp_path).omit_suffixes == (".zip",)
+
+
+def test_a_missing_skill_entry_is_refused_by_plugin_name(tmp_path: Path) -> None:
+    """A manifest pointing at a SKILL.md that is not there fails at load, naming it."""
+    folder = _write_plugin(tmp_path, "gamma")
+    (folder / "src" / "skills" / "go" / "SKILL.md").unlink()
+
+    with pytest.raises(PluginManifestError, match="gamma"):
+        load_plugins(tmp_path)
+
+
+def test_an_unknown_manifest_key_is_refused(tmp_path: Path) -> None:
+    """A typo in a manifest fails at load instead of being ignored."""
+    _write_plugin(tmp_path, "delta", extra='agnet = "codex"\n')
+
+    with pytest.raises(PluginManifestError, match="delta"):
+        load_plugins(tmp_path)
+
+
+def test_an_unknown_plugin_name_is_refused(tmp_path: Path) -> None:
+    """Asking for a plugin the root does not hold names it."""
+    _write_plugin(tmp_path, "alpha")
+
+    with pytest.raises(PluginManifestError, match="omega"):
+        plugin("omega", tmp_path)
+
+
+def test_the_plugins_root_is_the_checkout_folder_unless_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default root is the checkout's (or image's) `packages/plugins`;
+    `GE_PLUGINS_ROOT` names another."""
+    monkeypatch.delenv("GE_PLUGINS_ROOT", raising=False)
+    assert plugins_root() == REPO_PLUGINS
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path))
+    assert plugins_root() == tmp_path
+
+
+def test_plugin_code_stays_out_of_the_runner_contract() -> None:
+    """The runner build hashes `ge_core.config` and its imports, so plugin settings
+    living there would force a runner image rebuild for an analysis-only change."""
+    root = runner_contract.repo_root()
+    assert root is not None
+    assert "plugins_root" not in runner_contract._recipe_sources(root)
+
+
+async def test_publishing_a_skill_twice_gives_one_digest_and_stores_nothing_new(
+    tmp_path: Path,
+) -> None:
+    """KTD2: the folder is content-addressed, so a repeat launch uploads nothing."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    first = await publish_skill(found, store)
+    objects = sorted(path.name for path in (tmp_path / "cas").rglob("*"))
+    second = await publish_skill(found, store)
+
+    assert first == second
+    assert first.startswith("cas:sha256:") and first.endswith("/analyze-runs")
+    assert sorted(path.name for path in (tmp_path / "cas").rglob("*")) == objects
+
+
+async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> None:
+    """The reference resolves through the runner's materialiser to SKILL.md beside
+    scripts/ and config/ and a VERSION, with no compiled files."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    # A copy, so the compiled folder this test plants never lands in the checkout.
+    copied = tmp_path / "plugins"
+    shutil.copytree(REPO_PLUGINS / "run-analysis", copied / "run-analysis")
+    found = plugin("run-analysis", copied)
+    (found.folder / "src" / "scripts" / "__pycache__").mkdir(exist_ok=True)
+    reference = await publish_skill(found, store)
+
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    root = await materialise_bundle(store, parts[0], tmp_path / "bundles")
+    folder = root / parts[1]
+    files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+    assert {
+        "SKILL.md",
+        "VERSION",
+        "scripts/ra_plan.py",
+        "config/fetch-rules.toml",
+    } <= files
+    assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
+    assert (folder / "VERSION").read_text() == f"{found.version}\n"
+
+
+def test_the_instruction_names_the_target_model_and_folders() -> None:
+    """The launch fills the template: each id in the kind's form, and the paths."""
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    text = found.instruction(
+        "jobs", ["a1", "b2"], model="claude-sonnet-5-5", skill_dir="/h/s", out="/h/out"
+    )
+
+    assert (
+        "python3 /h/s/scripts/ra_fetch.py --job a1 --job b2 --recorded /h/s/inputs "
+        "--out /h/out" in text
+    )
+    assert "--model claude-sonnet-5-5" in text
+    assert "{" not in text
+
+
+def test_an_accepted_target_without_an_instruction_form_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Every target the manifest accepts must say how it is named to the plugin."""
+    _write_plugin(tmp_path, "eps", targets='["jobs", "round"]')
+
+    with pytest.raises(PluginManifestError, match="eps"):
+        load_plugins(tmp_path)
+
+
+async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -> None:
+    """Staged inputs are entries under <skill>/inputs/ naming digests already stored, so
+    the runner installs them with the skill and nothing is uploaded twice."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.run_plugins import publish_skill
+
+    store = LocalFileStorage(tmp_path / "cas")
+    found = plugin("run-analysis", REPO_PLUGINS)
+    stored = await store.put_bytes(b'{"/jobs/a": {}}')
+    trace = await store.put_bytes(b"trajectory")
+    inputs = [
+        LayerEntry("responses.json", stored.digest, 15),
+        LayerEntry("files/t1/agent/trajectory.json", trace.digest, 10),
+    ]
+
+    reference = await publish_skill(found, store, inputs)
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    root = await materialise_bundle(store, parts[0], tmp_path / "bundles")
+    folder = root / parts[1] / "inputs"
+
+    assert (folder / "responses.json").read_bytes() == b'{"/jobs/a": {}}'
+    assert (folder / "files" / "t1" / "agent" / "trajectory.json").read_text() == (
+        "trajectory"
+    )
+
+
+def test_a_report_entry_key_is_refused(tmp_path: Path) -> None:
+    """Filing always opens SUMMARY.md, so a manifest cannot name another entry file
+    and see it ignored."""
+    folder = _write_plugin(tmp_path, "epsilon")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'folder = "out"\n', 'folder = "out"\nentry = "README.md"\n'
+        )
+    )
+
+    with pytest.raises(PluginManifestError, match="epsilon"):
+        load_plugins(tmp_path)
+
+
+def test_the_shipped_instruction_keeps_every_write_in_the_report_folder() -> None:
+    """The agent writes only its report folder; no Harbor marker file is asked for."""
+    text = plugin("run-analysis", REPO_PLUGINS).instruction(
+        "jobs", ["a1"], model="claude-sonnet-5-5", skill_dir="/h/s", out="/h/out"
+    )
+
+    assert "Write nothing outside `/h/out`." in text
+    assert "output.txt" not in text
+
+
+def test_the_report_is_the_listed_files_and_dirs_without_drafts() -> None:
+    """One rule picks the report's files, for the container that stores them."""
+    found = plugin("run-analysis", REPO_PLUGINS)
+
+    assert found.records("SUMMARY.md")
+    assert found.records("sections/task-a.md")
+    assert not found.records("sections/draft-task-a.md")
+    assert not found.records("raw/trial.json")
+    assert not found.records("sections")

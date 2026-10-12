@@ -1,0 +1,210 @@
+"""Shared pieces of the run-analysis scripts: exit codes, the index and the registries.
+Stdlib only, so every script runs under a bare `python3`."""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import os
+import re
+import sys
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_FATAL = 2
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+
+
+def plugin_version() -> str:
+    """This plugin's version: the app's `plugin.toml` beside `src/`, or a packed skill folder's VERSION."""
+    manifest = PLUGIN_ROOT.parent / "plugin.toml"
+    if manifest.is_file():
+        return tomllib.loads(manifest.read_text(encoding="utf-8"))["version"]
+    return (PLUGIN_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+
+INDEX_NAME = "run.json"
+#: The improve loop: each analysis suggests changes, and the next one judges them.
+RECOMMENDATIONS_NAME = "recommendations.json"
+PREVIOUS_DIR = "previous"
+#: Where a suggested change lands; the task's page shows `task_prompt` ones beside the prompt.
+SUGGESTION_WHERE = ("task_prompt", "grader", "environment", "agent_setup")
+VERDICTS = ("improved", "no_change", "worse", "cant_tell")
+MAX_SUGGESTIONS = 3
+
+
+class Fatal(Exception):
+    """A usage or environment error: the script prints it and exits 2."""
+
+
+def cli(main: Callable[[list[str] | None], int]) -> Callable[[list[str] | None], int]:
+    """Wrap a script's main so a Fatal becomes one stderr line and exit 2."""
+
+    @functools.wraps(main)
+    def wrapper(argv: list[str] | None = None) -> int:
+        """Run main, turning a Fatal into one stderr line and exit 2."""
+        try:
+            return main(argv)
+        except Fatal as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_FATAL
+
+    return wrapper
+
+
+def emit(payload: dict[str, Any], as_json: bool, lines: list[str]) -> None:
+    """Print a result as JSON for a caller or as plain lines for a person."""
+    print(json.dumps(payload, indent=1) if as_json else "\n".join(lines))
+
+
+def load_config(name: str) -> dict[str, Any]:
+    """One registry file from the plugin's config folder."""
+    return tomllib.loads((PLUGIN_ROOT / "config" / name).read_text(encoding="utf-8"))
+
+
+def write_text(path: Path, text: str) -> None:
+    """Write a file whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
+
+def write_json(path: Path, value: Any) -> None:
+    """Write a JSON file whole or not at all."""
+    write_text(path, json.dumps(value, indent=1) + "\n")
+
+
+def load_index(out: Path) -> dict[str, Any]:
+    """The index ra_fetch wrote into an output folder."""
+    path = out / INDEX_NAME
+    if not path.is_file():
+        raise Fatal(f"no {INDEX_NAME} in {out}: run ra_fetch.py first")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def slug(text: str) -> str:
+    """A folder-safe form of a name."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.") or "unnamed"
+
+
+def one_line(text: Any) -> str:
+    """Platform text made safe to quote in a brief: one line, no backticks or heading marks."""
+    return " ".join(re.sub(r"[`#]", "", str(text)).split())
+
+
+def passed(outcome: str, reward: float | None, bar: float | None) -> bool:
+    """Whether a scored reward passes: above 0 by default, at or above a bar the caller set."""
+    if outcome != "scored" or reward is None:
+        return False
+    return reward > 0 if bar is None else reward >= bar
+
+
+DRAFT_PREFIX = "draft-"
+
+
+def draft(path: Path) -> Path:
+    """Where an agent writes a file: Claude Code refuses subagent writes to names like summary.md."""
+    return path.with_name(DRAFT_PREFIX + path.name)
+
+
+def group_files(out: Path, capability: str) -> tuple[Path, Path]:
+    """A capability group's analysis and summary files."""
+    folder = out / "sections" / capability
+    return folder / "analysis.md", folder / "summary.md"
+
+
+def promote_drafts(out: Path, index: dict[str, Any]) -> None:
+    """Move each agent-written draft over the final file it stands for."""
+    finals = [out / analysis_path(index, task_id) for task_id in index["tasks"]]
+    for capability in sorted({task["capability_key"] for task in index["tasks"].values()}):
+        finals += group_files(out, capability)
+    for final in [*finals, out / "SUMMARY.md"]:
+        if draft(final).is_file():
+            os.replace(draft(final), final)
+
+
+def single_task(index: dict[str, Any]) -> bool:
+    """A run of one job: its task analysis is the whole report, with no group or master summary."""
+    return index["mode"] == "job" and len(index.get("job_ids") or [None]) <= 1
+
+
+def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
+    """The previous analysis's suggestions by task name; empty when none was fetched."""
+    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
+    if not path.is_file():
+        return {}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for item in json.loads(path.read_text(encoding="utf-8")).get("suggestions", []):
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("task"), str):
+            found.setdefault(item["task"], []).append(item)
+    return found
+
+
+def report_path(task: dict[str, Any]) -> str:
+    """Where a task's analysis lives under the output folder, from its run.json record."""
+    return f"sections/{task['capability_key']}/tasks/{task['slug']}.md"
+
+
+def analysis_path(index: dict[str, Any], task_id: str) -> str:
+    """Where a task's analysis lives under the output folder."""
+    return report_path(index["tasks"][task_id])
+
+
+def rounds(index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Each task's executions oldest first, each with its `round` and its target's `task_status`."""
+    created = {g["group_id"]: g["created_at"] for g in index["run_groups"]}
+    ordered = sorted(
+        index["executions"],
+        key=lambda e: (
+            created.get(e["run_group_id"], ""),
+            e["sample_ordinal"],
+            e["attempt_number"],
+            e["started_at"] or "",
+        ),
+    )
+    by_target: dict[tuple[str, str | None, str | None], list[dict[str, Any]]] = {}
+    for execution in ordered:
+        target = by_target.setdefault((execution["task_id"], execution["harness"], execution["model"]), [])
+        target.append({**execution, "round": len(target) + 1})
+    by_task: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in index["tasks"]}
+    for (task_id, _, _), executions in by_target.items():
+        wins = [e["round"] for e in executions if e["passed"]]
+        status = "never passed" if not wins else "passed in the first round" if wins[0] == 1 else "passed after a rerun"
+        by_task[task_id] += [{**e, "task_status": status} for e in executions]
+    return by_task
+
+
+MARKER_RE = re.compile(r"<!-- built-from: ([0-9a-f]{16}) -->")
+
+
+def fingerprint(*parts: str) -> str:
+    """A short digest of the inputs a report is written from."""
+    return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def marker(value: str) -> str:
+    """The line a report carries to say which inputs it was built from."""
+    return f"<!-- built-from: {value} -->"
+
+
+def built_from(path: Path) -> str | None:
+    """The fingerprint a report file carries, or None when the file or its marker is missing."""
+    if not path.is_file():
+        return None
+    found = MARKER_RE.search(path.read_text(encoding="utf-8"))
+    return found.group(1) if found else None
+
+
+def render(template: str, values: dict[str, str]) -> str:
+    """Fill a brief template's {{name}} slots."""
+    text = (PLUGIN_ROOT / "scripts" / "templates" / template).read_text(encoding="utf-8")
+    for name, value in values.items():
+        text = text.replace("{{" + name + "}}", value)
+    return text

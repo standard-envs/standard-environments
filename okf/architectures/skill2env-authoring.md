@@ -30,6 +30,35 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
+    method: "Searched the body for ALEMBIC_HEAD, schema_revision, schema revision and Alembic head: no passage names the runtime revision. Not re-read otherwise."
+    status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T09:07:32Z"
+    details: "Task storage unreachable (2026-10-12): the receipt-gated execution paragraph says a store outage while a launch reads the creation receipt (skill2env.runnable_generated_tasks, under task_storage_reachable) answers 503 with a retry message."
+    method: "Read that sentence against skill2env.runnable_generated_tasks, services/task_storage.py and main._task_storage_unreachable. Searched the rest of the body for admission_view, 503 and TransportError; the one other 503 hit is Skill2Env's own upstream limit, unrelated. The rest of the note was not re-read."
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only: run_visibility.py adds task_versions, and task_graded_run_count counts the runs of every version sharing the task's org/name; job_visible_to is unchanged."
+    method: "Searched the body for visible, run_visibility, graded run and run count; the one hit (history reads remain visible) is about revalidation, and no passage describes the graded-run count."
+  - by: "claude/task-delete"
+    at: "2026-10-12T03:59:31Z"
+    details: "Attestation only: main.py mounts one more router (task_deletion). Read the owned-deletion paragraph against services/owned_run_deletion.py: unchanged; the new task delete calls preview_owned_deletion and delete_owned_runs as they stand."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
+    method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
+    status: pass
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T02:40:00Z"
+    details: "Attestation only (in-app plugins, 2026-10-11): harness_releases.py adds helper members to codex's release row; the stores-nothing allowlist gains the plugin entrypoint; test_migrations lists plugin_settings.agent_options; pyproject's comment names run-analysis. Nothing this note describes changed."
+    method: "Searched the body for harness release, allowlist, migration, codex and pyproject: Skill2Env reads codex's pinned row and listing, not the release artifact, and names none of these."
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body mentions regrade only as dependent evidence a deletion refuses (line ~468), which does not change. Not re-read otherwise."
   - by: "claude/import-fanout"
     at: "2026-10-12T00:49:44Z"
     details: "Attestation only: TM-29 in the threat model now says an import reads up to 8 folders at a time on the import queue. Nothing this note describes changes."
@@ -358,7 +387,9 @@ Local Docker conversions and real solver trials have been exercised; the
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
-on Docker and GCP Batch. The task remains private and draft; execution does not approve
+on Docker and GCP Batch. When the task store cannot be reached as a launch reads the creation
+receipt (`skill2env.runnable_generated_tasks`), the launch answers 503 with a retry message
+instead of a 500 (`services/task_storage.py`). The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation. A generated task's org is
 `skill2env-` plus a hash of its owner, and its first mint claims that org for the
 owner (`task-orgs.md`).
@@ -802,8 +833,9 @@ is paginated with default 50, maximum 100. Unsupported overlap/quota returns 429
 Owned deletion uses a server-issued hashed preview token and confirmation, with
 up to 200 runs per preview and at most five previews per owner within the shared
 limit. Confirmation locks source jobs and task identities, rechecks eligibility
-and refuses active recovery, dependent retry/regrade/analysis evidence and completed
-graded canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
+and refuses active recovery, dependent retry/regrade/analysis evidence (a regrade
+selected in the same deletion is purged before its source) and completed graded
+canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
 its own minimum age. A failed cleanup keeps the retained roots. Successful deletion
 removes selected transcripts/artifact roots but keeps audit tombstones, task roots,
 adjacent evidence and shared files. Purged jobs cannot resolve imported output,

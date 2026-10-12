@@ -389,6 +389,23 @@ async def test_transport_timeouts_and_resets_are_retried_until_the_put_lands() -
     assert len(bucket.upload_calls) == 3
 
 
+async def test_a_credential_refresh_that_loses_the_network_is_retried() -> None:
+    """The 2026-10-11 launch 500: google-auth wraps a dropped route in TransportError
+    while refreshing its token, on the same `get_prefix` read admission makes."""
+    from google.auth.exceptions import TransportError
+
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"task bundle bytes")
+    dropped = requests.exceptions.ConnectionError(
+        "Connection aborted.", OSError(65, "No route to host")
+    )
+    bucket.failures["reload"] = [TransportError(dropped)]
+
+    assert await storage.get_prefix(stored.digest, 4) == b"task"
+
+
 async def test_upload_whose_reply_timed_out_is_settled_by_metadata_on_retry(
     tmp_path: Path,
 ) -> None:
@@ -1482,3 +1499,72 @@ def test_fake_blob_delete_takes_the_real_parameters() -> None:
 
     real = list(inspect.signature(Blob.delete).parameters)
     assert list(inspect.signature(FakeBlob.delete).parameters) == real
+
+
+async def test_a_streamed_upload_retries_a_token_refresh_that_loses_the_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 846): a stream over 2 MiB is read once, so its upload is never
+    retried; an expired token's refresh is retried before the upload starts."""
+    import io
+
+    from gcs_test_support import FakeBlob
+    from google.auth.exceptions import TransportError
+
+    class FlakyRefresh(AdcLikeCredentials):
+        """Expired credentials whose first refresh loses its route."""
+
+        def refresh(self, request: object) -> None:
+            """Raises on the first call, then refreshes as ADC does."""
+            if not self.refresh_requests:
+                self.refresh_requests.append(request)
+                raise TransportError("No route to host")
+            super().refresh(request)
+
+    credentials = FlakyRefresh(valid=False)
+    upload = FakeBlob.upload_from_file
+
+    def refreshing_upload(self, file_obj, **kwargs):
+        """google-cloud refreshes an expired token inside the upload itself."""
+        if not credentials.valid:
+            credentials.refresh(object())
+        return upload(self, file_obj, **kwargs)
+
+    monkeypatch.setattr(FakeBlob, "upload_from_file", refreshing_upload)
+    client = FakeStorageClient()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, credentials=credentials
+    )
+    data = b"x" * (3 * 1024 * 1024)
+
+    stored = await storage.put_stream(io.BytesIO(data), size=len(data))
+
+    assert stored.digest == digest_of(data)
+    assert client.bucket(BUCKET).bytes_for(stored.digest) == data
+
+
+def _metadata_refresh_failure() -> RefreshError:
+    """What compute-engine credentials raise when the metadata server is unreachable."""
+    from google.auth.exceptions import TransportError
+
+    try:
+        try:
+            raise TransportError("No route to host")
+        except TransportError as caught:
+            raise RefreshError(caught) from caught
+    except RefreshError as wrapped:
+        return wrapped
+
+
+async def test_a_metadata_refresh_failure_on_gce_is_retried_and_transient() -> None:
+    """Review (PR 846): google-auth's compute credentials wrap the transport failure in
+    RefreshError, so the VM's outage was neither retried nor answered with a 503."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"task bundle bytes")
+    bucket.failures["reload"] = [_metadata_refresh_failure()]
+
+    assert await storage.get_prefix(stored.digest, 4) == b"task"
+    assert storage.is_transient(_metadata_refresh_failure())
+    assert not storage.is_transient(RefreshError("invalid_grant"))

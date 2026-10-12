@@ -31,6 +31,7 @@ from ge_core.pinned_clis import (
     child_env,
     make_home,
     pinned_cli,
+    plain_file,
 )
 from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
@@ -101,6 +102,8 @@ class ListingRow:
     #: The JSON path, inside the sign-in file, whose change means the CLI rotated
     #: the sign-in and the vault copy must be replaced.
     rotation_field: tuple[str, ...] = ()
+    #: The JSON path naming the account a sign-in belongs to; a rotation must keep it.
+    identity_field: tuple[str, ...] = ()
     #: The `--version` output's prefix before the bare version.
     version_prefix: str = ""
     #: False when one list serves every version (an API, not the CLI, lists).
@@ -140,6 +143,7 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 api_key_field="OPENAI_API_KEY",
                 account_marker=".codex/models_cache.json",
                 rotation_field=("tokens", "refresh_token"),
+                identity_field=("tokens", "account_id"),
                 version_prefix="codex-cli ",
                 **pinned_signin(pinned_cli("codex")),
             ),
@@ -436,14 +440,25 @@ def _field(text: str, path: Sequence[str]) -> object:
     return value
 
 
-def _rotated(row: ListingRow, home: Path, seeded: str) -> str | None:
-    """The sign-in file as the CLI left it, when its rotation field changed."""
+def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
+    """The sign-in file as the CLI left it in *home*, when it is a rotation of
+    *seeded* (`rotation_of`); a link, an oversized or an unreadable file is None."""
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
-    if not path.is_file() or path.stat().st_size > MAX_SIGNIN_BYTES:
+    try:
+        if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
+            return None
+        return rotation_of(row, seeded, path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None  # an unreadable handback is no rotation
+
+
+def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:
+    """*after* when it rotates *seeded*: a new non-empty token at the row's rotation
+    field, for the same account when the row names one; None otherwise."""
+    if not row.rotation_field or len(after.encode()) > MAX_SIGNIN_BYTES:
         return None
-    after = path.read_text(encoding="utf-8")
     before_value = _field(seeded, row.rotation_field)
     after_value = _field(after, row.rotation_field)
     # Only a new non-empty token string may replace the vault copy
@@ -453,6 +468,16 @@ def _rotated(row: ListingRow, home: Path, seeded: str) -> str | None:
         or after_value == before_value
     ):
         return None
+    # Review note: the account field is the file's own claim, not a verified identity.
+    # A plugin's agent that could forge it already holds the real refresh token (an
+    # accepted exposure), so a forged file adds no reach; at worst the owner signs in
+    # again. Size cap and a new refresh token keep listing's own rule.
+    # Review (PR 827), shown invalid: the changed- and missing-account cases are tested,
+    # test_plugin_exec's test_a_sign_in_without_a_new_refresh_token_is_not_handed_back.
+    if row.identity_field:
+        account = _field(seeded, row.identity_field)
+        if not account or _field(after, row.identity_field) != account:
+            return None
     return after
 
 
@@ -480,10 +505,7 @@ async def list_with_cli(
         """The sign-in the CLI rotated during this run, whatever the run's outcome."""
         if seeded is None or kind is not CredentialKind.OAUTH_SUBSCRIPTION:
             return None
-        try:
-            return _rotated(row, home, seeded)
-        except (OSError, UnicodeDecodeError):
-            return None
+        return rotated_signin(row, home, seeded)
 
     def failed(reason: CatalogUnavailableReason) -> ListingResult:
         """A failed result that still hands back a sign-in the CLI rotated."""

@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-11T20:02:20.886647+00:00"
+timestamp: "2026-10-12T03:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,6 +18,28 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/alembic-head"
+    at: "2026-10-12T10:20:00Z"
+    details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): run-submission.md gained only a frontmatter attestation for the schema_revision.py bump; its body, which this note relies on, is unchanged."
+    method: "Diffed run-submission.md against origin/main: the only change is one verified entry; nothing this note cites from it moved. Not re-read otherwise."
+    status: pass
+  - by: "claude/storage-unreachable-503"
+    at: "2026-10-12T04:46:08Z"
+    details: "Attestation only: dataset-loading-pipeline.md, which this note depends on, gained only an attestation (the trial detail's regrade-eligibility outage handling). No workflow or schedule changes."
+    method: "Searched this body for trials.py, regrade eligibility and storage outages; it describes workflows, not the trial page."
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a paragraph on reading a task's graded runs across its versions (task_graded_run_count, POST /runs/by-tasks, GET /runs all_versions). Nothing this note describes changes."
+    method: "Searched this body for task versions, GET /runs and graded runs: it describes workflows, not run reads."
+    status: pass
+  - by: "claude/task-delete"
+    at: "2026-10-12T03:59:31Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained a section on deleting a task version with its runs (POST /tasks/{id}/delete), which reuses owner-confirmed run deletion unchanged. Searched this body for deletion: its owner-run-deletion paragraph still holds; no workflow or schedule changes."
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:52:27Z"
+    details: "Attestation only: run-submission.md, which this note depends on, gained one sentence on job_submissions.sandbox_graded_in_place (gcpbatch grades a task Harbor cannot regrade in place). Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs and grader phase; its body names none of them; its one sandbox hit is the image-build setup failure kind, unchanged. Not re-read otherwise."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:20Z"
     details: "Run again (2026-10-11): attestation only. Searched this note for rerun, launch and run group submission; it describes the workflows, which a rerun starts through the same submit path as a launch, so no claim here moves."
@@ -27,6 +49,10 @@ verified:
     at: "2026-10-11T22:00:00Z"
     details: "Attestation only (trust removal, 2026-10-11): run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
     method: "run-submission.md, which this note depends on, now says author-scoped versions and drafts build on demand without a trust receipt; searched this body for trust, run_readiness and source builds, and nothing it describes changed."
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T03:00:00Z"
+    details: "In-app plugins (2026-10-11): the control-queue paragraph names PluginRunWorkflow and the patched dispatcher pass that starts it; replaces this branch's earlier attestation that plugin_run jobs used JobWorkflow."
+    method: "Read the paragraph against ge_worker.plugin_runs (plugin_run_workflow_id, dispatch_start_plugin_runs), workflows/plugin_run.py, the dispatcher's patched pass and main.py's control worker registration."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-10T22:10:00Z"
@@ -117,7 +143,11 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
 (`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules.
 The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import-<import_id>`), which the API
-starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`). The
+starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`).
+It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
+job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
+running dispatcher histories replay) starts one per queued analysis. It stages, launches the Cloud Run job, polls
+every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
 on the dataset task queue, shared by every deployment on the namespace. A

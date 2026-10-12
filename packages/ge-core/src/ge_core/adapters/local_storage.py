@@ -132,6 +132,10 @@ def _sha256_file(path: Path) -> str:
 class LocalFileStorage:
     """`ObjectStorage` over a local directory."""
 
+    def is_transient(self, error: BaseException) -> bool:
+        """Local disk failures are not outages a retry gets past."""
+        return False
+
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)

@@ -51,6 +51,8 @@ STEP_COMPOSE_FILES: tuple[str, ...] = (
     "steps/*/tests/docker-compose.yaml",
     "steps/*/tests/docker-compose.yml",
 )
+#: The Dockerfile Harbor builds a separate step verifier from (`step_files` names them).
+STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
 #: Refused before reading the body into memory. Bundles are source trees plus
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
@@ -66,7 +68,9 @@ MAX_STEP_COMPOSE_STEPS = 32
 #: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),
 #: which bounds all 64 a view may read to 4 MiB.
 MAX_STEP_COMPOSE_BYTES = 64 * 1024
-_STEP_COMPOSE_CAPS = dict.fromkeys(STEP_COMPOSE_FILES, MAX_STEP_COMPOSE_BYTES)
+_STEP_COMPOSE_CAPS = dict.fromkeys(
+    (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES), MAX_STEP_COMPOSE_BYTES
+)
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -218,20 +222,26 @@ def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
     """The Compose paths of each step `task.toml` declares, by exact name; None
     when its step list is malformed or longer than `MAX_STEP_COMPOSE_STEPS`, so
     none is read."""
+    return step_files(task_toml, STEP_COMPOSE_FILES)
+
+
+def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
+    """*patterns* with each declared step's exact name for `*`; None under the same
+    malformed or too-long step list `step_compose_files` refuses."""
     try:
         names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
     if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
         return None
-    return tuple(
-        pattern.replace("*", name) for name in names for pattern in STEP_COMPOSE_FILES
-    )
+    return tuple(pattern.replace("*", name) for name in names for pattern in patterns)
 
 
 def _named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
-    steps = step_compose_files(files.get("task.toml", b""))
+    steps = step_files(
+        files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
+    )
     return source_build_files(files) | set(steps or ())
 
 

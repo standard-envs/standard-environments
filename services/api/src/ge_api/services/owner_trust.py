@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     TaskOwnerTrust,
     ValidityGateResult,
 )
+from ge_api.services.task_storage import task_storage_reachable
 from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
@@ -96,14 +97,16 @@ async def trust_task(
     if task.archive_digest is None:
         raise TrustRefused("the version has no stored bundle")
     try:
-        async with admission_view(storage, task.archive_digest) as root:
-            sources = inspect_image_sources(root)
-            if sources is None:
-                raise TrustRefused(
-                    'the version declares no [metadata.ge] image_policy = "on_demand"'
-                )
-            read_build_network_policy(root)
-            approved_source_images(root, sources)
+        with task_storage_reachable(storage):
+            async with admission_view(storage, task.archive_digest) as root:
+                sources = inspect_image_sources(root)
+                if sources is None:
+                    raise TrustRefused(
+                        "the version declares no [metadata.ge] "
+                        'image_policy = "on_demand"'
+                    )
+                read_build_network_policy(root)
+                approved_source_images(root, sources)
     except (ImageSourceError, LegacyTarballBundle) as exc:
         raise TrustRefused(f"the version's image sources are refused: {exc}") from exc
     except (FileNotFoundError, CorruptBundleObject) as exc:

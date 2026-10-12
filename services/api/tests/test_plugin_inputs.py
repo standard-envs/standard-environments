@@ -1,0 +1,582 @@
+"""A plugin run's recorded inputs: the routes' own bodies for the target, and each
+served run file staged scrubbed, read from a gcpbatch trial's shipped tree."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from ge_api.analysis_targets import AnalysisTarget
+from ge_api.plugin_inputs import RESPONSES_FILE, RunReads, record_inputs
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.settings import get_api_settings
+from ge_api.testing import as_user
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.run_plugins import plugin
+
+REPO = Path(__file__).resolve().parents[3]
+RUN_ANALYSIS = plugin("run-analysis", REPO / "packages" / "plugins")
+
+
+async def _batch_trial(session, tmp_path: Path, *, submitted_by: str):
+    """A finished trial whose run folder exists only as the grader phase's shipped
+    tree in a lane bucket, as `gcp_batch` ships it (see writes_nothing's batch test)."""
+    from test_trial_artifacts_api import _run, _task, _write_output_archive
+
+    from ge_api.db.tables import JobProviderPhase, JobSubmission
+
+    task = await _task(session, name="widget", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task, submitted_by=submitted_by)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)
+    _write_output_archive(local_output / trial.trial_name)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    # The trial reader closes the session before storage reads, as the route does;
+    # committed here, the rows stay in the test's outer transaction past that close.
+    await session.commit()
+    shutil.rmtree(local_output.parent.parent)
+
+    async def lane_outputs(job, phase: str):
+        """The job's lane bucket."""
+        return lane_bucket
+
+    return trial, job, lane_outputs
+
+
+def _reads(api_app, lane_outputs) -> RunReads:
+    """The test app's stores, with the lane bucket the trial shipped to."""
+
+    async def no_relay(job, phase: str):
+        """No live stream: every job here has ingested trials."""
+        return None
+
+    services = api_app.state.services
+    return RunReads(
+        services=services,
+        api_settings=get_api_settings(),
+        artifact_storage=services.storage,
+        original_storage=services.storage,
+        lane_outputs=lane_outputs,
+        live_relays=no_relay,
+    )
+
+
+def _jobs(*job_ids) -> AnalysisTargetSpec:
+    """A jobs target."""
+    return AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(job_ids))
+
+
+async def _responses(storage, entries) -> dict:
+    """The recorded responses document among *entries*."""
+    (entry,) = [e for e in entries if e.path == RESPONSES_FILE]
+    return json.loads(await storage.get_bytes(entry.digest))
+
+
+async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
+    client, session, users, tmp_path: Path, api_app
+) -> None:
+    """Every recorded body equals the route's answer to the launcher, and each staged
+    file equals its scrubbed download; the archive is listed but never staged."""
+    from test_trial_artifacts_api import LEAKED, RUNNER
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    api_app.state.lane_output_storage = lane_outputs
+    storage = api_app.state.services.storage
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    try:
+        entries = await record_inputs(
+            session,
+            _reads(api_app, lane_outputs),
+            principal,
+            _jobs(job.job_id),
+            RUN_ANALYSIS,
+        )
+        recorded = await _responses(storage, entries)
+        headers = as_user(RUNNER)
+        for route, body in recorded.items():
+            served = await client.get(route, headers=headers)
+            assert served.status_code == 200, route
+            if route.endswith("/files"):
+                assert body["files"] == served.json()["files"]
+            elif route.startswith("/tasks/"):
+                # The bundle link is signed per read; everything else is the route's.
+                assert {**body, "download_url": None} == {
+                    **served.json(),
+                    "download_url": None,
+                }
+            else:
+                assert body == served.json(), route
+        staged = {e.path: e for e in entries if e.path != RESPONSES_FILE}
+        prefix = f"files/{trial.trial_id}/"
+        for path, entry in staged.items():
+            served = await client.get(
+                f"/trials/{trial.trial_id}/files/download",
+                params={"path": path.removeprefix(prefix)},
+                headers=headers,
+            )
+            assert await storage.get_bytes(entry.digest) == served.content, path
+            assert LEAKED.encode() not in served.content
+    finally:
+        del api_app.state.lane_output_storage
+
+    listed = {
+        row["path"] for row in recorded[f"/trials/{trial.trial_id}/files"]["files"]
+    }
+    assert set(recorded) == {
+        f"/jobs/{job.job_id}",
+        f"/trials/{trial.trial_id}",
+        f"/tasks/{job.task_id}",
+        f"/trials/{trial.trial_id}/files",
+    }
+    assert any(path.endswith(".tar.gz") for path in listed)
+    assert not any(path.endswith(".tar.gz") for path in staged)
+    assert {prefix + path for path in listed if not path.endswith(".tar.gz")} == set(
+        staged
+    )
+
+
+async def test_another_users_job_is_neither_recorded_nor_staged(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The recorder reads as the launcher: a job they may not read leaves no trace."""
+    from test_trial_artifacts_api import RUNNER, STRANGER
+
+    _, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    entries = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        stranger,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert [e.path for e in entries] == [RESPONSES_FILE]
+    assert await _responses(api_app.state.services.storage, entries) == {}
+
+
+async def test_files_are_staged_with_the_recording_session_out_of_its_transaction(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """CI review (PR 827): a stored tree is opened after `session.close`, so no
+    connection sits in a transaction while a round's files upload."""
+    from test_trial_artifacts_api import RUNNER
+
+    _, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
+    storage = api_app.state.services.storage
+    put_stream = storage.put_stream
+    open_during_upload: list[bool] = []
+
+    async def watched(reader, *, size):  # noqa: ANN001, ANN202
+        """Store the file, noting whether the recording session is in a transaction."""
+        open_during_upload.append(session.in_transaction())
+        return await put_stream(reader, size=size)
+
+    monkeypatch.setattr(storage, "put_stream", watched)
+
+    await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert open_during_upload and not any(open_during_upload)
+
+
+async def test_the_plugin_replays_the_recording_into_its_run_index(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ra_fetch --recorded` on the staged inputs indexes the job and copies its files,
+    with no platform URL or key set."""
+    from test_trial_artifacts_api import RUNNER
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    storage = api_app.state.services.storage
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    entries = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+    inputs = tmp_path / "inputs"
+    for entry in entries:
+        target = inputs / entry.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(await storage.get_bytes(entry.digest))
+    monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
+    monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
+    sys.modules.pop("ra_fetch", None)
+    import ra_fetch
+
+    out = tmp_path / "out"
+    code = ra_fetch.main(
+        [
+            "--job",
+            str(job.job_id),
+            "--recorded",
+            str(inputs),
+            "--out",
+            str(out),
+            "--json",
+        ]
+    )
+
+    index = json.loads((out / "run.json").read_text())
+    (execution,) = index["executions"]
+    assert code == 0
+    assert execution["trial_id"] == str(trial.trial_id)
+    folder = out / execution["files"]["dir"]
+    assert (folder / trial.trial_name / "agent" / "trajectory.json").is_file()
+    assert [o["reason"] for o in execution["files"]["omitted"]] == ["archive"]
+
+
+async def test_a_cut_listing_is_walked_by_directory_into_every_file(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run folder past the one-call listing cap is recorded whole, walked one
+    directory at a time from the root, as `ra_fetch.list_files` walks it."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.services import trial_artifacts
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    whole = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+
+    walked = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        principal,
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    storage = api_app.state.services.storage
+    route = f"/trials/{trial.trial_id}/files"
+    listed = {
+        row["path"] for row in (await _responses(storage, walked))[route]["files"]
+    }
+    expected = {
+        row["path"] for row in (await _responses(storage, whole))[route]["files"]
+    }
+    assert len(expected) > 2
+    assert listed == expected
+    assert {e.path for e in walked} == {e.path for e in whole}
+
+
+def test_a_round_analysis_takes_the_revision_its_inputs_recorded() -> None:
+    """The worker records the round as it stands when the job starts; the analysis is
+    relabeled to that revision and membership, not the one seen at the click."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import bind_recorded_round
+
+    round_id = uuid4()
+    analysis = Analysis(
+        target_kind=AnalysisTarget.ROUND,
+        round_id=round_id,
+        round_revision=1,
+        membership_digest="sha256:" + "a" * 64,
+        producer="run-analysis@0.3.0",
+    )
+    recorded = {
+        f"/rounds/{round_id}": {
+            "round_id": str(round_id),
+            "revision": 2,
+            "membership_digest": "sha256:" + "b" * 64,
+            "members": [],
+        }
+    }
+
+    bind_recorded_round(analysis, recorded)
+
+    assert (analysis.round_revision, analysis.membership_digest) == (
+        2,
+        "sha256:" + "b" * 64,
+    )
+
+
+def test_a_directory_page_still_cut_leaves_the_listing_marked_cut(monkeypatch) -> None:
+    """A directory page the stored manifest cut below stays cut after the walk, so the
+    recorded listing says so and the plugin's replay names a `listing_cut`."""
+    from types import SimpleNamespace
+
+    from ge_api import plugin_inputs
+
+    pages = {
+        None: SimpleNamespace(files=[], truncated=True, directories=[]),
+        "": SimpleNamespace(files=["a.txt"], truncated=False, directories=["deep"]),
+        "deep": SimpleNamespace(files=["deep/b.txt"], truncated=True, directories=[]),
+    }
+    monkeypatch.setattr(
+        plugin_inputs,
+        "list_run_files",
+        lambda resolved, directory=None: pages[directory],
+    )
+
+    listing = plugin_inputs._whole_listing(None)  # type: ignore[arg-type]
+
+    assert listing["files"] == ["a.txt", "deep/b.txt"]
+    assert listing["truncated"] is True
+
+
+async def test_a_failed_store_closes_the_run_file_stream(monkeypatch) -> None:
+    """When the CAS write fails partway, the download's stream is closed at once rather
+    than left open while staging unwinds."""
+    from types import SimpleNamespace
+
+    from ge_api import plugin_inputs
+
+    closed: list[bool] = []
+
+    def chunks():  # noqa: ANN202
+        """A served file's chunks, noting when the stream is closed."""
+        try:
+            yield b"first"
+            yield b"second"
+        finally:
+            closed.append(True)
+
+    class _FailingStorage:
+        """A store that fails after reading the first chunk."""
+
+        async def put_stream(self, reader, *, size):  # noqa: ANN001, ANN202
+            """Read a little, then fail as an upload would."""
+            reader.read(5)
+            raise OSError("upload failed")
+
+    monkeypatch.setattr(plugin_inputs, "_served_size", lambda resolved, path: 11)
+    monkeypatch.setattr(
+        plugin_inputs,
+        "open_run_file_download",
+        lambda resolved, path: SimpleNamespace(chunks=chunks()),
+    )
+
+    with pytest.raises(OSError, match="upload failed"):
+        await plugin_inputs._stage_file(_FailingStorage(), None, "agent/log.txt")  # type: ignore[arg-type]
+    assert closed == [True]
+
+
+async def test_an_admins_round_is_recorded_with_the_admins_reach(
+    session, users
+) -> None:
+    """Principal (PR 827): an admin may analyze any run, owned or not, so a round they
+    launch reads every member; its report then says whether it read a private one."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import staging_target
+
+    analysis = Analysis(
+        analysis_id=uuid4(),
+        target_kind=AnalysisTarget.ROUND,
+        round_id=uuid4(),
+        submitted_by="dev-admin",
+        producer="run-analysis@0.3.0",
+    )
+
+    target = await staging_target(session, analysis)
+
+    assert (target.principal.user_id, target.principal.is_admin) == ("dev-admin", True)
+
+
+async def test_inputs_are_public_only_when_every_run_read_is_the_launchers(
+    session, users, tmp_path: Path
+) -> None:
+    """Devin (PR 827): a job's row and files go only to its owner and admins, so an
+    admin's report that read another's run, even of a benchmark task, is not public."""
+    from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
+
+    from ge_api.plugin_inputs import public_inputs
+
+    private = await _task(session, name="secret", visibility=TaskVisibility.PRIVATE)
+    shown = await _task(session, name="shown", visibility=TaskVisibility.BENCHMARK)
+    own = await _run(session, tmp_path / "own", task=private, submitted_by=RUNNER)
+    theirs = await _run(session, tmp_path / "b", task=shown, submitted_by=STRANGER)
+    read = {f"/jobs/{own.job_id}": {}, f"/trials/{own.trial_id}": {}}
+
+    assert await public_inputs(session, {}, RUNNER) is True
+    assert await public_inputs(session, read, RUNNER) is True
+    assert (
+        await public_inputs(session, {**read, f"/jobs/{theirs.job_id}": {}}, RUNNER)
+        is False
+    )
+
+
+async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
+    monkeypatch,
+) -> None:
+    """CI review and gitar (PR 827): when one file fails, reads already running in
+    threads finish before the trial's artifact reference closes, never after it."""
+    import asyncio
+    import threading
+    import time
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api import plugin_inputs
+
+    closed = asyncio.Event()
+    late: list[str] = []
+    finished: list[str] = []
+    all_read = threading.Event()
+
+    class Resolved:
+        """A trial's artifacts that note when they are closed."""
+
+        async def aclose(self) -> None:
+            """Close the reference."""
+            closed.set()
+
+    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The trial's artifacts."""
+        return Resolved()
+
+    async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
+        """One file fails at once; the others are still reading."""
+        if path == "bad":
+            raise OSError("read failed")
+
+        def read() -> None:
+            """A read in a thread, as the real one is; a cancel does not stop it."""
+            time.sleep(0.2)
+            if closed.is_set():
+                late.append(path)
+            finished.append(path)
+            if len(finished) == 2:
+                all_read.set()
+
+        await asyncio.to_thread(read)
+        return None
+
+    listing = {
+        "files": [{"path": name, "downloadable": True} for name in ("bad", "a", "b")]
+    }
+    monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
+    monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    recorder = SimpleNamespace(
+        reads=SimpleNamespace(
+            artifact_storage=None,
+            original_storage=None,
+            lane_outputs=None,
+            services=SimpleNamespace(storage=None),
+        ),
+        session=None,
+        principal=None,
+        responses={},
+    )
+
+    with pytest.raises(OSError):
+        await plugin_inputs._stage_trial(recorder, uuid4(), ())  # type: ignore[arg-type]
+    # Assert once both reads have finished, however slowly the threads ran.
+    assert await asyncio.to_thread(all_read.wait, 10)
+    assert late == []
+
+
+async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
+    monkeypatch,
+) -> None:
+    """gitar (PR 827): a run cancelled mid-staging does not cancel reads already in
+    threads; the trial's artifact reference closes only after they finish."""
+    import asyncio
+    import contextlib
+    import time
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api import plugin_inputs
+
+    closed = asyncio.Event()
+    reading = asyncio.Event()
+    late: list[str] = []
+    loop = asyncio.get_running_loop()
+
+    class Resolved:
+        """A trial's artifacts that note when they are closed."""
+
+        async def aclose(self) -> None:
+            """Close the reference."""
+            closed.set()
+
+    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The trial's artifacts."""
+        return Resolved()
+
+    async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
+        """A read in a thread, which notes whether the reference closed under it."""
+
+        def read() -> None:
+            """Read for a while; a cancel does not stop it."""
+            loop.call_soon_threadsafe(reading.set)
+            time.sleep(0.2)
+            if closed.is_set():
+                late.append(path)
+
+        await asyncio.to_thread(read)
+        return None
+
+    listing = {"files": [{"path": name, "downloadable": True} for name in ("a", "b")]}
+    monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
+    monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    recorder = SimpleNamespace(
+        reads=SimpleNamespace(
+            artifact_storage=None,
+            original_storage=None,
+            lane_outputs=None,
+            services=SimpleNamespace(storage=None),
+        ),
+        session=None,
+        principal=None,
+        responses={},
+    )
+
+    staging = asyncio.create_task(
+        plugin_inputs._stage_trial(recorder, uuid4(), ())  # type: ignore[arg-type]
+    )
+    await reading.wait()
+    staging.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await staging
+    await asyncio.sleep(0.3)
+
+    assert late == []

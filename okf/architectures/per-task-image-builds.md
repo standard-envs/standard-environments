@@ -16,6 +16,11 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body names no steps, verifier mode, sandbox kwarg, regrade or handle schema. Not re-read otherwise."
+    status: pass
   - by: "claude/allowlist-build-registry"
     at: "2026-10-10T23:56:32Z"
     method: "Read the offline/allowlist sentence against TaskImageBuilder.__init__ (daemon and RUN policies) and BuildNetwork; the real split-port test and its control pass. The rest of the note was not re-read."
