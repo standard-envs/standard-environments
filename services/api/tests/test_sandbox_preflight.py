@@ -757,6 +757,7 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
 
     @asynccontextmanager
     async def materialised(_storage, _digest):
+        """Serves *root* as the task's materialised bundle."""
         yield root
 
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
@@ -1630,3 +1631,179 @@ async def test_docker_group_decides_a_standalone_draft_before_any_publish(
             image_publisher=start,
         )
     assert started == []
+
+
+def _on_demand_with_compose(
+    root: Path, compose: str, *, on_demand: bool = True
+) -> None:
+    """A task whose `environment/` has a Dockerfile and a `workspace/` build context."""
+    pinned = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:" + "a" * 64
+    )
+    root.mkdir(parents=True)
+    policy = (
+        '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge.build_network]\nmode="none"\n'
+        f'\n[metadata.ge.source_images]\n"large-base:1"="{pinned}"\n'
+        if on_demand
+        else '\n[environment]\ndocker_image = "ge-stored:1"\n'
+    )
+    (root / "task.toml").write_text(
+        BASE + '[verifier]\nenvironment_mode = "separate"\n' + policy
+    )
+    for role in ("environment", "tests", "environment/workspace"):
+        (root / role).mkdir(exist_ok=True)
+        (root / role / "Dockerfile").write_text("FROM large-base:1\n")
+    (root / "environment" / "docker-compose.yaml").write_text(compose)
+
+
+async def _docker_resolve_on_demand(monkeypatch, root: Path, *, draft: bool = False):
+    """The Docker lane's per-task resolution of the bundle at *root*."""
+    from uuid import uuid4
+
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+    from ge_core.models.review import ReviewState
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:archive",
+        org="example",
+        state=ReviewState.ACCEPTED,
+        draft_revision_id=uuid4() if draft else None,
+    )
+    settings = Settings()
+    settings.gcpbatch.egress_sidecar_image = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/egress@sha256:" + "b" * 64
+    )
+    return await resolve_run_group_sandboxes(
+        SandboxSelection(provider="docker"),
+        settings=settings,
+        tasks=[task],
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
+        storage=object(),
+    )
+
+
+async def test_docker_lane_admits_an_on_demand_service_with_pull_policy_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """`pull_policy: build` on a service Docker builds from its own `build:` never
+    pulls, so the on-demand task is admitted."""
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(
+        root,
+        "services:\n  workspace:\n    pull_policy: build\n"
+        "    build:\n      context: ./workspace\n",
+    )
+
+    [(environment, kwargs)] = await _docker_resolve_on_demand(monkeypatch, root)
+
+    assert environment == "docker"
+    assert "large-base:1" in kwargs["images"]
+
+
+async def test_docker_lane_still_refuses_a_re_pulling_image_in_an_on_demand_task(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Only a service the platform builds is exempt, not an `image:` that re-pulls."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(
+        root,
+        "services:\n  db:\n    image: postgres:16\n    pull_policy: always\n",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy 'always'"):
+        await _docker_resolve_on_demand(monkeypatch, root)
+
+
+async def test_docker_lane_keeps_refusing_pull_policy_build_on_a_stored_image_task(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """With no source recipes nothing builds the service, so `pull_policy: build`
+    is refused as before: it would re-pull a frozen image at run time."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(
+        root,
+        "services:\n  workspace:\n    pull_policy: build\n"
+        "    build:\n      context: ./workspace\n",
+        on_demand=False,
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy 'build'"):
+        await _docker_resolve_on_demand(monkeypatch, root)
+
+
+async def test_docker_lane_still_refuses_a_re_pulling_build_service_without_the_overlay(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Only a source-build run writes the overlay that sets `never`; here nothing
+    does, so a `build:` + `image:` service with `always` would re-pull."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(
+        root,
+        "services:\n  workspace:\n    image: ws:1\n    pull_policy: always\n"
+        "    build:\n      context: ./workspace\n",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy 'always'"):
+        await _docker_resolve_on_demand(monkeypatch, root)
+
+
+async def test_docker_lane_admits_a_re_pulling_build_service_the_overlay_covers(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A trusted run builds from source, and the overlay sets `pull_policy: never`
+    on the built service (`test_task_image_build.py` merges it), so `always` is moot."""
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(
+        root,
+        "services:\n  workspace:\n    image: ws:1\n    pull_policy: always\n"
+        "    build:\n      context: ./workspace\n",
+    )
+
+    [(environment, kwargs)] = await _docker_resolve_on_demand(
+        monkeypatch, root, draft=True
+    )
+
+    assert environment == "docker"
+    assert "large-base:1" in kwargs["source_build_images"]
+
+
+async def test_docker_lane_admits_pull_policy_build_on_the_implicit_main_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """`main` has no `build:` key but the source recipes build it from
+    `environment/Dockerfile`, so its `pull_policy: build` never pulls."""
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(root, "services:\n  main:\n    pull_policy: build\n")
+
+    [(environment, kwargs)] = await _docker_resolve_on_demand(monkeypatch, root)
+
+    assert environment == "docker"
+    assert "large-base:1" in kwargs["images"]
+
+
+async def test_docker_lane_refuses_a_re_pulling_policy_on_the_implicit_main_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Without the overlay only the never-pulling `build` policy is spared."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    root = tmp_path / "bundle"
+    _on_demand_with_compose(root, "services:\n  main:\n    pull_policy: always\n")
+
+    with pytest.raises(JobSubmissionRefused, match="pull_policy 'always'"):
+        await _docker_resolve_on_demand(monkeypatch, root)
