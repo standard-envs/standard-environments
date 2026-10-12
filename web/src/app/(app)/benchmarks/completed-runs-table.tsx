@@ -127,6 +127,7 @@ export function runSkillOverlayLabel(run: Run): string | null {
   return run.skillOverlay ? `prompts: ${skillOverlayName(run.skillOverlay)}` : null;
 }
 
+/** Completed runs as a table; with `currentTaskId`, a Version column marks each run's version. */
 export function CompletedRunsTable({
   runs,
   ariaLabel,
