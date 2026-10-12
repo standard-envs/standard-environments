@@ -1,0 +1,133 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+
+import { RowMenu } from "./row-menu";
+
+/** A menu with one plain and one danger action, then a control after it, as a row has. */
+function renderMenu() {
+  const archive = vi.fn();
+  const remove = vi.fn();
+  render(
+    <>
+      <RowMenu
+        label="Actions for ge-d02"
+        items={[
+          { label: "Archive", onSelect: archive },
+          { label: "Delete task…", onSelect: remove, tone: "danger" },
+        ]}
+      />
+      <p>Elsewhere</p>
+      <button type="button">Next row</button>
+    </>,
+  );
+  return { archive, remove };
+}
+
+it("opens on the button, runs the chosen action and closes", async () => {
+  const { remove } = renderMenu();
+  const user = userEvent.setup();
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  expect(screen.getByRole("button", { name: "Actions for ge-d02" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+
+  expect(remove).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("moves focus with the arrows and closes on Escape, back on the button", async () => {
+  renderMenu();
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  expect(screen.getByRole("menuitem", { name: "Archive" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "Delete task…" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "Archive" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it("closes on a press outside it without running anything", async () => {
+  const { archive, remove } = renderMenu();
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  await user.click(screen.getByText("Elsewhere"));
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(archive).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it("closes when focus leaves it", async () => {
+  // Review (row menu): a keyboard user who Tabbed out left it open and Escape-less.
+  renderMenu();
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  // Review (PR 850): one Tab leaves a menu; its items are reached by the arrows only.
+  await user.tab();
+
+  expect(screen.getByRole("button", { name: "Next row" })).toHaveFocus();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("closes when it becomes disabled, so a lock reaches an open menu", async () => {
+  // Review (row menu): a menu opened before a save kept Delete reachable while saving.
+  const items = [{ label: "Delete task…", onSelect: vi.fn(), tone: "danger" as const }];
+  const { rerender } = render(<RowMenu label="Actions for ge-d02" items={items} />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "Actions for ge-d02" }));
+  rerender(<RowMenu label="Actions for ge-d02" items={items} disabled />);
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("leaves the arrow keys alone while the menu is closed", async () => {
+  // Review (row menu): arrows on the closed trigger were swallowed, so the page never scrolled.
+  renderMenu();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  trigger.focus();
+
+  const event = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  trigger.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(false);
+});
+
+it("closes when Shift+Tab takes focus back to its button", async () => {
+  // Review (PR 850): focus on the trigger counted as inside, so the menu stayed open.
+  renderMenu();
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  await user.tab({ shift: true });
+
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("closes on a second press of its button", async () => {
+  renderMenu();
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  await user.click(trigger);
+  await user.click(trigger);
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  // Review (PR 850): the focused item went with the menu, leaving focus on the page.
+  expect(trigger).toHaveFocus();
+});
