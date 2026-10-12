@@ -562,7 +562,22 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "gcloud.args"
-    (bin_dir / "gcloud").write_text(f'#!/bin/bash\necho "$*" >> {calls}\n')
+    # The VM's metadata as main_vm.tf writes it; `describe` answers with it.
+    described = json.dumps(
+        {
+            "metadata": {
+                "items": [
+                    {"key": "ge-plugin-run-job", "value": "ge-plugin-run-eu"},
+                    {"key": "ge-plugin-run-region", "value": "europe-west4"},
+                ]
+            }
+        }
+    )
+    (bin_dir / "gcloud").write_text(
+        f'#!/bin/bash\necho "$*" >> {calls}\n'
+        'if [[ "$1 $2 $3" == "compute instances describe" ]]; then '
+        f"echo {described!r}; fi\n"
+    )
     (bin_dir / "gcloud").chmod(0o755)
     done = subprocess.run(
         ["bash", "-c", step["run"]],
@@ -570,6 +585,8 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
             **dict(os.environ),
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
+            "MAIN_VM_INSTANCE": "ge-dev-main",
+            "MAIN_VM_ZONE": "us-east1-b",
         },
         capture_output=True,
         text=True,
@@ -617,3 +634,17 @@ def test_a_rollback_without_a_plugin_image_leaves_the_job(tmp_path: Path) -> Non
     )
 
     assert status == 0 and calls == ""
+
+
+def test_the_plugin_job_is_found_where_terraform_put_it(tmp_path: Path) -> None:
+    """Review (PR 854): Deploy updates the job named by the VM's metadata, in its
+    region, never a name and region written into the workflow."""
+    image = f"{REGISTRY}/plugin-run@{DIGEST}"
+    status, calls = _point_plugin_job(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "plugin_run": image},
+    )
+
+    assert status == 0
+    assert "compute instances describe ge-dev-main --zone us-east1-b" in calls
+    assert "beta run jobs update ge-plugin-run-eu --region europe-west4" in calls

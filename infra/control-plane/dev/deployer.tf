@@ -9,10 +9,11 @@ resource "google_service_account" "deployer" {
 
 # No setMetadata: that permission covers startup-script, which runs as root at boot.
 resource "google_project_iam_custom_role" "deployer" {
-  for_each    = local.main_vm
-  role_id     = "geDevMainVmDeployer"
-  title       = "GE dev main VM deployer"
-  permissions = ["compute.instances.getGuestAttributes"]
+  for_each = local.main_vm
+  role_id  = "geDevMainVmDeployer"
+  title    = "GE dev main VM deployer"
+  # get: Deploy reads the plugin-run job's name and region from the VM's metadata.
+  permissions = ["compute.instances.get", "compute.instances.getGuestAttributes"]
 }
 
 resource "google_compute_instance_iam_member" "deployer" {
