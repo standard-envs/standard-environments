@@ -496,3 +496,36 @@ async def test_a_regrade_in_another_chunk_does_not_hold_its_source_back(
     preview = (await _preview(client, benchmark)).json()
 
     assert (preview["deletable"], preview["held_back"]) == (2, 0)
+
+
+async def test_a_run_whose_cleanup_fails_keeps_the_benchmark_archived(
+    client, session, users, monkeypatch
+) -> None:
+    """Review: a failed purge reports the run, leaves it open, and keeps the benchmark
+    and its group for the next delete."""
+    benchmark, group, jobs = await _seeded(session)
+    benchmark_id, group_id, broken = (
+        benchmark.benchmark_id,
+        group.group_id,
+        jobs[0].job_id,
+    )
+
+    async def fail_one(job, *args):
+        """Bucket cleanup fails for one run only."""
+        if job.job_id == broken:
+            raise RuntimeError("bucket unavailable")
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", fail_one)
+    preview = (await _preview(client, benchmark)).json()
+    done = (await _confirm(client, benchmark, preview["preview_token"])).json()
+
+    assert (done["outcome"], done["remaining"]) == ("archived", 1)
+    assert done["failed_job_ids"] == [str(broken)]
+    kept = await _column(
+        session,
+        CustomBenchmark.benchmark_id,
+        CustomBenchmark.benchmark_id == benchmark_id,
+    )
+    assert kept is not None
+    assert await _column(session, RunGroup.group_id, RunGroup.group_id == group_id)
