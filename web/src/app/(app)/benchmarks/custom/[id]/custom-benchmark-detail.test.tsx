@@ -226,6 +226,37 @@ it("drops the row when a delete's response was lost but the version is gone", as
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tasks"] });
 });
 
+it("lets Keep close a failed delete while its fresh preview is still counting", async () => {
+  // Review (PR 844): the spent preview stayed busy during the re-preview, so Keep was disabled.
+  serve([member(1)]);
+  const counts = {
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 1,
+    trialCount: 1,
+    benchmarkCount: 1,
+    runGroupCount: 0,
+  };
+  let answer: (preview: customBenchmarksApi.TaskDeletionPreview) => void = () => {};
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion")
+    .mockResolvedValueOnce({ ...counts, previewToken: "token-1" })
+    .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  vi.spyOn(customBenchmarksApi, "deleteTask").mockRejectedValueOnce(
+    new customBenchmarksApi.CustomBenchmarkRequestError("the task changed; preview again", 409),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+  const keep = await screen.findByRole("button", { name: "Keep" });
+  await waitFor(() => expect(keep).toBeEnabled());
+  await user.click(keep);
+  await act(async () => answer({ ...counts, previewToken: "token-2" }));
+
+  expect(screen.queryByRole("button", { name: "Delete task" })).not.toBeInTheDocument();
+});
+
 it("keeps a dismissed delete closed when its slow preview arrives", async () => {
   // Review (PR task-delete): Keep during a slow preview was undone when it resolved.
   serve([member(1)]);

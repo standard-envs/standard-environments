@@ -1191,3 +1191,39 @@ async def test_another_persons_retry_request_refuses_the_delete(
         sa.select(sa.func.count()).select_from(Base.metadata.tables[table])
     )
     assert rows == 1
+
+
+async def test_a_delete_locks_its_benchmarks_before_the_task_like_a_launch(
+    client, session, users
+) -> None:
+    """Review (PR 844): a launch holds its benchmark FOR SHARE and then needs the task,
+    so the delete takes the benchmarks first, or the two deadlock."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    await session.commit()
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Every statement the delete sends, in order."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        response = await client.post(
+            f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+        )
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+
+    assert response.status_code == 200, response.text
+
+    def first(test) -> int:
+        """Where the first statement matching `test` was sent."""
+        return next(index for index, sql in enumerate(statements) if test(sql))
+
+    benchmarks = first(
+        lambda sql: "FROM custom_benchmarks" in sql and "FOR UPDATE" in sql
+    )
+    identity = first(lambda sql: "pg_advisory_xact_lock" in sql)
+    version = first(lambda sql: "FROM tasks" in sql and "FOR UPDATE" in sql)
+    assert benchmarks < identity < version

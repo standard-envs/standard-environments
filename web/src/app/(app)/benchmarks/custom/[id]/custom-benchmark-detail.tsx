@@ -570,12 +570,11 @@ function MemberTable({
     }
   }
 
-  /** Takes a deleted version out of the order, the selection and the dialog, then reads again. */
+  /** Takes a deleted version out of the order and the selection, then reads again. */
   async function dropDeleted(taskId: string) {
     setOrder((ids) => ids.filter((id) => id !== taskId));
     setBase((ids) => ids.filter((id) => id !== taskId));
     setSelected((ids) => new Set([...ids].filter((id) => id !== taskId)));
-    setDeleting(null);
     await onDeleted();
   }
 
@@ -586,19 +585,27 @@ function MemberTable({
       await deleteTask(taskId, preview.previewToken);
     } catch (error) {
       const message = errorText(error, "Delete failed");
-      // Any attempt spends the preview's token, so a retry needs a fresh preview.
+      // Any attempt spends the preview's token, so a retry needs a fresh preview; the
+      // spent one is dropped first, so Keep can close the dialog while it counts.
+      const pending = { taskId, error: message, busy: true };
+      setDeleting(pending);
+      /** Applies the fresh preview only while this dialog is still the open one. */
+      const settle = (next: typeof deleting) =>
+        setDeleting((current) => (current === pending ? next : current));
       try {
-        setDeleting({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
+        settle({ taskId, preview: await previewTaskDeletion(taskId), error: message, busy: false });
       } catch (previewError) {
         // A 404 means the version is gone: the delete committed and its answer was lost.
         if (previewError instanceof CustomBenchmarkRequestError && previewError.status === 404) {
+          settle(null);
           await dropDeleted(taskId);
         } else {
-          setDeleting({ taskId, error: message, busy: false });
+          settle({ taskId, error: message, busy: false });
         }
       }
       return;
     }
+    setDeleting(null);
     await dropDeleted(taskId);
   }
 
