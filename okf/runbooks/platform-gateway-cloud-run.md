@@ -97,7 +97,7 @@ before any gateway writes, preserving the last known roster. Alerting on repeate
 failures remains an operational follow-up; use the execution list during the
 POC.
 
-A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
+A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Four failures
 met on the deploys, each with its fix already in `main.tf`:
 
 | Symptom | Cause | Fix in place |
