@@ -1415,13 +1415,21 @@ async def cancel_run_group(
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
+    await request_group_cancel(session, group)
+    await session.commit()
+    return await read_run_group(session, group_id, principal)
+
+
+async def request_group_cancel(session: AsyncSession, group: RunGroup) -> None:
+    """Marks a locked group and its unstarted or failed runs cancelled; the caller
+    has already authorized the cancel and commits."""
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
             RunGroupAttemptSlot,
             RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
         )
-        .where(RunGroupAttemptSlot.group_id == group_id)
+        .where(RunGroupAttemptSlot.group_id == group.group_id)
         .distinct()
     )
     jobs = tuple(
@@ -1442,8 +1450,6 @@ async def cancel_run_group(
         unstarted = job.status not in _TERMINAL and not _has_started(job)
         if unstarted or failed:
             job.cancel_requested_at = job.cancel_requested_at or requested_at
-    await session.commit()
-    return await read_run_group(session, group_id, principal)
 
 
 async def fail_fast_queued_run_group_siblings(

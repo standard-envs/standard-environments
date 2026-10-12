@@ -18,6 +18,7 @@ from ge_api.comparison_limits import (
     COMPARISON_FILES,
     MAX_COMPARISON_INPUT_BYTES,
 )
+from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -470,8 +471,14 @@ async def _active_launch(
             Analysis.baseline_analysis_id.is_not_distinct_from(
                 spec.baseline_analysis_id
             ),
+            # An unstamped match from an older API is adopted, not launched again.
+            sa.or_(
+                Analysis.deployment == current_deployment(),
+                Analysis.deployment.is_(None),
+            ),
         )
         .order_by(Analysis.created_at.desc())
+        .with_for_update()
     )
     rows = list(candidates)
     if not rows:
@@ -493,7 +500,10 @@ async def _active_launch(
         for analysis_id, source_id in links:
             jobs[analysis_id].add(source_id)
     wanted = set(spec.analysis_ids or spec.job_ids)
-    return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    if match is not None and match.deployment is None and match.execution is None:
+        match.deployment = current_deployment()  # this stack's worker now starts it
+    return match
 
 
 async def plugin_settings(

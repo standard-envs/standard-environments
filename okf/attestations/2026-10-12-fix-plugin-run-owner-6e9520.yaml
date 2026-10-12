@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T21:39:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run start passages against ge_worker.plugin_runs (PluginRunActivities._unstarted, start_workflows, _fail_unrunnable), main.py's control-worker wiring, ge_api.db.base.current_deployment and the analyses.deployment column."
+  details: "Plugin runs are stamped with the launching deployment and started (or failed) only by that stack's worker."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T21:39:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run start passages against ge_worker.plugin_runs (PluginRunActivities._unstarted, start_workflows, _fail_unrunnable), main.py's control-worker wiring, ge_api.db.base.current_deployment and the analyses.deployment column."
+  details: "Plugin runs are stamped with the launching deployment and started (or failed) only by that stack's worker."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T21:48:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Plugin runs' section against ge_worker.plugin_runs.PluginRunActivities._unstarted and start_workflows."
+  details: "The dispatcher pass starts only the plugin runs its own deployment launched."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run ownership paragraph against ge_worker.plugin_runs (start_workflows' claim, _owns, stage, launch, finish) and the cutover steps against services/job_deployment.retag_job_deployment and cli._run_retag_deployment."
+  details: "Unstamped rows are claimed by the first worker; stage, launch and finish check the owner; retag-deployment moves plugin runs with jobs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run ownership paragraph against ge_worker.plugin_runs (start_workflows' claim, _owns, stage, launch, finish) and the cutover steps against services/job_deployment.retag_job_deployment and cli._run_retag_deployment."
+  details: "Unstamped rows are claimed by the first worker; stage, launch and finish check the owner; retag-deployment moves plugin runs with jobs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run paragraphs against ge_worker.plugin_runs (start_workflows' claim of unstamped rows, _owns in stage and launch, finish's early return for another stack's row)."
+  details: "Unstamped rows are claimed by the first worker; the workflow's steps skip another stack's run."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:08:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-run paragraphs against ge_worker.plugin_runs (start_workflows' claim of unstamped rows, _owns in stage and launch, finish's early return for another stack's row)."
+  details: "Unstamped rows are claimed by the first worker; the workflow's steps skip another stack's run."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:23:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cutover and rollback steps against job_deployment.retag_job_deployment and the migration, and the plugin-run ownership text against plugin_runs._owns (claim under the row lock in stage and launch) and _active_launch's adoption of unstamped rows."
+  details: "Stage and launch claim an unstamped row under its lock; a relaunch adopts an unstamped queued run; the runbook migrates before the retag and stops plugin runs before stopping prod."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:23:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cutover and rollback steps against job_deployment.retag_job_deployment and the migration, and the plugin-run ownership text against plugin_runs._owns (claim under the row lock in stage and launch) and _active_launch's adoption of unstamped rows."
+  details: "Stage and launch claim an unstamped row under its lock; a relaunch adopts an unstamped queued run; the runbook migrates before the retag and stops plugin runs before stopping prod."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-run-owner"
+  at: "2026-10-12T22:23:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cutover and rollback steps against job_deployment.retag_job_deployment and the migration, and the plugin-run ownership text against plugin_runs._owns (claim under the row lock in stage and launch) and _active_launch's adoption of unstamped rows."
+  details: "Stage and launch claim an unstamped row under its lock; a relaunch adopts an unstamped queued run; the runbook migrates before the retag and stops plugin runs before stopping prod."

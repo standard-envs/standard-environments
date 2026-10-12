@@ -1,0 +1,246 @@
+"""Deleting a custom benchmark with its runs: rounds of the owner run deletion, then
+the benchmark itself once none of its runs is left."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupJob,
+    Trial,
+)
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+from ge_api.services.owned_run_deletion import (
+    TERMINAL_STATUSES,
+    delete_owned_runs,
+    freeze_deletable_runs,
+)
+from ge_api.services.run_groups import request_group_cancel
+from ge_api.services.run_outputs import LiveRelayStore
+from ge_core.ports.identity import Principal
+
+#: An admin may delete someone else's private benchmark after this long idle (D1).
+ABANDONED_AFTER = timedelta(days=30)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkDeletionPreview:
+    """What one confirmation would delete, and what stays for a later round."""
+
+    preview_token: str
+    expires_at: datetime
+    deletable: int
+    later: int
+    still_running: int
+    held_back: int
+    last_activity_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkDeletionResult:
+    """One round's outcome: the benchmark deleted, archived until its runs are gone,
+    or kept because it stopped being deletable while its runs went."""
+
+    deleted_job_ids: list[UUID]
+    failed_job_ids: list[UUID]
+    remaining: int
+    outcome: Literal["deleted", "archived", "kept"]
+
+
+def _group_ids(benchmark_id: UUID) -> sa.Select[tuple[UUID]]:
+    """Every run group launched from this benchmark."""
+    return sa.select(RunGroup.group_id).where(
+        RunGroup.custom_benchmark_id == benchmark_id
+    )
+
+
+def _job_ids(benchmark_id: UUID) -> sa.Select[tuple[UUID]]:
+    """Every job of the benchmark's groups, retries included, and every regrade of
+    one of them, however deep the regrade chain runs."""
+    groups = _group_ids(benchmark_id)
+    launched = sa.union(
+        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id.in_(groups)),
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.group_id.in_(groups)
+        ),
+    ).subquery()
+    lineage = sa.select(launched.c.job_id).cte("lineage", recursive=True)
+    child = aliased(JobSubmission)
+    lineage = lineage.union(
+        sa.select(child.job_id)
+        .select_from(lineage)
+        .outerjoin(Trial, Trial.job_id == lineage.c.job_id)
+        .join(
+            child,
+            sa.or_(
+                child.source_agent_job_id == lineage.c.job_id,
+                child.retry_of_trial_id == Trial.trial_id,
+            ),
+        )
+    )
+    return sa.select(lineage.c.job_id)
+
+
+async def last_activity(session: AsyncSession, benchmark: CustomBenchmark) -> datetime:
+    """The later of the benchmark's last edit and its newest run group (D1)."""
+    newest = await session.scalar(
+        sa.select(sa.func.max(RunGroup.created_at)).where(
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    return max(benchmark.updated_at, newest) if newest else benchmark.updated_at
+
+
+def can_delete(
+    principal: Principal, benchmark: CustomBenchmark, idle_since: datetime
+) -> bool:
+    """D1 and D8: the owner deletes a private benchmark, an admin one idle 30 days;
+    a public benchmark only an admin deletes."""
+    if benchmark.visibility == "public":
+        return principal.is_admin
+    if benchmark.owner_id == principal.user_id:
+        return True
+    return principal.is_admin and datetime.now(UTC) - idle_since > ABANDONED_AFTER
+
+
+async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: UUID):
+    """The locked, freshly read benchmark and its last activity, or not found for
+    anyone D1/D8 refuses."""
+    benchmark = await session.scalar(
+        sa.select(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if benchmark is None:
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    idle_since = await last_activity(session, benchmark)
+    if not can_delete(principal, benchmark, idle_since):
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    return benchmark, idle_since
+
+
+async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmission]:
+    """The benchmark's jobs whose files have not been deleted yet."""
+    return list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id.in_(_job_ids(benchmark_id)),
+                JobSubmission.purged_at.is_(None),
+            )
+        )
+    )
+
+
+async def _submitters(session: AsyncSession, benchmark: CustomBenchmark) -> set[str]:
+    """The owner and whoever launched a run group on it (only the owner or an admin
+    may, `load_owned`); a run anyone else submitted is held back, never deleted."""
+    launchers = await session.scalars(
+        sa.select(RunGroup.submitted_by)
+        .where(RunGroup.custom_benchmark_id == benchmark.benchmark_id)
+        .distinct()
+    )
+    return {benchmark.owner_id, *launchers}
+
+
+async def preview_benchmark_deletion(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> BenchmarkDeletionPreview:
+    """Counts what one confirmation deletes, freezing up to 200 deletable runs."""
+    benchmark, idle_since = await _deletable(session, principal, benchmark_id)
+    jobs = await _open_jobs(session, benchmark_id)
+    finished = [job.job_id for job in jobs if job.status in TERMINAL_STATUSES]
+    token, expires_at, frozen, eligible = await freeze_deletable_runs(
+        session,
+        benchmark.owner_id,
+        finished,
+        submitters=await _submitters(session, benchmark),
+    )
+    await session.commit()
+    return BenchmarkDeletionPreview(
+        preview_token=token,
+        expires_at=expires_at,
+        deletable=len(frozen),
+        later=eligible - len(frozen),
+        still_running=len(jobs) - len(finished),
+        held_back=len(finished) - eligible,
+        last_activity_at=idle_since,
+    )
+
+
+async def delete_benchmark(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    preview_token: str,
+    *,
+    live_relay_store: LiveRelayStore,
+    data_root: Path,
+) -> BenchmarkDeletionResult:
+    """Deletes the previewed runs, cancels the benchmark's groups, then deletes the
+    benchmark when no run is left; otherwise it is archived for later (D3, D4)."""
+    benchmark, _ = await _deletable(session, principal, benchmark_id)
+    owner_id = benchmark.owner_id
+    submitters = await _submitters(session, benchmark)
+    own_runs = set(await session.scalars(_job_ids(benchmark_id)))
+    await session.commit()
+    # The token is spent and checked first, so a refused confirm cancels nothing.
+    outcome = await delete_owned_runs(
+        session,
+        owner_id,
+        preview_token,
+        live_relay_store=live_relay_store,
+        data_root=data_root,
+        requested_by=principal.user_id,
+        submitters=submitters,
+        # Review (PR 886) raised an empty token from another benchmark: it freezes no
+        # runs, so it can only confirm a benchmark the caller may delete and that has
+        # no runs left, which that benchmark's own preview would freeze empty too.
+        within_job_ids=own_runs,
+    )
+    deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
+    failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
+    # Re-locked and re-read: the runs went over many commits, so the benchmark may
+    # have gone public or seen new activity since the check above.
+    try:
+        benchmark, _ = await _deletable(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound:
+        await session.rollback()
+        remaining = len(await _open_jobs(session, benchmark_id))
+        # A row another confirm deleted meanwhile is gone, not kept.
+        gone = await session.get(CustomBenchmark, benchmark_id) is None
+        return BenchmarkDeletionResult(
+            deleted, failed, remaining, "deleted" if gone else "kept"
+        )
+    groups = await session.scalars(
+        sa.select(RunGroup)
+        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
+    for group in groups:
+        await request_group_cancel(session, group)
+    remaining = len(await _open_jobs(session, benchmark_id))
+    if remaining:
+        benchmark.archived_at = benchmark.archived_at or datetime.now(UTC)
+    else:
+        await session.execute(
+            sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
+        )
+        await session.delete(benchmark)
+    await session.commit()
+    return BenchmarkDeletionResult(
+        deleted, failed, remaining, "archived" if remaining else "deleted"
+    )

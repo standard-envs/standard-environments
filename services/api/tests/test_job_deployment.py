@@ -8,7 +8,8 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_core.ports.runner import RunStatus
 
@@ -98,3 +99,49 @@ async def test_an_unsealed_image_build_refuses_the_retag(session, users) -> None
 
     with pytest.raises(ValueError, match="drain"):
         await retag_job_deployment(session, source="local", target="prod")
+
+
+def _plugin_run(deployment: str, execution: str | None = None) -> Analysis:
+    """A queued plugin run *deployment* launched; started when *execution* is set."""
+    return Analysis(
+        target_kind=AnalysisTarget.JOBS,
+        producer="run-analysis@0.3.0",
+        status=AnalysisStatus.QUEUED,
+        agent="codex",
+        model="openai/gpt-6-luna",
+        deployment=deployment,
+        execution=execution,
+    )
+
+
+async def test_retag_hands_the_stopped_stacks_queued_plugin_runs_over(
+    session, users
+) -> None:
+    """Codex (PR 888): a cutover moves a queued plugin run with the jobs, or the new
+    stack's worker would never start it."""
+    queued, other = _plugin_run("local"), _plugin_run("local-djb")
+    session.add_all([queued, other])
+    await session.flush()
+
+    report = await retag_job_deployment(session, source="local", target="prod")
+
+    await session.refresh(queued)
+    await session.refresh(other)
+    assert (report.analyses, queued.deployment, other.deployment) == (
+        1,
+        "prod",
+        "local-djb",
+    )
+
+
+async def test_a_plugin_run_still_executing_refuses_the_retag(session, users) -> None:
+    """Codex (PR 888): its execution is the source stack's to follow and file."""
+    running = _plugin_run("local", execution="ge-plugin-run-x1")
+    session.add(running)
+    await session.flush()
+
+    with pytest.raises(ValueError, match="drain"):
+        await retag_job_deployment(session, source="local", target="prod")
+
+    await session.refresh(running)
+    assert running.deployment == "local"

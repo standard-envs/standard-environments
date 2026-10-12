@@ -28,6 +28,7 @@ from enum import StrEnum
 import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from ge_core.config import get_settings
 from ge_core.models.common import DIGEST_PATTERN
 
 #: Postgres regex form of the digest pattern shared with `ge_core`. Derived
@@ -46,6 +47,11 @@ NAMING_CONVENTION = {
 
 class Base(DeclarativeBase):
     metadata = sa.MetaData(naming_convention=NAMING_CONVENTION)
+
+
+def current_deployment() -> str:
+    """This stack's deployment name, stamped on the rows only its worker may start."""
+    return get_settings().deployment
 
 
 def digest_check(column: str) -> sa.CheckConstraint:

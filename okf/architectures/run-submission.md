@@ -1083,6 +1083,11 @@ selected in the same deletion does not, and confirmation purges each regrade bef
 the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
 canonical graded runs and recoverable group results are also excluded. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
+The purge audit's `requested_by` names whoever confirmed: the owner here, or the admin who
+deleted an idle benchmark. Benchmark deletion (below) reuses this path through
+`freeze_deletable_runs`, which checks eligibility in chunks of 1,000 ids, freezes at most 200
+with each regrade ahead of its source, and drops a source whose regrade fell past the cap to a
+later round; it also passes `submitters`, so runs an admin launched on the benchmark qualify.
 
 Regrade, analysis and run-group replacement admission hold and refresh the source job before accepting work that
 reads its outputs; replacement admission refuses purged executions. Deletion holds the same job through cleanup and the outcome
@@ -2307,7 +2312,17 @@ separate. Old reports remain readable without metrics. Group changes do not yet
 produce a stale badge, and no automatic artifact backfill runs at ingestion.
 
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
-(`ge_worker.plugin_runs`). It records the target as the launcher and stages the inputs
+its own stack launched (`ge_worker.plugin_runs`). The launch stamps `analyses.deployment`
+with the API's `Settings.deployment`, as `job_submissions.deployment` scopes jobs, and a
+worker starts, or fails as unrunnable, only rows carrying its own name. A row with no stamp
+(written by an older API while the migration ran ahead of its deploy) is claimed by the
+first worker to look, in one conditional update. Stage, launch and finish each check the
+owner again, so a workflow an older worker started for another stack's run stages and
+launches nothing, and at finish stops only its own execution, leaving the row and its
+secret alone. `ge-ingest retag-deployment` moves a stopped stack's plugin runs with its jobs
+and refuses while one is executing. A laptop stack and the VM share Cloud SQL but not one
+Temporal, so without the stamp both started the same run (two executions of `2f4c470b`
+on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
 download, scrubbed, inside the published skill folder. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
@@ -2348,8 +2363,10 @@ fails to upload is logged and never fails the run.
 Admins read them back in Settings → Plugins: `GET /settings/plugins/{name}/runs` lists a
 plugin's runs newest first, `GET /settings/plugins/runs/{id}/files` lists everything under
 `plugin-runs/<id>/` and `GET /settings/plugins/runs/{id}/files/{path}` streams one file as
-an attachment, never read whole. Each is admin-only, returns 404 for an upload or a path
-that leaves the folder, and reads the CAS bucket with the API's own account.
+an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` streams the whole
+folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
+and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
+or a path that leaves the folder, and reads the CAS bucket with the API's own account.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

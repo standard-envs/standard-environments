@@ -335,3 +335,7 @@ memory, and supplies it only to the fresh final check. Writable snapshot/checksu
 files and matching summary markers cannot authorize different numbers. Serialized
 snapshots are capped at 32 MiB, including JSON escaping. This does not remove the
 separately accepted TM-30 credentialed-agent prompt-injection risk.
+
+Main integration retains deployment-scoped plugin launch reuse alongside comparison
+source, baseline and predecessor identity. A no-op merge migration joins the
+comparison and deployment migrations without rewriting either migration history.

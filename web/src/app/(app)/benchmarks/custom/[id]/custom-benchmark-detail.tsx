@@ -18,6 +18,9 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
+  deleteCustomBenchmark,
+  previewBenchmarkDeletion,
+  type BenchmarkDeletionPreview,
   CustomBenchmarkRequestError,
   deleteTask,
   previewTaskDeletion,
@@ -106,6 +109,8 @@ function CustomBenchmarkDetailView({
   const working = useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [deletion, setDeletion] = useState<BenchmarkDeletionPreview | null>(null);
+  const [deleteNote, setDeleteNote] = useState<string>();
   const [busy, setBusy] = useState(false);
   // An order save or a launch pending in the table holds the header's actions too.
   const [tablePending, setTablePending] = useState(false);
@@ -178,6 +183,66 @@ function CustomBenchmarkDetailView({
     }
   }
 
+  /** Previews the delete so the confirm can name how many runs go and how many wait. */
+  async function previewDelete() {
+    setBusy(true);
+    setActionError(undefined);
+    setDeleteNote(undefined);
+    try {
+      setDeletion(await previewBenchmarkDeletion(benchmarkId));
+    } catch (error) {
+      setActionError(errorText(error, "Delete preview failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Deletes the previewed runs, then the benchmark once none is left; runs still
+      finishing keep it archived until a later delete. */
+  async function confirmDelete() {
+    if (!deletion) return;
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      const asked = deletion;
+      const result = await deleteCustomBenchmark(benchmarkId, asked.preview_token);
+      /** Rereads the benchmark lists and repository sources a delete changes. */
+      const reread = () =>
+        Promise.all([
+          refreshAfterDelete(),
+          queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) }),
+        ]);
+      setDeletion(null);
+      if (result.outcome === "deleted") {
+        // A deleted benchmark no longer reads, so the page leaves before the lists reread.
+        queryClient.removeQueries({ queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId) });
+        if (mounted.current) router.push("/tasks");
+        void reread();
+        return;
+      }
+      await reread();
+      setDeleteNote(
+        result.outcome === "kept"
+          ? "Its runs were deleted, but the benchmark changed meanwhile and was kept."
+          : `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
+              "the benchmark is archived until then. " +
+              (result.failed_job_ids.length > 0
+                ? `${result.failed_job_ids.length} run${result.failed_job_ids.length === 1 ? "" : "s"} failed to delete; Delete again to retry.`
+                : asked.later > 0
+                ? "Delete again now for the next batch."
+                : asked.still_running > 0
+                  ? "Delete again once they finish."
+                  : "Some are held back by another user's run, a share, an analysis or a public score."),
+      );
+    } catch (error) {
+      // The confirm spends its preview token, so a refused one needs a fresh preview.
+      setDeletion(null);
+      setActionError(errorText(error, "Delete failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const data = benchmark.data;
   const archived = data?.archivedAt != null;
   const editable = capabilities.canWrite && !archived;
@@ -199,35 +264,59 @@ function CustomBenchmarkDetailView({
           </>
         }
         actions={
-          editable && data && !editing ? (
+          capabilities.canWrite && data && !editing ? (
             <>
-              <Button size="sm" disabled={held} onClick={() => setEditing(fieldsOf(data))}>
-                Edit
-              </Button>
-              {confirmArchive ? (
+              {editable ? (
                 <>
-                  <span className="font-mono text-[11px] text-muted">Archive it?</span>
-                  <Button size="sm" variant="danger" disabled={held || orderDirty} onClick={() => void archive()}>
-                    Archive
-                  </Button>
+                <Button size="sm" disabled={held} onClick={() => setEditing(fieldsOf(data))}>
+                  Edit
+                </Button>
+                {confirmArchive ? (
+                  <>
+                    <span className="font-mono text-[11px] text-muted">Archive it?</span>
+                    <Button size="sm" variant="danger" disabled={held || orderDirty} onClick={() => void archive()}>
+                      Archive
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setConfirmArchive(false)}
+                    >
+                      Keep
+                    </Button>
+                  </>
+                ) : (
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={busy}
-                    onClick={() => setConfirmArchive(false)}
+                    disabled={held || orderDirty}
+                    title={orderDirty ? "Save or discard the order first" : undefined}
+                    onClick={() => setConfirmArchive(true)}
                   >
+                    Archive…
+                  </Button>
+                )}
+                </>
+              ) : null}
+              {deletion ? (
+                <>
+                  <span className="font-mono text-[11px] text-muted">
+                    Delete it and {deletion.deletable} run{deletion.deletable === 1 ? "" : "s"}
+                    {deletion.later > 0 ? `; ${deletion.later} more in a later delete` : ""}
+                    {deletion.still_running > 0 ? `; ${deletion.still_running} still running` : ""}
+                    {deletion.held_back > 0 ? `; ${deletion.held_back} held back` : ""}?
+                  </span>
+                  <Button size="sm" variant="danger" disabled={held} onClick={() => void confirmDelete()}>
+                    Delete
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDeletion(null)}>
                     Keep
                   </Button>
                 </>
               ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={held || orderDirty}
-                  title={orderDirty ? "Save or discard the order first" : undefined}
-                  onClick={() => setConfirmArchive(true)}
-                >
-                  Archive…
+                <Button size="sm" variant="ghost" disabled={held} onClick={() => void previewDelete()}>
+                  Delete…
                 </Button>
               )}
             </>
@@ -253,6 +342,11 @@ function CustomBenchmarkDetailView({
               className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
             >
               Archived. Its tasks and runs stay readable; it can no longer be edited or run.
+            </p>
+          ) : null}
+          {deleteNote ? (
+            <p role="status" className="border-b border-border-soft px-4 py-2 font-mono text-[11.5px] text-muted">
+              {deleteNote}
             </p>
           ) : null}
           {actionError ? (

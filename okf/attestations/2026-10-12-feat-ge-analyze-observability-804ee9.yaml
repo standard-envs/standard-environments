@@ -299,3 +299,17 @@
   status: pass
   method: "Read authentication admission paragraph against get_current_user, API-key/OIDC identity and comparison dependency ordering; ran 401 slot-release and held-SQL-session regressions. Other paragraphs not re-read in this addition."
   details: "Documented why authentication remains inside comparison admission and that authentication refusals release slots without launching."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:53:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conflicted plugin dispatch and launch identity sections against both merge parents and the combined code; reviewed both additive analysis migrations and their no-op merge. Other note sections were not re-read."
+  details: "Retain deployment ownership and comparison source/baseline/predecessor deduplication together; join existing migration heads without changing their history."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:53:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conflicted plugin dispatch and launch identity sections against both merge parents and the combined code; reviewed both additive analysis migrations and their no-op merge. Other note sections were not re-read."
+  details: "Retain deployment ownership and comparison source/baseline/predecessor deduplication together; join existing migration heads without changing their history."

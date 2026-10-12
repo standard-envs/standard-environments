@@ -3,6 +3,9 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 
 from __future__ import annotations
 
+import io
+import os
+import zipfile
 from datetime import timedelta
 from uuid import UUID
 
@@ -121,10 +124,22 @@ async def test_launch_options_follow_the_admins_switch(client, session, users) -
     assert states["off"] == ("off", "off")
 
 
-async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) -> None:
-    """The analysis is the launcher's, queued with the admin's CLI and model; nothing
-    is submitted to a run lane."""
+def _stack(monkeypatch, name: str) -> None:  # noqa: ANN001
+    """Make this API stack's deployment name *name*, as `GE_DEPLOYMENT_NAME` would."""
+    from types import SimpleNamespace
+
+    from ge_api.db import base
+
+    monkeypatch.setattr(base, "get_settings", lambda: SimpleNamespace(deployment=name))
+
+
+async def test_a_launch_queues_an_analysis_and_no_job(
+    client, session, users, monkeypatch
+) -> None:
+    """The analysis is the launcher's, queued with the admin's CLI and model and stamped
+    with this stack's deployment; nothing is submitted to a run lane."""
     await _set_up(client)
+    _stack(monkeypatch, "stack-a")
     group_id = (await _custom_run_group(session, OWNER)).group_id
     _, jobs_before = await _counts(session)
 
@@ -141,6 +156,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(client, session, users) ->
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
+    assert row.deployment == "stack-a"  # only this stack's worker starts it
     assert (row.execution, row.started_at) == (None, None)
     assert (await _counts(session))[1] == jobs_before
 
@@ -187,6 +203,67 @@ async def test_a_second_click_returns_the_queued_launch(client, session, users) 
 
     assert first.json()["analysis_id"] == second.json()["analysis_id"]
     assert (await _counts(session))[0] == analyses_before + 1
+
+
+async def test_another_stacks_queued_run_does_not_stand_in_for_a_launch_here(
+    client, session, users, monkeypatch
+) -> None:
+    """Review (PR 884): a queued run the VM launched is never returned to a launch on
+    this laptop, whose worker would never start it; the launch queues its own."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    _stack(monkeypatch, "prod")
+    theirs = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+
+    _stack(monkeypatch, "local-djb")
+    mine = await _launch(client, group_id=group_id)
+
+    assert mine.status_code == 201, mine.text
+    assert mine.json()["analysis_id"] != theirs
+    row = await session.get(Analysis, UUID(mine.json()["analysis_id"]))
+    assert row is not None and row.deployment == "local-djb"
+
+
+async def test_a_relaunch_adopts_the_unstamped_run_an_older_api_queued(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 888): a run the old API queued has no stamp; launching the same target
+    again on the new API returns it, stamped here, instead of queuing a second."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment = None
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment == "local-djb"
+
+
+async def test_a_relaunch_never_restamps_an_unstamped_run_already_executing(
+    client, session, users, monkeypatch
+) -> None:
+    """Security review (PR 888): the dedupe returns an unstamped run that is already
+    executing but leaves it unstamped, so the stack that launched it still files it."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment, row.execution = None, "ge-plugin-run-x1"
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment is None
 
 
 async def test_refused_launches_create_nothing(client, session, users) -> None:
@@ -1294,11 +1371,76 @@ async def test_admins_list_and_download_a_runs_kept_files(
     )
 
 
-async def test_a_download_releases_its_database_session_before_streaming(
-    api_app, client, session, users, run_files
+async def test_admins_download_a_runs_kept_files_as_one_zip(
+    client, session, users, run_files
 ) -> None:
-    """Codex (PR 883): the route closes its request session before the body streams,
-    so a long download holds no pooled connection, as trial downloads do."""
+    """Principal (2026-10-12): an admin takes the whole run as one `.zip` under the
+    run's folder name; a contributor gets 403, and a run that kept nothing a 404."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    base = f"/settings/plugins/runs/{analysis_id}/archive"
+    nothing = await client.get(base, headers=as_user(ADMIN))
+    folder = f"plugin-runs/{analysis_id}/"
+    await run_files.write(folder + "result.json", b'{"exit_code": 0}')
+    await run_files.write(folder + "traces/cli/stdout.jsonl", b'{"type": "turn"}\n')
+
+    got = await client.get(base, headers=as_user(ADMIN))
+    stranger = await client.get(base, headers=as_user(OWNER))
+
+    archive = zipfile.ZipFile(io.BytesIO(got.content))
+    root = f"plugin-run-{analysis_id}"
+    assert got.headers["content-disposition"].endswith(f"{root}.zip")
+    assert {name: archive.read(name) for name in archive.namelist()} == {
+        f"{root}/result.json": b'{"exit_code": 0}',
+        f"{root}/traces/cli/stdout.jsonl": b'{"type": "turn"}\n',
+    }
+    assert (stranger.status_code, nothing.status_code) == (403, 404)
+
+
+def test_the_zip_streams_a_large_file_in_pieces(tmp_path) -> None:
+    """Principal (2026-09-30): no part of the app holds a file whole; a 3 MiB trace
+    leaves in pieces of at most about the 1 MiB read, and still unzips intact."""
+    from ge_api.routers.settings import zipped_run_files
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    body = os.urandom(3 * 1024 * 1024)
+    (tmp_path / "bucket" / "run").mkdir()
+    (tmp_path / "bucket" / "run" / "big.jsonl").write_bytes(body)
+
+    pieces = list(zipped_run_files(store, "run/", ["big.jsonl"], "plugin-run-x"))
+
+    assert len(pieces) >= 3 and max(map(len, pieces)) < 2 * 1024 * 1024
+    unzipped = zipfile.ZipFile(io.BytesIO(b"".join(pieces)))
+    assert unzipped.read("plugin-run-x/big.jsonl") == body
+
+
+def test_the_zip_leaves_out_a_name_that_could_leave_its_folder() -> None:
+    """Security review (2026-10-12): as the one-file route refuses them, the zip skips
+    a name with `..`, a leading `/` or a backslash (a separator on Windows)."""
+    from ge_api.routers.settings import zipped_run_files
+
+    class _Files:
+        """Every name reads as its own bytes."""
+
+        def open_read(self, name: str) -> io.BytesIO:
+            """The name's bytes."""
+            return io.BytesIO(name.encode())
+
+    names = ["result.json", "traces/..\\..\\evil", "traces/../up", "/abs"]
+    pieces = zipped_run_files(_Files(), "run/", names, "plugin-run-x")  # type: ignore[arg-type]
+
+    unzipped = zipfile.ZipFile(io.BytesIO(b"".join(pieces)))
+    assert unzipped.namelist() == ["plugin-run-x/result.json"]
+
+
+@pytest.mark.parametrize("route", ["files/result.json", "archive"])
+async def test_a_download_releases_its_database_session_before_streaming(
+    api_app, client, session, users, run_files, route
+) -> None:
+    """Codex (PR 883): each download route closes its request session before the body
+    streams, so a long download holds no pooled connection, as trial downloads do."""
     from ge_api.deps import get_session
 
     await _set_up(client)
@@ -1326,8 +1468,7 @@ async def test_a_download_releases_its_database_session_before_streaming(
     api_app.dependency_overrides[get_session] = counted
     try:
         got = await client.get(
-            f"/settings/plugins/runs/{analysis_id}/files/result.json",
-            headers=as_user(ADMIN),
+            f"/settings/plugins/runs/{analysis_id}/{route}", headers=as_user(ADMIN)
         )
     finally:
         api_app.dependency_overrides.pop(get_session, None)
