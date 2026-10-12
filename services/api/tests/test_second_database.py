@@ -1,14 +1,18 @@
-"""The sibling databases the race and durability suites keep between runs."""
+"""Test databases kept between runs, and one another checkout migrated differently."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+import pytest
 import sqlalchemy as sa
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from harbor_dataset_test_support import create_second_database
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.testing import API_ROOT, _rebuild, migrate_test_database
 
 
 @contextmanager
@@ -121,3 +125,70 @@ def test_a_sibling_left_before_its_first_migration_is_migrated(
             connection.execute(drop)
         admin.dispose()
     assert stamped == [ALEMBIC_HEAD]
+
+
+def _stamped(engine: sa.Engine) -> list[str]:
+    """The revisions the database is stamped at."""
+    with engine.connect() as connection:
+        return list(
+            connection.scalars(sa.text("SELECT version_num FROM alembic_version"))
+        )
+
+
+def test_a_schema_another_chain_built_is_rebuilt_when_the_upgrade_trips_on_it(
+    migrated_database: str,
+) -> None:
+    """A known stamp can sit on another chain's schema, as after a re-parented
+    migration: the upgrade trips on an object, and the database is rebuilt once."""
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    base = ScriptDirectory.from_config(config).get_base()
+    with _sibling(migrated_database, "other_chain") as engine:
+        with engine.begin() as connection:
+            connection.execute(sa.text("CREATE TABLE left_behind (id integer)"))
+            # At head, but stamped as if only the first migration had run.
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = :base"),
+                {"base": base},
+            )
+
+        migrate_test_database(engine.url)
+
+        stamped = _stamped(engine)
+        with engine.connect() as connection:
+            rebuilt = connection.scalar(sa.text("SELECT to_regclass('left_behind')"))
+    assert stamped == [ALEMBIC_HEAD]
+    assert rebuilt is None
+
+
+def test_a_database_another_run_is_using_is_never_rebuilt(
+    migrated_database: str,
+) -> None:
+    """Dropping a database takes its users' runs with it, so one with a connection
+    open is left alone and the run is told what to do."""
+    with _sibling(migrated_database, "in_use") as engine:
+        with engine.begin() as connection:
+            connection.execute(sa.text("CREATE TABLE evidence (id integer)"))
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = 'feedfacecafe'")
+            )
+        with (
+            engine.connect() as other_run,
+            pytest.raises(RuntimeError, match=r"in use by 1 connection") as refused,
+        ):
+            other_run.execute(sa.text("SELECT 1"))
+            migrate_test_database(engine.url)
+
+        with engine.connect() as connection:
+            kept = connection.scalar(sa.text("SELECT to_regclass('evidence')"))
+    assert kept == "evidence"
+    assert "feedfacecafe" in str(refused.value.__cause__)
+
+
+def test_only_a_ge_test_database_is_ever_rebuilt(migrated_database: str) -> None:
+    """The rebuild refuses any name outside the test databases before it connects."""
+    url = sa.engine.make_url(migrated_database)
+
+    for name in ("postgres", "ge", "ge_production", "ge_test-x"):
+        with pytest.raises(ValueError, match="only a ge_test database"):
+            _rebuild(url.set(database=name))

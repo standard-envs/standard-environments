@@ -201,6 +201,68 @@ def _upgrade_to_head(url: sa.URL) -> None:
     command.upgrade(config, "head")
 
 
+#: Postgres errors an upgrade raises on a schema another migration chain built:
+#: duplicate or undefined column, table and object.
+_FOREIGN_SCHEMA_STATES = frozenset(
+    {"42701", "42P07", "42710", "42703", "42P01", "42704"}
+)
+
+
+def migrate_test_database(url: sa.URL) -> None:
+    """Upgrade a test database to head. One another checkout migrated, known by a
+    stamp this checkout lacks or by a schema its upgrade trips over, is rebuilt once."""
+    from alembic.util.exc import CommandError
+
+    try:
+        _upgrade_to_head(url)
+    except CommandError as exc:
+        if "Can't locate revision" not in str(exc):
+            raise
+        first: Exception = exc
+    except sa.exc.ProgrammingError as exc:
+        if getattr(exc.orig, "sqlstate", None) not in _FOREIGN_SCHEMA_STATES:
+            raise
+        first = exc
+    else:
+        return
+    try:
+        _rebuild(url)
+    except (RuntimeError, ValueError) as refusal:
+        # The upgrade error that led here stays visible as the refusal's cause.
+        raise refusal from first
+    # A second failure, on a database built from nothing, is this checkout's own.
+    _upgrade_to_head(url)
+
+
+def _rebuild(url: sa.URL) -> None:
+    """Drop and recreate a `ge_test` database nobody else is connected to; one in use
+    is another run's, so it is refused with what to do instead."""
+    name = url.database
+    if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
+        raise ValueError("only a ge_test database is ever rebuilt")
+    admin = url.set(database="postgres", drivername="postgresql+psycopg")
+    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as connection:
+            others = connection.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = :name AND pid <> pg_backend_pid()"
+                ),
+                {"name": name},
+            )
+            if others:
+                raise RuntimeError(
+                    f"test database {name} was migrated by another checkout and is "
+                    f"in use by {others} connection(s); run again once it is free, "
+                    "or set GE_API_TEST_DATABASE_URL to a database of your own"
+                )
+            connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))  # noqa: S608
+            _create_database(connection, name)
+    finally:
+        engine.dispose()
+
+
 def _migrations_digest() -> str:
     """Content hash of every migration, so any migration edit names a new template."""
     root = API_ROOT / "migrations"
@@ -366,15 +428,7 @@ def migrated_database(database_url: str) -> str:
     test (`test_migrations.py`), and doing it on every run would triple the
     session setup cost to re-prove something a dedicated test already proves.
     """
-    from alembic import command
-    from alembic.config import Config
-
-    sync_url = database_url.replace("+asyncpg", "+psycopg")
-    config = Config(str(API_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    # Alembic runs sync; the application DSN is async.
-    config.set_main_option("sqlalchemy.url", sync_url)
-    command.upgrade(config, "head")
+    migrate_test_database(sa.engine.make_url(database_url))
     return database_url
 
 
