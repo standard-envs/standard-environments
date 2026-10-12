@@ -121,6 +121,7 @@ from ge_api.services.trial_artifacts import (
     TrialOutputMemberContent,
     bound_trajectory,
     list_artifacts,
+    list_grading_reports,
     list_run_files,
     open_artifact_download,
     open_output_member_download,
@@ -1114,8 +1115,7 @@ async def get_trial_grading_details(
     if resolved is None:
         raise HTTPException(status_code=404, detail="No retained trial artifacts")
     try:
-        artifacts = await _run_reader(resolved, list_artifacts)
-        names = [item.name for item in artifacts if item.kind == "reward-details"]
+        names = await _run_reader(resolved, list_grading_reports)
         companions: dict[str, Any] = {}
         companion_errors: dict[str, str] = {}
         paths: set[str] = set()

@@ -53,6 +53,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-07T20:57:02Z"
 verified:
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Grading-detail requests discover registered reports without expanding unrelated output archives."
+    method: "Dependency-only: searched retained grading and output collection passages against the grading-only catalog reader; no full pipeline or hosted execution audit."
+    status: unknown
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:44:03Z"
     details: "The grading-details read endpoint uses existing retained artifact resolution; snapshot retention and import authority are unchanged."

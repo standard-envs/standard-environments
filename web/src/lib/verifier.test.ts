@@ -496,3 +496,12 @@ it("retains judged criteria beside a native criterion error", () => {
   expect(verdict.dimensions[0].criteria[0].reasoning).toBe("Matched");
   expect(verdict.dimensions[0].note).toContain("Judge timed out");
 });
+
+it.each(["", "   ", "\n\t"])("keeps a scored criterion with a blank error %j", (error) => {
+  const criterion = { id: "a", name: "a", value: 1, weight: 1, error };
+  const verdict = deriveVerdict({ reward: 1 }, {
+    reward: { score: 1, criteria: [criterion] },
+  });
+  expect(verdict.criteriaCount).toBe(1);
+  expect(verdict.dimensions[0].note ?? "").not.toContain("errored");
+});

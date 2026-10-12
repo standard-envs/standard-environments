@@ -116,7 +116,7 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
 
 /** Identify a recorded criterion error in either representation. */
 function isErrored(error: unknown): boolean {
-  return typeof error === "string";
+  return typeof error === "string" && error.trim().length > 0;
 }
 
 /** Use the same diagnostic wording for retained and indexed criteria. */

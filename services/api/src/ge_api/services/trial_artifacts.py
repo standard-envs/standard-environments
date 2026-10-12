@@ -1059,6 +1059,15 @@ def open_output_member_download(
     )
 
 
+def list_grading_reports(resolved: ResolvedTrialArtifacts) -> list[str]:
+    """List registered grading reports without inspecting unrelated output archives."""
+    return [
+        entry.name
+        for entry in _catalog(resolved)
+        if entry.kind == "reward-details" and _stat_entry(entry) is not None
+    ]
+
+
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []

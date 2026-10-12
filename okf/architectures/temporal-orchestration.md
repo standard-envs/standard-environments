@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Dataset-loading gains a dependency-only note for grading-only artifact discovery."
+    method: "Dependency-only: searched grading and artifact passages and compared the dataset-loading note diff; workflows and the rest of this note were not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-manifest-review"
     at: "2026-10-12T15:08:00Z"
     details: "Dataset-loading documents one authorized manifest read for all grading companions and retained previews for oversized reports."

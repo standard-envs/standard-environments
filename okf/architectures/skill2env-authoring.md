@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "codex/benchmark-grading-catalog-review"
+    at: "2026-10-12T15:37:00Z"
+    details: "Grading-detail requests discover registered reports without expanding unrelated output archives."
+    method: "Dependency-only: searched retained grading and output collection passages against the grading-only catalog reader; no full pipeline or hosted execution audit."
+    status: unknown
   - by: "codex/benchmark-grading-artifact-review"
     at: "2026-10-12T15:14:00Z"
     details: "Oversized grading reports retain raw truncated previews; disappearing local step directories preserve root artifact discovery."

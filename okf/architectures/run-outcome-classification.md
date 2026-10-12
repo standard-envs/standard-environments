@@ -1246,7 +1246,7 @@ exceed `MAX_DETAILS_BYTES`, since ingest scrubs each copy in full before it cuts
 `MAX_TEXT_BYTES`. The same holds one step later, for every format: `parse_reward_details`
 raised `UnicodeEncodeError` on a lone surrogate in any grader text (a judge's emoji cut in
 half), and a NUL would have failed the row's insert. Such text is refused, never rewritten:
-`_bounded`, the criterion id and the dimension name each raise `InvalidRewardDetails`, so the
+`bounded_reward_text`, the criterion id and the dimension name each raise `InvalidRewardDetails`, so the
 trial keeps its reward and stores no criteria. Cleaning the text instead was tried and
 dropped: removing a NUL after the scrub could rejoin a key the scrubber had not matched, and
 could turn an error made of such characters into no error. PinchBench's
@@ -1264,6 +1264,7 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
+Retained reads stop at the first present report in each verifier directory, including malformed or oversized reports, matching ingestion precedence. Criterion text uses the shared bounded ingestion representation; blank errors do not mark scored criteria as errored.
 Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
 The verifier panel reads the registered retained report through `grading-details` and merges
 indexed criterion rows beneath it. Errored criteria become dimension notes. Task-declared

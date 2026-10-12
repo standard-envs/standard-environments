@@ -3419,3 +3419,126 @@ def test_step_scan_race_preserves_root_artifact_catalog(tmp_path, monkeypatch):
         entry.name for entry in list_artifacts(resolved)
     ]
     assert read_artifact(resolved, "verifier/reward-details.json") is not None
+
+
+@pytest.mark.parametrize("step", [None, "research"])
+@pytest.mark.parametrize(
+    "payload", ["not json", " " * (8 * 1024 * 1024 + 1)], ids=["malformed", "oversized"]
+)
+def test_selected_invalid_report_never_falls_back(tmp_path, step, payload):
+    """The first present format owns a directory even when it cannot be read."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+
+    directory = f"steps/{step}/verifier" if step else "verifier"
+    root = tmp_path / directory
+    root.mkdir(parents=True)
+    names = [f"{directory}/reward-details.json", f"{directory}/assertion_results.json"]
+    for name, content in zip(
+        names, [payload, '[{"type":"stale","passed":true}]'], strict=True
+    ):
+        path = tmp_path / name
+        path.write_text(content)
+        _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    result = normalize_retained_grading(resolved, names, {})
+    assert result.status == "incomplete"
+    assert result.sources == names[:1]
+    assert result.details is None
+
+
+def test_retained_check_text_matches_ingested_text(tmp_path):
+    """Structured descriptions and long text have the same representation as indexes."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.reward_details import parse_reward_details
+    from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+
+    payload = [{"type": "check", "passed": True, "params": {"expected": "é" * 9000}}]
+    path = tmp_path / "verifier/assertion_results.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(payload))
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    converter = next(
+        row for row in VERIFIER_DETAIL_FORMATS if row.filename == path.name
+    )
+    expected = parse_reward_details(converter.convert(payload, None))[0]
+    result = normalize_retained_grading(
+        resolved, ["verifier/assertion_results.json"], {}
+    )
+    assert result.status == "available"
+    assert (
+        result.details[expected.dimension]["criteria"][0]["description"]
+        == expected.description
+    )
+
+
+async def test_grading_read_never_expands_output_archives(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Fetching verifier explanations does not stream unrelated output archives."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(
+        session, name="grading-with-archive", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    _write_output_archive(root)
+    path = root / "verifier/reward-details.json"
+    path.write_text('{"reward":{"score":1,"criteria":[]}}')
+    _private(path)
+
+    def refuse_archive(*args, **kwargs):
+        """Archive discovery is unrelated to grading report discovery."""
+        pytest.fail("grading read expanded output archives")
+
+    monkeypatch.setattr(trial_artifacts, "_archive_members", refuse_archive)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+
+
+@pytest.mark.parametrize("as_components", [False, True])
+def test_retained_criterion_text_bounds_preserve_errors(tmp_path, as_components):
+    """Text normalization retains errored evidence without applying score admission."""
+    from ge_api.services.retained_grading import normalize_retained_grading
+    from ge_core.harbor.reward_details import bounded_reward_text
+
+    fields = {
+        name: {"text": "é" * 9000}
+        for name in ("name", "raw", "reasoning", "description", "error")
+    }
+    criterion = {"id": "check", "value": None, "weight": 1, **fields}
+    detail = {"score": 0, "criteria": [criterion]}
+    path = tmp_path / "verifier/reward-details.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "reward": [detail] if as_components else detail,
+                "foreign": {"custom": [1, 2]},
+            }
+        )
+    )
+    _private(path)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=tmp_path, job_dir=tmp_path, agent_name="agent"
+    )
+    result = normalize_retained_grading(resolved, ["verifier/reward-details.json"], {})
+    assert result.status == "available"
+    normalized = (
+        result.details["reward"][0] if as_components else result.details["reward"]
+    )
+    assert normalized["criteria"][0] == {
+        "id": "check",
+        "value": None,
+        "weight": 1,
+        **{name: bounded_reward_text(value) for name, value in fields.items()},
+    }
+    assert result.details["foreign"] == {"custom": [1, 2]}

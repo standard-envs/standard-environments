@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, read_artifact
 from ge_core.harbor.reward_details import (
     InvalidRewardDetails,
+    bounded_reward_text,
     merge_reward_detail_document,
 )
 from ge_core.harbor.verifier_details import (
@@ -52,7 +53,7 @@ def normalize_retained_grading(
                 result.errors.append(
                     f"Could not read the complete grading report: {name}"
                 )
-                continue
+                break
             parts = PurePosixPath(directory).parts
             step = parts[1] if len(parts) == 3 and parts[0] == "steps" else None
             path = companion_path(row.companion, step) if row.companion else ""
@@ -60,6 +61,31 @@ def normalize_retained_grading(
                 companion = companions.get(path)
                 document = row.convert(json.loads(artifact.text), companion)
                 json.dumps(document, allow_nan=False)
+                for value in document.values():
+                    components = value if isinstance(value, list) else [value]
+                    for component in components:
+                        if not isinstance(component, dict):
+                            continue
+                        criteria = component.get("criteria")
+                        if not isinstance(criteria, list):
+                            continue
+                        for criterion in criteria:
+                            if not isinstance(criterion, dict):
+                                continue
+                            for field in (
+                                "name",
+                                "raw",
+                                "reasoning",
+                                "description",
+                                "error",
+                            ):
+                                if field in criterion:
+                                    criterion[field] = bounded_reward_text(
+                                        criterion[field]
+                                    )
+                            error = criterion.get("error")
+                            if error is not None and not error.strip():
+                                criterion["error"] = None
                 merge_reward_detail_document(details, document, step)
             except (
                 RecursionError,
@@ -69,7 +95,7 @@ def normalize_retained_grading(
                 InvalidRewardDetails,
             ):
                 result.errors.append(f"Could not interpret grading report: {name}")
-                continue
+                break
             if companion_errors and path in companion_errors:
                 result.errors.append(companion_errors[path])
             break
