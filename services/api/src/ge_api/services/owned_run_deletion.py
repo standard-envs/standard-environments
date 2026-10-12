@@ -222,9 +222,11 @@ async def delete_owned_runs(
     live_relay_store: LiveRelayStore,
     data_root: Path,
     expected_job_ids: set[UUID] | None = None,
+    requested_by: str | None = None,
 ) -> dict:
     """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
-    `expected_job_ids` refuses a preview that bound any other set of runs."""
+    `expected_job_ids` refuses a preview that bound any other set of runs; the audit
+    names `requested_by` (default the owner) as who asked."""
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -238,7 +240,7 @@ async def delete_owned_runs(
         raise ValueError("selected runs changed; preview again")
     ids = await _children_first(session, jobs)
     purge = RunPurge(
-        requested_by=owner_id,
+        requested_by=requested_by or owner_id,
         statuses=sorted({job.status.value for job in jobs}),
         lanes=sorted({job.environment for job in jobs}),
         older_than_days=0,

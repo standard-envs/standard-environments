@@ -12,8 +12,15 @@ import pytest
 import sqlalchemy as sa
 import test_custom_benchmark_rounds_api as rounds
 
-from ge_api.db.tables import CustomBenchmark, Job, JobSubmission, RunGroup, RunGroupJob
-from ge_api.services import owned_run_deletion
+from ge_api.db.tables import (
+    CustomBenchmark,
+    Job,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    RunPurge,
+)
+from ge_api.services import benchmark_deletion, owned_run_deletion
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -215,3 +222,48 @@ async def test_a_benchmark_that_never_ran_is_deleted_in_one_step(
         "benchmark_deleted": True,
     }
     assert await session.get(CustomBenchmark, benchmark.benchmark_id) is None
+
+
+async def test_the_audit_names_the_admin_who_deleted_an_idle_benchmark(
+    client, session, users
+) -> None:
+    """Security review: an admin's delete is audited as the admin's, not the owner's."""
+    benchmark, _, _ = await _seeded(session)
+    await _age(session, benchmark, days=31)
+    token = (await _preview(client, benchmark, ADMIN)).json()["preview_token"]
+
+    await _confirm(client, benchmark, token, ADMIN)
+
+    requested_by = await session.scalars(sa.select(RunPurge.requested_by))
+    assert list(requested_by) == [ADMIN]
+
+
+async def test_a_benchmark_made_public_mid_delete_is_not_deleted(
+    client, session, users, monkeypatch
+) -> None:
+    """Security review: the final step re-checks who may delete before the row goes."""
+    benchmark, _, _ = await _seeded(session)
+    benchmark_id = benchmark.benchmark_id
+    token = (await _preview(client, benchmark)).json()["preview_token"]
+    original = benchmark_deletion.delete_owned_runs
+
+    async def then_published(*args, **kwargs):
+        """Deletes the runs, then the benchmark goes public before the last step."""
+        outcome = await original(*args, **kwargs)
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == benchmark_id)
+            .values(visibility="public")
+        )
+        return outcome
+
+    monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", then_published)
+    done = (await _confirm(client, benchmark, token)).json()
+
+    assert (done["benchmark_deleted"], done["remaining"]) == (False, 0)
+    kept = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    assert kept is not None

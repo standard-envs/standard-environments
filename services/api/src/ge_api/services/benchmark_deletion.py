@@ -174,12 +174,18 @@ async def delete_benchmark(
         preview_token,
         live_relay_store=live_relay_store,
         data_root=data_root,
+        requested_by=principal.user_id,
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
+    # Re-locked and re-checked: the runs went over many commits, so the benchmark
+    # may have gone public or seen new activity since the check above.
     remaining = len(await _open_jobs(session, benchmark_id))
-    benchmark = await session.get(CustomBenchmark, benchmark_id, with_for_update=True)
-    assert benchmark is not None
+    try:
+        benchmark, _ = await _deletable(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound:
+        await session.rollback()
+        return BenchmarkDeletionResult(deleted, failed, remaining, False)
     if remaining:
         benchmark.archived_at = benchmark.archived_at or datetime.now(UTC)
     else:
