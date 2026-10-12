@@ -2262,7 +2262,8 @@ queued returns it. Cancel marks the analysis `cancelled`.
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
 reuse includes membership, baseline and previous-analysis context. Comparison
-sources cannot themselves be comparisons. Every source is authorized at launch,
+sources cannot themselves be comparisons; failed and cancelled sources are refused
+at launch, while queued sources remain eligible to wait. Every source is authorized at launch,
 staging and read time. Comparison reports are private to the launcher and admins;
 adding private previous recommendations also makes an otherwise public analysis
 private. A source round's stale revision propagates to its comparison.
@@ -2274,7 +2275,8 @@ cannot reuse its source run group as evidence of changes. Structured `metrics.js
 uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
 whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
 source-file budget, checked from verified manifests before decoding metrics. API
-admission has two validation slots per process/event loop and decodes metrics on a
+admission takes one of two request slots per process/event loop before authentication
+or request-session SQL and holds it through session cleanup. Metrics decode on a
 worker thread; an authorized identical queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
 bytes and shares two materialization slots per worker. Missing or non-object previous
 recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin

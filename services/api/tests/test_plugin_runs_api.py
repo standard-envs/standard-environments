@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from fastapi import Request
 from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
@@ -1436,44 +1437,115 @@ async def test_comparison_admission_caps_metadata_before_metric_reads(
     assert validated == []
 
 
-async def test_comparison_admission_bounds_concurrent_metric_validations(
-    monkeypatch,
+@pytest.mark.parametrize("source_status", ["failed", "cancelled", "queued"])
+async def test_comparison_launch_refuses_terminal_sources(
+    client, session, users, source_status
 ) -> None:
-    """Independent source sets share two expensive admission slots per API loop."""
-    import asyncio
-    from types import SimpleNamespace
+    """Terminal sources are refused; unfinished sources may still complete."""
+    await _set_up(client)
+    source_ids = []
+    for _ in range(2):
+        group = (await _custom_run_group(session, OWNER)).group_id
+        source_ids.append((await _launch(client, group_id=group)).json()["analysis_id"])
+    source = await session.get(Analysis, UUID(source_ids[0]))
+    source.status = source_status
+    await session.commit()
+    before = await _counts(session)
+    response = await _launch(
+        client, analysis_ids=source_ids, baseline_analysis_id=source_ids[0]
+    )
+    assert response.status_code == (201 if source_status == "queued" else 404), (
+        response.text
+    )
+    if source_status != "queued":
+        assert await _counts(session) == before
 
-    active = 0
-    peak = 0
+
+async def test_comparison_slots_precede_auth_sql_and_session_checkout(
+    client, api_app, engine, users, monkeypatch
+) -> None:
+    """Waiters acquire no SQL connection, and cancellation releases admission."""
+    import asyncio
+    from uuid import uuid4
+
+    from anyio import CancelScope
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.deps import get_current_user, get_session
+    from ge_api.routers import analyses as routes
+
+    principal = await api_app.state.services.identity.authenticate(as_user(OWNER))
     entered = asyncio.Event()
     release = asyncio.Event()
+    counts = {"auth": 0, "session": 0, "sql": 0, "open": 0, "peak": 0}
+    factory = async_sessionmaker(engine)
 
-    async def tree(storage, source):
-        """Supply metadata without performing blob reads."""
-        return []
+    async def auth(request: Request):
+        """Authentication opens a connection like the database-backed provider."""
+        counts["auth"] += 1
+        async with engine.connect() as connection:
+            await connection.execute(sa.text("SELECT 1"))
+            counts["sql"] += 1
+        return principal
 
-    async def validate(storage, source):
-        """Hold a body validation open so concurrent admission is measurable."""
-        nonlocal active, peak
-        active += 1
-        peak = max(peak, active)
-        if active == 2:
-            entered.set()
-        await release.wait()
-        active -= 1
+    async def session_dependency(request: Request):
+        """Hold a checked-out transaction until dependency cleanup completes."""
+        comparison = bool((await request.json()).get("analysis_ids"))
+        async with factory() as db:
+            await db.execute(sa.text("SELECT 1"))
+            counts["sql"] += 1
+            counts["session"] += 1
+            if comparison:
+                counts["open"] += 1
+                counts["peak"] = max(counts["peak"], counts["open"])
+            try:
+                yield db
+            finally:
+                with CancelScope(shield=True):
+                    await db.rollback()
+                    await db.close()
+                    if comparison:
+                        counts["open"] -= 1
 
-    monkeypatch.setattr(plugin_runs, "read_analysis_tree", tree)
-    monkeypatch.setattr(plugin_runs, "require_comparison_metrics", validate)
-    sources = [SimpleNamespace(status="ready")]
+    async def launch(session, services, api, spec, principal, name, **kwargs):
+        """Pause admitted comparisons before returning a normal route refusal."""
+        if spec.analysis_ids:
+            if counts["open"] >= 2:
+                entered.set()
+            await release.wait()
+        raise plugin_runs.PluginRunRefused("test completed", code="target_missing")
+
+    monkeypatch.setitem(api_app.dependency_overrides, get_current_user, auth)
+    monkeypatch.setitem(api_app.dependency_overrides, get_session, session_dependency)
+    monkeypatch.setattr(routes, "launch_plugin_run", launch)
+    source_ids = [str(uuid4()), str(uuid4())]
     tasks = [
-        asyncio.create_task(plugin_runs._validate_comparison(None, sources))
+        asyncio.create_task(
+            _launch(client, analysis_ids=source_ids, baseline_analysis_id=source_ids[0])
+        )
         for _ in range(5)
     ]
     try:
-        await asyncio.wait_for(entered.wait(), 1)
-        await asyncio.sleep(0)
-        assert peak == 2
+        await asyncio.wait_for(entered.wait(), 2)
+        assert counts == {"auth": 2, "session": 2, "sql": 4, "open": 2, "peak": 2}
+        ordinary = await asyncio.wait_for(_launch(client, job_ids=[uuid4()]), 2)
+        assert ordinary.status_code == 404
+        assert counts["auth"] == 3
+        tasks[-1].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[-1]
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
     finally:
         release.set()
-        await asyncio.gather(*tasks)
-    assert peak == 2
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert counts["open"] == 0
+    assert counts["peak"] == 2
+    assert (
+        counts["auth"] == 5
+    )  # Four comparisons and the ordinary request; one waiter cancelled.
+    retry = await asyncio.wait_for(
+        _launch(client, analysis_ids=source_ids, baseline_analysis_id=source_ids[0]), 2
+    )
+    assert retry.status_code == 404

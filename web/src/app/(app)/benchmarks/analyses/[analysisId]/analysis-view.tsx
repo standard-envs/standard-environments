@@ -172,7 +172,7 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
   if (detail.targetKind === "comparison") return {
-    href: detail.customBenchmarkId ? `/benchmarks/custom/${detail.customBenchmarkId}?view=analyze&comparison=${detail.analysisId}` : `/benchmarks/${detail.datasetId}?view=analyze&comparison=${detail.analysisId}`,
+    href: detail.customBenchmarkId ? `/benchmarks/custom/${detail.customBenchmarkId}?view=analyze&comparison=${detail.analysisId}` : detail.datasetId ? `/benchmarks/${detail.datasetId}?view=analyze&comparison=${detail.analysisId}` : "/tasks",
     eyebrow: "benchmark / comparison", title: "Comparison analysis",
   };
   if (detail.targetKind === "round") {

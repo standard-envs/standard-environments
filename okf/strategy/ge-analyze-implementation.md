@@ -293,3 +293,15 @@ Dashboard cancellation propagates through active trajectory detail, artifact,
 projection and download requests; cancelled reads do not trigger fallback downloads.
 Staging concurrency tests wait for materialization events rather than fixed sleeps.
 Prior recommendation JSON decoding also runs off the API event loop.
+
+Execution counts now share the extractor's no-trial policy: recorded trials and
+failed launch slots count; other jobs without trials, including never-started
+cancellations, do not. The outcome-chart calculation tooltip names this denominator;
+generic run history still shows those jobs. Comparisons based on selected jobs link
+back to Tasks when neither benchmark identifier exists.
+
+Comparison launch refuses failed or cancelled source reports immediately. Queued
+sources still wait in the existing workflow. The API's two comparison request slots
+are acquired before authentication and request-session SQL and held through cleanup,
+so waiting comparisons do not occupy database connections or advisory locks. Ordinary
+analysis launches do not take a comparison slot.

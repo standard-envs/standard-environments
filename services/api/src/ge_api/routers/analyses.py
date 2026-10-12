@@ -8,9 +8,10 @@ from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
+from ge_api.comparison_limits import comparison_admission_slots
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     ApiConfig,
@@ -368,8 +369,18 @@ async def read_launch_options(
     )
 
 
+async def _comparison_admission(body: PluginRunLaunch) -> AsyncIterator[None]:
+    """Acquire before authentication SQL; release after all request sessions close."""
+    if body.analysis_ids:
+        async with comparison_admission_slots():
+            yield
+    else:
+        yield
+
+
 @router.post(
     "/launch",
+    dependencies=[Depends(_comparison_admission)],
     response_model=AnalysisRead,
     status_code=status.HTTP_201_CREATED,
     summary="Run an in-app plugin over a round, a run group or chosen jobs",

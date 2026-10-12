@@ -165,6 +165,7 @@ async def resolve_target(
             row.analysis_id not in facts.readable
             or not may_read_analysis_metrics(row, principal)
             or row.target_kind == AnalysisTarget.COMPARISON
+            or row.status in (AnalysisStatus.FAILED, AnalysisStatus.CANCELLED)
             for row in sources
         ):
             raise AnalysisTargetMissing("a comparison source is unavailable")

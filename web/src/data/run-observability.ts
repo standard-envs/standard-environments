@@ -36,7 +36,7 @@ function measured(value: number | null, source: string) {
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() });
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional() });
 
-/** Project the chosen private run directly, including failed and cancelled attempts. */
+/** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal): Promise<MetricsReport> {
   const group = await fetchRunGroup(groupId, signal);
   const rows = [];
@@ -58,7 +58,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       configuration: { agent_version: target?.harnessVersion, environment: group.environment, judge: target?.judge, reasoning_effort: target?.reasoningEffort },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
-    if (!job.trial_ids.length) return [base];
+    if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
       const scored = trial.rewards.some((r) => r.status === "scored") && !trial.rewards.some((r) => r.status === "errored");

@@ -3,21 +3,18 @@ an analysis for the worker to run in a pinned CLI's own container, with no Harbo
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
-from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.comparison_limits import (
-    COMPARISON_ADMISSION_CONCURRENCY,
     COMPARISON_FILES,
     MAX_COMPARISON_INPUT_BYTES,
 )
@@ -261,35 +258,25 @@ async def save_settings(
     return row
 
 
-_COMPARISON_ADMISSION_SLOTS: WeakKeyDictionary[
-    asyncio.AbstractEventLoop, asyncio.Semaphore
-] = WeakKeyDictionary()
-
-
 async def _validate_comparison(storage: ObjectStorage, sources: list[Analysis]) -> None:
-    """Bound source bytes and concurrent decodes before comparison admission."""
-    loop = asyncio.get_running_loop()
-    slots = _COMPARISON_ADMISSION_SLOTS.setdefault(
-        loop, asyncio.Semaphore(COMPARISON_ADMISSION_CONCURRENCY)
-    )
-    async with slots:
-        declared = 0
-        for source in sources:
-            if source.status != AnalysisStatus.READY:
-                continue
-            for entry in await read_analysis_tree(storage, source):
-                if entry.path in COMPARISON_FILES:
-                    declared += (
-                        entry.size_bytes
-                        if entry.size_bytes is not None
-                        else report_file_limit(entry.path)
-                    )
-            if declared > MAX_COMPARISON_INPUT_BYTES:
-                raise AnalysisRefused(
-                    "comparison inputs exceed 32 MiB; select fewer reports"
+    """Check source byte budgets inside the route admission slot."""
+    declared = 0
+    for source in sources:
+        if source.status != AnalysisStatus.READY:
+            continue
+        for entry in await read_analysis_tree(storage, source):
+            if entry.path in COMPARISON_FILES:
+                declared += (
+                    entry.size_bytes
+                    if entry.size_bytes is not None
+                    else report_file_limit(entry.path)
                 )
-        for source in sources:
-            await require_comparison_metrics(storage, source)
+        if declared > MAX_COMPARISON_INPUT_BYTES:
+            raise AnalysisRefused(
+                "comparison inputs exceed 32 MiB; select fewer reports"
+            )
+    for source in sources:
+        await require_comparison_metrics(storage, source)
 
 
 async def launch_plugin_run(

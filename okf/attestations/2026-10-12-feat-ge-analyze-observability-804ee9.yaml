@@ -243,3 +243,17 @@
   status: pass
   method: "Scoped reread against trace AbortSignal propagation, event-synchronized staging tests and off-thread recommendation decoding; unrelated sections and hosted behavior not reverified."
   details: "Document cancellation propagation and bounded reader validation behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:51:41Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against launch dependency ordering, terminal source refusal, indexed no-trial policy, denominator tooltip and comparison breadcrumbs; unrelated sections and hosted behavior not reverified."
+  details: "Document pre-SQL comparison admission, terminal source refusals and no-trial execution denominator parity."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:51:41Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against launch dependency ordering, terminal source refusal, indexed no-trial policy, denominator tooltip and comparison breadcrumbs; unrelated sections and hosted behavior not reverified."
+  details: "Document pre-SQL comparison admission, terminal source refusals and no-trial execution denominator parity."

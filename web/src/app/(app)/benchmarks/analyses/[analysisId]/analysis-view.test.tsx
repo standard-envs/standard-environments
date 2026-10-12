@@ -88,6 +88,19 @@ describe("AnalysisView", () => {
     CONTENT["results.csv"] = RESULTS_CSV;
   });
 
+  it.each([
+    { customBenchmarkId: null, datasetId: null, href: "/tasks" },
+    { customBenchmarkId: "private-benchmark", datasetId: null, href: `/benchmarks/custom/private-benchmark?view=analyze&comparison=${ANALYSIS_ID}` },
+    { customBenchmarkId: null, datasetId: "public-benchmark", href: `/benchmarks/public-benchmark?view=analyze&comparison=${ANALYSIS_ID}` },
+  ])("links a comparison back to its available source ($href)", async ({ customBenchmarkId, datasetId, href }) => {
+    renderView({ ...DETAIL, targetKind: "comparison", roundId: null, roundRevision: null, currentRevision: null,
+      roundNumber: null, configDigest: null, stale: false, customBenchmarkId, datasetId,
+      sourceAnalysisIds: ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
+      baselineAnalysisId: "11111111-1111-4111-8111-111111111111" });
+    expect(await screen.findByRole("link", { name: "benchmark / comparison" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("heading", { name: "Comparison analysis" })).toBeInTheDocument();
+  });
+
   it("renders saved comparison pairs with source configurations, scores and candidate filtering", async () => {
     const user = userEvent.setup();
     const configuration = JSON.stringify({ harness: "codex", model: "model-alias", resolved_model_name: "revision-1" });

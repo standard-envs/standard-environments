@@ -139,3 +139,13 @@ it("aborts active trace reads, skips cancelled queued reads and frees slots for 
     fetcher.mockImplementation(original);
   }
 });
+
+
+it.each(["pending", "running", "succeeded", "cancelled", "failed"])(
+  "matches saved execution policy for a %s job without a trial", async (status) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ trial_ids: [], status }), { status: 200 })));
+    const report = await fetchRunObservability("group", new AbortController().signal);
+    expect(report.executions).toHaveLength(status === "failed" ? 1 : 0);
+    if (status === "failed") expect(report.executions[0]).toMatchObject({ execution_id: JOB, trial_id: null, outcome: "failed" });
+  },
+);
