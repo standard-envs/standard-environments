@@ -108,6 +108,13 @@ def _refusal(row: PluginSettings | None, principal: Principal) -> str | None:
     return None
 
 
+def _round_forbidden(kind: AnalysisTarget, principal: Principal) -> bool:
+    """A round's report lands on its leaderboard: only contributors may launch one."""
+    return kind == AnalysisTarget.ROUND and not (
+        principal.is_admin or principal.role is Role.CONTRIBUTOR
+    )
+
+
 logger = logging.getLogger(__name__)
 
 #: What a launcher hears about an unusable analysis credential they do not own.
@@ -135,6 +142,30 @@ async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
         if await DatabasePrincipalRepository.read_principal(session, user_id) is None:
             return False
     return True
+
+
+async def queued_run_refusal(
+    session: AsyncSession, analysis: Analysis, name: str
+) -> str | None:
+    """Why a queued run of plugin *name* may no longer start, by the launch's own rules
+    read again now; None when it may. Settings stop a run but never change its pick."""
+    launcher = (
+        await DatabasePrincipalRepository.read_principal(session, analysis.submitted_by)
+        if analysis.submitted_by
+        else None
+    )
+    if launcher is None:
+        return "the run's launcher is suspended"
+    row = await session.get(PluginSettings, name)
+    refusal = _refusal(row, launcher)
+    if refusal is not None:
+        return _REFUSALS[refusal]
+    if _round_forbidden(analysis.target_kind, launcher):
+        return "analyzing a round requires the contributor role"
+    assert row is not None
+    if analysis.credential_id is None or row.credential_id != analysis.credential_id:
+        return "an admin withdrew the credential this run was queued with"
+    return None
 
 
 async def launch_options(
@@ -236,10 +267,7 @@ async def launch_plugin_run(
     if refusal is not None:
         raise PluginRunRefused(_REFUSALS[refusal], code=refusal)
     assert row is not None and row.agent and row.model
-    if spec.kind is AnalysisTarget.ROUND and not (
-        principal.is_admin or principal.role is Role.CONTRIBUTOR
-    ):
-        # The report lands on the round's leaderboard, as a contributor's upload does.
+    if _round_forbidden(spec.kind, principal):
         raise PluginRunRefused(
             "analyzing a round requires the contributor role", code="forbidden"
         )

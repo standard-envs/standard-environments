@@ -18,8 +18,8 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
-from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
-from ge_api.db.tables import Analysis, PluginSettings, UserCredential
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis, UserCredential
 from ge_api.plugin_inputs import RunReads, stage_plugin_run
 from ge_api.services.credentials import (
     credential_health,
@@ -27,7 +27,7 @@ from ge_api.services.credentials import (
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.plugin_results import file_plugin_result
-from ge_api.services.plugin_runs import parties_active
+from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
@@ -245,19 +245,10 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
-            # The pick frozen on the analysis at the click, never today's settings; an
-            # admin who switched the plugin off or withdrew that credential stops it.
-            settings = await session.get(PluginSettings, found.name)
-            if (
-                settings is None
-                or settings.launch == PluginLaunch.OFF
-                or analysis.credential_id is None
-                or settings.credential_id != analysis.credential_id
-                or not analysis.agent
-            ):
-                raise PluginRunUnavailable(
-                    "an admin switched the plugin off or withdrew its credential"
-                )
+            # The pick frozen at the click runs, if the launch's rules still allow it.
+            refusal = await queued_run_refusal(session, analysis, found.name)
+            if refusal is not None or not analysis.agent:
+                raise PluginRunUnavailable(refusal or "the run names no CLI")
             credential = await session.get(UserCredential, analysis.credential_id)
             if (
                 credential is None

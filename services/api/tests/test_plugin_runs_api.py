@@ -673,6 +673,38 @@ async def test_the_legacy_round_route_limits_published_reports_not_launches(
     assert [row["analysis_id"] for row in listed.json()] == [str(ready.analysis_id)]
 
 
+async def test_a_queued_round_run_stops_once_its_launcher_lost_the_contributor_role(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Security review (PR 827): the worker reads the launch's rules again before a
+    queued run starts, the round's contributor rule included."""
+    from test_dataset_reads_api import _stored_round
+
+    from ge_api.db.tables import User
+    from ge_core.models.user import Role as UserRole
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    analysis = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert analysis is not None
+    assert (
+        await plugin_runs.queued_run_refusal(session, analysis, "run-analysis") is None
+    )
+    owner = await session.get(User, OWNER)
+    assert owner is not None
+    owner.role = UserRole.LAB
+    await session.flush()
+
+    assert await plugin_runs.queued_run_refusal(session, analysis, "run-analysis") == (
+        "analyzing a round requires the contributor role"
+    )
+
+
 async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
     client, session, users
 ) -> None:

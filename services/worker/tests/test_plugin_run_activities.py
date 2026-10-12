@@ -489,12 +489,15 @@ async def test_a_worker_with_no_plugin_job_fails_queued_runs_saying_why(
     assert analysis.ended_at is not None
 
 
-@pytest.mark.parametrize("change", ["off", "withdrawn", "replaced"])
+@pytest.mark.parametrize(
+    "change", ["off", "withdrawn", "replaced", "admins", "demoted"]
+)
 async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
     sessions, store, tmp_path, change
 ) -> None:
-    """Security review (PR 827): the frozen pick never outlives the admin's consent; a
-    plugin switched off, or its credential withdrawn or replaced, starts no run."""
+    """Security review (PR 827): the frozen pick never outlives the launch's rules; a
+    plugin switched off or to admins, or its credential withdrawn or replaced, starts
+    no run."""
     from ge_worker.plugin_runs import PluginRunUnavailable
 
     analysis_id = await _seed(sessions, store)
@@ -503,6 +506,8 @@ async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
         assert settings is not None
         if change == "off":
             settings.launch = PluginLaunch.OFF
+        elif change == "admins":
+            settings.launch = PluginLaunch.ADMINS
         elif change == "withdrawn":
             settings.credential_id = None
         else:
