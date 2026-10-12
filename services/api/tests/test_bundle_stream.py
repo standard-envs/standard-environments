@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import tarfile
@@ -173,6 +174,29 @@ async def test_a_truncated_archive_is_still_refused_as_unreadable(tmp_path) -> N
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(body[: len(body) // 2])
         )
+
+
+async def test_a_body_the_reader_stops_on_is_closed_before_the_refusal(
+    tmp_path,
+) -> None:
+    """When the reader fails early the body is closed then, so a source holding
+    connections (an import's reads opened ahead) releases them before the error."""
+    closed: list[bool] = []
+
+    async def body():
+        """Bytes that are not gzip, then more chunks the reader never wants."""
+        try:
+            yield b"not a gzip stream" * 64
+            for _ in range(1000):
+                await asyncio.sleep(0.001)
+                yield b"x" * 1024
+        finally:
+            closed.append(True)
+
+    stream = body()
+    with pytest.raises(UploadRefused, match="readable"):
+        await store_streamed_bundle(LocalFileStorage(tmp_path / "cas"), stream)
+    assert closed == [True]
 
 
 async def test_an_upload_past_the_entry_cap_is_refused_as_it_streams(tmp_path) -> None:
