@@ -1,0 +1,31 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-trial-page-ungraded"
+  at: "2026-10-12T16:16:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial-page paragraph against web/src/data/client.ts fetchGrade/fetchTranscript, web/src/data/hooks.ts useWorkspace (gatingQueries, transcript refetchInterval) and web/src/modules/verifier-panel/module.tsx."
+  details: "fetchTranscript returns null only while queued; a trial that failed before starting keeps status error; a queued transcript is polled; the grade query is not a loading gate."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-trial-page-ungraded"
+  at: "2026-10-12T16:16:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/src/data/client.ts and hooks.ts. Searched each note for fetchTranscript, fetchGrade, useWorkspace and the trial page's loading state: no claim about them. The notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-trial-page-ungraded"
+  at: "2026-10-12T16:16:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/src/data/client.ts and hooks.ts. Searched each note for fetchTranscript, fetchGrade, useWorkspace and the trial page's loading state: no claim about them. The notes were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-trial-page-ungraded"
+  at: "2026-10-12T16:16:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/src/data/client.ts and hooks.ts. Searched each note for fetchTranscript, fetchGrade, useWorkspace and the trial page's loading state: no claim about them. The notes were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-trial-page-ungraded"
+  at: "2026-10-12T16:16:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/src/data/client.ts and hooks.ts. Searched each note for fetchTranscript, fetchGrade, useWorkspace and the trial page's loading state: no claim about them. The notes were not otherwise re-read."
