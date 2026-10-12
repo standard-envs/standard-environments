@@ -2454,3 +2454,148 @@ async def test_gateway_readiness_applies_platform_spend_permission(
     assert response.json()["runnable"] is False
     assert response.json()["blocked_code"] == "unsupported_route"
     assert "owner" in response.json()["blocked_reason"]
+
+
+async def test_analysis_changed_gateway_harness_uses_its_proven_protocol(
+    client, session, corpus, tmp_path, api_app
+):
+    """A changed analyzer uses its proven protocol and preserves the source route."""
+    from dataclasses import replace
+
+    from test_jobs_api import _RecordingGatewayRouteLifecycle, _with_gateway_registry
+
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="claude-code")
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    trial.agent_name = "goose"
+    trial.model_name = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    source.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{source.job_id}",
+        model=trial.model_name,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(source.job_id),
+    )
+    await session.flush()
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "claude-code", "model": trial.model_name},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 202, response.text
+    analysis_job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert (
+        analysis_job.gateway_route.protocol
+        == GatewayProtocol.ANTHROPIC_COMPATIBLE.value
+    )
+    assert analysis_job.gateway_route.model == trial.model_name
+    from ge_api.deps import get_harness_registry
+
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+    proof = registry.platform_litellm_plan(("claude-code",), trial.model_name)
+    assert (
+        analysis_job.harbor_job_config["gateway_channel"]
+        == proof.delivery().as_mapping()
+    )
+    assert analysis_job.harbor_job_config["agents"] == [
+        {"name": "claude-code", "model_name": proof.harbor_model}
+    ]
+    await session.refresh(source.gateway_route)
+    assert source.gateway_route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
+
+
+@pytest.mark.parametrize(
+    "source_agent,target_agent", [("goose", "claude-code"), ("claude-code", "goose")]
+)
+@pytest.mark.parametrize("top_k", [False, True])
+async def test_analysis_protocol_switch_readmits_self_hosted_sampling(
+    client,
+    session,
+    corpus,
+    tmp_path,
+    api_app,
+    users,
+    bundle_storage,
+    source_agent,
+    target_agent,
+    top_k,
+):
+    """A new protocol must still reproduce the self-hosted sampling snapshot."""
+    from contextlib import contextmanager
+
+    from test_self_hosted_run_api import (
+        _connected_endpoint,
+        _failed_self_hosted_job,
+        _registry,
+        _set_sampling,
+        wired,
+    )
+    from test_self_hosted_run_api import (
+        task as endpoint_task,
+    )
+
+    with contextmanager(wired.__wrapped__)(api_app, tmp_path):
+        _registry(api_app, self_hosted_harness=(source_agent, target_agent))
+        endpoint = await _connected_endpoint(client, api_app)
+        alias = endpoint["models"][0]["gateway_alias"]
+        sampling = {"temperature": 0.6, **({"top_k": 20} if top_k else {})}
+        saved = await _set_sampling(client, endpoint, alias, sampling)
+        assert saved.status_code == 200, saved.text
+        task = await endpoint_task.__wrapped__(session, users, bundle_storage, tmp_path)
+        source = await _failed_self_hosted_job(
+            client, session, task, alias, harness=source_agent
+        )
+        session.add(Job(job_id=source.job_id, harbor_payload={}))
+        await session.flush()
+        route = source.gateway_route
+        source_protocol = route.protocol
+        source_sampling = dict(route.model_sampling)
+        assert source_sampling == (
+            {"temperature": 0.6} if source_agent == "claude-code" else sampling
+        )
+        trial = corpus["private_trial"]
+        trial.job_id = source.job_id
+        trial.agent_name = source_agent
+        trial.model_name = f"openai/{alias}"
+        trial.finished_at = datetime.now(UTC)
+        retained = tmp_path / "retained-source"
+        (retained / trial.trial_name).mkdir(parents=True)
+        source.output_dir = str(retained)
+        await session.flush()
+        response = await client.post(
+            f"/trials/{trial.trial_id}/analyze",
+            json={"agent": target_agent, "model": trial.model_name},
+            headers=as_user(RUNNER),
+        )
+        if top_k:
+            assert response.status_code == 409, response.text
+            assert "sampling changed" in response.json()["detail"]["message"]
+            assert (
+                await session.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(TrialAnalysis)
+                    .where(TrialAnalysis.source_trial_id == trial.trial_id)
+                )
+                == 0
+            )
+        else:
+            assert response.status_code == 202, response.text
+            analysis_job = await session.get(
+                JobSubmission, UUID(response.json()["job_id"])
+            )
+            expected = (
+                GatewayProtocol.ANTHROPIC_COMPATIBLE
+                if target_agent == "claude-code"
+                else GatewayProtocol.OPENAI_COMPATIBLE
+            )
+            assert analysis_job.gateway_route.protocol == expected.value
+            assert analysis_job.gateway_route.model_sampling == source_sampling
+        await session.refresh(route)
+        assert route.protocol == source_protocol
+        assert route.model_sampling == source_sampling

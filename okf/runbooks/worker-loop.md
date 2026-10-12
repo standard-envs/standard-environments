@@ -17,6 +17,10 @@ sources:
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
+  - by: "codex/harbor-analyze-cancellation"
+    at: "2026-10-12T15:57:10.439231+00:00"
+    status: pass
+    method: "Read the cancellation handoff against _ack_terminal and direct cancellation callers; four previously failing analysis cases now pass, along with 35 draft-gate and 22 cancellation durability cases."
   - by: "codex/harbor-analyze-history"
     at: "2026-10-12T13:49:51.873267+00:00"
     status: unknown
@@ -701,6 +705,8 @@ this handoff. Once `terminal_status` is durable, it reuses the retained terminal
 handle and existing terminalization path; it must not call `runner.cancel` again.
 The cancellation lane continues to own cleanup and retries rather than excluding
 these rows and stranding their unfinished work.
+Harbor Analyze cancellation records its terminal timestamp and error before acknowledgement, including jobs that never launched and cleanup exhaustion.
+Repeated acknowledgement preserves the original analysis result.
 
 ## Runner code ships per job (2026-09-23)
 

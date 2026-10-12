@@ -28,6 +28,10 @@ sources:
   - "services/worker/src/ge_worker/store.py"
   - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
 verified:
+  - by: "codex/harbor-analysis-protocol"
+    at: "2026-10-12T15:58:49.041854+00:00"
+    status: pass
+    method: "Read analysis route reconstruction, registry proofs and frozen sampling readmission; actual endpoint admissions reproduce protocol mismatch and sampling incompatibility in both harness directions."
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"
     details: "Attestation only (GE analyze, 2026-10-12): client.ts reads a trial's job_id; nothing here describes trial reads."
@@ -818,3 +822,6 @@ Saved requests have no count cap, and revoking a server keeps them. Failed loads
 saved intent.
 
 Harbor Analyze preserves a retained legacy `sh-...` model alias through an explicit plan opt-in after readmission, and uses self-hosted smoke proof when rebuilding its transport. Ordinary plan construction keeps its canonical-name requirement. The existing endpoint ownership and frozen-route admission checks run before the new analysis route on every lane.
+
+A changed analyzer harness uses its own proven gateway protocol on the new route, leaving the source route intact.
+Self-hosted admission rechecks the unchanged frozen snapshot against that protocol; incompatible carried sampling remains an inline refusal on every lane.

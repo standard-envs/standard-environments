@@ -2362,3 +2362,79 @@ async def test_cancelled_analysis_records_terminal_history(
     await session.refresh(analysis)
     assert analysis.result_recorded_at is not None
     assert analysis.error == "analysis job cancelled"
+
+
+@pytest.mark.parametrize(
+    "path", ["queued", "inactive", "exhausted", "provider-blocked"]
+)
+async def test_direct_cancelled_analysis_ack_records_history(
+    session, users, bundle_storage, monkeypatch, path
+) -> None:
+    """Direct cancellation acknowledgement records and preserves analysis history."""
+    from ge_api.db.tables import TrialAnalysis
+    from ge_core.harbor.evidence import EvidenceCleanupResult
+    from ge_core.ports.runner import RuntimeState
+
+    source = Trial(
+        trial_id=uuid4(),
+        trial_name="source",
+        task_name="analysis/source",
+        agent_name="nop",
+        submitted_by=OWNER.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    job = JobSubmission(
+        submitted_by=OWNER.user_id,
+        kind="trial_analyze",
+        status=RunStatus.PENDING if path == "queued" else RunStatus.RUNNING,
+        harbor_job_config={},
+        environment="docker",
+        credentials=[],
+        gateway_route=None,
+        model_route=None,
+        provider_phases=[],
+        max_attempts=1,
+    )
+    session.add_all([source, job])
+    await session.flush()
+    analysis = TrialAnalysis(
+        job_id=job.job_id, source_trial_id=source.trial_id, agent="nop", model="noop"
+    )
+    session.add(analysis)
+    await session.flush()
+    service = _service(session, _FakeRunner("sha256:" + "a" * 64), bundle_storage)
+
+    async def runtime_state(_job):
+        """Represent a queued job or a runner that proves no process remains."""
+        return None if path == "queued" else RuntimeState.INACTIVE
+
+    async def cleanup(_job):
+        """Exhaust the configured cleanup bound only for the stalled paths."""
+        return EvidenceCleanupResult(
+            complete=path in ("queued", "inactive"),
+            progressed=False,
+            provider_blocked=path == "provider-blocked",
+        )
+
+    monkeypatch.setattr(service, "_runtime_state", runtime_state)
+    monkeypatch.setattr(service, "_discard_run_secrets", cleanup)
+    outcome = await service._finish_cancellation(session, job)
+    await session.refresh(job)
+    await session.refresh(analysis)
+    assert outcome.status is RunStatus.CANCELLED
+    assert job.status is RunStatus.CANCELLED
+    expected_error = {
+        "queued": "analysis job cancelled",
+        "inactive": "analysis job cancelled",
+        "exhausted": "runtime cleanup made no progress",
+        "provider-blocked": "runtime cleanup blocked by provider liveness",
+    }[path]
+    assert analysis.result_recorded_at is not None
+    assert analysis.error == expected_error
+    recorded_at = analysis.result_recorded_at
+    job.last_error = "later acknowledgement must preserve the original outcome"
+    await service._ack_terminal(session, job, status=RunStatus.CANCELLED)
+    await session.refresh(analysis)
+    assert analysis.result_recorded_at == recorded_at
+    assert analysis.error == expected_error

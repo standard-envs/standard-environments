@@ -235,6 +235,7 @@ async def enqueue_trial_analysis(
     from ge_api.services.jobs import (
         JobSubmissionRefused,
         _litellm_byok_intent,
+        _readmit_self_hosted_route,
         _retry_gateway_route,
         estimate_task_job_usd,
         user_spend_cap_usd,
@@ -416,6 +417,11 @@ async def enqueue_trial_analysis(
                     if names_self_hosted_model(route.model)
                     else registry.platform_litellm_plan((agent,), route.model)
                 )
+                if route.protocol != proof.protocol.value:
+                    route.protocol = proof.protocol.value
+                    await _readmit_self_hosted_route(
+                        session, route, user_id=submitted_by, agent_only=True
+                    )
                 channel = proof.delivery()
                 launch_model = proof.harbor_model
         except (

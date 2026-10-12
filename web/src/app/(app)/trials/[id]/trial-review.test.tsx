@@ -47,7 +47,13 @@ const ROW: TrialTrace = {
   truncated: false,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+const initialUrl = window.location.href;
+const initialHistoryState = window.history.state;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(initialHistoryState, "", initialUrl);
+});
 
 it("offers the run folder only to a viewer the trial is not redacted for", () => {
   expect(shouldOfferRunFolder(true, { ...BASE_TRANSCRIPT, canAnalyze: true })).toBe(true);
@@ -732,7 +738,10 @@ it("opens the running analysis without spending on another run", async () => {
   vi.stubGlobal("fetch", fetchMock);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={queryClient}><TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="codex" model="gpt-5.4" /></QueryClientProvider>);
-  await userEvent.click(await screen.findByRole("button", { name: "Analyzing…" }));
+  const analyzing = await screen.findByRole("button", { name: "Analyzing…" });
+  expect(screen.queryByRole("region", { name: "Harbor analysis" })).not.toBeInTheDocument();
+  await userEvent.click(analyzing);
+  expect(screen.getByRole("region", { name: "Harbor analysis" })).toBeVisible();
   expect(await screen.findByText("Harbor is analyzing the retained trajectory…")).toBeVisible();
   expect(fetchMock.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
 });

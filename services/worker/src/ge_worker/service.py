@@ -3029,6 +3029,14 @@ class JobService:
         *,
         status: RunStatus,
     ) -> None:
+        """Retain direct analysis cancellations before acknowledging terminal work."""
+        if job.kind == TRIAL_ANALYZE_KIND and status is RunStatus.CANCELLED:
+            await record_trial_analysis(
+                session,
+                job.job_id,
+                run_status=status,
+                run_error=job.last_error,
+            )
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
