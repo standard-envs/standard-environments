@@ -11,6 +11,11 @@ sources:
   - resource: "services/api/src/ge_api/services/authoring.py"
   - resource: "services/api/src/ge_api/routers/orgs.py"
 verified:
+  - by: "claude/test-session-autoflush"
+    at: "2026-10-12T01:33:52Z"
+    details: "Dependency only (test session autoflush, 2026-10-12): test_task_orgs.py gained one flush after the test's own edit in test_an_org_holding_other_authors_tasks_is_not_claimable; the test asserts the same refusal. No sentence here is changed."
+    method: "Read the test's diff and this note's rules on claiming an org (the claim bullets); the rest of the note was not re-read."
+    status: pass
   - by: "claude/rewardkit-criterion-names"
     at: "2026-10-11T23:50:00Z"
     details: "Attestation only (rewardkit rubric layouts, 2026-10-11): authoring.py gains is_rubric_toml_path and the editor's RewardKit write policy now allows one TOML per dimension folder under tests/ or a rubric folder; searched this body for toml, rubric, criteria and editor, and it names none, so nothing it describes changed."

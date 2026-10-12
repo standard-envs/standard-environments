@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/test-session-autoflush"
+    at: "2026-10-12T01:33:52Z"
+    details: "Dependency only (test session autoflush, 2026-10-12): test_run_groups_api.py and test_durability.py, which this note lists as sources, changed in test setup only (a flushing import and one flush). No sentence here is changed."
+    method: "Checked that the note names the two files only in its source lists; the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T20:02:21Z"
     details: "Run again (2026-10-11): attestation only. main.py mounts the rerun router and test_migrations names the new head 7c2e4b9d1f30; nothing this note states about Skill2Env changes."
