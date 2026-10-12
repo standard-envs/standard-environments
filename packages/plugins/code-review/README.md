@@ -27,6 +27,12 @@ app's prompt editor writes the same file to every path under `[prompts].mirrors`
 
 ## Adding a case
 
+Run the `code-review-eval-builder` skill (`.claude/skills/`) with a reviewed, merged pull request.
+It mines the accepted review findings with code_review_private's miner, shows them to you, and
+writes the case here and in each repository that should hold it (`generator/add_case.py`;
+`generator/sources.toml` names the source repositories). A plugin's own tools live under
+`.claude/skills/<plugin>-<tool>/`, never in `src/plugin/skills/`, which is baked into every task.
+
 A case is a folder under `generator/cases/<slug>/`: `case.toml` (the pull request, its set, and its
 base and head commits), `golden.json` (the accepted review comments it is graded against) and
 `intent.md` (what the change is for, never what is wrong with it). The first generation exports
