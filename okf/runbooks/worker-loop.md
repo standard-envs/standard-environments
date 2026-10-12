@@ -21,6 +21,10 @@ verified:
     at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): sandbox.py adds TaskStorageUnreachable at admission; the worker's held-job remap through admission_view is unchanged."
     method: "Read the held-job remap sentence (admission_view); the worker does not call _admission or _enter_view."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs, so launches now produce the GPU-and-CPU groups this note's placement paragraph already describes."
+    method: "Read the group sizing paragraph (mixed GPU and CPU siblings) against the change; it needs no edit. The rest of the note was not re-read."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:52:27Z"

@@ -11,6 +11,10 @@ verified:
     at: "2026-10-12T04:34:30Z"
     details: "Task storage unreachable (2026-10-12): the admission section says an outage reaching the store as a view opens raises TaskStorageUnreachable and both submit routes answer 503 with a retry message."
     method: "Read that sentence against sandbox._enter_view and _admission, _docker_frozen_images, main._task_storage_unreachable and gcs_storage.TRANSIENT_ERRORS; test_a_launch_that_cannot_reach_task_storage_answers_503 failed with TransportError before and passes after. The rest of the note was not re-read."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
+    method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"

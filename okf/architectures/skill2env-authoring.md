@@ -34,6 +34,10 @@ verified:
     at: "2026-10-12T04:34:30Z"
     details: "Attestation only (task storage unreachable, 2026-10-12): main.py and sandbox.py add the admission 503; nothing this note describes changes."
     method: "Searched the body for admission_view, 503 and TransportError; the one 503 hit is Skill2Env's own upstream limit, unrelated."
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; nothing this note describes changes."
+    method: "Searched the body for per_task, execution plan, lane row and gpus; no hits."
     status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
