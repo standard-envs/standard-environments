@@ -365,6 +365,9 @@ def _trace_files(
 
 def _masked(text: str, material: Sequence[str]) -> str:
     """*text* with credential shapes and each of the run's own values masked."""
+    # Review (PR 883), edge case: per line catches an accidental leak (no value holds a
+    # newline). An agent holding the credential can split, reverse or encode it past any
+    # mask, and has egress besides; traces are masked, never refused (principal).
     text = scrub(text, material)
     for value in material:
         text = text.replace(value, "[redacted]")

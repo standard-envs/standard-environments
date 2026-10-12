@@ -893,6 +893,27 @@ async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) ->
     assert order.count("trace") == 4
 
 
+async def test_a_report_the_check_refuses_still_keeps_the_traces_and_the_check(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a report the plugin's own check refuses keeps every trace, the
+    check's output included, so the refusal can be read later."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS,
+        check=REAL_CHECK,
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert result.report is None and result.error is not None
+    assert "run.json" in kept["cli/check.txt"]
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl" in kept
+
+
 async def test_a_timed_out_run_still_keeps_its_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
