@@ -30,6 +30,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/ge-analyze-trial"
+    at: "2026-10-12T13:20:00Z"
+    details: "Attestation only (GE analyze, 2026-10-12): workbench.tsx renames a button, client.ts reads job_id on a trial and hooks.ts returns it; nothing here describes them."
+    method: "Dependency-only: Searched the body for Analyze, job_id and trial links: the one hit is Harbor analyze in the audit paragraph, unchanged. Not re-read otherwise."
+    status: unknown
   - by: "claude/import-archives"
     at: "2026-10-12T13:42:28Z"
     details: "Import archives (2026-10-12): named only because security-threat-model.md changed one sentence about repository imports and nested archives."

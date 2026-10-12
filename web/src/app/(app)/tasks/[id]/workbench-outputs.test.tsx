@@ -641,7 +641,7 @@ it("keeps the sandbox stage visible once a trial replaces the pending panel (PR 
 it.each([
   ["succeeded", true],
   ["running", false],
-] as const)("offers Analyze run on a %s exact run (CI review, PR 819)", async (status, offered) => {
+] as const)("offers GE analyze on a %s exact run (CI review, PR 819)", async (status, offered) => {
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
@@ -652,9 +652,9 @@ it.each([
   await renderActiveWorkbench({ job: { status } });
 
   if (offered) {
-    expect(await screen.findByRole("button", { name: "Analyze run" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeEnabled();
     expect(analysesApi.fetchAnalyses).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
   } else {
-    expect(screen.queryByRole("button", { name: "Analyze run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
   }
 });
