@@ -16,7 +16,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import (
@@ -117,13 +117,18 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
     return _engine
 
 
+#: Whether a session flushes before a query. The test suite's session reads this too,
+#: so a route meets the same session in a test as on the site.
+SESSION_AUTOFLUSH: Final = False
+
+
 def get_sessionmaker(
     settings: ApiSettings | None = None,
 ) -> async_sessionmaker[AsyncSession]:
     global _sessionmaker
     if _sessionmaker is None:
         _sessionmaker = async_sessionmaker(
-            get_engine(settings), expire_on_commit=False, autoflush=False
+            get_engine(settings), expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
         )
     return _sessionmaker
 

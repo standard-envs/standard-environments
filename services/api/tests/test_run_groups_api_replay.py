@@ -19,6 +19,7 @@ from run_groups_api_support import (
     _request,
     _request_with_retry,
     _retry_policy,
+    create_run_group_attempt_replacement,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -46,7 +47,6 @@ from ge_api.deps import get_session
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
 from ge_api.services.run_group_retries import (
-    create_run_group_attempt_replacement,
     read_run_group_attempt_execution_history,
 )
 from ge_api.services.run_groups import (

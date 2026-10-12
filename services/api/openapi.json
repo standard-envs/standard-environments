@@ -3315,6 +3315,18 @@
             "title": "Task Id",
             "type": "string"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The task version this trial ran.",
+            "title": "Task Version"
+          },
           "trial_id": {
             "format": "uuid",
             "title": "Trial Id",
@@ -4005,6 +4017,86 @@
         ],
         "title": "CredentialSource",
         "type": "string"
+      },
+      "CustomBenchmarkCreate": {
+        "additionalProperties": false,
+        "description": "A new benchmark's identity, and the caller's own versions it starts with.",
+        "properties": {
+          "capability_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Capability Keys",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "domain_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Domain Keys",
+            "type": "array"
+          },
+          "environment_keys": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Environment Keys",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedTaskReference"
+            },
+            "maxItems": 1000,
+            "title": "Tasks",
+            "type": "array"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "domain_keys",
+          "capability_keys"
+        ],
+        "title": "CustomBenchmarkCreate",
+        "type": "object"
       },
       "CustomBenchmarkOrder": {
         "additionalProperties": false,
@@ -4979,11 +5071,18 @@
             "format": "uuid",
             "title": "Task Id",
             "type": "string"
+          },
+          "task_version": {
+            "description": "The dataset's version of the task a run must cover.",
+            "minimum": 1.0,
+            "title": "Task Version",
+            "type": "integer"
           }
         },
         "required": [
           "task_id",
-          "name"
+          "name",
+          "task_version"
         ],
         "title": "DatasetLeaderboardMissingTaskRead",
         "type": "object"
@@ -5274,6 +5373,12 @@
             "title": "Missing Tasks",
             "type": "array"
           },
+          "older_version_task_count": {
+            "description": "Covered tasks counted from a version older than the dataset's.",
+            "minimum": 0.0,
+            "title": "Older Version Task Count",
+            "type": "integer"
+          },
           "round_number": {
             "minimum": 1.0,
             "title": "Round Number",
@@ -5290,6 +5395,7 @@
           "contributors",
           "round_number",
           "covered_task_count",
+          "older_version_task_count",
           "task_count",
           "latest_completed_at",
           "missing_task_total",
@@ -5399,6 +5505,12 @@
             "description": "The round's newest published analysis, if it has one.",
             "title": "Latest Analysis Id"
           },
+          "older_version_task_count": {
+            "description": "Tasks this round counts from a version older than the dataset's.",
+            "minimum": 0.0,
+            "title": "Older Version Task Count",
+            "type": "integer"
+          },
           "round_id": {
             "anyOf": [
               {
@@ -5453,7 +5565,8 @@
           "cost_covered_tasks",
           "runtime_covered_tasks",
           "attempt_count",
-          "imported_task_count"
+          "imported_task_count",
+          "older_version_task_count"
         ],
         "title": "DatasetLeaderboardRow",
         "type": "object"
@@ -23554,13 +23667,13 @@
         ]
       },
       "post": {
-        "description": "Creates an empty private benchmark owned by the caller.",
+        "description": "Creates a private benchmark owned by the caller, empty or holding `tasks` in\norder; a refused task refuses the create, so no empty benchmark is left.",
         "operationId": "createBenchmark",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CustomBenchmarkWrite"
+                "$ref": "#/components/schemas/CustomBenchmarkCreate"
               }
             }
           },

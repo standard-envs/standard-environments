@@ -12,6 +12,11 @@ verified:
     details: "Attestation only (GE analyze, 2026-10-12): run-groups-table.tsx renames its button; the note names no button label."
     method: "Searched the body for Analyze and GE analyze: no passage names the run group's button. Not re-read otherwise."
     status: pass
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:14:40Z"
+    details: "Attestation only (create with tasks, 2026-10-12): services/api/openapi.json gives POST /custom-benchmarks an optional tasks list; nothing this note describes changed."
+    method: "Searched the body for custom-benchmarks, custom benchmark, tasks/append and benchmark creation, and read each hit: every one still holds, and none describes the create body. Not re-read otherwise."
+    status: pass
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:46:02Z"
     details: "Target reads (2026-10-12): the session passage says a target read locks the session row only to check it and note activity, commits before signing, and holds one of two target-read slots."

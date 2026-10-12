@@ -1114,6 +1114,7 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
     assert inherited["wait_reason"] == "image_publish"
     assert inherited["last_error"] == source.last_error
     source.status = RunStatus.FAILED
+    await session.flush()
     replacement, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
@@ -1994,11 +1995,13 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
 
     service._services.settings.cheaperinference_byok_enabled = True
     job.gateway_route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+    await session.flush()
     with pytest.raises(CredentialUnusable, match="price expired"):
         await service._gateway_runtime(session, job)
     assert lifecycle.prepared == []
 
     job.gateway_route.catalog_observed_at = datetime.now(UTC)
+    await session.flush()
     runtime = await service._gateway_runtime(session, job)
 
     assert runtime is not None and runtime.key == "sk-runtime-only"
