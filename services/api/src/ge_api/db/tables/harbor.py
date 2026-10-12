@@ -292,6 +292,7 @@ class TrialAnalysis(Base):
     """One durable Harbor trajectory analysis of one retained trial."""
 
     __tablename__ = "trial_analyses"
+    __table_args__ = (digest_check("report_digest"), digest_check("bundle_digest"))
 
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
@@ -310,6 +311,8 @@ class TrialAnalysis(Base):
     agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     wrapper_digest: Mapped[str | None] = mapped_column(sa.Text)
+    bundle_digest: Mapped[str | None] = mapped_column(sa.Text)
+    report_digest: Mapped[str | None] = mapped_column(sa.Text)
     report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()

@@ -150,7 +150,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const verifierData = verifier.data ?? null;
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
       <div className="workspace-header flex min-h-[64px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
         <TrialIdentity key={trialId} trialId={trialId} taskName={transcript?.taskName} />
         {/* The header renders from whatever exists. A trial whose transcript
@@ -197,6 +197,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         ) : null}
         {shouldOfferTrialAnalysis(apiTrial, transcript) ? (
           <TrialAnalysisControl
+            panelTargetId="harbor-analysis-panel"
             trialId={trialId}
             devUserId={identity.userId}
             agent={transcript.agent}
@@ -222,6 +223,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         ) : null}
       </div>
 
+      <div id="harbor-analysis-panel" className="max-h-[60vh] overflow-auto" />
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"
@@ -381,6 +383,7 @@ function Absent({ title, detail }: { title: string; detail: string }) {
 const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "agent-transcript": "raw agent output",
   "agent-trajectory": "recorded trajectory",
+  "analysis-report": "analysis report",
   "harbor-log": "harbor process log",
   "reward-details": "verifier detail",
   "output-archive": "retained output archive",

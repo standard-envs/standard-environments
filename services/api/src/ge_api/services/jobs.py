@@ -911,7 +911,11 @@ def _copy_env(env: Mapping[str, str]) -> list[JobEnv]:
 
 
 async def _readmit_self_hosted_route(
-    session: AsyncSession, source: JobGatewayRoute, *, user_id: str
+    session: AsyncSession,
+    source: JobGatewayRoute,
+    *,
+    user_id: str,
+    agent_only: bool = False,
 ) -> None:
     """A frozen self-hosted alias is retried only while it is still served
     by the submitter's live endpoint and, as a judge, still certified."""
@@ -919,7 +923,7 @@ async def _readmit_self_hosted_route(
         session,
         user_id=user_id,
         model=source.entry_model,
-        judge_model=source.judge_model,
+        judge_model=None if agent_only else source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_sampling=source.model_sampling,
@@ -949,12 +953,15 @@ async def _retry_gateway_route(
     user_id: str,
     credential_override: bool,
     may_spend_platform: bool = True,
+    agent_only: bool = False,
 ) -> JobGatewayRoute | None:
     """A replacement keeps the source's gateway route under its own key."""
     if source is None:
         return None
     if not may_spend_platform and platform_funded(
-        source.funding_route, source.entry_model, source.judge_model
+        source.funding_route,
+        source.entry_model,
+        None if agent_only else source.judge_model,
     ):
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if credential_override:
@@ -965,12 +972,14 @@ async def _retry_gateway_route(
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
     if source.funding_route == "byo_api_key":
         raise JobSubmissionRefused(_byok_retry_refusal(source))
-    await _readmit_self_hosted_route(session, source, user_id=user_id)
+    await _readmit_self_hosted_route(
+        session, source, user_id=user_id, agent_only=agent_only
+    )
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
-        judge_model=source.judge_model,
+        judge_model=None if agent_only else source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,

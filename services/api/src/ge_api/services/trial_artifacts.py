@@ -687,6 +687,14 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     entries.extend(
         [
             _Entry(
+                name="artifacts/analysis.json",
+                kind="analysis-report",
+                root=resolved.trial_dir,
+                segments=("artifacts",),
+                filename="analysis.json",
+                tree=resolved.tree,
+            ),
+            _Entry(
                 name="analysis.json",
                 kind="analysis-report",
                 root=resolved.trial_dir,

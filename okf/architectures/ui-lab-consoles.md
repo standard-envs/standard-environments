@@ -240,6 +240,14 @@ The live activity list also describes a missing trial destination without claimi
 
 Status text colors meet the same 4.5:1 contrast threshold as neutral text on the four theme surfaces; this includes error text on the lighter dark surfaces.
 
+
+### Harbor trial analysis
+
+The trial toolbar and task inspector share a one-click Harbor Analyze control.
+A small History link opens timestamped attempts inline, with saved Markdown rendering
+and download. Existing reports never replace the launch action. Clicking an active
+analysis reopens it; a terminal attempt permits a new run. Missing credentials or
+models are repaired inline. This control does not launch GE Analyze.
 ## Retained benchmark rubrics and grading reports
 
 Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list and both task inspectors; RewardKit weights remain editable. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.

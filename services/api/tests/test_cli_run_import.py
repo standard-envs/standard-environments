@@ -893,6 +893,7 @@ async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
 
         assert response.status_code == 200, response.text
         body = response.json()
+        recorded_at = imported_analysis.result_recorded_at.isoformat()
         assert body == {
             "job_id": str(imported_analysis.job_id),
             "source_trial_id": str(artifact.source_trial_id),
@@ -901,6 +902,11 @@ async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
             "model": artifact.analysis.model,
             "report": artifact.analysis.report,
             "error": None,
+            "created_at": imported_analysis.created_at.isoformat().replace(
+                "+00:00", "Z"
+            ),
+            "result_recorded_at": recorded_at.replace("+00:00", "Z"),
+            "report_available": True,
         }
         serialized = json.dumps(body)
         assert artifact.job_ref not in serialized

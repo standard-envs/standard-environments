@@ -41,6 +41,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_alias,
     is_self_hosted_model,
     names_self_hosted_model,
 )
@@ -352,11 +353,18 @@ class HarnessRegistryView:
         return self._litellm_plan((harness,), gateway_model, require_smoke=False)
 
     def self_hosted_plan(
-        self, harnesses: tuple[str, ...], model: str
+        self,
+        harnesses: tuple[str, ...],
+        model: str,
+        *,
+        allow_legacy_alias: bool = False,
     ) -> GatewayRoutePlan:
         """A self-hosted route under the model's own name: the retained proof
         certifies the harness transport; the gateway entry is named on the route."""
-        if not is_self_hosted_model(model):
+        if not (
+            is_self_hosted_model(model)
+            or (allow_legacy_alias and is_self_hosted_alias(model))
+        ):
             raise ValueError("self-hosted gateway model must be a reviewed name")
         plan = self._litellm_plan(harnesses, model, require_smoke=False)
         rows = self.by_name()

@@ -18,6 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/harbor-analyze-history"
+    at: "2026-10-12T13:49:51.873267+00:00"
+    status: unknown
+    method: "Dependency-only: searched analysis, trial_analyze, wrapper and local-lane passages. Harbor analysis keeps the existing job workflow and extends terminal recording to cancellation; the remainder was not re-read."
   - by: "codex/benchmark-grading-request-budget"
     at: "2026-10-12T15:46:01Z"
     details: "Grading reads share report and companion byte/count limits with bounded companion concurrency; native task views hide undeclared weights."

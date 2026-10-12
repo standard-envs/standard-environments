@@ -619,7 +619,7 @@ describe("TaskInspector", () => {
     );
   });
 
-  it("does not offer Harbor analysis when no model was retained", async () => {
+  it("keeps Harbor analysis available for inline model repair", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
@@ -650,7 +650,7 @@ describe("TaskInspector", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
 
     expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Analyze" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyze" })).toBeVisible();
   });
 
   it("offers a retained analysis report when no source model was retained", async () => {
@@ -694,9 +694,11 @@ describe("TaskInspector", () => {
     renderHeroInspector();
     await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
 
-    const view = await screen.findByRole("button", { name: "View analysis" });
+    vi.spyOn(trialStream, "fetchTrialAnalysisHistory").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockResolvedValue("Retained Beast analysis");
+    const view = await screen.findByRole("button", { name: "History" });
     await userEvent.click(view);
-    expect(await screen.findByRole("dialog", { name: "Trial analysis" })).toHaveTextContent(
+    expect(await screen.findByRole("region", { name: "Harbor analysis" })).toHaveTextContent(
       "Retained Beast analysis",
     );
     expect(startAnalysis).not.toHaveBeenCalled();

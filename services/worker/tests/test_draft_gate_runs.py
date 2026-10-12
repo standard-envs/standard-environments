@@ -2288,16 +2288,11 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
         )
 
 
-async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
-    """Q-SN5: quality checks and trial analysis build wrappers only a local lane
-    can run; a remote lane refuses them at claim with the lane named."""
+async def test_quality_check_is_refused_on_a_remote_lane() -> None:
+    """Quality checks still require a local lane; Harbor analysis has a CAS wrapper."""
     from types import SimpleNamespace
 
     from ge_api.db.tables import DraftQualityCheckRun
-    from ge_api.services.trial_analysis import (
-        TrialAnalysisRefused,
-        prepare_trial_analysis,
-    )
 
     class _Session:
         """The one session read the claim makes."""
@@ -2312,7 +2307,134 @@ async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
         await prepare_gate_run(  # type: ignore[arg-type]
             _Session(), job, storage=None, bundle_root=Path("bundles")
         )
-    with pytest.raises(TrialAnalysisRefused, match="local lane, not gcpbatch"):
-        await prepare_trial_analysis(  # type: ignore[arg-type]
-            None, job, bundle_root=Path("bundles")
+
+
+async def test_cancelled_analysis_records_terminal_history(
+    session, users, bundle_storage, monkeypatch
+) -> None:
+    """Worker cancellation preserves the analysis outcome even without a result file."""
+    from ge_api.db.tables import TrialAnalysis
+
+    source = Trial(
+        trial_id=uuid4(),
+        trial_name="source",
+        task_name="analysis/source",
+        agent_name="nop",
+        submitted_by=OWNER.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    job = JobSubmission(
+        submitted_by=OWNER.user_id,
+        kind="trial_analyze",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "nop", "model_name": "noop"}]},
+        external_ref="analysis-cancelled",
+        environment="docker",
+        credentials=[],
+        gateway_route=None,
+        model_route=None,
+    )
+    session.add_all([source, job])
+    await session.flush()
+    analysis = TrialAnalysis(
+        job_id=job.job_id, source_trial_id=source.trial_id, agent="nop", model="noop"
+    )
+    session.add(analysis)
+    await session.flush()
+    runner = _FakeRunner("sha256:" + "a" * 64)
+    service = _service(session, runner, bundle_storage)
+
+    async def no_output(handle):
+        """A cancelled Harbor process may not have written an aggregate."""
+        raise FileNotFoundError("cancelled before output")
+
+    async def acknowledge(*args):
+        """Leave cleanup to its existing tests after actual terminal recording."""
+        return None
+
+    monkeypatch.setattr(runner, "collect", no_output)
+    monkeypatch.setattr(service, "_cleanup_and_ack_terminal", acknowledge)
+    handle = RunHandle(
+        job_id=job.job_id, status=RunStatus.CANCELLED, external_ref=job.external_ref
+    )
+    await service._finish_terminal(session, job, handle, handle)
+    await session.refresh(analysis)
+    assert analysis.result_recorded_at is not None
+    assert analysis.error == "analysis job cancelled"
+
+
+@pytest.mark.parametrize(
+    "path", ["queued", "inactive", "exhausted", "provider-blocked"]
+)
+async def test_direct_cancelled_analysis_ack_records_history(
+    session, users, bundle_storage, monkeypatch, path
+) -> None:
+    """Direct cancellation acknowledgement records and preserves analysis history."""
+    from ge_api.db.tables import TrialAnalysis
+    from ge_core.harbor.evidence import EvidenceCleanupResult
+    from ge_core.ports.runner import RuntimeState
+
+    source = Trial(
+        trial_id=uuid4(),
+        trial_name="source",
+        task_name="analysis/source",
+        agent_name="nop",
+        submitted_by=OWNER.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    job = JobSubmission(
+        submitted_by=OWNER.user_id,
+        kind="trial_analyze",
+        status=RunStatus.PENDING if path == "queued" else RunStatus.RUNNING,
+        harbor_job_config={},
+        environment="docker",
+        credentials=[],
+        gateway_route=None,
+        model_route=None,
+        provider_phases=[],
+        max_attempts=1,
+    )
+    session.add_all([source, job])
+    await session.flush()
+    analysis = TrialAnalysis(
+        job_id=job.job_id, source_trial_id=source.trial_id, agent="nop", model="noop"
+    )
+    session.add(analysis)
+    await session.flush()
+    service = _service(session, _FakeRunner("sha256:" + "a" * 64), bundle_storage)
+
+    async def runtime_state(_job):
+        """Represent a queued job or a runner that proves no process remains."""
+        return None if path == "queued" else RuntimeState.INACTIVE
+
+    async def cleanup(_job):
+        """Exhaust the configured cleanup bound only for the stalled paths."""
+        return EvidenceCleanupResult(
+            complete=path in ("queued", "inactive"),
+            progressed=False,
+            provider_blocked=path == "provider-blocked",
         )
+
+    monkeypatch.setattr(service, "_runtime_state", runtime_state)
+    monkeypatch.setattr(service, "_discard_run_secrets", cleanup)
+    outcome = await service._finish_cancellation(session, job)
+    await session.refresh(job)
+    await session.refresh(analysis)
+    assert outcome.status is RunStatus.CANCELLED
+    assert job.status is RunStatus.CANCELLED
+    expected_error = {
+        "queued": "analysis job cancelled",
+        "inactive": "analysis job cancelled",
+        "exhausted": "runtime cleanup made no progress",
+        "provider-blocked": "runtime cleanup blocked by provider liveness",
+    }[path]
+    assert analysis.result_recorded_at is not None
+    assert analysis.error == expected_error
+    recorded_at = analysis.result_recorded_at
+    job.last_error = "later acknowledgement must preserve the original outcome"
+    await service._ack_terminal(session, job, status=RunStatus.CANCELLED)
+    await session.refresh(analysis)
+    assert analysis.result_recorded_at == recorded_at
+    assert analysis.error == expected_error

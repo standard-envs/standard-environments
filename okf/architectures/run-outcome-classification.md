@@ -575,8 +575,18 @@ admissions recheck purged state before accepting dependent work. See
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
 row with its credentials and gateway route in a single awaited query, so an expired
-identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-routed
-source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
+identity-map instance never lazy-refreshes under asyncpg (PR 238). Harbor Analyze admits gateway-backed sources through a fresh job route, preserving
+platform model identity and re-admitting BYOK credentials. It keeps the agent route
+without inheriting judge access. A missing retained model still requires an explicit model.
+
+The shared trial and task-inspector control launches with server defaults and opens
+progress, errors, and history inline. A default request returns an active attempt;
+terminal attempts permit a new analysis. Explicit conflicting targets keep the API's
+existing conflict response. The default target is the last analysis, then the source trial.
+History lists attempts newest first and links each original timestamp to its saved
+Markdown report. The source trial's visibility applies to listing, detail, and download.
+Historical JSON reports gain Markdown on first report read; CLI replay invalidates the
+Markdown reference if its public report changes. Harbor Analyze remains separate from GE Analyze.
 
 Batch result ingestion strips reserved fields, scrubs, and deduplicates its agent
 and model identities, then takes transaction-scoped advisory locks from a fixed
@@ -1375,3 +1385,17 @@ analysis shows that task's suggestions beside its outputs: the file the report's
 the plugin's folder layout stays its own. The runs list's
 opened run group offers GE analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
+
+Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.
+
+Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
+
+Analysis report downloads commit lazy Markdown retention and release the database session before streaming bytes. Wrapper retries reuse the saved CAS task reference without reading source artifacts; local retries rematerialize the bundle while remote retries keep the CAS reference.
+
+Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Platform-funded readiness applies the caller's platform-spend authorization; BYOK and self-hosted routes keep their existing funding rules on every lane.
+
+Harbor analysis history pages return attempt metadata and report availability without loading or transmitting report bodies; the selected attempt still serves its report separately. This applies to local and hosted attempts. Credential repair uses the readiness preselection unless the caller explicitly chooses another key. Analysis-result traces accept the retained `analysis-report` artifact kind.
+
+An explicit matching Harbor analysis target reuses the caller's active attempt with its still-runnable retained key, even when the source trial used another harness. Omitted-credential comparisons still reject a different currently runnable key after revocation, and never borrow another caller's retained key. Empty requests continue to reuse active work without new admission.
+
+A successful readiness refresh invalidates a selected analysis credential absent from its runnable options and uses the current preselection instead; fetch failures preserve the previous successful choices. Snapshot scrubbing, wrapper assembly, and hashing run off the worker event loop on both lanes; cancellation waits for that bounded build before temporary staging is removed.
