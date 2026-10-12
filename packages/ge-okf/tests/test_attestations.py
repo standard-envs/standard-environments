@@ -265,3 +265,18 @@ def test_attest_refuses_a_path_outside_the_bundle(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == 2
+
+
+def test_attest_refuses_a_status_a_reread_cannot_have(tmp_path: Path) -> None:
+    """A bad --status is refused before anything is written."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+
+    result = runner.invoke(
+        app,
+        ["attest", str(note), "--by", "b", "--method", "m", "--name", "n"]
+        + ["--status", "unknown", "--okf", str(okf)],
+    )
+
+    assert result.exit_code == 2
+    assert not (okf / "attestations").exists()

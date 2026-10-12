@@ -15,6 +15,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ge_okf.attestations import (
+    CONFIRMING,
     DEPENDENCY_PREFIX,
     AttestationRecord,
     attestation_path,
@@ -338,6 +339,9 @@ def attest_cmd(
         name = branch.stdout.strip() if branch.returncode == 0 else ""
     if not name or name == "HEAD":
         err_console.print("[bold red]error:[/bold red] name the file with --name.")
+        raise typer.Exit(code=2)
+    if not dependency_only and status not in CONFIRMING:
+        err_console.print("[bold red]error:[/bold red] --status is pass or warning.")
         raise typer.Exit(code=2)
     kind = "dependency-only" if dependency_only else "reread"
     verdict = "unknown" if dependency_only else status
