@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -264,6 +265,24 @@ def file_entry(path: str, source: Path) -> LayerEntry:
     return LayerEntry(path, f"sha256:{hasher.hexdigest()}", size, mode=REGULAR_MODE)
 
 
+def _version_file(found: Plugin) -> bytes:
+    """The bytes of the `VERSION` file a staged skill carries."""
+    return f"{found.version}\n".encode()
+
+
+def copy_skill(found: Plugin, dest: Path) -> None:
+    """Lay the skill out at *dest* as `publish_skill` stores it, without inputs."""
+    dest.mkdir(parents=True)
+    shutil.copyfile(found.skill_entry, dest / "SKILL.md")
+    for folder in found.skill_folders:
+        shutil.copytree(
+            folder,
+            dest / folder.name,
+            ignore=lambda _dir, names: [name for name in names if not _shipped(name)],
+        )
+    (dest / "VERSION").write_bytes(_version_file(found))
+
+
 async def publish_skill(
     found: Plugin, storage: ObjectStorage, inputs: Sequence[LayerEntry] = ()
 ) -> str:
@@ -298,7 +317,7 @@ async def publish_skill(
             )
             entries.append(replace(entry, path=f"{under}/{entry.path}"))
         entries.extend(LayerEntry(path, directory=True) for path in sorted(folders))
-    version = f"{found.version}\n".encode()
+    version = _version_file(found)
     stored = await storage.put_bytes(version)
     entries.append(
         LayerEntry(f"{name}/VERSION", stored.digest, len(version), mode=REGULAR_MODE)

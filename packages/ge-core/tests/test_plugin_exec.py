@@ -575,6 +575,27 @@ async def test_the_check_runs_the_skill_folders_without_the_staged_inputs(
     assert with_scripts.report is not None and with_scripts.error is None
 
 
+async def test_the_check_sees_the_skills_entry_and_version_as_the_agent_did(
+    tmp_path: Path,
+) -> None:
+    """Devin (PR 827): the check's skill holds `SKILL.md` and `VERSION`, laid out as
+    `publish_skill` lays them out for the agent."""
+    found = _shipped()
+    probe = (
+        "import sys; from pathlib import Path; d = Path(sys.argv[1]);"
+        "sys.exit(d.joinpath('SKILL.md').read_bytes() != Path(sys.argv[2]).read_bytes()"
+        " or d.joinpath('VERSION').read_text() != sys.argv[3] + '\\n')"
+    )
+    argv = (str(found.skill_entry), found.version)
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        check=(sys.executable, "-c", probe, "{skill_dir}", *argv),
+    )
+
+    assert result.report is not None and result.error is None
+
+
 async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

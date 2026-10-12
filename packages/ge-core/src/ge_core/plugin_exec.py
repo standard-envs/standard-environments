@@ -24,7 +24,7 @@ from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
 from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, file_entry, plugin, plugins_root
+from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -348,12 +348,9 @@ async def final_check(
     if not found.report.check:
         return None
     # The agent could edit the skill it ran; the check runs this image's untouched copy
-    # of its folders, without the staged inputs, which may be gigabytes.
+    # of the skill, without the staged inputs, which may be gigabytes.
     fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
-    for folder in found.skill_folders:
-        shutil.copytree(
-            folder, fresh / folder.name, ignore=shutil.ignore_patterns("__pycache__")
-        )
+    copy_skill(found, fresh)
     fields = {"skill_dir": str(fresh), "out": str(out)}
     argv = [part.format(**fields) for part in found.report.check]
     said = logs / "check.txt"

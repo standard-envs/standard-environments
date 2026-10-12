@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T10:20:00Z"
+timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:40:00Z"
+    details: "Check skill layout (2026-10-12): the final check's skill copy now holds SKILL.md and VERSION beside the folders, laid out by run_plugins.copy_skill as publish_skill stores it."
+    method: "Read the changed sentence against run_plugins.copy_skill, publish_skill and plugin_exec.final_check; test_the_check_sees_the_skills_entry_and_version_as_the_agent_did fails before the change and passes after."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T10:20:00Z"
     details: "Final check review fixes (2026-10-12): the check copies only the skill's folders from the image, the agent stops at its own timeout, and the execution's timeout adds a reserve for the check and upload."
@@ -2076,7 +2081,8 @@ and a report file whose name or bytes hold one stores no report and fails the ru
 target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
 When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
 `plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
-this image's copy of the skill's folders (never the staged inputs, nor the copy the agent ran).
+this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VERSION` included
+(`run_plugins.copy_skill`; never the staged inputs, nor the copy the agent ran).
 A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
 problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
 `agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
