@@ -1,0 +1,18 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-litellm-volume-order"
+  at: "2026-10-12T17:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through infra/litellm/gcp/main.tf. Searched each note for volume, /cloudsql and /config: they name the mount paths, which this change keeps, and say nothing about volume order. Not otherwise re-read."

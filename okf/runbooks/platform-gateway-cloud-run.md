@@ -96,13 +96,14 @@ failures remains an operational follow-up; use the execution list during the
 POC.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
-met on the first deploy, each with its fix already in `main.tf`:
+met on the deploys, each with its fix already in `main.tf`:
 
 | Symptom | Cause | Fix in place |
 | --- | --- | --- |
 | `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
 | `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
 | `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
+| Every plan shows the gateway's `config` and `cloudsql` volumes swapping places | Cloud Run returns the volumes as `config`, `cloudsql`, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12) |
 
 Mirroring a new LiteLLM version:
 
