@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import CompletedRound
 from ge_api.deps import (
     Contributor,
@@ -108,6 +109,9 @@ async def list_round_analyses(
     round_id: UUID,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AnalysisRead]:
-    """Every signed-in member reads every round analysis, as the leaderboard."""
+    """Every signed-in member reads every round analysis, as the leaderboard; this route
+    predates in-app runs, so it lists published reports only, each with its files."""
     spec = target_spec(round_id=round_id, group_id=None, job_ids=[])
-    return await readable_analyses(session, spec, principal, limit)
+    return await readable_analyses(
+        session, spec, principal, limit, only=AnalysisStatus.READY
+    )

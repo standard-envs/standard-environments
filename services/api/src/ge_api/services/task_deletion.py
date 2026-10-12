@@ -1,0 +1,393 @@
+"""Owner deletion of one task version: its runs through owned-run deletion first,
+then the version and the rows that only exist because of it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.base import Base
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroup,
+    RunGroupTask,
+    Task,
+    Trial,
+    ValidityGateRun,
+)
+from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
+from ge_api.services.bundles import lock_task_identity
+from ge_api.services.owned_run_deletion import (
+    MAX_SELECTED_RUNS,
+    delete_owned_runs,
+    preview_owned_deletion,
+)
+from ge_api.services.run_outputs import LiveRelayStore
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+#: Only a version nobody else can see: a shared one may hold other people's runs.
+DELETABLE = frozenset({TaskVisibility.PRIVATE})
+#: Rows the delete removes itself: its benchmark, run group and import entries.
+CLEARED = (CustomBenchmarkTask, RunGroupTask, RepoImportTask)
+#: Cascading rows that mean someone else holds the version, so they refuse, not cascade.
+HELD_BY_OTHERS = frozenset({"access_grants", "listing_sample_tasks", "submissions"})
+#: Rows a cascade takes, by table: (column naming whose row it is, scope column), where
+#: `task_id` holds this version and `group_id` a group the delete removes.
+CASCADE_OWNERS = {
+    "mcp_intake": ("submitted_by", "task_id"),
+    "run_group_attempt_retry_requests": ("submitted_by", "task_id"),
+    "analyses": ("submitted_by", "group_id"),
+    "run_group_operator_retry_requests": ("submitted_by", "group_id"),
+}
+#: Cascading rows that are the owner's own grants or attestations about the version.
+OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
+_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+class TaskDeletionRefused(ValueError):
+    """The version cannot be deleted; the message says why."""
+
+
+class TaskDeletionNotFound(LookupError):
+    """No such task, or not the caller's: the same answer as the other task routes."""
+
+
+def _blocking_columns() -> list[tuple[sa.Table, sa.Column, str]]:
+    """Each reference to a task row that would block its delete or take someone
+    else's rows with it, with the `tasks` column it names; derived from the schema."""
+    tasks = Base.metadata.tables["tasks"]
+    cleared = {model.__tablename__ for model in CLEARED}
+    found = []
+    for table in Base.metadata.tables.values():
+        if table.name in cleared:
+            continue
+        for fk in table.foreign_keys:
+            if fk.column.table is not tasks or table is tasks:
+                continue
+            ondelete = (fk.ondelete or "").upper()
+            if table.name in HELD_BY_OTHERS or ondelete not in ("CASCADE", "SET NULL"):
+                found.append((table, fk.parent, fk.column.name))
+    return found
+
+
+async def _owned_task(session: AsyncSession, owner_id: str, task_id: UUID) -> Task:
+    """The caller's own deletable version, or a refusal naming why it is not."""
+    task = await session.get(Task, task_id, populate_existing=True)
+    if task is None or task.contributor_id != owner_id:
+        raise TaskDeletionNotFound(f"no task {task_id} of yours to delete")
+    if task.visibility not in DELETABLE:
+        raise TaskDeletionRefused(
+            f"task {task.org}/{task.name} v{task.version} is {task.visibility.value}; "
+            "only a private version is deleted"
+        )
+    return task
+
+
+async def _blockers(session: AsyncSession, task: Task) -> list[str]:
+    """`table (rows)` for each reference the delete does not clear."""
+    tasks = Base.metadata.tables["tasks"]
+    row = (
+        (await session.execute(sa.select(tasks).where(tasks.c.task_id == task.task_id)))
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise TaskDeletionNotFound(f"no task {task.task_id} of yours to delete")
+    held = []
+    for table, column, target in _blocking_columns():
+        value = row[target]
+        if value is None:
+            continue
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(table).where(column == value)
+        )
+        if count:
+            held.append(f"{table.name} ({count})")
+    return sorted(set(held))
+
+
+async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[str]:
+    """What other people hold of this version: their runs, trials, benchmarks, run
+    groups, imports, MCP intakes, or rows on a group the delete would remove."""
+    pinned = sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
+    # `_shrink_run_groups` deletes a group whose only member is this version.
+    sole = (
+        sa.select(RunGroupTask.group_id)
+        .where(RunGroupTask.group_id.in_(pinned))
+        .group_by(RunGroupTask.group_id)
+        .having(sa.func.count() == 1)
+    )
+    checks: dict[str, sa.Select] = {
+        "runs": sa.select(JobSubmission.job_id).where(
+            JobSubmission.task_id == task_id,
+            JobSubmission.submitted_by.is_distinct_from(owner_id),
+        ),
+        "trials": sa.select(Trial.trial_id).where(
+            Trial.task_id == task_id, Trial.submitted_by.is_distinct_from(owner_id)
+        ),
+        "benchmarks": sa.select(CustomBenchmarkTask.benchmark_id)
+        .join(CustomBenchmark)
+        .where(
+            CustomBenchmarkTask.task_id == task_id,
+            CustomBenchmark.owner_id.is_distinct_from(owner_id),
+        ),
+        "run groups": sa.select(RunGroupTask.group_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(
+            RunGroupTask.task_id == task_id,
+            RunGroup.submitted_by.is_distinct_from(owner_id),
+        ),
+        "imports": sa.select(RepoImportTask.path)
+        .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+        .join(RepoSource, RepoSource.source_id == RepoImport.source_id)
+        .where(
+            RepoImportTask.task_id == task_id,
+            RepoSource.owner_id.is_distinct_from(owner_id),
+        ),
+    }
+    for name, (person, scope) in CASCADE_OWNERS.items():
+        table = Base.metadata.tables[name]
+        column = table.c[scope]
+        match = column == task_id if scope == "task_id" else column.in_(sole)
+        # A deleted author (NULL) is not the owner, so null-safe.
+        checks[name] = sa.select(column).where(
+            match, table.c[person].is_distinct_from(owner_id)
+        )
+    held = []
+    for label, query in checks.items():
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(query.subquery())
+        )
+        if count:
+            held.append(f"{count} of other people's {label}")
+    return held
+
+
+async def _runs(session: AsyncSession, task_id: UUID) -> list[JobSubmission]:
+    """Harbor runs of this version not yet deleted: by job, or by a trial in it."""
+    by_trial = sa.select(Trial.job_id).where(Trial.task_id == task_id)
+    return list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                sa.or_(
+                    JobSubmission.task_id == task_id,
+                    JobSubmission.job_id.in_(by_trial),
+                ),
+                JobSubmission.kind == "harbor_run",
+                JobSubmission.purged_at.is_(None),
+            )
+            .order_by(JobSubmission.job_id)
+        )
+    )
+
+
+async def _admit(
+    session: AsyncSession, owner_id: str, task_id: UUID
+) -> tuple[Task, list[JobSubmission]]:
+    """The owned version and its runs, refused while held or a run is live."""
+    task = await _owned_task(session, owner_id, task_id)
+    held = await _blockers(session, task) + await _others(session, task_id, owner_id)
+    if held:
+        raise TaskDeletionRefused(
+            f"task {task.org}/{task.name} v{task.version} is still used by "
+            + ", ".join(held)
+        )
+    runs = await _runs(session, task_id)
+    gating = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ValidityGateRun)
+        .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+        .where(ValidityGateRun.task_id == task_id, JobSubmission.status.in_(_ACTIVE))
+    )
+    if gating:
+        raise TaskDeletionRefused(
+            "a validity gate run of this task is still queued or running; "
+            "let it finish first"
+        )
+    if len(runs) > MAX_SELECTED_RUNS:
+        raise TaskDeletionRefused(
+            f"this task has {len(runs)} runs; delete all but {MAX_SELECTED_RUNS} "
+            "from the runs page first"
+        )
+    if any(run.status in _ACTIVE for run in runs):
+        raise TaskDeletionRefused(
+            "a run of this task is still queued or running; cancel it or let it finish"
+        )
+    # Run deletion purges a whole job, so a job that also ran other tasks is refused.
+    shared = await session.scalar(
+        sa.select(sa.func.count(sa.distinct(Trial.job_id))).where(
+            Trial.job_id.in_([run.job_id for run in runs]),
+            Trial.task_id.is_distinct_from(task_id),
+        )
+    )
+    if shared:
+        raise TaskDeletionRefused(
+            f"{shared} of this task's runs also ran other tasks; "
+            "delete those runs from the runs page first"
+        )
+    return task, runs
+
+
+async def preview_task_deletion(
+    session: AsyncSession, owner_id: str, task_id: UUID
+) -> dict:
+    """What deleting this version removes, and the run-deletion token that binds it."""
+    task, runs = await _admit(session, owner_id, task_id)
+    token = expires = None
+    if runs:
+        preview = await preview_owned_deletion(
+            session, owner_id, [run.job_id for run in runs]
+        )
+        token, expires = preview["preview_token"], preview["expires_at"]
+    trials = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Trial)
+        .where(Trial.job_id.in_([run.job_id for run in runs]))
+    )
+    benchmarks = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == task_id)
+    )
+    groups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunGroupTask)
+        .where(RunGroupTask.task_id == task_id)
+    )
+    return {
+        "task_id": task.task_id,
+        "name": f"{task.org}/{task.name}",
+        "version": task.version,
+        "run_count": len(runs),
+        "trial_count": trials or 0,
+        "benchmark_count": benchmarks or 0,
+        "run_group_count": groups or 0,
+        "preview_token": token,
+        "expires_at": expires,
+    }
+
+
+async def delete_task(
+    session: AsyncSession,
+    owner_id: str,
+    task_id: UUID,
+    preview_token: str | None,
+    *,
+    live_relay_store: LiveRelayStore,
+    data_root: Path,
+) -> dict:
+    """Delete this version's previewed runs, then the version itself."""
+    first, runs = await _admit(session, owner_id, task_id)
+    org, name = first.org, first.name
+    run_ids = {run.job_id for run in runs}
+    deleted: list[UUID] = []
+    if run_ids:
+        if preview_token is None:
+            raise TaskDeletionRefused("this task has runs; preview the deletion first")
+        outcome = await delete_owned_runs(
+            session,
+            owner_id,
+            preview_token,
+            live_relay_store=live_relay_store,
+            data_root=data_root,
+            expected_job_ids=run_ids,
+        )
+        if outcome["failed_job_ids"]:
+            raise TaskDeletionRefused(
+                f"{len(outcome['failed_job_ids'])} runs could not be deleted; "
+                "the task was kept, so preview again to retry them"
+            )
+        deleted = list(outcome["deleted_job_ids"])
+    # Identity, benchmarks by id, then the task, so a version save (identity first) and
+    # a launch (benchmark FOR SHARE, then the task) each meet it without a cycle.
+    await lock_task_identity(session, org, name)
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkTask.benchmark_id).where(
+                    CustomBenchmarkTask.task_id == task_id
+                )
+            )
+        )
+        .order_by(CustomBenchmark.benchmark_id)
+        .with_for_update()
+    )
+    # The row lock blocks a launch's foreign-key check until the delete ends, so
+    # nothing references the version between this last check and the commit.
+    await session.execute(
+        sa.select(Task.task_id).where(Task.task_id == task_id).with_for_update()
+    )
+    # Locked too: a row filed on a group the delete removes would go by cascade.
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(
+            RunGroup.group_id.in_(
+                sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
+            )
+        )
+        .with_for_update()
+    )
+    task, remaining = await _admit(session, owner_id, task_id)
+    if remaining:
+        raise TaskDeletionRefused("a new run of this task started; preview again")
+    await _shrink_run_groups(session, task_id)
+    # Membership changed, as `set_member_order` and the other member paths record.
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkTask.benchmark_id).where(
+                    CustomBenchmarkTask.task_id == task_id
+                )
+            )
+        )
+        .values(updated_at=sa.func.now())
+    )
+    # An import reuses a done row's version by folder and tree; with its row gone the
+    # next import reads the folder again and makes a fresh version.
+    # Review (PR 844) asked to refuse archived memberships: no route unarchives, so a
+    # refusal would strand the version for good; the preview counts every membership,
+    # and the runs the archived benchmark showed go with the version either way.
+    for model in CLEARED:
+        await session.execute(sa.delete(model).where(model.task_id == task_id))
+    # The predecessor now points past this version, so one version stays current.
+    await session.execute(
+        sa.update(Task)
+        .where(Task.superseded_by_task_id == task_id)
+        .values(superseded_by_task_id=task.superseded_by_task_id)
+    )
+    await session.delete(task)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise TaskDeletionRefused("the task changed; preview again") from exc
+    return {"task_id": task_id, "deleted_job_ids": deleted}
+
+
+async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
+    """Take this version out of each run group's frozen counts; a group pinning only
+    this version is deleted, since its runs went with the version's."""
+    groups = await session.scalars(
+        sa.select(RunGroup)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(RunGroupTask.task_id == task_id)
+        .with_for_update(of=RunGroup)
+    )
+    for group in groups:
+        if group.selected_task_count <= 1:
+            await session.delete(group)
+            continue
+        group.selected_task_count -= 1
+        group.planned_trial_count = (
+            group.selected_task_count * group.target_count * group.n_attempts
+        )

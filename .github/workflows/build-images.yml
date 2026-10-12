@@ -2,8 +2,8 @@ name: Build images
 # Migrate reads the commit from this title: CI's, which this run builds, not main's tip.
 run-name: Build images ${{ github.event.workflow_run.head_sha }}
 
-# Every merge builds both images for its commit on beast (KTD9), so the next release
-# promotes images that already exist: Deploy's build step reuses them by tag.
+# Every merge builds the release images for its commit on beast (KTD9), so the next
+# release promotes images that already exist: Deploy's build step reuses them by tag.
 on:
   workflow_run:
     workflows: [CI]
@@ -56,10 +56,11 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      - name: Build and push both images for this commit
+      - name: Build and push the release images for this commit
         run: |
           set -euo pipefail
-          for image in control-plane web; do
+          # plugin-run builds on control-plane's image of this commit, so it comes after.
+          for image in control-plane web plugin-run; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse
           done

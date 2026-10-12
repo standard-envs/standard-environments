@@ -30,6 +30,7 @@ from ge_api.services.bundles import _write_gate
 from ge_api.services.credentials import credential_health
 from ge_api.services.model_catalogs import selected_account_catalog
 from ge_api.services.review import mint_task_from_revision
+from ge_api.services.task_storage import task_storage_reachable
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerEntry
@@ -637,7 +638,8 @@ async def runnable_generated_tasks(
             and origin.validated_at is None
         ):
             try:
-                evidence = await _read_evidence(storage, origin.evidence_digest)
+                with task_storage_reachable(storage):
+                    evidence = await _read_evidence(storage, origin.evidence_digest)
                 ready = (
                     isinstance(evidence, dict)
                     and is_creation_evidence(evidence)

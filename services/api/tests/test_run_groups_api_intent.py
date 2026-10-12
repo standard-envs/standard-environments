@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -1670,6 +1671,108 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
     stages = {child["task_id"]: child["stage"] for child in response.json()["children"]}
     assert stages[str(tasks[0].task_id)] == "preparing_runner"
     assert stages[str(tasks[1].task_id)] == "checking_images"
+
+
+async def test_a_launch_mixes_one_phase_and_two_phase_gcpbatch_tasks(
+    client, session, users, monkeypatch
+) -> None:
+    """Review (PR 840): grading in place is decided per task, so a benchmark mixing a
+    multi-step task with a regradable one launches instead of reading as two plans."""
+    from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        """The first task grades in place; its sibling keeps two phases."""
+        return [("gcpbatch", {GRADED_IN_PLACE: True}), ("gcpbatch", {})]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-mixed-phases")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    in_place = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        in_place[job.task_id] = job.sandbox_graded_in_place
+    assert in_place == {tasks[0].task_id: True, tasks[1].task_id: False}
+
+
+async def test_a_launch_mixes_gpu_and_cpu_gcpbatch_tasks(
+    client, session, users, monkeypatch
+) -> None:
+    """Each gcpbatch child boots its own VM, so a benchmark mixing a GPU task with a
+    CPU one launches with per-task GPU rows instead of reading as two plans."""
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    agent = BatchPhase.AGENT.value
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        """The first task declares one L4 for its agent, as `_task_gpus` writes it."""
+        gpus = {agent: {"count": 1, "types": ["nvidia-l4"]}}
+        return [("gcpbatch", {"gpus": gpus}), ("gcpbatch", {})]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-mixed-gpus")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    gpus = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        await session.refresh(job, ["sandbox_gpus"])
+        gpus[job.task_id] = [(row.phase, row.count) for row in job.sandbox_gpus]
+    assert gpus == {tasks[0].task_id: [(agent, 1)], tasks[1].task_id: []}
+
+
+async def test_a_launch_that_cannot_reach_task_storage_answers_503(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """The 2026-10-11 launch 500: google-auth's TransportError while admission opened
+    a task's view now answers 503 with a retry message."""
+    from google.auth.exceptions import TransportError
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    @asynccontextmanager
+    async def dropped(_storage, _digest):
+        """The store's token refresh lost its route."""
+        raise TransportError("No route to host")
+        yield  # pragma: no cover - never reached
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", dropped)
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    # Production's store is GCS; the test store answers as it would.
+    monkeypatch.setattr(
+        api_app.state.services.storage,
+        "is_transient",
+        lambda error: isinstance(error, TransportError),
+    )
+    request = _request(dataset_id, tasks, key="task-storage-unreachable")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {
+        "detail": "Can't reach task storage right now; retry in a moment."
+    }
 
 
 async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(

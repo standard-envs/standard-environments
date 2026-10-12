@@ -1,0 +1,597 @@
+"""Activities of `PluginRunWorkflow`: stage a queued analysis's inputs, start its Cloud
+Run execution with the admin's credential in a per-run secret, follow it, file it."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.service import RPCError
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+from ge_api.db.tables import Analysis, UserCredential
+from ge_api.plugin_inputs import (
+    RunReads,
+    bind_recorded_round,
+    public_inputs,
+    stage_plugin_run,
+    staging_target,
+)
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    credential_health,
+    publish_rotated_sign_in,
+    refresh_subscription_credential_if_due,
+)
+from ge_api.services.plugin_results import file_plugin_result
+from ge_api.services.plugin_runs import parties_active, queued_run_refusal
+from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.cli_listing import listing_row, rotation_of
+from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
+from ge_core.plugin_exec import (
+    ORDER_ENV,
+    PluginOrder,
+    PluginResult,
+    execution_timeout,
+    result_name,
+)
+from ge_core.plugin_exec import (
+    CredentialKind as RunCredential,
+)
+from ge_core.ports.secrets import SecretStore
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import Plugin, plugin, plugins_root
+from ge_core.scrubber import scrub
+
+logger = logging.getLogger(__name__)
+
+#: Every run's secret is `ge-plugin-<analysis_id>`; the sweep removes leftovers by it.
+SECRET_PREFIX = "ge-plugin-"
+#: How far ahead of expiry a sign-in is refreshed before a run starts.
+REFRESH_LEAD = timedelta(hours=1)
+#: A result document past this is not one the entrypoint wrote.
+MAX_RESULT_BYTES = 64 * 1024
+#: Queued plugin analyses the dispatcher starts per pass.
+_PASS_LIMIT = 200
+#: Why a run fails on a worker that names no plugin job.
+_NO_JOB = "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
+#: A launched plugin analysis no workflow has started yet.
+_UNSTARTED = (
+    Analysis.status == AnalysisStatus.QUEUED,
+    Analysis.agent.is_not(None),
+    Analysis.execution.is_(None),
+)
+_KINDS = {
+    CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
+    CredentialKind.API_KEY: RunCredential.API_KEY,
+}
+
+
+def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
+    """The one workflow that runs an analysis's plugin."""
+    return f"plugin-run/{analysis_id}"
+
+
+class _Jobs(Protocol):
+    """The part of `CloudRunJobs` a run uses."""
+
+    async def run(self, env: dict[str, str], *, timeout_seconds: int) -> str:
+        """Start one execution; its name."""
+        ...
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """One execution as it stands."""
+        ...
+
+    async def cancel(self, name: str) -> None:
+        """Stop one execution."""
+        ...
+
+
+class _Secrets(Protocol):
+    """The part of `GoogleSecretClient` a run uses."""
+
+    async def ensure_secret(
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
+    ) -> str:
+        """Create the secret readable by *accessor*; its version's name."""
+        ...
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """One version's payload."""
+        ...
+
+    async def delete_secret(self, secret_id: str) -> None:
+        """Remove the secret; gone already is fine."""
+        ...
+
+
+class Launched(BaseModel):
+    """What the workflow keeps of a started run: the execution and the secret version
+    it was handed, and the credential ref that secret came from."""
+
+    execution: str
+    secret_version: str
+    secret_ref: str
+
+
+class Seen(BaseModel):
+    """One look at a run: where its execution stands, and why it failed."""
+
+    state: ExecutionState
+    message: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginRunDeps:
+    """Everything a plugin run touches, built once per worker."""
+
+    sessions: async_sessionmaker[AsyncSession]
+    reads: RunReads
+    store: SecretStore
+    storage: ObjectStorage
+    jobs: _Jobs
+    secrets: _Secrets
+    named: NamedObjectStore
+    job_account: str
+    cas_bucket: str
+    cas_project: str
+    secret_project: str
+
+
+class PluginRunActivities:
+    """`PluginRunWorkflow`'s steps, on the control queue."""
+
+    def __init__(
+        self,
+        deps: PluginRunDeps | None,
+        client: Client | None = None,
+        task_queue: str | None = None,
+        sessions: async_sessionmaker[AsyncSession] | None = None,
+    ) -> None:
+        """*deps* is None when the deployment names no plugin job; queued runs are then
+        failed through *sessions* with the setting that is missing."""
+        self._deps = deps
+        self._client = client
+        self._task_queue = task_queue
+        self._sessions = sessions
+
+    def _ready(self) -> PluginRunDeps:
+        """The deps, or the reason a run cannot start here."""
+        if self._deps is None:
+            raise PluginRunUnavailable(_NO_JOB)
+        return self._deps
+
+    @activity.defn(name="dispatch_start_plugin_runs")
+    async def start_workflows(self) -> int:
+        """Start a workflow for each queued plugin analysis not yet started; a repeat
+        start finds the one already running."""
+        if self._deps is None:
+            await self._fail_unrunnable()
+            return 0
+        if self._client is None:
+            return 0
+        async with self._deps.sessions() as session:
+            ids = list(
+                await session.scalars(
+                    sa.select(Analysis.analysis_id)
+                    .where(*_UNSTARTED)
+                    .order_by(Analysis.created_at)
+                    .limit(_PASS_LIMIT)
+                )
+            )
+        started = 0
+        for analysis_id in ids:
+            try:
+                await self._client.start_workflow(
+                    "PluginRunWorkflow",
+                    str(analysis_id),
+                    id=plugin_run_workflow_id(analysis_id),
+                    task_queue=self._task_queue or "",
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+                started += 1
+            except RPCError as exc:
+                logger.warning(
+                    "start plugin run %s failed: %s", analysis_id, scrub(str(exc))
+                )
+        return started
+
+    async def _fail_unrunnable(self) -> None:
+        """Fail every unstarted plugin analysis: this deployment cannot run one."""
+        if self._sessions is None:
+            return
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                sa.update(Analysis)
+                .where(*_UNSTARTED)
+                .values(
+                    status=AnalysisStatus.FAILED,
+                    error=_NO_JOB,
+                    ended_at=datetime.now(UTC),
+                )
+            )
+
+    @activity.defn(name="plugin_run_stage")
+    async def stage(self, analysis_id: str) -> str:
+        """Record the target's inputs and publish the skill with them; "" when the
+        analysis is no longer queued."""
+        deps = self._ready()
+        async with deps.sessions() as session, session.begin():
+            analysis = await session.get(Analysis, UUID(analysis_id))
+            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+                return ""
+            found = _plugin(analysis)
+            # Staging reads the target as its launcher: the same rules as launch apply.
+            refusal = await queued_run_refusal(session, analysis, found.name)
+            if refusal is not None:
+                raise PluginRunUnavailable(refusal)
+            target = await staging_target(session, analysis)
+        # No transaction is held while the inputs are read and uploaded.
+        skill, recorded = await stage_plugin_run(
+            target, found, sessionmaker=deps.sessions, reads=deps.reads
+        )
+        async with deps.sessions() as session, session.begin():
+            analysis = await session.get(Analysis, UUID(analysis_id))
+            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+                return ""
+            bind_recorded_round(analysis, recorded)
+            if analysis.target_kind == AnalysisTarget.ROUND:
+                analysis.public_inputs = await public_inputs(
+                    session, recorded, analysis.submitted_by
+                )
+            analysis.producer = f"{found.name}@{found.version}"
+        return skill
+
+    @activity.defn(name="plugin_run_launch")
+    async def launch(self, analysis_id: str, skill: str) -> Launched:
+        """Write the admin's credential to the run's secret and start the execution;
+        an empty `Launched` when the analysis was cancelled meanwhile."""
+        deps = self._ready()
+        async with deps.sessions() as session, session.begin():
+            analysis = await session.get(Analysis, UUID(analysis_id))
+            if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+                return Launched(execution="", secret_version="", secret_ref="")
+            found = _plugin(analysis)
+            if f"{found.name}@{found.version}" != analysis.producer:
+                # A deploy between staging and launch: the skill is the older version's.
+                raise PluginRunUnavailable(
+                    f"{analysis.producer} staged this run; this deployment ships"
+                    f" {found.version}, so launch it again"
+                )
+            # The pick frozen at the click runs if the launch's rules still allow.
+            refusal = await queued_run_refusal(session, analysis, found.name)
+            if refusal is not None or not analysis.agent:
+                raise PluginRunUnavailable(refusal or "the run names no CLI")
+            credential = await session.get(UserCredential, analysis.credential_id)
+            if (
+                credential is None
+                or credential.kind not in _KINDS
+                or credential_health(credential) not in RUNNABLE_HEALTH
+            ):
+                raise PluginRunUnavailable("the plugin's credential is not usable")
+            # As principal resolution reads them: suspended or deleted refuses.
+            if not await parties_active(
+                session, analysis.submitted_by, credential.user_id
+            ):
+                raise PluginRunUnavailable("the run's launcher or payer is suspended")
+            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+                await refresh_subscription_credential_if_due(
+                    session,
+                    deps.store,
+                    credential_id=credential.credential_id,
+                    user_id=credential.user_id,
+                    within=REFRESH_LEAD,
+                )
+            secret_ref = credential.secret_ref
+            order_fields: dict[str, Any] = {
+                "analysis_id": analysis.analysis_id,
+                "plugin": found.name,
+                "version": found.version,
+                "target": analysis.target_kind,
+                "target_ids": _target_ids(analysis, await _job_ids(session, analysis)),
+                "skill": skill,
+                "cli": analysis.agent,
+                "model": analysis.picked_model or analysis.model or "",
+                "effort": analysis.effort,
+                "credential": _KINDS[credential.kind],
+            }
+            timeout = execution_timeout(found)
+        # No transaction is held across the Secret Manager and Cloud Run calls.
+        secret = await deps.store.get(secret_ref)
+        version = await deps.secrets.ensure_secret(
+            f"{SECRET_PREFIX}{analysis_id}",
+            secret.encode(),
+            accessor=deps.job_account,
+            labels={"ge-plugin-run": analysis_id},
+            allow_version_add=True,
+        )
+        order = PluginOrder(
+            **order_fields,
+            secret_version=version,
+            cas_bucket=deps.cas_bucket,
+            cas_project=deps.cas_project,
+        )
+        # Review (PR 827), edge case: a lost `:run` response leaves an execution nothing
+        # records. Launch is tried once and the failure path deletes the run's secret,
+        # so one that has not read it yet exits with no sign-in; matching executions by
+        # label would add a reconcile path for that rare case.
+        execution = await deps.jobs.run(
+            {ORDER_ENV: order.model_dump_json()}, timeout_seconds=timeout
+        )
+        try:
+            async with deps.sessions() as session, session.begin():
+                analysis = await session.get(
+                    Analysis, UUID(analysis_id), with_for_update=True
+                )
+                if analysis is None:
+                    await deps.jobs.cancel(execution)
+                    return Launched(execution="", secret_version="", secret_ref="")
+                # Recorded even when cancelled meanwhile (a revoke, say): the workflow
+                # then follows it, and the poll's retried cancel stops it.
+                analysis.execution = execution
+                analysis.started_at = datetime.now(UTC)
+        except BaseException:
+            # A started execution the row could not record would run unseen: stop it.
+            await deps.jobs.cancel(execution)
+            raise
+        return Launched(
+            execution=execution, secret_version=version, secret_ref=secret_ref
+        )
+
+    @activity.defn(name="plugin_run_poll")
+    async def poll(self, analysis_id: str, execution: str) -> Seen:
+        """One look at the execution; a run cancelled, or whose launcher or payer is
+        suspended or deleted since it started, is stopped here."""
+        deps = self._ready()
+        async with deps.sessions() as session, session.begin():
+            row = (
+                await session.execute(
+                    sa.select(
+                        Analysis.status, Analysis.submitted_by, UserCredential.user_id
+                    )
+                    .outerjoin(
+                        UserCredential,
+                        UserCredential.credential_id == Analysis.credential_id,
+                    )
+                    .where(Analysis.analysis_id == UUID(analysis_id))
+                )
+            ).first()
+            # As launch reads them: a deletion tombstone stops the run it paid for, and
+            # the analysis is cancelled as a revoke cancels it, so no late report files.
+            gone = row is None or not await parties_active(
+                session, row.submitted_by, row.user_id
+            )
+            if row is not None and gone and row.status == AnalysisStatus.QUEUED:
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(
+                        Analysis.analysis_id == UUID(analysis_id),
+                        Analysis.status == AnalysisStatus.QUEUED,
+                    )
+                    .values(status=AnalysisStatus.CANCELLED, ended_at=datetime.now(UTC))
+                )
+            stop = row is None or gone or row.status == AnalysisStatus.CANCELLED
+        view = await deps.jobs.get(execution)
+        if view is None:
+            return Seen(state=ExecutionState.FAILED, message="the execution is gone")
+        if stop and view.state is ExecutionState.RUNNING:
+            await deps.jobs.cancel(execution)
+            return Seen(state=ExecutionState.RUNNING)
+        return Seen(state=view.state, message=view.message)
+
+    @activity.defn(name="plugin_run_finish")
+    async def finish(
+        self,
+        analysis_id: str,
+        seen: Seen,
+        launched: Launched | None = None,
+    ) -> None:
+        """File the run from its result document, publish a sign-in the CLI refreshed,
+        and delete the run's secret, whatever happened."""
+        deps = self._ready()
+        try:
+            execution = launched.execution if launched is not None else ""
+            if not execution:
+                # A launch that died before returning still recorded its execution.
+                async with deps.sessions() as session:
+                    execution = (
+                        await session.scalar(
+                            sa.select(Analysis.execution).where(
+                                Analysis.analysis_id == UUID(analysis_id)
+                            )
+                        )
+                        or ""
+                    )
+            if execution and seen.state is not ExecutionState.SUCCEEDED:
+                # Stop it before its secret goes, with no look first (looking may be
+                # what failed); cancelling an execution that already ended is a no-op.
+                await deps.jobs.cancel(execution)
+            result = await _result(deps.named, UUID(analysis_id))
+            if launched is not None and launched.secret_version:
+                await _publish_rotation(deps, analysis_id, launched)
+            async with deps.sessions() as session, session.begin():
+                await file_plugin_result(
+                    session,
+                    deps.storage,
+                    UUID(analysis_id),
+                    state=seen.state,
+                    message=seen.message,
+                    result=result,
+                )
+        finally:
+            await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+
+    def all(self) -> list[Any]:
+        """The activities the control worker registers."""
+        return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
+
+
+async def build_plugin_run_deps(
+    worker: Any,
+    services: Any,
+    reads: RunReads,
+    sessions: async_sessionmaker[AsyncSession],
+) -> PluginRunDeps | None:
+    """The deps from *worker*'s settings; None when no plugin job is configured."""
+    settings = services.settings
+    project = worker.plugin_run_project
+    account = worker.plugin_run_service_account
+    bucket, cas_project = settings.storage.bucket, settings.storage.project
+    if not (project and account and bucket and cas_project):
+        return None
+    from google.auth.transport.requests import AuthorizedSession
+
+    from ge_core.adapters.cloud_run_jobs import CloudRunJobs
+    from ge_core.adapters.factory import gcp_worker_credentials
+    from ge_core.gcp_batch.client import GoogleSecretClient
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    credentials = await gcp_worker_credentials(settings)
+    return PluginRunDeps(
+        sessions=sessions,
+        reads=reads,
+        store=services.secrets,
+        storage=services.storage,
+        jobs=CloudRunJobs(
+            project=project,
+            region=worker.plugin_run_region,
+            job=worker.plugin_run_job,
+            session=AuthorizedSession(credentials),
+        ),
+        secrets=GoogleSecretClient(
+            project=project,
+            credentials=credentials,
+            worker_email=settings.gcpbatch.worker_service_account,
+        ),
+        named=GcsNamedObjectStore(bucket, project=cas_project),
+        job_account=account,
+        cas_bucket=bucket,
+        cas_project=cas_project,
+        secret_project=project,
+    )
+
+
+class PluginRunUnavailable(RuntimeError):
+    """A run cannot start here; the workflow files it failed with this reason."""
+
+
+def _plugin(analysis: Analysis) -> Plugin:
+    """The shipped plugin *analysis* names in its producer (`<name>@<version>`)."""
+    root = plugins_root()
+    if root is None:
+        raise PluginRunUnavailable("this deployment ships no plugins")
+    return plugin(analysis.producer.split("@", 1)[0], root)
+
+
+async def _job_ids(session: AsyncSession, analysis: Analysis) -> list[UUID]:
+    """The jobs a jobs-target analysis names, in a stable order."""
+    from ge_api.db.tables import AnalysisJob
+
+    return list(
+        await session.scalars(
+            sa.select(AnalysisJob.job_id)
+            .where(AnalysisJob.analysis_id == analysis.analysis_id)
+            .order_by(AnalysisJob.job_id)
+        )
+    )
+
+
+def _target_ids(analysis: Analysis, job_ids: list[UUID]) -> tuple[str, ...]:
+    """The ids the plugin's instruction names for *analysis*'s target."""
+    if analysis.round_id is not None:
+        return (str(analysis.round_id),)
+    if analysis.group_id is not None:
+        return (str(analysis.group_id),)
+    return tuple(str(job_id) for job_id in job_ids)
+
+
+async def _result(named: NamedObjectStore, analysis_id: UUID) -> PluginResult | None:
+    """The entrypoint's result document, read within its cap; None when it never
+    wrote one (the execution died first)."""
+    try:
+        body = await named.read_prefix(result_name(analysis_id), MAX_RESULT_BYTES + 1)
+    except (NamedObjectMissing, FileNotFoundError):
+        return None
+    if len(body) > MAX_RESULT_BYTES:
+        return None
+    with contextlib.suppress(ValueError):
+        return PluginResult.model_validate_json(body)
+    return None
+
+
+async def _publish_rotation(
+    deps: PluginRunDeps, analysis_id: str, launched: Launched
+) -> None:
+    """Store a sign-in the CLI refreshed (a newer secret version than the one it was
+    handed) back on the credential, as model listing does."""
+    latest = launched.secret_version.rsplit("/versions/", 1)[0] + "/versions/latest"
+    try:
+        current = await deps.secrets.read_secret_version(latest)
+        handed = await deps.secrets.read_secret_version(launched.secret_version)
+    except Exception as exc:  # noqa: BLE001 -- the secret may be gone; nothing to publish
+        logger.warning("plugin run %s: no sign-in to check: %s", analysis_id, exc)
+        return
+    if current == handed:
+        return
+    async with deps.sessions() as session:
+        agent = await session.scalar(
+            sa.select(Analysis.agent).where(Analysis.analysis_id == UUID(analysis_id))
+        )
+    row = listing_row(agent or "")
+    # The trusted entrypoint checked it; the store checks it again before keeping it.
+    blob = rotation_of(row, handed.decode(), current.decode()) if row else None
+    if blob is None:
+        logger.warning(
+            "plugin run %s: a handed-back sign-in is no refresh", analysis_id
+        )
+        return
+    async with deps.sessions() as session, session.begin():
+        settings_credential = await session.scalar(
+            sa.select(UserCredential).where(
+                UserCredential.secret_ref == launched.secret_ref
+            )
+        )
+        if settings_credential is None:
+            return
+        try:
+            await publish_rotated_sign_in(
+                session,
+                deps.store,
+                credential_id=settings_credential.credential_id,
+                user_id=settings_credential.user_id,
+                source_ref=launched.secret_ref,
+                blob=blob,
+            )
+        except CredentialUnusable as exc:
+            # Revoked or replaced meanwhile: the hand-back is optional, the filing not.
+            logger.warning("plugin run %s: sign-in not kept: %s", analysis_id, exc)
+
+
+__all__ = [
+    "SECRET_PREFIX",
+    "build_plugin_run_deps",
+    "Launched",
+    "PluginRunActivities",
+    "PluginRunDeps",
+    "PluginRunUnavailable",
+    "Seen",
+    "plugin_run_workflow_id",
+]

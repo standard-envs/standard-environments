@@ -20,6 +20,9 @@ from ge_core.ports.runner import RunStatus
 TASK_PATH_SCHEME = "cas:"
 #: Placeholder for the grader's regrade source: the agent phase's output tree.
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
+#: Sandbox kwarg: the job's tasks cannot be regraded (`[[steps]]` or a shared
+#: verifier), so its one agent phase grades in place and no grader job follows.
+GRADED_IN_PLACE = "graded_in_place"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"

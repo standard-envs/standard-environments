@@ -3,6 +3,7 @@ live in CAS only."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from uuid import UUID
@@ -10,6 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -19,13 +21,14 @@ from ge_api.db.tables import (
     RunGroup,
     User,
 )
-from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
+from ge_api.services.authoring import MAX_MANIFEST_BYTES
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
 from ge_api.services.task_tree import (
     TaskFile,
+    TaskFileNotFound,
     TaskFileUnsupported,
     TaskTreeEntry,
     project_entries,
@@ -33,15 +36,21 @@ from ge_api.services.task_tree import (
     read_manifest_file,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_core.layer_manifest import LayerEntry
+from ge_core.plugin_exec import (
+    MAX_REPORT_BYTES,
+    MAX_REPORT_FILE_BYTES,
+    MAX_REPORT_FILES,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 #: The file every analysis opens on, at the root of its tree.
 ENTRY_FILE = "SUMMARY.md"
-#: A report is prose and tables; the run files it read stay on the analyst's machine.
-MAX_ANALYSIS_UNPACKED_BYTES = 64 * 1024 * 1024
-MAX_ANALYSIS_ENTRIES = 5_000
+#: A report is prose and tables; an in-app run applies the same caps before upload.
+MAX_ANALYSIS_UNPACKED_BYTES = MAX_REPORT_BYTES
+MAX_ANALYSIS_ENTRIES = MAX_REPORT_FILES
 #: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
 MAX_ANALYSIS_JOBS = 200
 
@@ -86,9 +95,14 @@ class AnalysisTargetSpec:
 
 
 def target_spec(
-    *, round_id: UUID | None, group_id: UUID | None, job_ids: Sequence[UUID]
+    *,
+    round_id: UUID | None,
+    group_id: UUID | None,
+    job_ids: Sequence[UUID],
+    max_jobs: int | None = MAX_ANALYSIS_JOBS,
 ) -> AnalysisTargetSpec:
-    """The one target the arguments name; refused when they name none or several."""
+    """The one target the arguments name; refused when they name none or several, or
+    more than *max_jobs* jobs (None for a launch, which reads every job it is given)."""
     named = [
         kind
         for kind, given in (
@@ -101,8 +115,8 @@ def target_spec(
     if len(named) != 1:
         raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
     unique = tuple(dict.fromkeys(job_ids))
-    if len(unique) > MAX_ANALYSIS_JOBS:
-        raise AnalysisRefused(f"an analysis names at most {MAX_ANALYSIS_JOBS} jobs")
+    if max_jobs is not None and len(unique) > max_jobs:
+        raise AnalysisRefused(f"an analysis names at most {max_jobs} jobs")
     return AnalysisTargetSpec(
         kind=named[0], round_id=round_id, group_id=group_id, job_ids=unique
     )
@@ -144,6 +158,22 @@ async def resolve_target(
     return [found[job_id] for job_id in spec.job_ids]
 
 
+async def check_report_readable(
+    storage: ObjectStorage, entries: Sequence[LayerEntry]
+) -> None:
+    """Every report file opens as the files route opens it (bounded UTF-8 text);
+    `TaskFileUnsupported` names the first that does not."""
+    files = tuple(entries)
+    pool = asyncio.Semaphore(16)
+
+    async def opens(path: str) -> None:
+        """One file read as a reader reads it."""
+        async with pool:
+            await read_manifest_file(storage, files, path, subject="analysis")
+
+    await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
+
+
 async def store_analysis(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -174,7 +204,8 @@ async def store_analysis(
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)
     too_large = next(
-        (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
+        (e.path for e in streamed.entries if (e.size or 0) > MAX_REPORT_FILE_BYTES),
+        None,
     )
     if too_large is not None:
         raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
@@ -183,9 +214,7 @@ async def store_analysis(
             "the report's manifest is past the 16 MiB a reader can open"
         )
     try:
-        await read_manifest_file(
-            storage, streamed.entries, ENTRY_FILE, subject="analysis"
-        )
+        await check_report_readable(storage, streamed.entries)
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
     try:
@@ -203,14 +232,7 @@ async def store_analysis(
         submitted_by=principal.user_id,
     )
     if isinstance(target, CompletedRound):
-        revision = target.revision if revision is None else revision
-        if not 1 <= revision <= target.revision:
-            raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
-        row.round_id = target.round_id
-        row.round_revision = revision
-        row.membership_digest = (
-            target.membership_digest if revision == target.revision else None
-        )
+        place_round(row, target, revision)
     session.add(row)
     await session.flush()
     session.add_all(
@@ -221,6 +243,19 @@ async def store_analysis(
     return row
 
 
+def place_round(row: Analysis, target: CompletedRound, revision: int | None) -> None:
+    """Point *row* at *target*'s *revision*, its current one when None; the membership
+    digest is kept only for the current revision, which the round still holds."""
+    revision = target.revision if revision is None else revision
+    if not 1 <= revision <= target.revision:
+        raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+    row.round_id = target.round_id
+    row.round_revision = revision
+    row.membership_digest = (
+        target.membership_digest if revision == target.revision else None
+    )
+
+
 @dataclass(frozen=True)
 class AnalysisFacts:
     """What the reads of a page of analyses need, each fetched once for the page."""
@@ -228,13 +263,19 @@ class AnalysisFacts:
     job_ids: dict[UUID, list[UUID]]
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
+    cancellable: frozenset[UUID] = frozenset()
+
+
+def may_cancel(analysis: Analysis, principal: Principal) -> bool:
+    """Whether *principal* may stop *analysis*'s run: its launcher or an admin."""
+    return principal.is_admin or analysis.submitted_by == principal.user_id
 
 
 async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
     """Each row's jobs, its round's current revision and whether the caller may read
-    it; reads follow the target, and a round analysis is open to anyone signed in."""
+    it; reads follow the target, and a round analysis of its launcher's runs is open."""
     ids = [row.analysis_id for row in rows]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
@@ -278,7 +319,13 @@ async def analysis_facts(
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if row.target_kind == AnalysisTarget.ROUND:
-            return True
+            # A report that read only its launcher's runs is open to all; one that read
+            # another's (an admin's launch reads every member) goes to admins and them.
+            return (
+                row.public_inputs
+                or principal.is_admin
+                or row.submitted_by == principal.user_id
+            )
         if row.target_kind == AnalysisTarget.RUN_GROUP:
             group = groups.get(row.group_id) if row.group_id else None
             return can_read_run_group(group, principal)
@@ -294,19 +341,40 @@ async def analysis_facts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        cancellable=frozenset(
+            row.analysis_id
+            for row in rows
+            if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
+        ),
     )
 
 
 async def list_analyses(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, *, limit: int
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    limit: int,
+    only: AnalysisStatus | None = None,
 ) -> list[tuple[Analysis, str | None]]:
-    """The target's newest *limit* analyses with publishers' names; for a job, only
-    `jobs` analyses naming the caller's jobs alone (any, for an admin)."""
+    """The target's newest *limit* analyses (of status *only* if given) with publishers'
+    names; for a job, `jobs` analyses of only the caller's jobs (any, for admins)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
+    if only is not None:
+        query = query.where(Analysis.status == only)
     if spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
+        if not principal.is_admin:
+            # As `analysis_facts` reads it, filtered before the limit so a private
+            # report cannot push an older public one off the page.
+            query = query.where(
+                sa.or_(
+                    Analysis.public_inputs,
+                    Analysis.submitted_by == principal.user_id,
+                )
+            )
     elif spec.kind is AnalysisTarget.RUN_GROUP:
         query = query.where(Analysis.group_id == spec.group_id)
     else:
@@ -342,7 +410,9 @@ async def list_analyses(
 async def read_analysis_tree(
     storage: ObjectStorage, analysis: Analysis
 ) -> tuple[TaskTreeEntry, ...]:
-    """The analysis's files, sorted by path."""
+    """The analysis's files, sorted by path; none until a launched one is filed."""
+    if analysis.manifest_digest is None:
+        return ()
     return project_entries(
         await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     )
@@ -352,5 +422,7 @@ async def read_analysis_file(
     storage: ObjectStorage, analysis: Analysis, path: str
 ) -> TaskFile:
     """One bounded UTF-8 file of the analysis."""
+    if analysis.manifest_digest is None:
+        raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no report yet")
     entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
     return await read_manifest_file(storage, entries, path, subject="analysis")

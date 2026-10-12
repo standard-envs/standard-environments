@@ -92,6 +92,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -842,7 +843,7 @@ async def get_trial(
                         reasons = await stored_task_regrade_reasons(
                             task, storage=services.storage
                         )
-                    except RegradeEligibilityUnavailable:
+                    except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
                         logger.warning(
                             "grading retry eligibility unavailable for trial %s",
                             trial.trial_id,

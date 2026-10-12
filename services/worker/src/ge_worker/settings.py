@@ -110,6 +110,13 @@ class WorkerSettings(BaseSettings):
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: Rotate a stored subscription token this long before it expires (166).
     credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
+    #: The Cloud Run job in-app plugins run in (`infra/control-plane`); with no project
+    #: set, launched plugin runs fail at once saying so.
+    plugin_run_project: str | None = None
+    plugin_run_region: str = "us-east1"
+    plugin_run_job: str = "ge-plugin-run"
+    #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
+    plugin_run_service_account: str | None = None
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
     runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 

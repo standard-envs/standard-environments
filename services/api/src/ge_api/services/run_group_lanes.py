@@ -19,7 +19,7 @@ from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import RunnerEnvironment, StorageBackend
-from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
@@ -170,6 +170,9 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
+        # Each task's own task.toml decides whether its one phase grades in place
+        # and which GPUs its VMs take; every child boots its own VMs.
+        per_task_kwargs=frozenset({"images", "resources", "gpus", GRADED_IN_PLACE}),
     ),
 )
 

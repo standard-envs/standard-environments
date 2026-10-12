@@ -92,10 +92,10 @@ jobs:
         with:
           ref: ${{ needs.pending.outputs.commit }}
           persist-credentials: false
-      - name: Name both images by digest, reusing what Build images pushed on merge
+      - name: Name the release images by digest, reusing what Build images pushed on merge
         run: |
           set -euo pipefail
-          for image in control-plane web; do
+          for image in control-plane web plugin-run; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
@@ -106,7 +106,9 @@ jobs:
           head="$(uv run python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
-            '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, alembic_head: $head}')"
+            --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" \
+            '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
+              alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
@@ -199,6 +201,28 @@ jobs:
       - name: Release to the main VM and wait for its report
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
+
+      # Terraform ignores the job's template: its provider has no sandbox launcher field,
+      # so each release sets the image and the launcher together. An older rollback has none.
+      - name: Point the plugin-run job at the release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          image="$(jq -r '.plugin_run // ""' "$RUNNER_TEMP/payload.json")"
+          if [ -z "$image" ]; then
+            echo "this release names no plugin-run image; the job keeps its image"
+            exit 0
+          fi
+          # The registry the VM accepted control_plane from (ge-release.sh pins it), no other.
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          [[ "$control" == "$registry/control-plane@"* && "$image" =~ ^"$registry"/plugin-run@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "plugin_run is not a plugin-run digest in $registry: $image" >&2; exit 1; }
+          # Review note (Codex, PR 827): no launch fence. A run started in the seconds between the
+          # VM release and this update uses the previous image; the order is the same model, and a
+          # failed update fails this deploy, whose rerun sets the image.
+          gcloud beta run jobs update ge-plugin-run --region us-east1 \
+            --image "$image" --sandbox-launcher --quiet
 
       - name: Move beast's dataset worker to the release
         if: env.SUPERSEDED != 'true'

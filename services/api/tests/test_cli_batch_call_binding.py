@@ -443,3 +443,21 @@ def test_an_undecodable_agent_trajectory_is_a_missing_report(tmp_path):
     ).candidates[0]
 
     assert candidate.evidence.reported_agent_version is None
+
+
+def test_a_job_graded_in_place_ingests_its_agent_tree_as_attested(tmp_path):
+    """A multi-step or shared-verifier job has no grader tree: its one agent phase
+    ran and graded the trial, and ingest reads that tree as the result."""
+    fixture_path = (
+        Path(__file__).parents[3] / "packages/ge-core/tests/test_gcp_batch_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location("batch_fixture", fixture_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    tree = module.InPlaceTree(tmp_path)
+
+    batch = _read_trial_results(tree.agent_out, expected_platform_job_id=tree.job_id)
+
+    [candidate] = batch.candidates
+    assert candidate.evidence.authority == "batch_attested"
+    assert candidate.evidence.agent_trial_name is None

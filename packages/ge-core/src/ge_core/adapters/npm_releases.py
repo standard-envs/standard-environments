@@ -53,7 +53,7 @@ async def fetch_npm_packument(package: str, *, http: httpx.AsyncClient) -> objec
 
 def _platform_artifact(
     versions: dict[str, Any], version: str, *, row: HarnessRelease
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """The linux build `<version><suffix>` as `{url, digest, member}`; None when the
     row has no npm recipe or the release predates per-platform builds."""
     recipe = row.artifact
@@ -78,7 +78,7 @@ def _platform_artifact(
         or len(hexdigest) != _INTEGRITY_HEX_LENGTHS.get(algo, -1)
     ):
         raise ValueError(f"{row.package} {version} has an invalid linux build")
-    return {"url": url, "digest": f"{algo}:{hexdigest}", "member": recipe.member}
+    return {"url": url, "digest": f"{algo}:{hexdigest}", **recipe.members()}
 
 
 def stable_npm_releases(

@@ -1,0 +1,329 @@
+"""In-app plugins: folders under `packages/plugins/` whose `plugin.toml` declares
+targets, skill folder, inputs and report; a second plugin is just a new folder."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import tomllib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from ge_core.bundle import skill_reference
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+)
+from ge_core.ports.storage import ObjectStorage
+
+MANIFEST_NAME = "plugin.toml"
+
+#: Where `plugins_root` looks below a checkout or the image's `/app`.
+_PLUGINS_RELATIVE = Path("packages") / "plugins"
+
+#: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
+TargetKind = Literal["round", "run_group", "jobs"]
+
+
+def plugins_root() -> Path | None:
+    """`GE_PLUGINS_ROOT`, else the checkout's (or image's `/app`) `packages/plugins`;
+    not in `ge_core.config`, whose bytes the runner contract hashes."""
+    configured = os.environ.get("GE_PLUGINS_ROOT", "").strip()
+    if configured:
+        return Path(configured)
+    package_root = Path(__file__).resolve().parents[4]
+    for start in (Path.cwd(), package_root):
+        for root in (start, *start.parents):
+            candidate = root / _PLUGINS_RELATIVE
+            if candidate.is_dir():
+                return candidate
+    return None
+
+
+class PluginManifestError(ValueError):
+    """A plugin folder whose manifest cannot be used, named by its folder."""
+
+
+class _Strict(BaseModel):
+    """Manifest tables refuse unknown keys, so a typo fails at load."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SkillSpec(_Strict):
+    """The folder the agent installs: `entry` at its root, `include` beside it."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    entry: str
+    include: tuple[str, ...] = ()
+
+
+class InputSpec(_Strict):
+    """The skill-folder subfolder inputs are staged in, and which names are left out."""
+
+    folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    omit_suffixes_from: str
+
+
+class ReportSpec(_Strict):
+    """The folder the plugin writes in the run's HOME, and the files the app records."""
+
+    folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    exclude: tuple[str, ...] = ()
+    files: tuple[str, ...]
+    dirs: tuple[str, ...] = ()
+    #: File names starting with one of these are never recorded (a plugin's drafts).
+    omit_prefixes: tuple[str, ...] = ()
+    #: The plugin's own completeness check, run from a fresh skill copy after the agent
+    #: exits; `{skill_dir}` and `{out}` are filled in, and a non-zero exit fails it.
+    check: tuple[str, ...] = ()
+
+
+class InstructionSpec(_Strict):
+    """The agent's instruction template, and how each target kind is named to it."""
+
+    template: str
+    target: dict[TargetKind, str]
+
+
+class PluginManifest(_Strict):
+    """One `plugin.toml`."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    title: str = Field(min_length=1)
+    version: str = Field(min_length=1, max_length=64)
+    description: str = Field(min_length=1)
+    targets: tuple[TargetKind, ...] = Field(min_length=1)
+    agent_timeout_sec: int = Field(gt=0)
+    skill: SkillSpec
+    inputs: InputSpec
+    report: ReportSpec
+    instruction: InstructionSpec
+
+
+@dataclass(frozen=True, slots=True)
+class Plugin:
+    """A loaded plugin: its manifest plus the resolved paths the manifest names."""
+
+    manifest: PluginManifest
+    folder: Path
+    skill_entry: Path
+    skill_folders: tuple[Path, ...]
+    omit_suffixes: tuple[str, ...]
+    template: str
+
+    @property
+    def name(self) -> str:
+        """The plugin's name, as rows and job configs key it."""
+        return self.manifest.name
+
+    @property
+    def version(self) -> str:
+        """The plugin's version, recorded on each analysis it produces."""
+        return self.manifest.version
+
+    @property
+    def targets(self) -> tuple[str, ...]:
+        """The analysis target kinds the plugin reads."""
+        return self.manifest.targets
+
+    @property
+    def skill(self) -> SkillSpec:
+        """The skill folder spec."""
+        return self.manifest.skill
+
+    @property
+    def inputs(self) -> InputSpec:
+        """The input staging spec."""
+        return self.manifest.inputs
+
+    @property
+    def report(self) -> ReportSpec:
+        """The report spec."""
+        return self.manifest.report
+
+    def records(self, inside: str) -> bool:
+        """Whether *inside* (a path in the report folder) is part of the report."""
+        report = self.report
+        top = inside.split("/", 1)[0]
+        listed = inside in report.files or ("/" in inside and top in report.dirs)
+        return listed and not PurePosixPath(inside).name.startswith(
+            report.omit_prefixes
+        )
+
+    def instruction(
+        self, kind: str, ids: list[str], *, model: str, skill_dir: str, out: str
+    ) -> str:
+        """The agent's instruction for a *kind* target over *ids*, with the skill
+        installed at *skill_dir* and the report written to *out*."""
+        forms = cast("Mapping[str, str]", self.manifest.instruction.target)
+        form = forms[kind]
+        target = " ".join(form.format(id=item) for item in ids)
+        return self.template.format(
+            skill=self.skill.name,
+            target=target,
+            model=model,
+            skill_dir=skill_dir,
+            inputs=f"{skill_dir}/{self.inputs.folder}",
+            out=out,
+        )
+
+
+def _inside(folder: Path, relative: str, name: str) -> Path:
+    """*relative* resolved under *folder*; a path that escapes it is refused."""
+    path = (folder / relative).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise PluginManifestError(f"{name}: {relative!r} is outside the plugin folder")
+    return path
+
+
+def _load(folder: Path) -> Plugin:
+    """Read and check one plugin folder."""
+    name = folder.name
+    try:
+        raw = tomllib.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+        manifest = PluginManifest.model_validate(raw)
+    except (OSError, tomllib.TOMLDecodeError, ValidationError) as exc:
+        raise PluginManifestError(f"{name}: {exc}") from exc
+    if manifest.name != name:
+        raise PluginManifestError(f"{name}: manifest names {manifest.name!r}")
+    entry = _inside(folder, manifest.skill.entry, name)
+    if not entry.is_file():
+        raise PluginManifestError(
+            f"{name}: skill entry {manifest.skill.entry} is missing"
+        )
+    folders = tuple(_inside(folder, path, name) for path in manifest.skill.include)
+    missing = [path.name for path in folders if not path.is_dir()]
+    if missing:
+        raise PluginManifestError(f"{name}: skill folders {missing} are missing")
+    rules = _inside(folder, manifest.inputs.omit_suffixes_from, name)
+    try:
+        suffixes = tomllib.loads(rules.read_text(encoding="utf-8"))["archive_suffixes"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError) as exc:
+        raise PluginManifestError(
+            f"{name}: no archive_suffixes in {rules.name}"
+        ) from exc
+    unnamed = [
+        kind for kind in manifest.targets if kind not in manifest.instruction.target
+    ]
+    if unnamed:
+        raise PluginManifestError(f"{name}: no instruction form for targets {unnamed}")
+    template = _inside(folder, manifest.instruction.template, name)
+    try:
+        text = template.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PluginManifestError(f"{name}: no instruction template: {exc}") from exc
+    suffixes = tuple(str(suffix) for suffix in suffixes)
+    return Plugin(manifest, folder, entry, folders, suffixes, text)
+
+
+def load_plugins(root: Path) -> tuple[Plugin, ...]:
+    """Every plugin under *root*, by folder name; a bad manifest fails the load."""
+    if not root.is_dir():
+        return ()
+    return tuple(
+        _load(folder)
+        for folder in sorted(root.iterdir())
+        if (folder / MANIFEST_NAME).is_file()
+    )
+
+
+def plugin(name: str, root: Path) -> Plugin:
+    """The plugin called *name* under *root*."""
+    found = next((item for item in load_plugins(root) if item.name == name), None)
+    if found is None:
+        raise PluginManifestError(f"no plugin named {name!r} in {root}")
+    return found
+
+
+def _shipped(path: str) -> bool:
+    """Whether a file under a skill folder ships: compiled and hidden files do not."""
+    parts = path.split("/")
+    return not (
+        "__pycache__" in parts
+        or path.endswith(".pyc")
+        or any(part.startswith(".") for part in parts)
+    )
+
+
+def file_entry(path: str, source: Path) -> LayerEntry:
+    """A file's layer entry, its digest streamed rather than read whole."""
+    hasher = hashlib.sha256()
+    size = 0
+    with source.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            hasher.update(chunk)
+            size += len(chunk)
+    return LayerEntry(path, f"sha256:{hasher.hexdigest()}", size, mode=REGULAR_MODE)
+
+
+def _version_file(found: Plugin) -> bytes:
+    """The bytes of the `VERSION` file a staged skill carries."""
+    return f"{found.version}\n".encode()
+
+
+def copy_skill(found: Plugin, dest: Path) -> None:
+    """Lay the skill out at *dest* as `publish_skill` stores it, without inputs."""
+    dest.mkdir(parents=True)
+    shutil.copyfile(found.skill_entry, dest / "SKILL.md")
+    for folder in found.skill_folders:
+        shutil.copytree(
+            folder,
+            dest / folder.name,
+            ignore=lambda _dir, names: [name for name in names if not _shipped(name)],
+        )
+    (dest / "VERSION").write_bytes(_version_file(found))
+
+
+async def publish_skill(
+    found: Plugin, storage: ObjectStorage, inputs: Sequence[LayerEntry] = ()
+) -> str:
+    """Store the plugin's skill folder in *storage* as an overlay, with *inputs*
+    (entries already stored there) under its inputs folder; returns its reference."""
+    name = found.skill.name
+    entries = [LayerEntry(name, directory=True)]
+    files = [(file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
+    for folder in found.skill_folders:
+        prefix = f"{name}/{folder.name}"
+        entries.append(LayerEntry(prefix, directory=True))
+        for entry in tree_entries(folder):
+            if not _shipped(entry.path):
+                continue
+            path = f"{prefix}/{entry.path}"
+            if entry.directory:
+                entries.append(LayerEntry(path, directory=True))
+            else:
+                entry = LayerEntry(path, entry.digest, entry.size, mode=entry.mode)
+                files.append((entry, folder / entry.path.removeprefix(f"{prefix}/")))
+    for entry, source in files:
+        assert entry.digest is not None
+        await storage.put_file(source, expected_digest=entry.digest)
+        entries.append(entry)
+    if inputs:
+        under = f"{name}/{found.inputs.folder}"
+        folders = {under}
+        for entry in inputs:
+            parents = PurePosixPath(entry.path).parents
+            folders.update(
+                f"{under}/{parent}" for parent in parents if str(parent) != "."
+            )
+            entries.append(replace(entry, path=f"{under}/{entry.path}"))
+        entries.extend(LayerEntry(path, directory=True) for path in sorted(folders))
+    version = _version_file(found)
+    stored = await storage.put_bytes(version)
+    entries.append(
+        LayerEntry(f"{name}/VERSION", stored.digest, len(version), mode=REGULAR_MODE)
+    )
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
+        content_type=CONTENT_TYPE,
+    )
+    return skill_reference(manifest.digest, name)

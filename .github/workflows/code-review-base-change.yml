@@ -1,0 +1,18 @@
+# Re-review a pull request whose base branch changed (a retarget, or Graphite moving a stacked PR
+# onto main). Only `edited` reports that, and most edits are titles or bodies, so this workflow owns
+# the event: those runs skip `rereview` here and never replace code-review.yml's `review` check.
+name: Code review after base change
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rereview:
+    if: github.event.changes.base
+    uses: ./.github/workflows/code-review.yml
+    secrets: inherit

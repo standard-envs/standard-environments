@@ -1,0 +1,427 @@
+"""In-app plugin runs: an admin's settings for each plugin, and the launch that queues
+an analysis for the worker to run in a pinned CLI's own container, with no Harbor."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisJob,
+    CompletedRound,
+    PluginSettings,
+    UserCredential,
+)
+from ge_api.services.analyses import (
+    AnalysisTargetMissing,
+    AnalysisTargetSpec,
+    may_cancel,
+    place_round,
+    resolve_target,
+)
+from ge_api.services.credentials import (
+    CredentialPreflight,
+    CredentialUnusable,
+    credential_health,
+    lock_credential_admission_scope,
+    read_credential,
+)
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    validate_models_for_selected_credential,
+)
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialRole,
+)
+from ge_core.models.model_providers import provider_for_harness
+from ge_core.pinned_clis import PINNED_CLIS
+from ge_core.ports.identity import Principal, Role
+from ge_core.run_plugins import (
+    Plugin,
+    PluginManifestError,
+    load_plugins,
+    plugin,
+    plugins_root,
+)
+
+#: The CLIs that can run a plugin: pinned rows that carry run instructions.
+PLUGIN_CLIS = tuple(row.name for row in PINNED_CLIS if row.run is not None)
+#: A plugin run uses the admin's own sign-in or API key; no gateway or OpenRouter route.
+PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
+
+
+class PluginRunRefused(RuntimeError):
+    """The launch cannot run; `code` is what a launch control shows."""
+
+    def __init__(self, message: str, *, code: str) -> None:
+        """A refusal saying *message*, with the *code* the control maps to a repair."""
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class LaunchOptions:
+    """What a launch control may offer the caller for one plugin."""
+
+    plugin: str
+    version: str
+    targets: tuple[str, ...]
+    refusal: str | None
+
+
+def load(name: str) -> Plugin:
+    """The shipped plugin called *name*."""
+    root = plugins_root()
+    if root is None:
+        raise PluginRunRefused(
+            "this deployment ships no plugins", code="unknown_plugin"
+        )
+    try:
+        return plugin(name, root)
+    except PluginManifestError as exc:
+        raise PluginRunRefused(str(exc), code="unknown_plugin") from exc
+
+
+def _refusal(row: PluginSettings | None, principal: Principal) -> str | None:
+    """Why *principal* may not launch under *row*; None when they may."""
+    launch = row.launch if row is not None else PluginLaunch.EVERYONE
+    if launch == PluginLaunch.OFF:
+        return "off"
+    if launch == PluginLaunch.ADMINS and not principal.is_admin:
+        return "admins_only"
+    if row is None or not (row.agent and row.model and row.credential_id):
+        return "not_set_up"
+    return None
+
+
+def _round_forbidden(kind: AnalysisTarget, principal: Principal) -> bool:
+    """A round's report lands on its leaderboard: only contributors may launch one."""
+    return kind == AnalysisTarget.ROUND and not (
+        principal.is_admin or principal.role is Role.CONTRIBUTOR
+    )
+
+
+logger = logging.getLogger(__name__)
+
+#: What a launcher hears about an unusable analysis credential they do not own.
+_UNUSABLE = "the analysis credential is not usable; an admin must replace it"
+
+_REFUSALS = {
+    "off": "an admin has switched this plugin off",
+    "admins_only": "an admin has limited this plugin to admins",
+    "not_set_up": "an admin has not chosen this plugin's CLI, model and credential",
+}
+
+
+def _effort(options: Mapping[str, Any] | None) -> str | None:
+    """The CLI effort a saved pick's options name, if any."""
+    effort = (options or {}).get("reasoning_effort")
+    return str(effort) if effort else None
+
+
+async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
+    """Whether every account a run acts for still resolves as a principal does: present,
+    active and not tombstoned."""
+    for user_id in user_ids:
+        if user_id is None:
+            return False
+        if await DatabasePrincipalRepository.read_principal(session, user_id) is None:
+            return False
+    return True
+
+
+async def queued_run_refusal(
+    session: AsyncSession, analysis: Analysis, name: str
+) -> str | None:
+    """Why a queued run of plugin *name* may no longer start, by the launch's own rules
+    read again now; None when it may. Settings stop a run but never change its pick."""
+    launcher = (
+        await DatabasePrincipalRepository.read_principal(session, analysis.submitted_by)
+        if analysis.submitted_by
+        else None
+    )
+    if launcher is None:
+        return "the run's launcher is suspended"
+    row = await session.get(PluginSettings, name)
+    refusal = _refusal(row, launcher)
+    if refusal is not None:
+        return _REFUSALS[refusal]
+    if _round_forbidden(analysis.target_kind, launcher):
+        return "analyzing a round requires the contributor role"
+    assert row is not None
+    if analysis.credential_id is None or row.credential_id != analysis.credential_id:
+        return "an admin withdrew the credential this run was queued with"
+    return None
+
+
+async def launch_options(
+    session: AsyncSession, principal: Principal, name: str
+) -> LaunchOptions:
+    """The plugin's targets, and why *principal* may not launch it, if they may not."""
+    found = load(name)
+    row = await session.get(PluginSettings, name)
+    return LaunchOptions(
+        found.name, found.version, found.targets, _refusal(row, principal)
+    )
+
+
+@dataclass(frozen=True)
+class PluginPick:
+    """The CLI, model, credential and options an admin saves for a plugin."""
+
+    agent: str | None
+    model: str | None
+    credential_id: UUID | None
+    agent_options: Mapping[str, Any] = field(default_factory=dict)
+    picked_model: str | None = None
+
+
+def _check_route(agent: str | None, credential: UserCredential | None) -> None:
+    """Refuse a CLI with no run instructions, or a credential it cannot run with."""
+    if agent is None:
+        return
+    if agent not in PLUGIN_CLIS:
+        raise PluginRunRefused(
+            f"{agent} cannot run plugins yet; choose {', '.join(PLUGIN_CLIS)}",
+            code="cli_cannot_run",
+        )
+    provider = provider_for_harness(agent)
+    if credential is not None and (
+        credential.kind not in PLUGIN_CREDENTIAL_KINDS
+        or provider is None
+        or credential.provider != provider.credential_provider
+    ):
+        raise PluginRunRefused(
+            f"plugins run {agent} with its own sign-in or API key; "
+            "gateway and OpenRouter routes are not offered",
+            code="route_not_offered",
+        )
+
+
+async def save_settings(
+    session: AsyncSession,
+    principal: Principal,
+    name: str,
+    *,
+    launch: PluginLaunch,
+    pick: PluginPick,
+) -> PluginSettings:
+    """An admin's settings for *name*; the credential must be their own sign-in or
+    key for the CLI's provider."""
+    load(name)
+    credential = None
+    if pick.credential_id is not None:
+        credential = await read_credential(
+            session, credential_id=pick.credential_id, user_id=principal.user_id
+        )
+    _check_route(pick.agent, credential)
+    row = await session.get(PluginSettings, name, with_for_update=True)
+    if row is None:
+        row = PluginSettings(plugin=name)
+        session.add(row)
+    row.launch = launch
+    row.agent = pick.agent
+    row.model = pick.model
+    row.credential_id = pick.credential_id
+    row.agent_options = dict(pick.agent_options)
+    row.picked_model = pick.picked_model
+    row.updated_by = principal.user_id
+    row.updated_at = datetime.now(UTC)
+    await session.flush()
+    return row
+
+
+async def launch_plugin_run(
+    session: AsyncSession,
+    services: Services,
+    api: ApiSettings,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    name: str,
+    *,
+    catalogs: ModelCatalogService | None,
+) -> Analysis:
+    """Queue one run of plugin *name* over *spec* on the admin's saved pick; the
+    worker runs it. The caller's run on the same target still queued is returned."""
+    found = load(name)
+    if spec.kind.value not in found.targets:
+        raise PluginRunRefused(
+            f"{name} does not read a {spec.kind.value}", code="unsupported_target"
+        )
+    row = await session.get(PluginSettings, name)
+    refusal = _refusal(row, principal)
+    if refusal is not None:
+        raise PluginRunRefused(_REFUSALS[refusal], code=refusal)
+    assert row is not None and row.agent and row.model
+    if _round_forbidden(spec.kind, principal):
+        raise PluginRunRefused(
+            "analyzing a round requires the contributor role", code="forbidden"
+        )
+    try:
+        target = await resolve_target(session, spec, principal)
+    except AnalysisTargetMissing as exc:
+        raise PluginRunRefused(str(exc), code="target_missing") from exc
+    credential = (
+        await session.get(UserCredential, row.credential_id)
+        if row.credential_id
+        else None
+    )
+    if credential is None:
+        raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
+    _check_route(row.agent, credential)
+    # Review (PR 827), by design: saving their own credential is the owner's consent to
+    # sponsor runs, and a role change does not withdraw it; revoking the credential
+    # stops queued and running analyses, and any admin can switch the plugin off.
+    if not await parties_active(session, credential.user_id):
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+    active = await _active_launch(session, spec, principal, found.name)
+    if active is not None:
+        return active
+    try:
+        health = credential_health(credential)
+        if health not in RUNNABLE_HEALTH:
+            raise CredentialUnusable(f"the plugin's credential is {health.value}")
+        await CredentialPreflight(
+            session,
+            services.secrets,
+            user_id=credential.user_id,
+            enabled=services.settings.secrets.live_probe,
+        )([credential.credential_id])
+        # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI
+        # id (settings `pickFromRequest`); only a hand-built admin request splits them.
+        await validate_models_for_selected_credential(
+            session,
+            models=[row.model],
+            selected={CredentialRole.AGENT: credential},
+            catalogs=api.credential_model_catalogs,
+            service=catalogs,
+            agents=[row.agent],
+        )
+    except (CredentialUnusable, JobSubmissionRefused) as exc:
+        # The launcher may not own the credential: a fixed message, the detail logged.
+        logger.warning("plugin run credential check refused: %s", exc)
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
+    # As `submit_task_job`: the network checks run unlocked, then a revoke and this
+    # queueing serialize and the row is read again under the lock.
+    await lock_credential_admission_scope(
+        session, credential_id=credential.credential_id
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+    analysis = Analysis(
+        analysis_id=uuid4(),
+        target_kind=spec.kind,
+        group_id=spec.group_id,
+        producer=f"{found.name}@{found.version}",
+        model=row.model,
+        agent=row.agent,
+        picked_model=row.picked_model,
+        effort=_effort(row.agent_options),
+        credential_id=credential.credential_id,
+        submitted_by=principal.user_id,
+        status=AnalysisStatus.QUEUED,
+    )
+    if isinstance(target, CompletedRound):
+        place_round(analysis, target, None)
+    session.add(analysis)
+    await session.flush()
+    session.add_all(
+        AnalysisJob(analysis_id=analysis.analysis_id, job_id=job_id)
+        for job_id in spec.job_ids
+    )
+    await session.flush()
+    return analysis
+
+
+async def _active_launch(
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, name: str
+) -> Analysis | None:
+    """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
+    clicks cannot both start one; a second click returns it."""
+    # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
+    # principal chose uncapped launches; the admin limits use with the launch switch.
+    named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
+    )
+    candidates = await session.scalars(
+        sa.select(Analysis)
+        .where(
+            Analysis.producer.startswith(f"{name}@"),
+            Analysis.submitted_by == principal.user_id,
+            Analysis.target_kind == spec.kind,
+            Analysis.round_id.is_not_distinct_from(spec.round_id),
+            Analysis.group_id.is_not_distinct_from(spec.group_id),
+            Analysis.status == AnalysisStatus.QUEUED,
+        )
+        .order_by(Analysis.created_at.desc())
+    )
+    rows = list(candidates)
+    if not rows:
+        return None
+    jobs: dict[UUID, set[UUID]] = {row.analysis_id: set() for row in rows}
+    links = await session.execute(
+        sa.select(AnalysisJob.analysis_id, AnalysisJob.job_id).where(
+            AnalysisJob.analysis_id.in_(jobs)
+        )
+    )
+    for analysis_id, job_id in links:
+        jobs[analysis_id].add(job_id)
+    wanted = set(spec.job_ids)
+    return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+
+
+async def plugin_settings(
+    session: AsyncSession,
+) -> list[tuple[Plugin, PluginSettings | None]]:
+    """Every shipped plugin with its admin settings, None for one never saved."""
+    root = plugins_root()
+    if root is None:
+        return []
+    found = load_plugins(root)
+    rows = {
+        row.plugin: row
+        for row in await session.scalars(
+            sa.select(PluginSettings).where(
+                PluginSettings.plugin.in_([item.name for item in found])
+            )
+        )
+    }
+    return [(item, rows.get(item.name)) for item in found]
+
+
+async def cancel_plugin_run(
+    session: AsyncSession, analysis: Analysis, principal: Principal
+) -> Analysis:
+    """Mark *analysis* cancelled for its launcher or an admin; the worker's run sees
+    the status and stops its execution."""
+    if not may_cancel(analysis, principal):
+        raise PluginRunRefused("only its launcher may cancel a run", code="forbidden")
+    locked = await session.scalar(
+        sa.select(Analysis)
+        .where(Analysis.analysis_id == analysis.analysis_id)
+        .with_for_update()
+    )
+    if locked is None or locked.status != AnalysisStatus.QUEUED:
+        raise PluginRunRefused("this analysis is not running", code="not_running")
+    locked.status = AnalysisStatus.CANCELLED
+    locked.ended_at = datetime.now(UTC)
+    await session.flush()
+    return locked

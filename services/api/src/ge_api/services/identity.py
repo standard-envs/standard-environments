@@ -89,6 +89,12 @@ class DatabasePrincipalRepository:
         return await DatabasePrincipalRepository._principal(session, user_id)
 
     @staticmethod
+    async def read_principal(session: AsyncSession, user_id: str) -> Principal | None:
+        """`_principal` without its locks, for a check in a transaction that goes on to
+        call out and must not hold off a concurrent tombstone meanwhile."""
+        return await DatabasePrincipalRepository._principal(session, user_id)
+
+    @staticmethod
     async def _principal(session: AsyncSession, user_id: str) -> Principal | None:
         user = await session.get(User, user_id)
         if user is None or not user.is_active:

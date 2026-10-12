@@ -1,0 +1,581 @@
+"""Run one in-app plugin once in the `ge-plugin-run` container: the CLI runs inside a
+Cloud Run sandbox holding only the run's HOME; this trusted side keeps cloud access."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import sys
+import tempfile
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from ge_core.bundle import skill_reference_parts
+from ge_core.cli_listing import listing_row, rotated_signin
+from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
+from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
+
+logger = logging.getLogger(__name__)
+
+#: The container's one input: a `PluginOrder` as JSON.
+ORDER_ENV = "GE_PLUGIN_ORDER"
+#: How much of the CLI's stderr a failed run keeps.
+ERROR_TAIL_BYTES = 4096
+#: Cloud Run's sandbox launcher (gen2, `--sandbox-launcher`); egress needs it as root.
+SANDBOX = Path("/usr/local/gcp/bin/sandbox")
+#: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
+SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
+#: Where a run's HOME and logs go: the sandbox refuses to bind-mount `/root`, `/home`
+#: and `/var/lib` sources, and takes `/work` (probed 2026-10-12).
+WORK_DIR = Path("/work/plugin-run")
+#: An API key is read from this 0600 file inside the sandbox, never passed in argv.
+_KEY_FILE = ".plugin-api-key"
+#: What one report may hold; filing applies the same caps, so nothing past them uploads.
+MAX_REPORT_FILES = 5_000
+MAX_REPORT_BYTES = 64 * 1024 * 1024
+MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
+#: Exports the key file as the row's env name, then runs the CLI.
+_WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
+
+
+class CredentialKind(StrEnum):
+    """How the admin's credential reaches the CLI."""
+
+    SIGNIN = "signin"
+    API_KEY = "api_key"
+
+
+class PluginOrder(BaseModel):
+    """What one run does: the worker writes it, the container reads it; no secrets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    analysis_id: UUID
+    plugin: str
+    #: The manifest version that staged the skill; the image must ship the same one.
+    version: str
+    target: str
+    target_ids: tuple[str, ...]
+    #: The staged skill overlay, `cas:<digest>/<folder>`.
+    skill: str
+    cli: str
+    model: str
+    effort: str | None = None
+    credential: CredentialKind
+    #: The Secret Manager version holding the sign-in file or API key.
+    secret_version: str
+    cas_bucket: str
+    cas_project: str
+
+
+class PluginResult(BaseModel):
+    """The container's report back: exit code, report layer, usage, error tail."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    exit_code: int
+    #: The report's layer manifest digest; None when the CLI failed.
+    report: str | None = None
+    usage: dict[str, int] | None = None
+    error: str | None = None
+
+
+def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
+    """The plugin *order* names, refused when this image ships another version of it
+    than the one that staged the run."""
+    found = plugin(order.plugin, root)
+    if found.version != order.version:
+        raise SystemExit(
+            f"{order.plugin} {order.version} staged this run; this image ships"
+            f" {found.version}, so launch it again"
+        )
+    return found
+
+
+def result_name(analysis_id: UUID) -> str:
+    """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
+    return f"plugin-runs/{analysis_id}/result.json"
+
+
+#: The token columns are BIGINT; a count past this is no count, and is dropped.
+MAX_TOKEN_COUNT = 2**63 - 1
+
+
+def parse_usage(events: Path) -> dict[str, int] | None:
+    """Token counts summed over the `turn.completed` events of a JSONL stream, read
+    line by line; None when the CLI reported none or a total overflows the column."""
+    totals: dict[str, int] = {}
+    with events.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue  # banners and warnings are plain text
+            if not isinstance(event, dict):
+                continue
+            usage = event.get("usage")
+            if event.get("type") != "turn.completed" or not isinstance(usage, dict):
+                continue
+            for key, value in usage.items():
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value >= 0
+                ):
+                    totals[key] = totals.get(key, 0) + value
+    if any(total > MAX_TOKEN_COUNT for total in totals.values()):
+        return None  # usage the columns cannot hold is lost, never the report
+    return totals or None
+
+
+def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
+    """The agent's last message, or the CLI's last error, from a JSONL stream read line
+    by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
+    said: str | None = None
+    with events.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+            elif event.get("type") == "error":
+                text = event.get("message")
+            elif event.get("type") == "turn.failed":
+                error = event.get("error")
+                text = error.get("message") if isinstance(error, dict) else None
+            else:
+                continue
+            if isinstance(text, str) and text.strip():
+                said = text.strip()
+    if said is None:
+        return None
+    data = said.encode()
+    if _holds_credential([data], material):
+        return WITHHELD
+    return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
+
+
+#: Shown in place of a CLI's words that hold a credential shape anywhere.
+WITHHELD = "the plugin's CLI output looked like it held a credential; it is not shown"
+
+
+def _holds_credential(chunks: Iterable[bytes], material: Sequence[str] = ()) -> bool:
+    """Whether the whole text, not only the kept tail, holds a credential shape or one
+    of the run's own credential values (*material*)."""
+    platform = platform_key(DEFAULT_KEY_PREFIX)
+    if material:
+        literal = (re.escape(value) for value in material)
+        platform = re.compile("|".join([platform.pattern, *literal]))
+    scan = LeakScan("plugin-error", platform)
+    for chunk in chunks:
+        scan.feed(chunk)
+    return scan.close()
+
+
+def _cut(data: bytes, *, whole: bool) -> str:
+    """The text of *data*; when it is not *whole*, without the token the cut went
+    through, so a key split there leaves no fragment the credential check misses."""
+    text = data.decode("utf-8", errors="replace")
+    if not whole:
+        parts = text.split(None, 1)
+        text = parts[1] if len(parts) == 2 else ""
+    return text.strip()
+
+
+def _tail(path: Path, material: Sequence[str] = ()) -> str:
+    """The last `ERROR_TAIL_BYTES` of *path*, read from the end, once the whole file
+    is checked for a credential."""
+    size = path.stat().st_size
+    with path.open("rb") as handle:
+        if _holds_credential(iter(lambda: handle.read(1024 * 1024), b""), material):
+            return WITHHELD
+        handle.seek(max(0, size - ERROR_TAIL_BYTES))
+        return _cut(handle.read(), whole=size <= ERROR_TAIL_BYTES)
+
+
+class ReportTooLarge(ValueError):
+    """The report passed what an analysis holds; nothing of it was uploaded."""
+
+
+class ReportWithheld(ValueError):
+    """A report file holds one of the run's credential values; nothing was uploaded."""
+
+
+def credential_material(secret: str, *, signin: bool) -> tuple[str, ...]:
+    """The values a run's report and error must not hold: an API key whole, or each
+    token and key in a sign-in, which may match no known credential shape."""
+    if not signin:
+        return (secret,)
+    try:
+        parsed = json.loads(secret)
+    except ValueError:
+        return (secret,)
+    return tuple(_token_strings(parsed)) or (secret,)
+
+
+def _token_strings(value: object, key: str = "") -> Iterable[str]:
+    """Every string under a key ending in `token` or `key`, at any depth of *value*."""
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            yield from _token_strings(inner, str(name))
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _token_strings(inner, key)
+    elif (
+        isinstance(value, str)
+        and len(value) >= 6
+        and key.lower().endswith(("token", "key"))
+    ):
+        yield value
+
+
+def _holds_material(path: Path, material: Sequence[str]) -> bool:
+    """Whether the file at *path* holds any *material* value, read 1 MiB at a time with
+    an overlap as long as the longest value."""
+    pattern = re.compile(b"|".join(re.escape(value.encode()) for value in material))
+    overlap = max(len(value.encode()) for value in material)
+    tail = b""
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            window = tail + chunk
+            if pattern.search(window):
+                return True
+            tail = window[-overlap:]
+    return False
+
+
+def _report_files(
+    found: Plugin, out: Path, material: Sequence[str] = ()
+) -> list[LayerEntry]:
+    """The files *found* records from *out*, refused past the report caps or holding a
+    *material* value before any file is hashed or uploaded."""
+    files: list[LayerEntry] = []
+    total = 0
+    for path in sorted(out.rglob("*")):  # never descends a linked folder
+        relative = path.relative_to(out).as_posix()
+        if not (found.records(relative) and plain_file(out, path)):
+            continue
+        size = path.stat().st_size
+        total += size
+        if size > MAX_REPORT_FILE_BYTES:
+            # No path in the message: an agent-chosen name can be key-shaped.
+            raise ReportTooLarge("a report file is past the 2 MiB a reader can open")
+        if len(files) == MAX_REPORT_FILES:
+            raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
+        if total > MAX_REPORT_BYTES:
+            raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
+        # A file's name is shown to readers as well as its bytes.
+        held = any(value in relative for value in material)
+        if material and (held or _holds_material(path, material)):
+            raise ReportWithheld(
+                "a report file held the run's credential; none was filed"
+            )
+        files.append(file_entry(relative, path))
+    return files
+
+
+async def store_report(
+    found: Plugin,
+    out: Path,
+    storage: ObjectStorage,
+    material: Sequence[str] = (),
+) -> str | None:
+    """The files *found* records from *out*, stored as one layer; None when none or when
+    one holds a *material* value (`ReportWithheld`)."""
+    # Review note: no race here. `sandbox do` deletes the sandbox when its command
+    # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
+    files = _report_files(found, out, material)
+    if not files:
+        return None
+    for entry in files:
+        assert entry.digest is not None
+        await storage.put_file(out / entry.path, expected_digest=entry.digest)
+    folders = {
+        str(parent)
+        for entry in files
+        for parent in PurePosixPath(entry.path).parents
+        if str(parent) != "."
+    }
+    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
+        content_type=CONTENT_TYPE,
+    )
+    return manifest.digest
+
+
+#: How long a plugin's own completeness check may run once the agent has exited.
+CHECK_TIMEOUT_SEC = 600
+#: Kept beyond the agent's own timeout for the check, the report upload and the result.
+FINISH_RESERVE_SEC = CHECK_TIMEOUT_SEC + 900
+
+
+def execution_timeout(found: Plugin) -> int:
+    """The Cloud Run execution's timeout: the agent's, plus what finishing needs."""
+    return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
+
+
+async def final_check(
+    found: Plugin,
+    *,
+    skill: tuple[str, str],
+    home: Path,
+    out: Path,
+    env: dict[str, str],
+    launcher: Path,
+    logs: Path,
+    material: Sequence[str] = (),
+) -> str | None:
+    """Why the plugin's own check refuses the report, or None when it passes or there
+    is none; run sandboxed without egress, from a fresh copy of the skill."""
+    if not found.report.check:
+        return None
+    # The agent could edit the skill it ran; the check runs this image's untouched copy
+    # of the skill, without the staged inputs, which may be gigabytes.
+    fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
+    copy_skill(found, fresh)
+    fields = {"skill_dir": str(fresh), "out": str(out)}
+    argv = [part.format(**fields) for part in found.report.check]
+    said = logs / "check.txt"
+    with said.open("wb") as output:
+        process = await asyncio.create_subprocess_exec(
+            *sandboxed(argv, home=home, env=env, launcher=launcher, egress=False),
+            stdout=output,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            code = await asyncio.wait_for(process.wait(), CHECK_TIMEOUT_SEC)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return "the plugin's final check did not finish"
+    if code == 0:
+        return None
+    return f"the plugin's final check refused the report: {_tail(said, material)}"
+
+
+def sandboxed(
+    argv: list[str],
+    *,
+    home: Path,
+    env: dict[str, str],
+    launcher: Path,
+    egress: bool = True,
+) -> list[str]:
+    """*argv* as `sandbox do` runs it: egress on unless *egress* is False, HOME mounted
+    at the same path, and only *env* set (no metadata server or container env)."""
+    # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
+    # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
+    # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
+    # Review (PR 827), accepted risk: the agent holds the admin's credential with egress
+    # while reading launcher-written files; the principal accepted it as TM-30 in
+    # okf/architectures/security-threat-model.md until a proxy and metering exist.
+    flags = [
+        "do",
+        *(["--allow-egress"] if egress else []),
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        str(home),
+    ]
+    for key, value in env.items():
+        flags += ["--env", f"{key}={value}"]
+    return [str(launcher), *flags, "--", *argv]
+
+
+async def run_plugin(
+    order: PluginOrder,
+    *,
+    found: Plugin,
+    storage: ObjectStorage,
+    secret: str,
+    work: Path,
+    binary: Path,
+    launcher: Path = SANDBOX,
+    on_rotation: Callable[[str], Awaitable[None]] | None = None,
+) -> PluginResult:
+    """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
+    that HOME, and store its report."""
+    row = pinned_cli(order.cli)
+    if row is None or row.run is None:
+        raise ValueError(f"{order.cli} cannot run plugins")
+    skill = skill_reference_parts(order.skill)
+    if skill is None:
+        raise ValueError(f"not a skill reference: {order.skill!r}")
+    signin = secret if order.credential is CredentialKind.SIGNIN else None
+    home = make_home(work, row, signin)
+    logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
+    try:
+        skills = home / row.run.skills_dir
+        await storage.materialise_dir(skill[0], skills)
+        out = home / found.report.folder
+        out.mkdir()
+        env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+        command = [str(binary)]
+        if order.credential is CredentialKind.API_KEY:
+            if row.run.api_key_env is None:
+                raise ValueError(f"{order.cli} takes no API key")
+            key = home / _KEY_FILE
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(
+                os.open(key, flags, 0o600), "w", encoding="utf-8"
+            ) as out_key:
+                out_key.write(secret)
+            command = ["/bin/sh", "-c", _WITH_KEY, row.run.api_key_env, str(binary)]
+        prompt = found.instruction(
+            order.target,
+            list(order.target_ids),
+            model=order.model,
+            skill_dir=str(skills / skill[1]),
+            out=str(out),
+        )
+        argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
+        launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
+        # The CLI's output stays outside the mounted HOME, out of the agent's reach.
+        stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
+        with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+            process = await asyncio.create_subprocess_exec(
+                *launch, stdout=stdout, stderr=stderr
+            )
+            timeout = found.manifest.agent_timeout_sec
+            timed_out = False
+            try:
+                exit_code = await asyncio.wait_for(process.wait(), timeout)
+            except TimeoutError:
+                # Stopped, not returned: a refresh it made still goes back below.
+                # Review (PR 827), edge case: an agent outliving this kill writes only
+                # what it could before; rotated_signin judges the file, no report is
+                # read on this path, and the container exits once the result is out.
+                process.kill()
+                await process.wait()
+                exit_code, timed_out = -1, True
+        listing = listing_row(order.cli)
+        rotated = (
+            rotated_signin(listing, home, signin)
+            if signin is not None and listing is not None
+            else None
+        )
+        # The values a prompt-injected agent could print, before and after a refresh.
+        material = credential_material(secret, signin=signin is not None)
+        if rotated is not None:
+            material += credential_material(rotated, signin=True)
+        if rotated is not None and on_rotation is not None:
+            # A refresh the CLI made, judged as model listing judges one, goes back.
+            try:
+                await on_rotation(rotated)
+            except Exception as exc:
+                # A lost refresh costs a re-login; a lost report costs the run.
+                logger.warning(
+                    "refreshed sign-in not handed back: %s", type(exc).__name__
+                )
+        usage = parse_usage(stdout_path)
+        if timed_out:
+            return PluginResult(
+                exit_code=-1,
+                usage=usage,
+                error=f"the agent did not finish in {timeout}s",
+            )
+        if exit_code != 0:
+            return PluginResult(
+                exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
+            )
+        failed = await final_check(
+            found,
+            skill=skill,
+            home=home,
+            out=out,
+            env=env,
+            launcher=launcher,
+            logs=logs,
+            material=material,
+        )
+        if failed is not None:
+            return PluginResult(exit_code=0, usage=usage, error=failed)
+        try:
+            report = await store_report(found, out, storage, material)
+        except (ReportTooLarge, ReportWithheld) as exc:
+            return PluginResult(exit_code=0, usage=usage, error=str(exc))
+        # A clean exit with nothing written: what the agent last said is the reason.
+        error = last_message(stdout_path, material) if report is None else None
+        return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m ge_core.plugin_exec`: read the order, run it, write the result."""
+    parser = argparse.ArgumentParser(prog="ge-plugin-run")
+    parser.add_argument("--work", type=Path, default=WORK_DIR)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.gcp_batch.client import read_secret_version
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    order = PluginOrder.model_validate_json(os.environ.pop(ORDER_ENV))
+    root = plugins_root()
+    if root is None:
+        raise SystemExit("this image carries no plugins")
+    binary = shutil.which(order.cli)
+    if binary is None:
+        raise SystemExit(f"this image carries no {order.cli}")
+    found = ordered_plugin(order, root)
+    storage = GcsStorage(order.cas_bucket, project=order.cas_project)
+    named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
+
+    async def rotated(signin: str) -> None:
+        """Add the CLI's refreshed sign-in as a new version of the run's secret."""
+        from google.cloud import secretmanager
+
+        client = secretmanager.SecretManagerServiceClient()
+        try:
+            await asyncio.to_thread(
+                client.add_secret_version,
+                parent=order.secret_version.rsplit("/versions/", 1)[0],
+                payload=secretmanager.SecretPayload(data=signin.encode()),
+            )
+        finally:
+            client.transport.close()
+
+    async def _run() -> PluginResult:
+        """Run the order and write its result, whatever the CLI did."""
+        result = await run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=read_secret_version(order.secret_version),
+            work=args.work,
+            binary=Path(binary),
+            on_rotation=rotated,
+        )
+        await named.write(
+            result_name(order.analysis_id), result.model_dump_json().encode()
+        )
+        return result
+
+    result = asyncio.run(_run())
+    logger.info("plugin run %s exited %s", order.analysis_id, result.exit_code)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

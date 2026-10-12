@@ -9,3 +9,27 @@ class AnalysisTarget(StrEnum):
     ROUND = "round"
     RUN_GROUP = "run_group"
     JOBS = "jobs"
+
+
+class AnalysisStatus(StrEnum):
+    """Where an analysis stands: an upload is `ready` at once; a launched one is
+    `queued` until its run files the report, fails, or is cancelled."""
+
+    QUEUED = "queued"
+    READY = "ready"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+# Review (Sonnet, 2026-10-11), by design: Analyze is this plugin's own control, so the
+# button names it rather than picking a plugin by target kind. A second plugin ships its
+# own control and label; the plugin's settings and targets stay data in its manifest.
+ANALYZE_PLUGIN = "run-analysis"
+
+
+class PluginLaunch(StrEnum):
+    """Who may launch a plugin from the app (`plugin_settings.launch`)."""
+
+    EVERYONE = "everyone"
+    ADMINS = "admins"
+    OFF = "off"
