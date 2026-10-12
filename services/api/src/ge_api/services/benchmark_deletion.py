@@ -194,6 +194,7 @@ async def delete_benchmark(
     benchmark, _ = await _deletable(session, principal, benchmark_id)
     owner_id = benchmark.owner_id
     submitters = await _submitters(session, benchmark)
+    own_runs = set(await session.scalars(_job_ids(benchmark_id)))
     await session.commit()
     # The token is spent and checked first, so a refused confirm cancels nothing.
     outcome = await delete_owned_runs(
@@ -204,6 +205,7 @@ async def delete_benchmark(
         data_root=data_root,
         requested_by=principal.user_id,
         submitters=submitters,
+        within_job_ids=own_runs,
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]

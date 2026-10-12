@@ -458,3 +458,23 @@ async def test_a_regrade_someone_else_submitted_is_held_back_not_deleted(
     assert (done["outcome"], done["remaining"]) == ("archived", 2)
     purged = JobSubmission.purged_at
     assert await _column(session, purged, JobSubmission.job_id == regrade_id) is None
+
+
+async def test_another_benchmarks_preview_cannot_confirm_this_delete(
+    client, session, users
+) -> None:
+    """Review: a token frozen for another benchmark's runs is refused, and none of
+    those runs go."""
+    first, _, first_jobs = await _seeded(session)
+    second, _, _ = await _seeded(session)
+    first_ids = [job.job_id for job in first_jobs]
+    token = (await _preview(client, first)).json()["preview_token"]
+
+    refused = await _confirm(client, second, token)
+
+    assert refused.status_code == 409
+    purged = sa.select(JobSubmission.purged_at).where(
+        JobSubmission.job_id.in_(first_ids)
+    )
+    stamps = await session.scalars(purged.execution_options(populate_existing=True))
+    assert all(stamp is None for stamp in stamps)

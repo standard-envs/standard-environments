@@ -270,11 +270,12 @@ async def delete_owned_runs(
     expected_job_ids: set[UUID] | None = None,
     requested_by: str | None = None,
     submitters: Collection[str] = (),
+    within_job_ids: set[UUID] | None = None,
 ) -> dict:
     """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
     `expected_job_ids` refuses a preview that bound any other set of runs; the audit
-    names `requested_by` (default the owner) as who asked, and `submitters` widens
-    whose runs may go beyond the owner's."""
+    names `requested_by` (default the owner) as who asked, `submitters` widens whose
+    runs may go, and `within_job_ids` refuses a preview naming any run outside it."""
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -282,6 +283,8 @@ async def delete_owned_runs(
     ids = list(entry.job_ids)
     if expected_job_ids is not None and set(ids) != expected_job_ids:
         raise ValueError("the previewed runs changed; preview again")
+    if within_job_ids is not None and not set(ids) <= within_job_ids:
+        raise ValueError("the preview names runs from elsewhere; preview again")
     jobs = await _eligible(session, owner_id, ids, lock=True, submitters=submitters)
     fresh_jobs = await _eligible(session, owner_id, ids, submitters=submitters)
     if {job.job_id for job in fresh_jobs} != set(ids):
