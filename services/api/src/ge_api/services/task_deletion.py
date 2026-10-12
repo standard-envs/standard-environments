@@ -38,12 +38,13 @@ DELETABLE = frozenset({TaskVisibility.PRIVATE})
 CLEARED = (CustomBenchmarkTask, RunGroupTask, RepoImportTask)
 #: Cascading rows that mean someone else holds the version, so they refuse, not cascade.
 HELD_BY_OTHERS = frozenset({"access_grants", "listing_sample_tasks", "submissions"})
-#: Rows a cascade from the version or a removed run group takes, by table: the column
-#: naming whose row it is. Another person's row refuses the delete.
+#: Rows a cascade takes, by table: (column naming whose row it is, scope column), where
+#: `task_id` holds this version and `group_id` a group the delete removes.
 CASCADE_OWNERS = {
-    "mcp_intake": "submitted_by",
-    "analyses": "submitted_by",
-    "run_group_operator_retry_requests": "submitted_by",
+    "mcp_intake": ("submitted_by", "task_id"),
+    "run_group_attempt_retry_requests": ("submitted_by", "task_id"),
+    "analyses": ("submitted_by", "group_id"),
+    "run_group_operator_retry_requests": ("submitted_by", "group_id"),
 }
 #: Cascading rows that are the owner's own grants or attestations about the version.
 OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
@@ -110,23 +111,6 @@ async def _blockers(session: AsyncSession, task: Task) -> list[str]:
     return sorted(set(held))
 
 
-def _cascades() -> list[tuple[sa.Table, str, sa.Column]]:
-    """Each `CASCADE_OWNERS` table with the parent (`tasks` or `run_groups`) whose
-    delete takes its rows, and the referencing column."""
-    found = []
-    for table in Base.metadata.tables.values():
-        if table.name not in CASCADE_OWNERS:
-            continue
-        for fk in table.foreign_keys:
-            parent = fk.column.table.name
-            if parent in ("tasks", "run_groups") and fk.column.name in (
-                "task_id",
-                "group_id",
-            ):
-                found.append((table, parent, fk.parent))
-    return found
-
-
 async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[str]:
     """What other people hold of this version: their runs, trials, benchmarks, run
     groups, imports, MCP intakes, or rows on a group the delete would remove."""
@@ -159,10 +143,11 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
         .join(RepoSource, RepoSource.source_id == RepoImport.source_id)
         .where(RepoImportTask.task_id == task_id, RepoSource.owner_id != owner_id),
     }
-    for table, parent, column in _cascades():
-        match = column == task_id if parent == "tasks" else column.in_(sole)
-        person = table.c[CASCADE_OWNERS[table.name]]
-        checks[table.name] = sa.select(column).where(match, person != owner_id)
+    for name, (person, scope) in CASCADE_OWNERS.items():
+        table = Base.metadata.tables[name]
+        column = table.c[scope]
+        match = column == task_id if scope == "task_id" else column.in_(sole)
+        checks[name] = sa.select(column).where(match, table.c[person] != owner_id)
     held = []
     for label, query in checks.items():
         count = await session.scalar(

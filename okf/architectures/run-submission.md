@@ -944,11 +944,13 @@ block the delete, read from the schema's foreign keys (`_blocking_columns`), ref
 it by table name, as do `access_grants`, `listing_sample_tasks` and `submissions`, a
 queued or running run, and any job, trial, benchmark, run group, import or MCP intake
 of another person (`_others`). Rows a cascade would take are read from
-`CASCADE_OWNERS` (table to the column naming whose row it is: `mcp_intake`, and
-`analyses` and `run_group_operator_retry_requests` on a group the delete removes), and
-another person's row there refuses too. The owner's own `task_shares` grants and
-`task_owner_trusts` go with the version (`OWNERS_OWN`); a test fails when a new
-cascading table naming a person is in neither. A job that also ran another task's trial refuses too, since run
+`CASCADE_OWNERS` (table to the column naming whose row it is and its scope column:
+`mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
+`run_group_operator_retry_requests` by a group the delete removes), and another
+person's row there refuses too. The owner's own `task_shares` grants and
+`task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
+from `tasks` and `run_groups` at any depth and fails on a table naming a person that
+is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
 deleted. The confirm takes the task-identity lock and then the `tasks` row and its

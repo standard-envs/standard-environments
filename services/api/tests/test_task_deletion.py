@@ -36,7 +36,6 @@ from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services import owned_run_deletion, task_deletion
 from ge_api.services.task_deletion import (
     CASCADE_OWNERS,
-    CLEARED,
     HELD_BY_OTHERS,
     OWNERS_OWN,
     _blocking_columns,
@@ -725,25 +724,27 @@ _PERSON_COLUMNS = {
 
 
 def test_every_cascading_table_naming_a_person_is_classified() -> None:
-    """Security review (PR task-delete): a table cascading from a version or run group
-    that names a person fails here until CASCADE_OWNERS or OWNERS_OWN lists it."""
-    parents = {Base.metadata.tables["tasks"], Base.metadata.tables["run_groups"]}
-    skipped = {model.__tablename__ for model in CLEARED} | HELD_BY_OTHERS
-    unclassified = (
-        {
-            table.name
-            for table in Base.metadata.tables.values()
-            for fk in table.foreign_keys
-            if fk.column.table in parents
-            and (fk.ondelete or "").upper() == "CASCADE"
-            and table.name not in skipped
-            and _PERSON_COLUMNS & set(table.c.keys())
-        }
-        - set(CASCADE_OWNERS)
-        - OWNERS_OWN
-    )
+    """Security review (PR task-delete): any table a delete reaches by cascade, at any
+    depth, that names a person fails here until CASCADE_OWNERS or OWNERS_OWN has it."""
+    tables = Base.metadata.tables
+    reached: set[str] = set()
+    frontier = ["tasks", "run_groups"]
+    while frontier:
+        parent = frontier.pop()
+        for table in tables.values():
+            cascades = any(
+                fk.column.table.name == parent
+                and (fk.ondelete or "").upper() == "CASCADE"
+                for fk in table.foreign_keys
+            )
+            if cascades and table.name not in reached | {parent}:
+                reached.add(table.name)
+                # A held table refuses the delete, so nothing below it cascades.
+                if table.name not in HELD_BY_OTHERS:
+                    frontier.append(table.name)
+    naming = {name for name in reached if _PERSON_COLUMNS & set(tables[name].c.keys())}
 
-    assert unclassified == set()
+    assert naming - set(CASCADE_OWNERS) - OWNERS_OWN - HELD_BY_OTHERS == set()
 
 
 async def test_the_groups_a_delete_removes_are_locked_before_its_last_check(
