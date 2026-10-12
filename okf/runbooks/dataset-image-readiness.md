@@ -194,7 +194,7 @@ image with no recorded digest, an admin's submission starts the publish and the 
 created `PENDING` on `docker` with the same wait. The held row keeps the images its
 submit already froze or pinned, and the worker's remap adds only the refs the job does
 not have. Refused as before, without a publish: a ref bound to the task version without
-a digest, ambiguous bindings, a Compose `pull_policy`, a non-admin, and a deployment with
+a digest, ambiguous bindings, a Compose `pull_policy` that re-pulls (not on a service of an on-demand task that has a `build:` section: the platform's build overlay resets `build` and sets `pull_policy: never` there, 2026-10-12), a non-admin, and a deployment with
 no publisher; the refusal now names `ge-ingest dataset-images publish <org>` and why a
 start failed.
 A Docker run group starts the publish only after every task resolved, so a later task's
