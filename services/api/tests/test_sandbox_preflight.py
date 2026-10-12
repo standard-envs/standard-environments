@@ -1152,7 +1152,7 @@ async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
         settings=Settings(),
         tasks=[task],
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
-        storage=object(),
+        storage=SimpleNamespace(is_transient=lambda error: False),
     )
 
     assert resolved == [("docker", {})]
