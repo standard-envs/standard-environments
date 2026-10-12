@@ -3,6 +3,7 @@ and the manifests the loader refuses."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,10 @@ async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> No
     from ge_core.run_plugins import publish_skill
 
     store = LocalFileStorage(tmp_path / "cas")
-    found = plugin("run-analysis", REPO_PLUGINS)
+    # A copy, so the compiled folder this test plants never lands in the checkout.
+    copied = tmp_path / "plugins"
+    shutil.copytree(REPO_PLUGINS / "run-analysis", copied / "run-analysis")
+    found = plugin("run-analysis", copied)
     (found.folder / "src" / "scripts" / "__pycache__").mkdir(exist_ok=True)
     reference = await publish_skill(found, store)
 
