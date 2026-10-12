@@ -960,7 +960,10 @@ the API answers 503 "Can't reach task storage right now; retry in a moment." ins
 of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
 lane's admission view (`sandbox._enter_view`), the continuation `task.toml` read
 (`continuation.read_task_continuation`), a Skill2Env creation's receipt
-(`skill2env.runnable_generated_tasks`) and `POST /tasks/{id}/trust`'s view. Ingest now stores layered by default, uploads included,
+(`skill2env.runnable_generated_tasks`), a regrade's `task.toml`
+(`regrade.stored_task_regrade_reasons`, for `retry-grading` and a run group's Regrade)
+and `POST /tasks/{id}/trust`'s view. The trial page reads the same regrade policy and
+still renders, marking eligibility temporarily unavailable. Ingest now stores layered by default, uploads included,
 and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
 upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
 multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz

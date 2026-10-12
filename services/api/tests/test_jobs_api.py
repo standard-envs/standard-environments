@@ -3350,6 +3350,35 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     )
 
 
+async def test_trial_detail_survives_an_unreachable_task_store(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Review (PR 846): the regrade read now raises the store outage for submits; the
+    trial page still renders with eligibility marked temporarily unavailable."""
+    import requests
+    from google.auth.exceptions import TransportError
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="store-unreachable"
+    )
+
+    async def unreachable(*_args):
+        """The store's token refresh lost its route."""
+        raise TransportError(requests.exceptions.ConnectionError("No route to host"))
+
+    monkeypatch.setattr("ge_api.services.regrade.read_bundle_files", unreachable)
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert (
+        detail.json()["grading_retry_reason"]
+        == "grading retry eligibility is temporarily unavailable"
+    )
+
+
 async def test_trial_detail_survives_unavailable_regrade_eligibility(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:

@@ -143,3 +143,21 @@ async def test_a_generated_tasks_evidence_read_cannot_reach_task_storage(
             object(),
             [(task_id, digest)],  # type: ignore[arg-type]
         )
+
+
+async def test_a_regrade_submit_cannot_reach_task_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 846): a regrade's task.toml read raised its catch-all instead of the
+    outage, so a regrade submit never answered 503."""
+    from ge_api.services import regrade
+
+    async def unreachable(*_args):
+        """The read's view open fails."""
+        raise _dropped()
+
+    monkeypatch.setattr(regrade, "read_bundle_files", unreachable)
+    task = SimpleNamespace(archive_digest="sha256:" + "e" * 64)
+
+    with pytest.raises(TaskStorageUnreachable):
+        await regrade.stored_task_regrade_reasons(task, storage=object())  # type: ignore[arg-type]
