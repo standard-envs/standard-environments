@@ -69,19 +69,23 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
         if pinned is not None and pinned.signin_refusal:
             row["signin_refusal"] = pinned.signin_refusal
         artifact: Mapping[str, Any] = newest.artifact
-        row["artifacts"] = {
-            IMAGE_PLATFORM: {
-                key: str(artifact[key]) for key in ("url", "digest", "member")
-            }
+        baked: dict[str, Any] = {
+            key: str(artifact[key]) for key in ("url", "digest", "member")
         }
+        if artifact.get("helpers"):
+            baked["helpers"] = [str(helper) for helper in artifact["helpers"]]
+        row["artifacts"] = {IMAGE_PLATFORM: baked}
         rows.append(row)
     return rows
 
 
 def _value(value: object) -> str:
-    """A TOML value: a basic string (JSON's escapes are TOML's) or an inline table."""
+    """A TOML value: a basic string (JSON's escapes are TOML's), an inline table or
+    an array."""
     if isinstance(value, Mapping):
         return "{ " + ", ".join(f"{k} = {_value(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(_value(item) for item in value) + "]"
     return json.dumps(str(value))
 
 

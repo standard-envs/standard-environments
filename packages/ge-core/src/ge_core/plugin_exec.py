@@ -11,7 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -24,6 +24,7 @@ from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manife
 from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, file_entry, plugin, plugins_root
+from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,21 @@ def last_message(events: Path) -> str | None:
     if said is None:
         return None
     data = said.encode()
+    if _holds_credential([data]):
+        return WITHHELD
     return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
+
+
+#: Shown in place of a CLI's words that hold a credential shape anywhere.
+WITHHELD = "the plugin's CLI output looked like it held a credential; it is not shown"
+
+
+def _holds_credential(chunks: Iterable[bytes]) -> bool:
+    """Whether the whole text, not only the kept tail, holds a credential shape."""
+    scan = LeakScan("plugin-error", platform_key(DEFAULT_KEY_PREFIX))
+    for chunk in chunks:
+        scan.feed(chunk)
+    return scan.close()
 
 
 def _cut(data: bytes, *, whole: bool) -> str:
@@ -149,9 +164,12 @@ def _cut(data: bytes, *, whole: bool) -> str:
 
 
 def _tail(path: Path) -> str:
-    """The last `ERROR_TAIL_BYTES` of *path*, read from the end."""
+    """The last `ERROR_TAIL_BYTES` of *path*, read from the end, once the whole file
+    is checked for a credential."""
     size = path.stat().st_size
     with path.open("rb") as handle:
+        if _holds_credential(iter(lambda: handle.read(1024 * 1024), b"")):
+            return WITHHELD
         handle.seek(max(0, size - ERROR_TAIL_BYTES))
         return _cut(handle.read(), whole=size <= ERROR_TAIL_BYTES)
 

@@ -80,11 +80,13 @@ class RunsInHome(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Artifact:
-    """One platform's release archive: its url, its digest, and the binary inside."""
+    """One platform's release archive: its url, its digest, the binary inside, and
+    other members the binary needs beside it."""
 
     url: str
     digest: str
     member: str
+    helpers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,10 +142,16 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         c in "0123456789abcdef" for c in hexdigest
     ):
         raise ValueError(f"{cli} {target}: digest must be sha256:<hex> or sha512:<hex>")
-    parts = PurePosixPath(member).parts
-    if not member or member.startswith("/") or ".." in parts:
-        raise ValueError(f"{cli} {target}: member must be a path inside the archive")
-    return Artifact(url=url, digest=digest, member=member)
+    helpers = raw.get("helpers", [])
+    if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
+        raise ValueError(f"{cli} {target}: helpers must be a list of members")
+    for path in (member, *helpers):
+        parts = PurePosixPath(path).parts
+        if not path or path.startswith("/") or ".." in parts:
+            raise ValueError(
+                f"{cli} {target}: member must be a path inside the archive"
+            )
+    return Artifact(url=url, digest=digest, member=member, helpers=tuple(helpers))
 
 
 def _run(cli: str, raw: object) -> PluginRun | None:
@@ -284,23 +292,35 @@ def install(
         binary, marker = dest / row.name, dest / f".{row.name}.digest"
         recorded = marker.read_text().split() if marker.is_file() else []
         current = recorded[:1] == [artifact.digest] and len(recorded) == 2
-        if current and _matches(binary, f"sha256:{recorded[1]}"):
+        helpers = [dest / PurePosixPath(h).name for h in artifact.helpers]
+        if (
+            current
+            and _matches(binary, f"sha256:{recorded[1]}")
+            and all(h.is_file() for h in helpers)
+        ):
             installed.append(binary)
             continue
         archive = _archive(artifact, cache, fetch)
-        partial = dest / f".{row.name}.part"
         with tarfile.open(archive, "r:gz") as tar:
-            member = tar.getmember(artifact.member)
-            source = tar.extractfile(member) if member.isfile() else None
-            if source is None:
-                raise DigestMismatch(f"{artifact.member} is not a file in the archive")
-            with source, partial.open("wb") as out:
-                shutil.copyfileobj(source, out, 1024 * 1024)
-        partial.chmod(0o755)
-        partial.replace(binary)
+            for helper, path in zip(artifact.helpers, helpers, strict=True):
+                _extract(tar, helper, path)
+            _extract(tar, artifact.member, binary)
         marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
         installed.append(binary)
     return installed
+
+
+def _extract(tar: tarfile.TarFile, name: str, path: Path) -> None:
+    """Write the regular file *name* of *tar* to *path* at 0755, via a partial file."""
+    member = tar.getmember(name)
+    source = tar.extractfile(member) if member.isfile() else None
+    if source is None:
+        raise DigestMismatch(f"{name} is not a file in the archive")
+    partial = path.with_name(f".{path.name}.part")
+    with source, partial.open("wb") as out:
+        shutil.copyfileobj(source, out, 1024 * 1024)
+    partial.chmod(0o755)
+    partial.replace(path)
 
 
 def _mkdir_private(path: Path) -> None:

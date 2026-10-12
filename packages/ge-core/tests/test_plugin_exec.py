@@ -474,7 +474,8 @@ def test_a_cut_message_drops_the_token_it_cut_through(tmp_path: Path) -> None:
     credential check cannot recognise, so the cut drops the partial token."""
     from ge_core.plugin_exec import ERROR_TAIL_BYTES, last_message
 
-    secret = "sk-ant-api03-" + "Q" * 80
+    # A shape no scanner knows: the cut alone must keep its fragment out.
+    secret = "zz-" + "Q" * 80
     filler = "x " * ERROR_TAIL_BYTES
     text = f"{secret} {filler[: ERROR_TAIL_BYTES - 40]}done"
     events = tmp_path / "events.jsonl"
@@ -485,3 +486,20 @@ def test_a_cut_message_drops_the_token_it_cut_through(tmp_path: Path) -> None:
 
     assert said is not None and said.endswith("done")
     assert "QQQQ" not in said
+
+
+def test_a_message_is_checked_whole_before_it_is_cut(tmp_path: Path) -> None:
+    """A PEM key's BEGIN line before the cut would leave its body lines after it, which
+    no shape matches; the whole message is checked first and withheld."""
+    from ge_core.plugin_exec import ERROR_TAIL_BYTES, last_message
+
+    body = "\n".join("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" * 2 for _ in range(150))
+    text = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\ndone"
+    assert len(text.encode()) > ERROR_TAIL_BYTES
+    events = tmp_path / "events.jsonl"
+    item = {"id": "i0", "type": "agent_message", "text": text}
+    events.write_text(json.dumps({"type": "item.completed", "item": item}) + "\n")
+
+    said = last_message(events)
+
+    assert said is not None and "MIIEvQ" not in said

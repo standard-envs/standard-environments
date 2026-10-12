@@ -201,6 +201,42 @@ def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
     assert (tmp_path / "b" / "fakecli").read_bytes() == b"#!/bin/sh\n"
 
 
+def test_a_rows_helpers_install_beside_its_binary(tmp_path: Path) -> None:
+    """codex 0.162 runs its shell tool through `codex-code-mode-host`, which it finds
+    next to itself; a row's helpers come from the same archive and land beside it."""
+    vendor = "package/vendor/x86_64-unknown-linux-musl/bin"
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, body in (
+            ("codex", b"#!/bin/sh\n"),
+            ("codex-code-mode-host", b"host"),
+        ):
+            info = tarfile.TarInfo(f"{vendor}/{name}")
+            info.size, info.mode = len(body), 0o755
+            tar.addfile(info, io.BytesIO(body))
+    blob = buffer.getvalue()
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        f'[[cli]]\nname = "codex"\nversion = "1.0.0"\n[cli.artifacts.{TARGET}]\n'
+        'url = "https://example.invalid/codex.tar.gz"\n'
+        f'digest = "sha256:{hashlib.sha256(blob).hexdigest()}"\n'
+        f'member = "{vendor}/codex"\nhelpers = ["{vendor}/codex-code-mode-host"]\n'
+    )
+    dest = tmp_path / "bin"
+
+    install(
+        load_rows(path),
+        dest,
+        cache=tmp_path / "cache",
+        target=TARGET,
+        fetch=_fetcher({"codex": blob}, []),
+    )
+
+    helper = dest / "codex-code-mode-host"
+    assert helper.read_bytes() == b"host"
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o755
+
+
 def test_a_new_row_installs_with_no_other_edit(tmp_path: Path) -> None:
     """Adding a CLI is a row: three rows install three binaries through one call."""
     archives = {
