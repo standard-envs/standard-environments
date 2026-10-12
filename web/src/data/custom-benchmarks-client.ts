@@ -249,6 +249,7 @@ const deletionPreviewSchema = z.object({
   preview_token: z.string(),
   expires_at: z.string().datetime({ offset: true }),
   deletable: z.number().int(),
+  later: z.number().int(),
   still_running: z.number().int(),
   held_back: z.number().int(),
   last_activity_at: z.string().datetime({ offset: true }),
@@ -272,10 +273,11 @@ const deletionResultSchema = z.object({
   deleted_job_ids: z.array(z.string()),
   failed_job_ids: z.array(z.string()),
   remaining: z.number().int(),
-  benchmark_deleted: z.boolean(),
+  outcome: z.enum(["deleted", "archived", "kept"]),
 });
 
-/** Deletes the previewed runs; the benchmark goes once none of its runs is left. */
+/** Deletes the previewed runs; the benchmark goes once none of its runs is left,
+    is archived while some remain, or is kept if it stopped being deletable. */
 export async function deleteCustomBenchmark(
   benchmarkId: string,
   previewToken: string,

@@ -1381,10 +1381,12 @@ it("has no Prompts tab without a repository", async () => {
   expect(screen.queryByRole("tab", { name: "Prompts" })).not.toBeInTheDocument();
 });
 
+/** A delete preview as the API returns it, with `overrides` applied. */
 const deletionPreview = (overrides: Partial<customBenchmarksApi.BenchmarkDeletionPreview> = {}) => ({
   preview_token: "token",
   expires_at: "2099-10-12T12:10:00Z",
   deletable: 3,
+  later: 0,
   still_running: 0,
   held_back: 0,
   last_activity_at: "2026-10-12T12:00:00Z",
@@ -1398,7 +1400,7 @@ it("deletes the benchmark with its runs after naming how many go", async () => {
     deleted_job_ids: ["a", "b", "c"],
     failed_job_ids: [],
     remaining: 0,
-    benchmark_deleted: true,
+    outcome: "deleted" as const,
   });
   const user = userEvent.setup();
 
@@ -1420,7 +1422,7 @@ it("says how many runs remain when some were still running", async () => {
     deleted_job_ids: ["a", "b"],
     failed_job_ids: [],
     remaining: 1,
-    benchmark_deleted: false,
+    outcome: "archived" as const,
   });
   const user = userEvent.setup();
 
@@ -1442,7 +1444,7 @@ it("leaves the page at once even though the deleted benchmark no longer reads", 
     deleted_job_ids: [],
     failed_job_ids: [],
     remaining: 0,
-    benchmark_deleted: true,
+    outcome: "deleted" as const,
   });
   const user = userEvent.setup();
 
@@ -1452,4 +1454,55 @@ it("leaves the page at once even though the deleted benchmark no longer reads", 
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
+});
+
+it("names runs past the cap that a later delete takes", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(
+    deletionPreview({ deletable: 200, later: 150 }),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+
+  expect(await screen.findByText(/Delete it and 200 runs; 150 more in a later delete/)).toBeInTheDocument();
+});
+
+it("says the benchmark was kept when it stopped being deletable mid-delete", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(deletionPreview());
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: ["a"],
+    failed_job_ids: [],
+    remaining: 0,
+    outcome: "kept",
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
+  expect(screen.queryByText(/still to remove/)).toBeNull();
+  expect(routerPush).not.toHaveBeenCalled();
+});
+
+it("drops a refused confirm's spent token so the next click previews again", async () => {
+  serve([member(1)]);
+  const preview = vi
+    .spyOn(customBenchmarksApi, "previewBenchmarkDeletion")
+    .mockResolvedValue(deletionPreview());
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockRejectedValue(
+    new Error("deletion preview expired; preview again"),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  expect(preview).toHaveBeenCalledTimes(2);
 });

@@ -210,7 +210,7 @@ function CustomBenchmarkDetailView({
           queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) }),
         ]);
       setDeletion(null);
-      if (result.benchmark_deleted) {
+      if (result.outcome === "deleted") {
         // A deleted benchmark no longer reads, so the page leaves before the lists reread.
         queryClient.removeQueries({ queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId) });
         if (mounted.current) router.push("/tasks");
@@ -219,10 +219,14 @@ function CustomBenchmarkDetailView({
       }
       await reread();
       setDeleteNote(
-        `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
-          "the benchmark is archived until then. Delete again once they finish.",
+        result.outcome === "kept"
+          ? "Its runs were deleted, but the benchmark changed meanwhile and was kept."
+          : `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
+              "the benchmark is archived until then. Delete again once they finish.",
       );
     } catch (error) {
+      // The confirm spends its preview token, so a refused one needs a fresh preview.
+      setDeletion(null);
       setActionError(errorText(error, "Delete failed"));
     } finally {
       setBusy(false);
@@ -289,6 +293,7 @@ function CustomBenchmarkDetailView({
                 <>
                   <span className="font-mono text-[11px] text-muted">
                     Delete it and {deletion.deletable} run{deletion.deletable === 1 ? "" : "s"}
+                    {deletion.later > 0 ? `; ${deletion.later} more in a later delete` : ""}
                     {deletion.still_running > 0 ? `; ${deletion.still_running} still running` : ""}
                     {deletion.held_back > 0 ? `; ${deletion.held_back} held back` : ""}?
                   </span>
