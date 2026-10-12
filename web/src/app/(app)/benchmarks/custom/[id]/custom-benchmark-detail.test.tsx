@@ -1380,3 +1380,55 @@ it("has no Prompts tab without a repository", async () => {
   await screen.findByRole("tab", { name: "Run scores" });
   expect(screen.queryByRole("tab", { name: "Prompts" })).not.toBeInTheDocument();
 });
+
+const deletionPreview = (overrides: Partial<customBenchmarksApi.BenchmarkDeletionPreview> = {}) => ({
+  preview_token: "token",
+  expires_at: "2099-10-12T12:10:00Z",
+  deletable: 3,
+  still_running: 0,
+  held_back: 0,
+  last_activity_at: "2026-10-12T12:00:00Z",
+  ...overrides,
+});
+
+it("deletes the benchmark with its runs after naming how many go", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(deletionPreview());
+  const remove = vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: ["a", "b", "c"],
+    failed_job_ids: [],
+    remaining: 0,
+    benchmark_deleted: true,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  expect(await screen.findByText(/Delete it and 3 runs/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+
+  expect(remove).toHaveBeenCalledWith(expect.any(String), "token");
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
+});
+
+it("says how many runs remain when some were still running", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(
+    deletionPreview({ deletable: 2, still_running: 1 }),
+  );
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: ["a", "b"],
+    failed_job_ids: [],
+    remaining: 1,
+    benchmark_deleted: false,
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  expect(await screen.findByText(/1 still running/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText(/1 run still to remove/)).toBeInTheDocument();
+  expect(routerPush).not.toHaveBeenCalled();
+});

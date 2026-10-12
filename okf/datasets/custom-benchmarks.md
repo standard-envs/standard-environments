@@ -410,6 +410,17 @@ the whole comparison, linked again (run-submission.md). A group launched before 
 column existed, or whose stored launch the launch form no longer accepts, is refused
 (409). The per-task grid of rounds is not built: Run scores below is the scores read.
 
+## Deleting a benchmark
+
+`POST /custom-benchmarks/{id}/delete/preview` then `POST /custom-benchmarks/{id}/delete` (`services/benchmark_deletion.py`) delete a benchmark and every run launched from it, graded runs included; task versions, drafts, forks and the connected repository stay. The principal set these rules on 2026-10-12 (plan `2026-10-12-delete-custom-benchmark-plan.md`):
+
+- Who may delete (`can_delete`): the owner deletes a private benchmark; an admin deletes someone else's private one only after 30 days with no edit and no run group (`ABANDONED_AFTER`, `last_activity`); a public benchmark only an admin deletes. Anyone else gets 404, as on archive.
+- What goes: the benchmark's jobs (its run groups' `run_group_jobs` and attempt executions) are deleted through the owner run deletion (`owned_run_deletion.delete_owned_runs`) in rounds of up to 200, with that path's guards and audit rows; job rows stay as `purged_at` tombstones.
+- Runs still going: the confirm first cancels each run group (`cancel_run_group`), which stops unstarted and failed runs; a run already under way finishes first. While any run is left, the benchmark is archived instead of deleted and the reply names how many remain; a later delete finishes it, archived benchmarks included.
+- When nothing is left, the run groups and the benchmark row are deleted; members, its prompt workspace and its repository link cascade.
+
+The detail page shows Delete… to anyone who can write, archived or not: the preview names how many runs go, how many are still running and how many are held back, then Delete confirms.
+
 ## Run scores
 
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)

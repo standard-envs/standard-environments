@@ -245,6 +245,49 @@ export async function archiveCustomBenchmark(
   );
 }
 
+const deletionPreviewSchema = z.object({
+  preview_token: z.string(),
+  expires_at: z.string().datetime({ offset: true }),
+  deletable: z.number().int(),
+  still_running: z.number().int(),
+  held_back: z.number().int(),
+  last_activity_at: z.string().datetime({ offset: true }),
+});
+
+/** What one delete confirmation removes, and what waits for a later round. */
+export type BenchmarkDeletionPreview = z.infer<typeof deletionPreviewSchema>;
+
+/** Previews deleting a benchmark with its runs; nothing changes until confirmed. */
+export async function previewBenchmarkDeletion(
+  benchmarkId: string,
+): Promise<BenchmarkDeletionPreview> {
+  return deletionPreviewSchema.parse(
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/delete/preview`, {
+      method: "POST",
+    }),
+  );
+}
+
+const deletionResultSchema = z.object({
+  deleted_job_ids: z.array(z.string()),
+  failed_job_ids: z.array(z.string()),
+  remaining: z.number().int(),
+  benchmark_deleted: z.boolean(),
+});
+
+/** Deletes the previewed runs; the benchmark goes once none of its runs is left. */
+export async function deleteCustomBenchmark(
+  benchmarkId: string,
+  previewToken: string,
+): Promise<z.infer<typeof deletionResultSchema>> {
+  return deletionResultSchema.parse(
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/delete`, {
+      method: "POST",
+      body: JSON.stringify({ preview_token: previewToken }),
+    }),
+  );
+}
+
 /* ── members ───────────────────────────────────────────────────────────── */
 
 const memberPageWireSchema = z.object({

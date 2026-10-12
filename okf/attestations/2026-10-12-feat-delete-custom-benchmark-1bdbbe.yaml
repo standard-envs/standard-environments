@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T19:19:24Z"
+  kind: reread
+  status: pass
+  method: "Wrote and read the new Deleting a benchmark section against services/benchmark_deletion.py (can_delete, last_activity, preview_benchmark_deletion, delete_benchmark), routers/custom_benchmarks.py delete routes, owned_run_deletion.delete_owned_runs and run_groups.cancel_run_group, and test_custom_benchmark_delete_api.py. Other sections not re-read."
+  details: "Adds the delete flow and the principal's D1-D9 rules."
