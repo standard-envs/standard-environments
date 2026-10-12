@@ -37,7 +37,7 @@ from ge_core.scrubber import (
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
-# Seen on 1.97.0, still in the 1.99.4 source: delete -> "Model with id=<x> not
+# Seen on 1.97.0, still in the 1.100.4 source: delete -> "Model with id=<x> not
 # found in db", update -> "Authentication Error, model not found".
 #: The model_info fields a sync must land for admission to stay fresh (420).
 _PRICING_INFO_KEYS = (
@@ -705,7 +705,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_key_response(response: httpx.Response) -> bool:
-        # Pinned LiteLLM 1.99.4 contract: key_management_endpoints.py:4214.
+        # Pinned LiteLLM 1.100.4 contract: key_management_endpoints' "No keys found".
         if response.status_code != 404:
             return False
         try:
@@ -720,7 +720,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_saved_not_live_response(response: httpx.Response) -> bool:
-        """LiteLLM's reload-degraded 500 (1.99.4 model_management_endpoints.py:2363):
+        """LiteLLM's reload-degraded 500 (1.100.4 model_management_endpoints.py):
         the DB write is durable, and only the handling pod's reload lagged."""
         if response.status_code != 500:
             return False
@@ -735,7 +735,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_model_response(response: httpx.Response) -> bool:
-        # Pinned LiteLLM 1.99.4 renders delete_model's refusal as
+        # Pinned LiteLLM 1.100.4 renders delete_model's refusal as
         # {"error": {"message": "{'error': 'Model with id=… not found in db'}"}}.
         if response.status_code not in (400, 404):
             return False
