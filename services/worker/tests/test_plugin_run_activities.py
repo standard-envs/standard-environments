@@ -713,6 +713,39 @@ async def test_an_unclaimed_run_in_flight_at_the_upgrade_still_launches(
     assert launched.execution and len(jobs.runs) == 1
 
 
+async def test_two_stacks_launching_one_unclaimed_run_launch_it_once(
+    sessions, store, tmp_path
+) -> None:
+    """Codex (PR 888): workflows two stacks started before the migration both reach
+    launch; the first claims the row under its lock and the second launches nothing."""
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(deployment=None, producer="run-analysis@0.3.0")
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    stacks = [
+        PluginRunActivities(
+            _deps(sessions, store, tmp_path, jobs, secrets), deployment=name
+        )
+        for name in ("prod", "local-djb")
+    ]
+
+    first = await stacks[0].launch(str(analysis_id), "cas:x/y")
+    second = await stacks[1].launch(str(analysis_id), "cas:x/y")
+
+    async with sessions() as session:
+        owner = (await session.get(Analysis, analysis_id)).deployment
+    assert (bool(first.execution), second.execution, len(jobs.runs), owner) == (
+        True,
+        "",
+        1,
+        "prod",
+    )
+
+
 async def test_a_stack_with_no_plugin_job_fails_only_its_own_queued_runs(
     sessions, store
 ) -> None:

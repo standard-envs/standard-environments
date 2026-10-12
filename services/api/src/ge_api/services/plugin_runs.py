@@ -371,9 +371,14 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
-            Analysis.deployment == current_deployment(),
+            # An unstamped match from an older API is adopted, not launched again.
+            sa.or_(
+                Analysis.deployment == current_deployment(),
+                Analysis.deployment.is_(None),
+            ),
         )
         .order_by(Analysis.created_at.desc())
+        .with_for_update()
     )
     rows = list(candidates)
     if not rows:
@@ -387,7 +392,10 @@ async def _active_launch(
     for analysis_id, job_id in links:
         jobs[analysis_id].add(job_id)
     wanted = set(spec.job_ids)
-    return next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    if match is not None and match.deployment is None:
+        match.deployment = current_deployment()  # this stack's worker now starts it
+    return match
 
 
 async def plugin_settings(

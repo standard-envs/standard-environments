@@ -219,6 +219,27 @@ async def test_another_stacks_queued_run_does_not_stand_in_for_a_launch_here(
     assert row is not None and row.deployment == "local-djb"
 
 
+async def test_a_relaunch_adopts_the_unstamped_run_an_older_api_queued(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 888): a run the old API queued has no stamp; launching the same target
+    again on the new API returns it, stamped here, instead of queuing a second."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    first = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(first))
+    assert row is not None
+    row.deployment = None
+    await session.flush()
+    _stack(monkeypatch, "local-djb")
+
+    again = await _launch(client, group_id=group_id)
+
+    assert again.json()["analysis_id"] == first
+    await session.refresh(row)
+    assert row.deployment == "local-djb"
+
+
 async def test_refused_launches_create_nothing(client, session, users) -> None:
     """Not set up or admins only: each refusal names its code and queues nothing."""
     group_id = (await _custom_run_group(session, OWNER)).group_id

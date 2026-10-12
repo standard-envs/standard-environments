@@ -178,11 +178,13 @@ class PluginRunActivities:
 
     def _owns(self, analysis: Analysis | None) -> TypeGuard[Analysis]:
         """Whether *analysis* is queued and this stack's to run; an unclaimed row from
-        an older API is anyone's, so a workflow already running it is not cancelled."""
+        an older API becomes this stack's here (the caller holds its row lock)."""
+        if analysis is not None and analysis.deployment is None:
+            analysis.deployment = self._deployment
         return (
             analysis is not None
             and analysis.status == AnalysisStatus.QUEUED
-            and analysis.deployment in (None, self._deployment)
+            and analysis.deployment == self._deployment
         )
 
     def _unstarted(self) -> tuple[sa.ColumnElement[bool], ...]:
@@ -258,7 +260,9 @@ class PluginRunActivities:
         analysis is no longer queued."""
         deps = self._ready()
         async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
+            analysis = await session.get(
+                Analysis, UUID(analysis_id), with_for_update=True
+            )
             if not self._owns(analysis):
                 return ""
             found = _plugin(analysis)
@@ -289,7 +293,9 @@ class PluginRunActivities:
         an empty `Launched` when the analysis was cancelled meanwhile."""
         deps = self._ready()
         async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
+            analysis = await session.get(
+                Analysis, UUID(analysis_id), with_for_update=True
+            )
             if not self._owns(analysis):
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
