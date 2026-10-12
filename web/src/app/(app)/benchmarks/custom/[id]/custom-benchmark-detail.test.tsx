@@ -187,6 +187,36 @@ it("retries a failed delete with a fresh preview, since the first token is spent
   expect(remove).toHaveBeenLastCalledWith(member(1).task.id, "token-2");
 });
 
+it("keeps a dismissed delete closed when its slow preview arrives", async () => {
+  // Review (PR task-delete): Keep during a slow preview was undone when it resolved.
+  serve([member(1)]);
+  let answer: (preview: customBenchmarksApi.TaskDeletionPreview) => void = () => {};
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete task-1-fork" }));
+  await user.click(await screen.findByRole("button", { name: "Keep" }));
+  answer({
+    name: "dev-contributor/task-1-fork",
+    version: 1,
+    runCount: 2,
+    trialCount: 2,
+    benchmarkCount: 1,
+    runGroupCount: 1,
+    previewToken: "token-1",
+  });
+
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Delete task-1-fork" })).toBeEnabled(),
+  );
+  expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
+});
+
 it("shows why a task version cannot be deleted, and Keep closes it", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockRejectedValue(

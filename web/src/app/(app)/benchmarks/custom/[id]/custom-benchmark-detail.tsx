@@ -544,11 +544,15 @@ function MemberTable({
   /** Counts what deleting *taskId*'s version removes, for the row's confirm. */
   async function previewDelete(taskId: string) {
     setConfirmRemove(null);
-    setDeleting({ taskId, busy: true });
+    const pending = { taskId, busy: true };
+    setDeleting(pending);
+    // Applied only while this request is still the open one: Keep or another row wins.
+    const settle = (next: typeof deleting) =>
+      setDeleting((current) => (current === pending ? next : current));
     try {
-      setDeleting({ taskId, preview: await previewTaskDeletion(taskId), busy: false });
+      settle({ taskId, preview: await previewTaskDeletion(taskId), busy: false });
     } catch (error) {
-      setDeleting({ taskId, error: errorText(error, "Delete preview failed"), busy: false });
+      settle({ taskId, error: errorText(error, "Delete preview failed"), busy: false });
     }
   }
 

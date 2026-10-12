@@ -31,11 +31,14 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialReward,
+    ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services import owned_run_deletion, task_deletion
+from ge_api.services.gate import GATE_KIND
 from ge_api.services.task_deletion import (
     CASCADE_OWNERS,
+    CLEARED,
     HELD_BY_OTHERS,
     OWNERS_OWN,
     _blocking_columns,
@@ -728,7 +731,7 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
     depth, that names a person fails here until CASCADE_OWNERS or OWNERS_OWN has it."""
     tables = Base.metadata.tables
     reached: set[str] = set()
-    frontier = ["tasks", "run_groups"]
+    frontier = ["tasks", "run_groups", *(model.__tablename__ for model in CLEARED)]
     while frontier:
         parent = frontier.pop()
         for table in tables.values():
@@ -776,3 +779,101 @@ async def test_the_groups_a_delete_removes_are_locked_before_its_last_check(
         if "FROM run_groups" in sql and "FOR UPDATE" in sql
     )
     assert any("FROM analyses" in sql for sql in statements[locked:])
+
+
+async def test_an_analysis_whose_author_was_deleted_is_not_the_owners(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): a deleted author leaves `submitted_by` NULL, which a
+    plain != never matched, so the group's analysis went by cascade."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    group_id = await session.scalar(
+        sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
+    )
+    session.add(
+        Analysis(
+            target_kind="run_group",
+            group_id=group_id,
+            manifest_digest=_digest("orphaned-analysis"),
+            file_count=1,
+            unpacked_bytes=1,
+            producer="run-analysis",
+            submitted_by=None,
+        )
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "1 of other people's analyses" in response.json()["detail"]
+
+
+async def test_a_live_validity_gate_run_blocks_the_delete(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): a gate job records its task only on its gate row, so
+    a queued one passed admission and lost its subject by cascade."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    gate = JobSubmission(
+        submitted_by=OWNER,
+        kind=GATE_KIND,
+        status=RunStatus.RUNNING,
+        environment="docker",
+        harbor_job_config={},
+    )
+    session.add(gate)
+    await session.flush()
+    session.add(
+        ValidityGateRun(job_id=gate.job_id, task_id=task_id, digest=task.digest)
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "validity gate run" in response.json()["detail"]
+
+
+async def test_a_benchmark_that_loses_the_member_records_the_change(
+    client, session, users
+) -> None:
+    """Review (PR task-delete): every membership path touches `updated_at`, which the
+    benchmark lists sort by; deleting a member does too."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    benchmark_id = await session.scalar(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == task_id
+        )
+    )
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark_id)
+        .values(updated_at=sa.func.now() - sa.text("interval '1 day'"))
+    )
+    await session.commit()
+    before = await session.scalar(
+        sa.select(CustomBenchmark.updated_at).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+
+    deleted = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+    after = await session.scalar(
+        sa.select(CustomBenchmark.updated_at).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    assert after > before

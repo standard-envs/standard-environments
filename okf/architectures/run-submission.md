@@ -947,7 +947,10 @@ of another person (`_others`). Rows a cascade would take are read from
 `CASCADE_OWNERS` (table to the column naming whose row it is and its scope column:
 `mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
 `run_group_operator_retry_requests` by a group the delete removes), and another
-person's row there refuses too. The owner's own `task_shares` grants and
+person's row there refuses too; a row whose author was deleted (NULL) counts as
+another person's. A queued or running validity gate run of the version refuses, since
+its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
+the member has its `updated_at` touched, as the other membership paths do. The owner's own `task_shares` grants and
 `task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
 from `tasks` and `run_groups` at any depth and fails on a table naming a person that
 is in neither. A job that also ran another task's trial refuses too, since run

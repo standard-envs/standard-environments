@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Task,
     Trial,
+    ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.bundles import lock_task_identity
@@ -124,30 +125,40 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
     )
     checks: dict[str, sa.Select] = {
         "runs": sa.select(JobSubmission.job_id).where(
-            JobSubmission.task_id == task_id, JobSubmission.submitted_by != owner_id
+            JobSubmission.task_id == task_id,
+            JobSubmission.submitted_by.is_distinct_from(owner_id),
         ),
         "trials": sa.select(Trial.trial_id).where(
-            Trial.task_id == task_id, Trial.submitted_by != owner_id
+            Trial.task_id == task_id, Trial.submitted_by.is_distinct_from(owner_id)
         ),
         "benchmarks": sa.select(CustomBenchmarkTask.benchmark_id)
         .join(CustomBenchmark)
         .where(
             CustomBenchmarkTask.task_id == task_id,
-            CustomBenchmark.owner_id != owner_id,
+            CustomBenchmark.owner_id.is_distinct_from(owner_id),
         ),
         "run groups": sa.select(RunGroupTask.group_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .where(RunGroupTask.task_id == task_id, RunGroup.submitted_by != owner_id),
+        .where(
+            RunGroupTask.task_id == task_id,
+            RunGroup.submitted_by.is_distinct_from(owner_id),
+        ),
         "imports": sa.select(RepoImportTask.path)
         .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
         .join(RepoSource, RepoSource.source_id == RepoImport.source_id)
-        .where(RepoImportTask.task_id == task_id, RepoSource.owner_id != owner_id),
+        .where(
+            RepoImportTask.task_id == task_id,
+            RepoSource.owner_id.is_distinct_from(owner_id),
+        ),
     }
     for name, (person, scope) in CASCADE_OWNERS.items():
         table = Base.metadata.tables[name]
         column = table.c[scope]
         match = column == task_id if scope == "task_id" else column.in_(sole)
-        checks[name] = sa.select(column).where(match, table.c[person] != owner_id)
+        # A deleted author (NULL) is not the owner, so null-safe.
+        checks[name] = sa.select(column).where(
+            match, table.c[person].is_distinct_from(owner_id)
+        )
     held = []
     for label, query in checks.items():
         count = await session.scalar(
@@ -189,6 +200,17 @@ async def _admit(
             + ", ".join(held)
         )
     runs = await _runs(session, task_id)
+    gating = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ValidityGateRun)
+        .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+        .where(ValidityGateRun.task_id == task_id, JobSubmission.status.in_(_ACTIVE))
+    )
+    if gating:
+        raise TaskDeletionRefused(
+            "a validity gate run of this task is still queued or running; "
+            "let it finish first"
+        )
     if any(run.status in _ACTIVE for run in runs):
         raise TaskDeletionRefused(
             "a run of this task is still queued or running; cancel it or let it finish"
@@ -305,6 +327,18 @@ async def delete_task(
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
     await _shrink_run_groups(session, task_id)
+    # Membership changed, as `set_member_order` and the other member paths record.
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkTask.benchmark_id).where(
+                    CustomBenchmarkTask.task_id == task_id
+                )
+            )
+        )
+        .values(updated_at=sa.func.now())
+    )
     # An import reuses a done row's version by folder and tree; with its row gone the
     # next import reads the folder again and makes a fresh version.
     for model in CLEARED:
