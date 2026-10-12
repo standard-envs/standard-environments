@@ -31,8 +31,17 @@ def upgrade() -> None:
             "status", sa.Text(), nullable=False, server_default=sa.text("'ready'")
         ),
     )
-    for column in ("agent", "error", "execution"):
+    for column in ("agent", "picked_model", "effort", "error", "execution"):
         op.add_column("analyses", sa.Column(column, sa.Text(), nullable=True))
+    op.add_column(
+        "analyses",
+        sa.Column(
+            "credential_id",
+            sa.Uuid(),
+            sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+    )
     for column in ("started_at", "ended_at"):
         op.add_column(
             "analyses", sa.Column(column, sa.DateTime(timezone=True), nullable=True)
@@ -97,6 +106,9 @@ def downgrade() -> None:
         "started_at",
         "execution",
         "error",
+        "credential_id",
+        "effort",
+        "picked_model",
         "agent",
         "status",
     ):

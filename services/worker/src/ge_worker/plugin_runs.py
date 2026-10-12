@@ -19,7 +19,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.db.tables import Analysis, UserCredential
 from ge_api.plugin_inputs import RunReads, stage_plugin_run
 from ge_api.services.credentials import (
     credential_health,
@@ -27,6 +27,7 @@ from ge_api.services.credentials import (
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.plugin_results import file_plugin_result
+from ge_api.services.plugin_runs import parties_active
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
@@ -221,23 +222,21 @@ class PluginRunActivities:
             if analysis is None or analysis.status != AnalysisStatus.QUEUED:
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
-            settings = await session.get(PluginSettings, found.name)
-            if settings is None or settings.credential_id is None:
-                raise PluginRunUnavailable("the plugin has no credential set")
-            credential = await session.get(UserCredential, settings.credential_id)
+            # The pick frozen on the analysis at the click, never today's settings.
+            if analysis.credential_id is None or not analysis.agent:
+                raise PluginRunUnavailable("the run's credential is gone")
+            credential = await session.get(UserCredential, analysis.credential_id)
             if (
                 credential is None
                 or credential.kind not in _KINDS
                 or credential_health(credential) not in RUNNABLE_HEALTH
             ):
                 raise PluginRunUnavailable("the plugin's credential is not usable")
-            # As the run lane refused a suspended owner: the launcher and the payer.
-            for user_id in (analysis.submitted_by, credential.user_id):
-                user = await session.get(User, user_id) if user_id else None
-                if user is None or not user.is_active:
-                    raise PluginRunUnavailable(
-                        "the run's launcher or payer is suspended"
-                    )
+            # As principal resolution reads them: suspended or deleted refuses.
+            if not await parties_active(
+                session, analysis.submitted_by, credential.user_id
+            ):
+                raise PluginRunUnavailable("the run's launcher or payer is suspended")
             if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
                 await refresh_subscription_credential_if_due(
                     session,
@@ -255,16 +254,15 @@ class PluginRunActivities:
                 labels={"ge-plugin-run": analysis_id},
                 allow_version_add=True,
             )
-            effort = (settings.agent_options or {}).get("reasoning_effort")
             order = PluginOrder(
                 analysis_id=analysis.analysis_id,
                 plugin=found.name,
                 target=analysis.target_kind,
                 target_ids=_target_ids(analysis, await _job_ids(session, analysis)),
                 skill=skill,
-                cli=settings.agent or "",
-                model=settings.picked_model or settings.model or "",
-                effort=str(effort) if effort else None,
+                cli=analysis.agent,
+                model=analysis.picked_model or analysis.model or "",
+                effort=analysis.effort,
                 credential=_KINDS[credential.kind],
                 secret_version=version,
                 cas_bucket=deps.cas_bucket,

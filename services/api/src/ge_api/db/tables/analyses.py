@@ -88,6 +88,13 @@ class Analysis(Base):
         sa.Text, nullable=False, server_default=sa.text("'ready'")
     )
     agent: Mapped[str | None] = mapped_column(sa.Text)
+    #: A launch's pick, copied from the plugin's settings at the click, so a later
+    #: settings change never alters a queued run; NULL for an upload.
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    effort: Mapped[str | None] = mapped_column(sa.Text)
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
     error: Mapped[str | None] = mapped_column(sa.Text)
     #: The Cloud Run execution running this plugin run; NULL for an upload.
     execution: Mapped[str | None] = mapped_column(sa.Text)

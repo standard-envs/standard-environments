@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
-from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    Identity,
+    IdentityDeletion,
+    PluginSettings,
+    User,
+    UserCredential,
+)
 from ge_api.services.credentials import register_credential
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -171,6 +178,9 @@ async def _seed(
             status=status,
             agent="codex",
             model="openai/gpt-6-luna",
+            picked_model="gpt-6-luna",
+            effort="high",
+            credential_id=credential.credential_id,
         )
         session.add(analysis)
         await session.flush()
@@ -400,6 +410,58 @@ async def test_a_launch_refuses_a_suspended_launcher_owner_or_dead_credential(
             user = await session.get(User, who)
             assert user is not None
             user.is_active = False
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    with pytest.raises(PluginRunUnavailable):
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_a_queued_run_launches_on_the_pick_it_was_queued_with(
+    sessions, store, tmp_path
+) -> None:
+    """Codex (PR 827): an admin changing the settings after the click does not change
+    the queued run's CLI, model, effort or credential."""
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        settings = await session.get(PluginSettings, "run-analysis")
+        assert settings is not None
+        settings.model = "openai/gpt-6-sol"
+        settings.picked_model = "gpt-6-sol"
+        settings.agent_options = {"reasoning_effort": "low"}
+        settings.credential_id = None
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
+    assert (order.model, order.effort) == ("gpt-6-luna", "high")
+    assert secrets.versions[f"ge-plugin-{analysis_id}"] == [OPENAI_KEY.encode()]
+
+
+async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
+    sessions, store, tmp_path
+) -> None:
+    """Codex security (PR 827): a deletion tombstone leaves `is_active` true, so the
+    payer is read as principal resolution reads them, and the run never starts."""
+    from datetime import UTC, datetime
+
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        session.add(Identity(provider="workos", subject="admin-sub", user_id=ADMIN))
+        session.add(
+            IdentityDeletion(
+                provider="workos",
+                subject="admin-sub",
+                event_id="evt-1",
+                deleted_at=datetime.now(UTC),
+            )
+        )
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
 

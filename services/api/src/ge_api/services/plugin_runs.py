@@ -34,6 +34,7 @@ from ge_api.services.credentials import (
     credential_health,
     read_credential,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     validate_models_for_selected_credential,
@@ -117,6 +118,23 @@ _REFUSALS = {
     "admins_only": "an admin has limited this plugin to admins",
     "not_set_up": "an admin has not chosen this plugin's CLI, model and credential",
 }
+
+
+def _effort(options: Mapping[str, Any] | None) -> str | None:
+    """The CLI effort a saved pick's options name, if any."""
+    effort = (options or {}).get("reasoning_effort")
+    return str(effort) if effort else None
+
+
+async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
+    """Whether every account a run acts for still resolves as a principal does: present,
+    active and not tombstoned."""
+    for user_id in user_ids:
+        if user_id is None:
+            return False
+        if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
+            return False
+    return True
 
 
 async def launch_options(
@@ -237,6 +255,8 @@ async def launch_plugin_run(
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
     _check_route(row.agent, credential)
+    if not await parties_active(session, credential.user_id):
+        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
     active = await _active_launch(session, spec, principal, found.name)
     if active is not None:
         return active
@@ -269,6 +289,9 @@ async def launch_plugin_run(
         producer=f"{found.name}@{found.version}",
         model=row.model,
         agent=row.agent,
+        picked_model=row.picked_model,
+        effort=_effort(row.agent_options),
+        credential_id=credential.credential_id,
         submitted_by=principal.user_id,
         status=AnalysisStatus.QUEUED,
     )

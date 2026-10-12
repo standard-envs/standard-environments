@@ -687,6 +687,58 @@ async def test_a_plugin_switched_off_refuses_a_launch_and_queues_nothing(
     assert await _counts(session) == before
 
 
+async def test_a_launch_records_the_pick_its_run_will_use(
+    client, session, users
+) -> None:
+    """Codex (PR 827): the queued analysis holds the credential, model id and options
+    checked at the click, so the worker never reads later settings."""
+    credential_id = await _set_up(client)
+    job = await _job(session, OWNER)
+
+    launched = await _launch(client, job_ids=[job.job_id])
+
+    assert launched.status_code == 201, launched.text
+    row = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert row is not None
+    assert (str(row.credential_id), row.picked_model, row.effort) == (
+        credential_id,
+        "gpt-6-luna",
+        "high",
+    )
+
+
+async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
+    client, session, users
+) -> None:
+    """Codex security (PR 827): a deleted admin's tombstone leaves `is_active` true;
+    their credential pays for no run, and the launcher hears the fixed message."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import Identity, IdentityDeletion
+
+    await _set_up(client)
+    job = await _job(session, OWNER)
+    session.add(Identity(provider="workos", subject="admin-sub", user_id=ADMIN))
+    session.add(
+        IdentityDeletion(
+            provider="workos",
+            subject="admin-sub",
+            event_id="evt-1",
+            deleted_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    before = await _counts(session)
+
+    refused = await _launch(client, job_ids=[job.job_id])
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        409,
+        "credential_unusable",
+    )
+    assert await _counts(session) == before
+
+
 async def test_only_the_launcher_and_admins_are_offered_cancel_on_a_round_analysis(
     client,
     session,
