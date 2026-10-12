@@ -31,6 +31,11 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
 verified:
+  - by: "claude/docker-auto-publish"
+    at: "2026-10-12T17:00:00Z"
+    details: "Dependency-only (Docker auto-publish, 2026-10-12): sandbox.py, the jobs and run-groups routers and the worker's image-publish remap changed so the Docker lane holds a job on the dataset publish; this note's own text was not changed."
+    method: "Dependency-only: searched the body for image publish, ImagePublishPending, wait_reason, dataset-images publish and the Docker lane's image freeze; no passage was read against the change. The rest of the note was not read."
+    status: unknown
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T14:20:00Z"
     details: "GE analyze review (2026-10-12): the trial page shows GE analyze only for a finished run that GET /jobs/{id} returns to the viewer (submitter or admin)."

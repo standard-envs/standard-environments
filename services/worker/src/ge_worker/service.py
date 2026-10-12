@@ -2216,7 +2216,12 @@ class JobService:
                 failure_retryable=False,
             )
             return None
+        await session.refresh(job, attribute_names=["sandbox_images"])
+        held = {row.reference for row in job.sandbox_images}
         for reference, registry in mapping.items():
+            if reference in held:
+                # A Docker hold keeps the refs its submit already bound or pinned.
+                continue
             session.add(
                 JobSandboxImage(
                     job_id=job.job_id,
