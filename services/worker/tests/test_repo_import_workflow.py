@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
-from temporalio import activity
+from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
-from ge_worker.workflows.repo_import import RepoImportWorkflow
+from ge_worker.workflows.repo_import import FOLDERS_IN_FLIGHT, RepoImportWorkflow
 
 
 class FakeImport:
@@ -57,14 +60,15 @@ async def test_a_folder_that_keeps_failing_does_not_stop_the_others() -> None:
                 id=f"repo-import-{uuid4()}",
                 task_queue=queue,
             )
-    assert fake.calls == [
-        ("pending", "import-1"),
+    # Folders run side by side, so only the calls are fixed, not their order.
+    assert fake.calls[0] == ("pending", "import-1")
+    assert fake.calls[-1] == ("finish", "import-1")
+    assert sorted(fake.calls[1:-1]) == [
         ("task", "alpha"),
         ("task", "broken"),
         ("task", "broken"),
         ("task", "broken"),
         ("task", "gamma"),
-        ("finish", "import-1"),
     ]
 
 
@@ -140,4 +144,109 @@ async def test_a_large_import_continues_as_new_and_reads_every_folder_once() -> 
         ("pending", "d"),
         ("finish", "import-3"),
     ]
-    assert [call[1] for call in fake.calls if call[0] == "task"] == fake.FOLDERS
+    assert sorted(call[1] for call in fake.calls if call[0] == "task") == fake.FOLDERS
+
+
+class SlowFolders(FakeImport):
+    """Ten pending folders whose reads each take a moment, counting reads in flight."""
+
+    FOLDERS = [f"task-{index:02d}" for index in range(10)]
+
+    def __init__(self) -> None:
+        """Start with nothing in flight."""
+        super().__init__()
+        self.in_flight = 0
+        self.peak = 0
+
+    @activity.defn(name="repo_import_pending")
+    async def pending(
+        self, import_id: str, after: str | None = None, limit: int | None = None
+    ) -> list[str]:
+        """All ten folders."""
+        return list(self.FOLDERS)
+
+    @activity.defn(name="repo_import_task")
+    async def task(self, import_id: str, path: str) -> None:
+        """Hold the read open long enough for others to overlap it."""
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        await asyncio.sleep(0.3)
+        self.in_flight -= 1
+        self.calls.append(("task", path))
+
+
+async def test_folders_are_read_several_at_a_time_up_to_the_bound() -> None:
+    """Folders are independent, so an import reads FOLDERS_IN_FLIGHT of them at once
+    instead of one after another, and never more."""
+    fake = SlowFolders()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"repo-import-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[RepoImportWorkflow],
+            activities=[fake.pending, fake.task, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                RepoImportWorkflow.run,
+                "import-4",
+                id=f"repo-import-{uuid4()}",
+                task_queue=queue,
+            )
+    assert fake.peak == FOLDERS_IN_FLIGHT
+    assert sorted(call[1] for call in fake.calls if call[0] == "task") == fake.FOLDERS
+    assert fake.calls[-1] == ("finish", "import-4")
+
+
+@workflow.defn(name="RepoImportWorkflow")
+class SequentialRepoImportWorkflow:
+    """The workflow as it ran before folders were read side by side."""
+
+    @workflow.run
+    async def run(self, import_id: str) -> None:
+        """Read each pending folder after the last, then close the import."""
+        paths: list[str] = await workflow.execute_activity(
+            "repo_import_pending",
+            args=[import_id, None, 1000],
+            start_to_close_timeout=timedelta(minutes=1),
+            result_type=list[str],
+        )
+        for path in paths:
+            try:
+                await workflow.execute_activity(
+                    "repo_import_task",
+                    args=[import_id, path],
+                    start_to_close_timeout=timedelta(minutes=15),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
+            except ActivityError:
+                continue
+        await workflow.execute_activity(
+            "repo_import_finish",
+            import_id,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+
+
+async def test_an_import_started_before_the_change_replays_on_the_new_worker() -> None:
+    """A deploy mid-import replays its history on the new code, which must take the
+    one-at-a-time path for it rather than fail as nondeterministic."""
+    fake = FakeImport()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"repo-import-test-{uuid4()}"
+        workflow_id = f"repo-import-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[SequentialRepoImportWorkflow],
+            activities=[fake.pending, fake.task, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                SequentialRepoImportWorkflow.run,
+                "import-5",
+                id=workflow_id,
+                task_queue=queue,
+            )
+        history = await env.client.get_workflow_handle(workflow_id).fetch_history()
+
+    await Replayer(workflows=[RepoImportWorkflow]).replay_workflow(history)
