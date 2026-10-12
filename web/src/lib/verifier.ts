@@ -133,10 +133,10 @@ function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimen
       const errors = raw.criteria.filter((item) => item && typeof item === "object" && (isErrored(item.error) || item.value === null));
       if (errors.length) {
         const notes = errors.map((item) => erroredNote(typeof item.name === "string" ? item.name : "Criterion", item.error));
-        return normalizedDimension({ ...raw,
+        value = { ...raw,
           criteria: raw.criteria.filter((item) => !errors.includes(item)),
           note: [typeof raw.note === "string" ? raw.note : "", ...notes].filter(Boolean).join("; "),
-        }, summaryScore);
+        };
       }
     }
   }

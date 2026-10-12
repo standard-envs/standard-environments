@@ -18,6 +18,11 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "codex/benchmark-grading-manifest-review"
+    at: "2026-10-12T15:08:00Z"
+    details: "Dataset-loading documents one authorized manifest read for all grading companions."
+    method: "Dependency-only: compared the dataset-loading paragraph change and its reference here; Temporal workflows and the rest of this note were not re-verified."
+    status: unknown
   - by: "codex/benchmark-grading-evidence-review"
     at: "2026-10-12T14:45:00Z"
     details: "Dataset-loading now documents selected-report companion errors and rubric recovery after archive restoration."

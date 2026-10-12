@@ -13,6 +13,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# The draft service below already uses these API contracts; keep one aggregation type.
+# Moving this alias alone would not remove that dependency.
 from ge_api.authoring_schemas import Aggregation
 from ge_api.services.authoring import (
     AuthoringValidationError,

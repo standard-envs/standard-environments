@@ -98,7 +98,11 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.task_tree import TaskTreeError, read_task_file
+from ge_api.services.task_tree import (
+    TaskTreeError,
+    read_manifest_file,
+    read_visible_task_manifest,
+)
 from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -1114,6 +1118,7 @@ async def get_trial_grading_details(
         names = [item.name for item in artifacts if item.kind == "reward-details"]
         companions: dict[str, Any] = {}
         companion_errors: dict[str, str] = {}
+        paths: set[str] = set()
         for name in names:
             row = next(
                 row
@@ -1123,11 +1128,20 @@ async def get_trial_grading_details(
             if row.companion is None or task_id is None:
                 continue
             parts = name.split("/")
-            path = companion_path(
-                row.companion, parts[1] if parts[0] == "steps" else None
+            paths.add(
+                companion_path(row.companion, parts[1] if parts[0] == "steps" else None)
             )
+        try:
+            entries = (
+                await read_visible_task_manifest(session, storage, principal, task_id)
+                if paths and task_id is not None
+                else ()
+            )
+        except TaskTreeError:
+            entries = ()
+        for path in sorted(paths):
             try:
-                file = await read_task_file(session, storage, principal, task_id, path)
+                file = await read_manifest_file(storage, entries, path)
                 companion = json.loads(file.content)
                 if not isinstance(companion, dict):
                     raise ValueError("rubric must be an object")

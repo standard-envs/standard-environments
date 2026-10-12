@@ -3300,3 +3300,62 @@ async def test_unused_native_companion_does_not_make_report_incomplete(
     assert response.status_code == 200
     assert response.json()["status"] == "available"
     assert response.json()["errors"] == []
+
+
+async def test_step_companions_share_one_authorized_manifest_read(
+    client, session, users, tmp_path, bundle_storage, monkeypatch
+):
+    """Several step rubrics share one manifest fetch and retain their own wording."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_tree
+
+    task = await _task(
+        session, name="step-companions", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    task_root = tmp_path / "rubrics"
+    for step in ("research", "delivery"):
+        companion = task_root / "steps" / step / "tests/grading_config.json"
+        companion.parent.mkdir(parents=True)
+        companion.write_text(
+            json.dumps(
+                {
+                    "verifiers": [
+                        {
+                            "verifier_id": "city",
+                            "verifier_values": {"criteria": f"Wording for {step}"},
+                        }
+                    ]
+                }
+            )
+        )
+        report = root / "steps" / step / "verifier/grade_details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(
+            json.dumps(
+                {
+                    "verifier_results": [
+                        {"verifier_id": "city", "score": 1, "status": "ok"}
+                    ],
+                    "scoring_results": {"final_score": 1},
+                }
+            )
+        )
+        _private(report)
+    task.archive_digest = (await bundle_storage.put_dir_layered(task_root)).digest
+    await session.flush()
+    manifest_read = AsyncMock(wraps=task_tree.read_manifest)
+    monkeypatch.setattr(task_tree, "read_manifest", manifest_read)
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "available"
+    assert manifest_read.await_count == 1
+    for step in ("research", "delivery"):
+        assert (
+            response.json()["details"][f"{step}/reward"]["criteria"][0]["description"]
+            == f"Wording for {step}"
+        )

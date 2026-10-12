@@ -763,7 +763,7 @@ is hashed for provenance, independently of sandbox access. Ordinary run routes
 expose full evidence by default. Authorized legacy artifact reads also recover
 retained originals without rewriting immutable import provenance. Agent access depends on task configuration, container mounts,
 and injected credentials; worker-level object access alone proves no leakage.
-This change does not delete originals or rewrite existing imported rows. Retained grading reports use the selected format’s companion errors only; an unreadable unused native rubric does not mark a complete RewardKit report incomplete. Backfill reads rubric companions through the pinned task version even when archive restoration changed its storage digest.
+This change does not delete originals or rewrite existing imported rows. Retained grading requests authorize and read the task manifest once for all root and step companions, then verify each selected file. They use the selected format’s companion errors only; an unreadable unused native rubric does not mark a complete RewardKit report incomplete. Backfill reads rubric companions through the pinned task version even when archive restoration changed its storage digest.
 Ordinary unscoped/full imports retain their existing behavior. Explicit
 existing-publication evidence defaults to full display evidence; numeric
 projection remains an explicit legacy opt-in.
