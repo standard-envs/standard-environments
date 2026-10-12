@@ -138,6 +138,20 @@ def _chained(base: Any, mine: Any, other: Any) -> str:
     return _EARLIER.join(ours_new + theirs_new + shared)
 
 
+def _changeover(
+    base: Any, listed: list[list[str]], record: dict[str, Any]
+) -> list[str]:
+    """One side put list entries above the note's old mapping and the other chained
+    onto it: the new entries, then the other side's record in the old one's place."""
+    if not isinstance(base, dict) or not listed or _parsed(listed[-1]) != [base]:
+        raise ValueError("the sides disagree on the shape of `verified:`")
+    for key in ("details", "method"):
+        _chained(base.get(key), record.get(key, ""), base.get(key))
+    lines = [line for key, value in record.items() for line in _field(key, value)]
+    entry = ["  - " + lines[0][2:], *("  " + line for line in lines[1:])]
+    return [line for item in listed[:-1] for line in item] + entry
+
+
 def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
     """The `verified:` lines both sides' attestations need: for a list, ours then
     theirs' new entries; for one mapping, ours with theirs chained in as "Earlier:"."""
@@ -156,9 +170,13 @@ def _merged_block(base: str, ours: str, theirs: str) -> list[str]:
                 start.get(key), mine.get(key, ""), other.get(key, "")
             )
         return [line for key, value in merged.items() for line in _field(key, value)]
+    base_verified = _meta(base).get("verified") if base else None
+    if isinstance(mine, list) and isinstance(other, dict):
+        return _changeover(base_verified, _entries(ours), other)
+    if isinstance(mine, dict) and isinstance(other, list):
+        return _changeover(base_verified, _entries(theirs), mine)
     if not (isinstance(mine, list) and isinstance(other, list)):
         raise ValueError("the sides disagree on the shape of `verified:`")
-    base_verified = _meta(base).get("verified") if base else None
     # A note first attested as one mapping holds it as its oldest entry. `_parsed` of
     # a list entry ("  - by: ...") is a one-item list, so the base is wrapped twice
     # to compare equal; test_okf_resolver_keeps_a_note_first_attested_as_one_mapping
@@ -234,6 +252,10 @@ def _check(result: str, base: str, ours: str, theirs: str) -> None:
         for key in (set(mine) | set(other)) - set(_RECORD):
             if kept.get(key) != _expected(held.get(key), mine.get(key), other.get(key)):
                 raise ValueError(f"the attestation's {key!r} did not merge cleanly")
+    elif isinstance(mine, (list, dict)) and isinstance(other, (list, dict)):
+        listed, record = (mine, other) if isinstance(mine, list) else (other, mine)
+        if got.get("verified") != [*listed[:-1], record]:
+            raise ValueError("the changeover did not keep both sides' records")
 
 
 def resolve(path: str) -> str:

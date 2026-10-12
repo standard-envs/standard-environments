@@ -3515,3 +3515,95 @@ def test_okf_resolver_merges_a_mapping_field_only_theirs_changed(
     assert _run_resolver(tmp_path, monkeypatch) == 0
     verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
     assert verified["source"] == {"kind": "b"}
+
+
+def _as_entry(single: str) -> str:
+    """A one-mapping `verified:` block rewritten as one list entry, as a PR that
+    prepends a list entry above a note's old record leaves it."""
+    return "  - " + single[2:].replace("\n  ", "\n    ")
+
+
+def test_okf_resolver_merges_a_record_one_side_turned_into_a_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ours puts a list entry above the old record; theirs chains onto that record."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + _as_entry(first),
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: First.",
+                "Read theirs. Earlier: Read first.",
+            ),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert [entry["by"] for entry in verified] == ["claude/ours", "claude/theirs"]
+    assert verified[1]["details"] == "Theirs. Earlier: First."
+
+
+def test_okf_resolver_merges_a_record_theirs_turned_into_a_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same changeover with the sides swapped keeps both new records."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _single(
+                "claude/ours",
+                "Ours. Earlier: First.",
+                "Read ours. Earlier: Read first.",
+            ),
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _entry("claude/theirs", "2026-10-12T04:00:00Z") + _as_entry(first),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert [entry["by"] for entry in verified] == ["claude/theirs", "claude/ours"]
+    assert verified[1]["details"] == "Ours. Earlier: First."
+
+
+def test_okf_resolver_refuses_a_changeover_that_edited_the_old_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list side whose copy of the old record differs from the base is left alone."""
+    first = _single("claude/first", "First.", "Read first.")
+    note = _conflicted_note(
+        tmp_path,
+        _note(first, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z")
+            + _as_entry(first.replace("First.", "Edited.")),
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _single(
+                "claude/theirs",
+                "Theirs. Earlier: First.",
+                "Read theirs. Earlier: Read first.",
+            ),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
