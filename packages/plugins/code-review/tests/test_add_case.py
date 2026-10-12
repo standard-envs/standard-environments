@@ -67,6 +67,7 @@ class FakeMiner:
         """root is the private checkout; golden and title are what the stages produce."""
         self.root, self.golden, self.title = root, golden, title
         self.calls: list[list[str]] = []
+        self.fail_on: str | None = None
 
     def __call__(self, argv: list[str], cwd: Path) -> None:
         """Run one command: git fetches are recorded, miner stages write their output."""
@@ -74,6 +75,8 @@ class FakeMiner:
         if argv[0] == "git":
             return
         stage = argv[argv.index("targets.pr_cases") + 1]
+        if stage == self.fail_on:
+            raise ADD.CaseError(f"{stage} failed")
         folder = Path(argv[argv.index("--dir") + 1] if "--dir" in argv else argv[-1])
         case = tomllib.loads((GE_D02 / "case.toml").read_text(encoding="utf-8"))
         if stage == "fetch":
@@ -332,6 +335,18 @@ def test_a_refused_publish_leaves_the_public_tree_untouched(tmp_path):
     with pytest.raises(ADD.CaseError, match="regenerate the private evals first"):
         ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
     assert (public / "evals/tasks/vo-x9/task.toml").read_text() == "old\n"
+
+
+def test_a_non_ge_pr_whose_first_mine_failed_can_be_mined_again(tmp_path):
+    """The source is recorded before the stages run, so a half-written folder is still its own."""
+    root, run = _miner(tmp_path)
+    sources = _public_source(tmp_path, root)
+    run.fail_on = "draft"
+    with pytest.raises(ADD.CaseError, match="draft failed"):
+        _mine(720, "owner/voiceover", "vo-x720", root, run=run, sources=sources)
+    run.fail_on = None
+    golden = _mine(720, "owner/voiceover", "vo-x720", root, run=run, sources=sources)
+    assert golden["comments"]
 
 
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])

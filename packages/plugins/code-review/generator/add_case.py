@@ -142,6 +142,9 @@ def mine(
             raise CaseError(f"pull request {pr} is already case {mined}: pass --slug {mined}")
     if not is_merged(repo, pr):
         raise CaseError(f"pull request {pr} of {repo} is not merged: a case is a merged change")
+    # Recorded before any stage runs, so a refused or interrupted run is retried as this source.
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / MARKER).write_text(json.dumps({"repo": repo, "slug": slug}) + "\n", "utf-8")
     clone = _clone(private, row["key"])
     main_ref = f"refs/remotes/add-case/{row['main']}"
     run(["git", "-C", str(clone), "fetch", "-q", f"https://github.com/{repo}.git",
@@ -160,7 +163,6 @@ def mine(
     case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     if case.get("slug") != slug:
         raise CaseError(f"pr-{pr} was drafted as {case.get('slug')!r}, not {slug!r}")
-    (folder / MARKER).write_text(json.dumps({"repo": repo, "slug": slug}) + "\n", "utf-8")
     golden = json.loads((folder / "golden.json").read_text(encoding="utf-8"))
     if not golden.get("comments"):
         raise CaseError(f"pull request {pr} has no accepted review finding to grade against")
