@@ -5,3 +5,38 @@
   status: pass
   method: "Wrote and read the new Deleting a benchmark section against services/benchmark_deletion.py (can_delete, last_activity, preview_benchmark_deletion, delete_benchmark), routers/custom_benchmarks.py delete routes, owned_run_deletion.delete_owned_runs and run_groups.cancel_run_group, and test_custom_benchmark_delete_api.py. Other sections not re-read."
   details: "Adds the delete flow and the principal's D1-D9 rules."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T20:03:14Z"
+  kind: reread
+  status: pass
+  method: "Benchmark delete review fixes (2026-10-12): read the Deleting a benchmark section against services/benchmark_deletion.py (_job_ids, delete_benchmark, outcome) and the Owner-selected run deletion paragraph against owned_run_deletion.freeze_deletable_runs, _eligible and delete_owned_runs(requested_by, submitters); the rest of each note was not re-read."
+  details: "Benchmark delete review fixes (2026-10-12): regrades and admin-launched runs are part of a benchmark delete; the token is checked before any cancel; the preview reports runs past the 200 cap; the confirm reports deleted, archived or kept; run deletion records who confirmed and freezes regrade-safe batches."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T20:03:14Z"
+  kind: reread
+  status: pass
+  method: "Benchmark delete review fixes (2026-10-12): read the Deleting a benchmark section against services/benchmark_deletion.py (_job_ids, delete_benchmark, outcome) and the Owner-selected run deletion paragraph against owned_run_deletion.freeze_deletable_runs, _eligible and delete_owned_runs(requested_by, submitters); the rest of each note was not re-read."
+  details: "Benchmark delete review fixes (2026-10-12): regrades and admin-launched runs are part of a benchmark delete; the token is checked before any cancel; the preview reports runs past the 200 cap; the confirm reports deleted, archived or kept; run deletion records who confirmed and freezes regrade-safe batches."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T20:05:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Benchmark delete review fixes (2026-10-12): searched each body for owner-selected, delete_owned_runs, owned_run_deletion, requested_by, /runs/delete, cancel and purge; temporal-orchestration and worker-loop name job cancellation and secret deletion only, and skill2env-authoring lists owned_run_deletion.py as a source with no claim about who the audit names or how a preview freezes. The bodies were not otherwise re-read."
+  details: "Benchmark delete review fixes (2026-10-12): attestation only; run-submission.md's owner run deletion paragraph and owned_run_deletion.py changed (requested_by, submitters, freeze_deletable_runs), and none of these notes states those details."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T20:05:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Benchmark delete review fixes (2026-10-12): searched each body for owner-selected, delete_owned_runs, owned_run_deletion, requested_by, /runs/delete, cancel and purge; temporal-orchestration and worker-loop name job cancellation and secret deletion only, and skill2env-authoring lists owned_run_deletion.py as a source with no claim about who the audit names or how a preview freezes. The bodies were not otherwise re-read."
+  details: "Benchmark delete review fixes (2026-10-12): attestation only; run-submission.md's owner run deletion paragraph and owned_run_deletion.py changed (requested_by, submitters, freeze_deletable_runs), and none of these notes states those details."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-delete-custom-benchmark"
+  at: "2026-10-12T20:05:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Benchmark delete review fixes (2026-10-12): searched each body for owner-selected, delete_owned_runs, owned_run_deletion, requested_by, /runs/delete, cancel and purge; temporal-orchestration and worker-loop name job cancellation and secret deletion only, and skill2env-authoring lists owned_run_deletion.py as a source with no claim about who the audit names or how a preview freezes. The bodies were not otherwise re-read."
+  details: "Benchmark delete review fixes (2026-10-12): attestation only; run-submission.md's owner run deletion paragraph and owned_run_deletion.py changed (requested_by, submitters, freeze_deletable_runs), and none of these notes states those details."
