@@ -284,6 +284,9 @@ async def launch_plugin_run(
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
     _check_route(row.agent, credential)
+    # Review (PR 827), by design: saving their own credential is the owner's consent to
+    # sponsor runs, and a role change does not withdraw it; revoking the credential
+    # stops queued and running analyses, and any admin can switch the plugin off.
     if not await parties_active(session, credential.user_id):
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
     active = await _active_launch(session, spec, principal, found.name)
@@ -299,6 +302,8 @@ async def launch_plugin_run(
             user_id=credential.user_id,
             enabled=services.settings.secrets.live_probe,
         )([credential.credential_id])
+        # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI
+        # id (settings `pickFromRequest`); only a hand-built admin request splits them.
         await validate_models_for_selected_credential(
             session,
             models=[row.model],
