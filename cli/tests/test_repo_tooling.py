@@ -3331,3 +3331,27 @@ def test_okf_resolver_resolves_a_note_with_a_space_in_its_name(
     )
 
     assert _run_resolver(tmp_path, monkeypatch) == 0
+
+
+def test_okf_resolver_refuses_sides_that_disagree_on_the_attestation_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review (PR 852): a list on one side and a mapping on the other had no test."""
+    shared = _entry("claude/older", "2026-10-11T00:00:00Z")
+    note = _conflicted_note(
+        tmp_path,
+        _note(shared, timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            _entry("claude/ours", "2026-10-12T05:00:00Z") + shared,
+            timestamp="2026-10-12T05:00:00Z",
+        ),
+        _note(
+            _single("claude/theirs", "Theirs.", "Read theirs."),
+            timestamp="2026-10-12T04:00:00Z",
+        ),
+    )
+    before = note.read_text()
+
+    assert _run_resolver(tmp_path, monkeypatch) == 1
+    assert note.read_text() == before
+    assert "disagree on the shape of `verified:`" in capsys.readouterr().err
