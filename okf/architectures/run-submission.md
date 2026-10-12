@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-12T10:40:00Z"
 status: stable
 verified:
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T23:14:12Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a landing clears only the key it was sent under."
+    method: "Read against web runs/use-run-again.ts; its test covers a late landing. The rest of the note was not re-read."
+    status: pass
   - by: "claude/alembic-head"
     at: "2026-10-12T10:20:00Z"
     details: "Attestation only (ALEMBIC_HEAD, 2026-10-12): schema_revision.py now names b7d2e9f4c1a6, the public_inputs migration PR 827 added last; no text here changes."
@@ -70,20 +75,10 @@ verified:
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
     method: "Read the added sentence against sandbox_columns and JobSubmission.environment_kwargs, the agent retry in jobs.py and the frozen replacement in run_group_retries.py (both copy the column), and the grading-retry builders, which stay behind stored_task_regrade_reasons; test_the_job_row_hands_grading_in_place_back_to_the_runner fails on the prior source."
     status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T21:23:41Z"
-    details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
-    method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
-    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T21:19:24Z"
     details: "Model picker (2026-10-11): the 'In-app plugin runs' section now says the admin picks with the run form's AgentSelector, the saved pick is the run form's resolved request, and the launch goes through submit_task_job with a PluginRunSubject; the launch's own credential, catalog, estimate and ceiling checks are gone in favour of the shared builder's."
     method: "Read the two rewritten paragraphs against plugin_runs.launch_plugin_run/_submit/_payer, jobs.submit_task_job's PluginRunSubject branches, settings/plugins.tsx and plugin-settings-client.pickFromRequest, with test_a_saved_pick_launches_as_the_run_form_sends_it and plugin-settings-client.test.ts. Not re-read otherwise."
-    status: pass
-  - by: "claude/benchmark-rounds"
-    at: "2026-10-11T20:02:20Z"
-    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
-    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
     status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T19:05:00Z"
@@ -94,6 +89,16 @@ verified:
     at: "2026-10-11T17:37:40Z"
     details: "In-app plugins (2026-10-11): new 'In-app plugin runs' section, and the shared-CAS bullet of 'Where run files live' names a plugin run's skill folder with its staged inputs."
     method: "Read the new section against run_plugins.py, plugin_runs.launch_plugin_run, plugin_inputs.prepare_plugin_run/record_inputs, plugin_results.file_plugin_run/end_unfiled and their tests (test_plugin_runs_api, test_plugin_inputs, test_plugin_results, test_plugin_run_job); the rest of the body was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T21:23:41Z"
+    details: "Run again review (2026-10-11): the rerun paragraph says a comparison sibling's button names the whole comparison and siblings share one key until the rerun lands."
+    method: "Read the clause against web runs/use-run-again.ts and run-groups-table.tsx; their tests cover it. The rest of the note was not re-read."
+    status: pass
+  - by: "claude/benchmark-rounds"
+    at: "2026-10-11T20:02:20Z"
+    details: "Run again (2026-10-11): a paragraph says every group stores its launch and POST /run-groups/{id}/rerun submits it again, with the bound key, the submitter-only rule for credentialed runs, the unsettled refusal and the Runs list button."
+    method: "Read the paragraph against routers/run_group_reruns.py, services/run_group_reruns.py (rerun_request, _rerun_key, _unsettled, _rerun_selection), routers/run_groups.submit_group and submit_comparison, and web runs/use-run-again.ts; test_run_group_reruns and test_run_groups_api_intent cover it. The rest of the note was not re-read."
     status: pass
   - by: "claude/server-secret-scan"
     at: "2026-10-11T17:19:03Z"
@@ -1244,8 +1249,8 @@ version still shows the earlier versions' scores. Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes
 nothing, and an asked id resolves to its family only when the caller can see that task
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
-runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it,
-marking the asked version "this version". Plain `GET /runs?task_id=` still reads one version.
+runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
+(`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 
 ## Custom benchmark runs
 
@@ -1807,7 +1812,7 @@ Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_ver
 
 `task_job_config` writes the frozen release into each matching `agents[]` entry under the row's Harbor kwarg (`version` today); for a row with a `digests_kwarg` (antigravity-cli) it also writes the release's recorded digests (`release_digests`), and a release recorded without them is refused at submit as `JobSubmissionRefused`. `execution_snapshot` lifts those kwargs out before comparing the shared kwargs and records it in `ExecutionSnapshot.harness_versions`; the harness identity digest includes it only when non-empty, so unpinned and older groups keep their fingerprints and replay digests (the intent digest also drops an empty `harness_versions`); both `execution_snapshot` and the `/jobs` replay read a stored pin through `pinned_version`, so a pin the release row does not admit is refused or ignored. `run_group_targets.harness_version` persists it and `RunGroupTargetRead` returns it; retries copy the frozen `agents[]` entry verbatim, so a retry runs the launch's release even after a newer one is cataloged.
 
-Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
+Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands, a landing clearing only the key it was sent under; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
 
 Two versions of the same harness are compared as sibling run groups over the same task selection, linked by a `comparison_id` (persisted on `run_groups`, returned on `RunGroupRead`). One group never holds two versions of one harness: routing dedup, cost reconciliation and per-target attribution all key on harness and model.
 

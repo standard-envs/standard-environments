@@ -2426,6 +2426,66 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
     assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"
 
 
+def test_okf_requires_the_code_review_plugins_code_but_not_its_prompts() -> None:
+    """PR 851: plugin code needs its OKF note; a prompt or eval edit needs none."""
+    from ge_okf.impact import CoveragePolicy, _coverage_index, _matches, _rule_matches
+
+    root = Path(__file__).parents[2]
+    policy = CoveragePolicy.parse(
+        (root / "okf/coverage-policy.json").read_text(), "okf/coverage-policy.json"
+    )
+    rules = _coverage_index(root / "okf", root).rules
+    plugin = "packages/plugins/code-review"
+    note = "okf/architectures/code-review-plugin.md"
+
+    def required(path: str) -> bool:
+        """Whether the checked-in policy requires an OKF mapping for path."""
+        return any(_matches(path, pattern) for pattern in policy.required)
+
+    def notes(path: str) -> set[str]:
+        """The OKF notes whose sources or covers map path."""
+        return {rule.concept_path for rule in rules if _rule_matches(path, rule)}
+
+    # Exact, so removing or narrowing any of the plugin's patterns fails here.
+    ours = {
+        p
+        for p in policy.required
+        if p.startswith((plugin, ".github/workflows/code-review"))
+    }
+    assert ours == {
+        ".github/workflows/code-review*.yml",
+        f"{plugin}/action.yml",
+        f"{plugin}/ge.toml",
+        f"{plugin}/generator/*.py",
+        f"{plugin}/generator/*.toml",
+        f"{plugin}/generator/exclude.txt",
+        f"{plugin}/generator/rubric/*.py",
+        f"{plugin}/generator/rubric/*.sh",
+        f"{plugin}/generator/team/*.py",
+        f"{plugin}/run-review.sh",
+        f"{plugin}/src/review_core/**/*.json",
+        f"{plugin}/src/review_core/**/*.py",
+        f"{plugin}/src/review_core/**/*.toml",
+    }
+    tracked = (
+        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+        .decode()
+        .split("\0")
+    )
+    for pattern in sorted(ours):
+        files = [path for path in tracked if _matches(path, pattern)]
+        assert files, f"{pattern} matches no tracked file"
+        assert all(notes(path) == {note} for path in files), pattern
+    for prompt in (
+        f"{plugin}/src/review_core/launcher/prompt.md",
+        f"{plugin}/generator/rubric/prompt.md",
+        f"{plugin}/src/plugin/skills/review-tests/SKILL.md",
+        f"{plugin}/generator/cases/ge-d02/case.toml",
+        f"{plugin}/evals/team-tasks/ge-d02/task.toml",
+    ):
+        assert not required(prompt) and not notes(prompt), prompt
+
+
 def test_review_receipt_reads_the_report_a_prose_summary_follows(
     tmp_path: Path,
 ) -> None:
