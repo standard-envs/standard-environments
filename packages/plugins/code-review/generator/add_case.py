@@ -171,16 +171,29 @@ def mine(
     return golden
 
 
-def _append_bundle_row(private: Path, slug: str, source: str, pr: int) -> bool:
-    """Add the case's rubric-bundle row; False when the row is already there."""
+def registered_case(private: Path, slug: str) -> tuple[str | None, int | None] | None:
+    """The slug's registered source key and mapped pull request; None when it is not registered."""
+    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
+    row = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
+    if row is None:
+        return None
+    mapping = tomllib.loads((private / MAPPING).read_text(encoding="utf-8"))
+    return row.get("repo"), mapping.get("cases", {}).get(slug, {}).get("pull_request")
+
+
+def _bundle_row(private: Path, slug: str) -> dict | None:
+    """The slug's rubric-bundle row, or None when it has none."""
+    rows = tomllib.loads((private / BUNDLE).read_text(encoding="utf-8")).get("cases", [])
+    return next((c for c in rows if c.get("slug") == slug), None)
+
+
+def _append_bundle_row(private: Path, slug: str, source: str, pr: int) -> None:
+    """Add the case's rubric-bundle row, keeping the file valid TOML."""
     path = private / BUNDLE
     text = path.read_text(encoding="utf-8")
-    if any(c.get("slug") == slug for c in tomllib.loads(text).get("cases", [])):
-        return False
     row = f'\n[[cases]]\nslug = "{slug}"\nsource = "{source}"\ngolden = "pr-comments"\npr = {pr}\n'
     tomllib.loads(text + row)
     path.write_text(text.rstrip("\n") + "\n" + row, encoding="utf-8")
-    return True
 
 
 def write_ge_case(slug: str, pr: int, case: dict, golden: dict, intent: str,
@@ -230,19 +243,20 @@ def write(
         cases = ge / "packages/plugins/code-review/generator/cases"
         if (cases / slug).exists():
             raise CaseError(f"{cases / slug} already exists")
+    registered = registered_case(private, slug)
+    if registered is not None and registered != (row["key"], pr):
+        where = f"{registered[0]} pull request {registered[1]}"
+        raise CaseError(f"slug {slug} is already registered to {where}")
+    bundled = _bundle_row(private, slug)
+    if bundled is not None and (bundled.get("source"), bundled.get("pr")) != (row["source"], pr):
+        where = f"{bundled.get('source')} pull request {bundled.get('pr')}"
+        raise CaseError(f"slug {slug} already has a rubric-bundle row for {where}")
     done: list[str] = []
-    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
-    registered = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
     if registered is None:
         run([*miner(private), "register", "--dir", str(folder), "--repo", row["key"]], private)
         done.append(f"registered {slug} in {REGISTRY} and {MAPPING}")
-    else:
-        mapping = tomllib.loads((private / MAPPING).read_text(encoding="utf-8"))
-        other = mapping.get("cases", {}).get(slug, {}).get("pull_request")
-        if registered.get("repo") != row["key"] or other != pr:
-            where = f"{registered.get('repo')} pull request {other}"
-            raise CaseError(f"slug {slug} is already registered to {where}")
-    if _append_bundle_row(private, slug, row["source"], pr):
+    if bundled is None:
+        _append_bundle_row(private, slug, row["source"], pr)
         done.append(f"added {slug} to {BUNDLE}")
     if cases is not None:
         intent = (private / INTENTS / f"{slug}.md").read_text(encoding="utf-8")
@@ -252,6 +266,7 @@ def write(
 
 def publish(
     repo: str,
+    pr: int,
     slug: str,
     private: Path,
     public: Path,
@@ -260,17 +275,19 @@ def publish(
 ) -> list[str]:
     """Copy the private repository's regenerated tasks for slug into the public repository.
 
-    The slug's registry row decides where it came from, not the --repo the caller typed.
+    The slug's registry row and mapping decide its source and PR; --repo and --pr must match them.
     """
     if repo == GE_REPO or is_private(repo):
         raise CaseError(f"{repo} is private: its cases are never published")
-    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
-    row = next((c for c in registry.get("cases", []) if c.get("slug") == slug), None)
-    if row is None:
+    registered = registered_case(private, slug)
+    if registered is None:
         raise CaseError(f"{slug} is not registered in {REGISTRY}")
     key = source_row(repo, sources)["key"]
-    if row.get("repo") != key:
-        raise CaseError(f"{slug} was mined from {row.get('repo') or 'voiceover'}, not {repo}")
+    if registered[0] != key:
+        raise CaseError(f"{slug} was mined from {registered[0] or 'voiceover'}, not {repo}")
+    if registered[1] != pr:
+        raise CaseError(f"{slug} is pull request {registered[1]}, not {pr}")
+    registry = tomllib.loads((private / REGISTRY).read_text(encoding="utf-8"))
     if registry.get("repos", {}).get(key, {}).get("private", True):
         raise CaseError(f"{key} is marked private in {REGISTRY}: its cases are never published")
     missing = [str(private / e / slug) for e in EVAL_FOLDERS if not (private / e / slug).is_dir()]
@@ -310,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.public is None:
                 raise CaseError("publish needs --public")
-            print("\n".join(publish(args.repo, slug, args.private, args.public)))
+            print("\n".join(publish(args.repo, args.pr, slug, args.private, args.public)))
     except (CaseError, OSError, KeyError, ValueError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return 2

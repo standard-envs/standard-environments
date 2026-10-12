@@ -52,7 +52,7 @@ the general-environments worktree.
    `python3 packages/plugins/code-review/generator/generate.py`, then the plugin suite
    (`uv run pytest packages/plugins/code-review/tests`). That suite includes the staleness test.
 7. **Prove the task.** Run Harbor's `oracle` and `nop` agents on
-   `evals/team-tasks/<slug>` on beast, the build box, as the existing cases were validated. Oracle
+   `$P/evals/team-tasks/<slug>` (the private worktree's copy; a public source has no GE one) on beast, the build box, as the existing cases were validated. Oracle
    must score 1.0 and nop 0.0. Anything else means the case is broken: use the eval-builder
    `debug-trial` skill and do not open PRs.
 8. **PRs.**

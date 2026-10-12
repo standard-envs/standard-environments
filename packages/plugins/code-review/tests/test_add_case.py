@@ -195,9 +195,9 @@ def test_a_general_environments_case_is_never_published(tmp_path):
     """Its golden comments and code stay private, whatever GitHub is asked."""
     root = _private_root(tmp_path)
     with pytest.raises(ADD.CaseError, match="never published"):
-        ADD.publish(GE_REPO, "ge-x720", root, tmp_path / "public", is_private=lambda _: False)
+        ADD.publish(GE_REPO, 720, "ge-x720", root, tmp_path / "public", is_private=lambda _: False)
     with pytest.raises(ADD.CaseError, match="never published"):
-        ADD.publish("owner/other", "ot-x1", root, tmp_path / "public", is_private=lambda _: True)
+        ADD.publish("owner/other", 1, "ot-x1", root, tmp_path / "public", is_private=lambda _: True)
 
 
 def _public_source(tmp_path: Path, root: Path, private: bool = False) -> Path:
@@ -206,6 +206,7 @@ def _public_source(tmp_path: Path, root: Path, private: bool = False) -> Path:
     sources.write_text('["owner/voiceover"]\nkey = "vo"\nsource = "voiceover"\nmain = "main"\n')
     with (root / ADD.MAPPING).open("a", encoding="utf-8") as f:
         f.write(f'\n[repos.vo]\nclone = "{tmp_path / "ge.git"}"\n')
+        f.write("\n[cases.vo-x9]\npull_request = 9\n")
     with (root / ADD.REGISTRY).open("a", encoding="utf-8") as f:
         f.write(f'\n[repos.vo]\nprivate = {str(private).lower()}\nproject = "voiceover"\n')
         f.write('\n[[cases]]\nslug = "vo-x9"\nset = "dev"\ncontrol = false\nrepo = "vo"\n')
@@ -220,7 +221,7 @@ def test_a_public_repositorys_case_is_copied_with_both_task_folders(tmp_path):
         (root / evals / "vo-x9").mkdir(parents=True)
         (root / evals / "vo-x9" / "task.toml").write_text("x\n", encoding="utf-8")
     public = tmp_path / "public"
-    copied = ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
+    copied = ADD.publish("owner/voiceover", 9, "vo-x9", root, public, lambda _: False, sources)
     assert [Path(p).relative_to(public).as_posix() for p in copied] == [
         "evals/tasks/vo-x9",
         "evals/team-tasks/vo-x9",
@@ -236,15 +237,44 @@ def test_publish_trusts_the_slugs_registered_source_not_the_repo_argument(tmp_pa
         f.write('\n[[cases]]\nslug = "ge-x720"\nset = "dev"\ncontrol = false\nrepo = "ge"\n')
     public = tmp_path / "public"
     with pytest.raises(ADD.CaseError, match="was mined from ge"):
-        ADD.publish("owner/voiceover", "ge-x720", root, public, lambda _: False, sources)
+        ADD.publish("owner/voiceover", 720, "ge-x720", root, public, lambda _: False, sources)
     with pytest.raises(ADD.CaseError, match="not registered"):
-        ADD.publish("owner/voiceover", "vo-x404", root, public, lambda _: False, sources)
+        ADD.publish("owner/voiceover", 404, "vo-x404", root, public, lambda _: False, sources)
     private_root = _private_root(tmp_path / "second")
     private_sources = _public_source(tmp_path / "second", private_root, private=True)
     with pytest.raises(ADD.CaseError, match="never published"):
-        ADD.publish("owner/voiceover", "vo-x9", private_root, public, lambda _: False,
+        ADD.publish("owner/voiceover", 9, "vo-x9", private_root, public, lambda _: False,
                     private_sources)  # fmt: skip
     assert not public.exists()
+
+
+def test_publish_refuses_a_slug_that_belongs_to_another_pull_request(tmp_path):
+    """A right --pr with a mistyped --slug must not publish the other case."""
+    root = _private_root(tmp_path)
+    sources = _public_source(tmp_path, root)
+    for evals in ADD.EVAL_FOLDERS:
+        (root / evals / "vo-x9").mkdir(parents=True)
+    public = tmp_path / "public"
+    with pytest.raises(ADD.CaseError, match="pull request 9, not 10"):
+        ADD.publish("owner/voiceover", 10, "vo-x9", root, public, lambda _: False, sources)
+    assert not public.exists()
+
+
+def test_write_refuses_a_slug_whose_bundle_row_is_another_pull_request(tmp_path):
+    """A bundle row left for another PR under this slug is refused before anything is registered."""
+    root, run = _miner(tmp_path)
+    _mine(720, GE_REPO, "ge-x720", root, run=run)
+    with (root / ADD.BUNDLE).open("a", encoding="utf-8") as f:
+        f.write('\n[[cases]]\nslug = "ge-x720"\nsource = "general-environments"\n')
+        f.write('golden = "pr-comments"\npr = 999\n')
+    registry, bundle = (root / ADD.REGISTRY).read_bytes(), (root / ADD.BUNDLE).read_bytes()
+    with pytest.raises(
+        ADD.CaseError, match="rubric-bundle row for general-environments pull request 999"
+    ):
+        ADD.write(720, GE_REPO, "ge-x720", root, tmp_path / "ge", run=run)
+    assert (root / ADD.REGISTRY).read_bytes() == registry
+    assert (root / ADD.BUNDLE).read_bytes() == bundle
+    assert not (tmp_path / "ge").exists()
 
 
 def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
@@ -352,7 +382,7 @@ def test_a_refused_publish_leaves_the_public_tree_untouched(tmp_path):
     (public / "evals/tasks/vo-x9").mkdir(parents=True)
     (public / "evals/tasks/vo-x9/task.toml").write_text("old\n")
     with pytest.raises(ADD.CaseError, match="regenerate the private evals first"):
-        ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
+        ADD.publish("owner/voiceover", 9, "vo-x9", root, public, lambda _: False, sources)
     assert (public / "evals/tasks/vo-x9/task.toml").read_text() == "old\n"
 
 
@@ -408,7 +438,7 @@ def test_republishing_replaces_the_public_tasks_with_no_stale_file_left(tmp_path
         (public / evals / "vo-x9").mkdir(parents=True)
         (public / evals / "vo-x9" / "task.toml").write_text("old\n")
         (public / evals / "vo-x9" / "obsolete.md").write_text("gone\n")
-    ADD.publish("owner/voiceover", "vo-x9", root, public, lambda _: False, sources)
+    ADD.publish("owner/voiceover", 9, "vo-x9", root, public, lambda _: False, sources)
     for evals in ADD.EVAL_FOLDERS:
         names = sorted(p.name for p in (public / evals / "vo-x9").iterdir())
         assert names == ["task.toml"]
