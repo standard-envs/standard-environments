@@ -239,12 +239,25 @@ async def _stage_trial(
 
         tasks = [asyncio.create_task(stage(path)) for path in paths]
         try:
-            staged = await asyncio.gather(*tasks)
+            # `wait` never cancels the tasks it waits on: a cancel cannot stop a read
+            # running in a thread, so every read finishes before `resolved` closes.
+            if tasks:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            failure = next(
+                (
+                    task.exception()
+                    for task in tasks
+                    if task.done() and task.exception()
+                ),
+                None,
+            )
+            if failure is not None:
+                raise failure
+            staged = [task.result() for task in tasks]
         except BaseException:
-            # In-flight reads run in threads a cancel cannot stop: they finish before
-            # `resolved` closes, and queued files skip.
-            failed.set()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            failed.set()  # queued files skip
+            if tasks:
+                await asyncio.shield(asyncio.wait(tasks))
             raise
         for path, entry in zip(paths, staged, strict=True):
             if entry is not None:

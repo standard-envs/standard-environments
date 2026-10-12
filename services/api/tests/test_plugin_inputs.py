@@ -446,3 +446,73 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     await asyncio.sleep(0.3)
 
     assert late == []
+
+
+async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
+    monkeypatch,
+) -> None:
+    """gitar (PR 827): a run cancelled mid-staging does not cancel reads already in
+    threads; the trial's artifact reference closes only after they finish."""
+    import asyncio
+    import contextlib
+    import time
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api import plugin_inputs
+
+    closed = asyncio.Event()
+    reading = asyncio.Event()
+    late: list[str] = []
+    loop = asyncio.get_running_loop()
+
+    class Resolved:
+        """A trial's artifacts that note when they are closed."""
+
+        async def aclose(self) -> None:
+            """Close the reference."""
+            closed.set()
+
+    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The trial's artifacts."""
+        return Resolved()
+
+    async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
+        """A read in a thread, which notes whether the reference closed under it."""
+
+        def read() -> None:
+            """Read for a while; a cancel does not stop it."""
+            loop.call_soon_threadsafe(reading.set)
+            time.sleep(0.2)
+            if closed.is_set():
+                late.append(path)
+
+        await asyncio.to_thread(read)
+        return None
+
+    listing = {"files": [{"path": name, "downloadable": True} for name in ("a", "b")]}
+    monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
+    monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    recorder = SimpleNamespace(
+        reads=SimpleNamespace(
+            artifact_storage=None,
+            original_storage=None,
+            lane_outputs=None,
+            services=SimpleNamespace(storage=None),
+        ),
+        session=None,
+        principal=None,
+        responses={},
+    )
+
+    staging = asyncio.create_task(
+        plugin_inputs._stage_trial(recorder, uuid4(), ())  # type: ignore[arg-type]
+    )
+    await reading.wait()
+    staging.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await staging
+    await asyncio.sleep(0.3)
+
+    assert late == []
