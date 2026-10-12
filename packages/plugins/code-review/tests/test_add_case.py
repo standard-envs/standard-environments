@@ -234,6 +234,25 @@ def test_publish_trusts_the_slugs_registered_source_not_the_repo_argument(tmp_pa
     assert not public.exists()
 
 
+def test_a_failing_gh_is_a_refusal_not_a_traceback(monkeypatch, tmp_path):
+    """A typo in --repo or a signed-out gh refuses publish with exit 2, as every other refusal."""
+    import subprocess
+
+    def fake_run(argv, **kwargs):
+        """gh repo view failing as it does for a repository it cannot see."""
+        done = subprocess.CompletedProcess(argv, 1, stdout="", stderr="Could not resolve")
+        if kwargs.get("check"):
+            raise subprocess.CalledProcessError(1, argv, stderr=done.stderr)
+        return done
+
+    monkeypatch.setattr(ADD.subprocess, "run", fake_run)
+    with pytest.raises(ADD.CaseError, match="Could not resolve"):
+        ADD.is_private_repo("owner/typo")
+    root = _private_root(tmp_path)
+    args = ["publish", "--pr", "1", "--repo", "owner/typo", "--slug", "ty-x1"]
+    assert ADD.main([*args, "--private", str(root), "--public", str(tmp_path / "pub")]) == 2
+
+
 @pytest.mark.parametrize("slug", [".", "..", "a/b", 'ge-x1"', "GE-x1", ""])
 def test_a_slug_that_is_not_a_plain_name_is_refused(slug):
     """A slug becomes folder names and TOML rows, so only [a-z0-9-] gets through."""

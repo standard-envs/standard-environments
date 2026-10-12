@@ -55,8 +55,10 @@ def run_command(argv: list[str], cwd: Path) -> None:
 
 def is_private_repo(repo: str) -> bool:
     """Whether GitHub reports the repository as private (asked with gh, signed in)."""
-    done = subprocess.run(["gh", "repo", "view", repo, "--json", "isPrivate"],
-                          capture_output=True, text=True, check=True)  # fmt: skip
+    argv = ["gh", "repo", "view", repo, "--json", "isPrivate"]
+    done = subprocess.run(argv, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise CaseError(f"gh repo view {repo} failed: {done.stderr.strip()}")
     return bool(json.loads(done.stdout)["isPrivate"])
 
 
