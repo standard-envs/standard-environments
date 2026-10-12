@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for registry_digest, imagetools, command_timeout and lookup; no passage was read against the change. The rest of the note was not read."
   details: "Image lookup retry (2026-10-12): dataset_images.py caps each registry lookup at 25 seconds and retries a timed-out one; this note's own text was not changed."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:23:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for image_liveness, liveness and lookup; no passage was read against the change. The rest of the note was not read."
+  details: "Image lookup retry (2026-10-12): the dataset queue's image_liveness activity builds its publisher with one lookup attempt; this note's own text was not changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/image-lookup-retry"
+  at: "2026-10-12T16:23:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for image_liveness, liveness and lookup; no passage was read against the change. The rest of the note was not read."
+  details: "Image lookup retry (2026-10-12): the dataset queue's image_liveness activity builds its publisher with one lookup attempt; this note's own text was not changed."

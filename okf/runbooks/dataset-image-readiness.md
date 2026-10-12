@@ -164,7 +164,7 @@ Every registry lookup (`DatasetImagePublisher.registry_digest`) is cut off at 25
 and a timed-out one is tried again, three attempts in all, before `command_timeout`
 (2026-10-12; one lookup in about sixty got no reply from the registry and buildx has no
 timeout of its own, so a plan over more than about sixty images always failed). The
-submit-time probe makes one attempt, so a submit never waits on a retry; not found,
+submit-time probe makes one attempt on both lanes (the API host and the dataset queue), so a submit never waits on a retry; not found,
 unreachable and a missing docker are answers and are not retried.
 
 The check is **fail-open**: if the registry is unreachable from the API host it
