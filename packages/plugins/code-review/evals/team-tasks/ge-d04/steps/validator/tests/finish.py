@@ -24,7 +24,8 @@ SLOT = "{findings}"  # where each rubric prompt gets the findings themselves
 # whole prompt after this, and the prompt fences the findings in ```, so neither may come from one.
 INERT = (("{criteria}", "\\u007bcriteria}"), ("`", "\\u0060"))
 # Agent judges take the prompt as one argument, which Linux caps at 128 KiB: past this, the findings
-# stay in findings.json only and the prompt sends the judge there.
+# stay in findings.json only and the prompt sends the judge there. The rest of the prompt is small:
+# the largest judge.toml (its criteria) is 6.1 KB and the template 1.1 KB, so ~23 KB stays spare.
 MAX_PASTE = 100_000
 TOO_LONG = "(Too long to paste here: read the findings in findings.json in your working directory.)"
 
