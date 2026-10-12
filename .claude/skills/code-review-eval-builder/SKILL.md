@@ -32,8 +32,8 @@ All work happens in worktrees: never write to a root checkout. `/tmp` is off lim
 `ADD=packages/plugins/code-review/generator/add_case.py`, `P` is the private worktree and `G` is
 the general-environments worktree.
 
-1. **Worktrees.** Create a branch `evals/case-<slug>` off `origin/main` in `code_review_private`
-   and in general-environments.
+1. **Worktrees.** In `code_review_private` and in general-environments, fast-forward the root
+   `main` to `origin/main`, then create a worktree on a branch `evals/case-<slug>` off it.
 2. **Mine.** Run `python3 $ADD mine --pr N [--repo owner/repo] [--slug S] --private P`. It fetches the PR,
    drafts the case, lists the first review and keeps the accepted findings. Every run rereads the
    PR, so it picks up a new reply or a rules fix. If it reports the clone in
