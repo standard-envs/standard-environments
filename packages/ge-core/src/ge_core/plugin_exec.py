@@ -15,6 +15,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -25,6 +26,7 @@ from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manife
 from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
+from ge_core.scrubber import scrub
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -107,6 +109,19 @@ def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
 def result_name(analysis_id: UUID) -> str:
     """Where a run's `PluginResult` is written in the CAS bucket's named objects."""
     return f"plugin-runs/{analysis_id}/result.json"
+
+
+def trace_name(analysis_id: UUID, path: str) -> str:
+    """Where one of a run's trace files is kept, beside its result."""
+    return f"plugin-runs/{analysis_id}/traces/{path}"
+
+
+class TraceStore(Protocol):
+    """The part of a named store that keeps a run's traces."""
+
+    async def write_file(self, name: str, path: Path) -> None:
+        """Upload the file at *path* as *name*, streamed from disk."""
+        ...
 
 
 #: The token columns are BIGINT; a count past this is no count, and is dropped.
@@ -321,6 +336,62 @@ async def store_report(
     return manifest.digest
 
 
+def _trace_files(
+    home: Path, logs: Path, globs: Sequence[str]
+) -> list[tuple[str, Path]]:
+    """Each trace file and the name it is kept under: the CLI's own output from
+    *logs*, then every link-free file under *home* a row's glob names."""
+    files = [
+        (f"cli/{path.name}", path)
+        for path in sorted(logs.iterdir())
+        if path.is_file() and plain_file(logs, path)
+    ]
+    for pattern in globs:
+        files += [
+            (f"home/{path.relative_to(home).as_posix()}", path)
+            for path in sorted(home.glob(pattern))
+            if plain_file(home, path)
+        ]
+    return files
+
+
+async def store_traces(
+    analysis_id: UUID,
+    *,
+    home: Path,
+    logs: Path,
+    globs: Sequence[str],
+    material: Sequence[str],
+    store: TraceStore,
+) -> int:
+    """Keep every trace file of a run, masked line by line, whole and uncapped; how
+    many were kept. One that fails to upload is logged, never the run's failure."""
+    masked_dir = Path(tempfile.mkdtemp(prefix="masked-", dir=logs.parent))
+    kept = 0
+    try:
+        for index, (name, path) in enumerate(_trace_files(home, logs, globs)):
+            masked = masked_dir / str(index)
+            try:
+                with (
+                    path.open(encoding="utf-8", errors="replace") as source,
+                    masked.open("w", encoding="utf-8") as target,
+                ):
+                    for line in source:
+                        line = scrub(line, material)
+                        for value in material:
+                            line = line.replace(value, "[redacted]")
+                        target.write(line)
+                await store.write_file(trace_name(analysis_id, name), masked)
+                kept += 1
+            except Exception as exc:
+                logger.warning("trace %s not kept: %s", name, type(exc).__name__)
+            finally:
+                masked.unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(masked_dir, ignore_errors=True)
+    return kept
+
+
 #: How long a plugin's own completeness check may run once the agent has exited.
 CHECK_TIMEOUT_SEC = 600
 #: Kept beyond the agent's own timeout for the check, the report upload and the result.
@@ -410,9 +481,10 @@ async def run_plugin(
     binary: Path,
     launcher: Path = SANDBOX,
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
+    traces: TraceStore | None = None,
 ) -> PluginResult:
     """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
-    that HOME, and store its report."""
+    that HOME, store its report, and keep its traces in *traces* however it ended."""
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
@@ -486,35 +558,46 @@ async def run_plugin(
                     "refreshed sign-in not handed back: %s", type(exc).__name__
                 )
         usage = parse_usage(stdout_path)
-        if timed_out:
-            return PluginResult(
-                exit_code=-1,
-                usage=usage,
-                error=f"the agent did not finish in {timeout}s",
-            )
-        if exit_code != 0:
-            return PluginResult(
-                exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
-            )
-        failed = await final_check(
-            found,
-            skill=skill,
-            home=home,
-            out=out,
-            env=env,
-            launcher=launcher,
-            logs=logs,
-            material=material,
-        )
-        if failed is not None:
-            return PluginResult(exit_code=0, usage=usage, error=failed)
         try:
-            report = await store_report(found, out, storage, material)
-        except (ReportTooLarge, ReportWithheld) as exc:
-            return PluginResult(exit_code=0, usage=usage, error=str(exc))
-        # A clean exit with nothing written: what the agent last said is the reason.
-        error = last_message(stdout_path, material) if report is None else None
-        return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+            if timed_out:
+                return PluginResult(
+                    exit_code=-1,
+                    usage=usage,
+                    error=f"the agent did not finish in {timeout}s",
+                )
+            if exit_code != 0:
+                return PluginResult(
+                    exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
+                )
+            failed = await final_check(
+                found,
+                skill=skill,
+                home=home,
+                out=out,
+                env=env,
+                launcher=launcher,
+                logs=logs,
+                material=material,
+            )
+            if failed is not None:
+                return PluginResult(exit_code=0, usage=usage, error=failed)
+            try:
+                report = await store_report(found, out, storage, material)
+            except (ReportTooLarge, ReportWithheld) as exc:
+                return PluginResult(exit_code=0, usage=usage, error=str(exc))
+            # A clean exit with nothing written: what the agent last said is the reason.
+            error = last_message(stdout_path, material) if report is None else None
+            return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+        finally:
+            if traces is not None:
+                await store_traces(
+                    order.analysis_id,
+                    home=home,
+                    logs=logs,
+                    globs=row.run.traces,
+                    material=material,
+                    store=traces,
+                )
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)
@@ -566,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
             work=args.work,
             binary=Path(binary),
             on_rotation=rotated,
+            traces=named,
         )
         await named.write(
             result_name(order.analysis_id), result.model_dump_json().encode()

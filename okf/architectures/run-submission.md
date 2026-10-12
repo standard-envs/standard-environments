@@ -1773,9 +1773,10 @@ The import records that store's scope beside its private snapshot digest; the co
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer; its result document is the bucket's one named object,
-  `plugin-runs/<analysis_id>/result.json` (`plugin_exec.result_name`). New code writes
-  these through the CAS client, never through `batch_cas`.
+  layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  result document `result.json` (`plugin_exec.result_name`) and the run's traces under
+  `traces/` (`plugin_exec.trace_name`). New code writes the hash-named files through the CAS
+  client, never through `batch_cas`.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2273,6 +2274,16 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+However the CLI ended (finished, failed, timed out or refused at the check or the report), the
+entrypoint first keeps the run's traces under `plugin-runs/<analysis_id>/traces/`
+(`plugin_exec.store_traces`), whole and uncapped:
+- `cli/`: the CLI's stdout events, its stderr and the check's output;
+- `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
+  For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
+  each subagent; the sign-in file never matches.
+Each file is masked line by line (`scrubber.scrub` plus the run's own credential values) and
+never refused. A file that fails to upload is logged and never fails the run. Nothing reads
+these traces back yet.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

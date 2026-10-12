@@ -8,6 +8,7 @@ named store: GCS in production, a directory in tests.
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -74,6 +75,14 @@ class LocalNamedObjectStore:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(path)
+
+    async def write_file(self, name: str, path: Path) -> None:
+        """Copy the file at *path* to *name*, streamed."""
+        target = self._path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        shutil.copyfile(path, tmp)
+        tmp.replace(target)
 
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
@@ -143,6 +152,13 @@ class GcsNamedObjectStore:
         blob = self._bucket.blob(name)
         await asyncio.to_thread(
             blob.upload_from_string, data, content_type="application/json"
+        )
+
+    async def write_file(self, name: str, path: Path) -> None:
+        """Upload the file at *path* as *name*, streamed from disk."""
+        blob = self._bucket.blob(name)
+        await asyncio.to_thread(
+            blob.upload_from_filename, str(path), content_type="text/plain"
         )
 
     async def exists(self, name: str) -> bool:

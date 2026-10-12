@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
 from ge_core.plugin_exec import (
     WITHHELD,
@@ -201,6 +202,7 @@ async def _run(
     report: bool = True,
     events: list[dict] | None = None,
     check: tuple[str, ...] = (),
+    traces: LocalNamedObjectStore | None = None,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
@@ -230,6 +232,7 @@ async def _run(
         binary=binary,
         launcher=launcher,
         on_rotation=rotated,
+        traces=traces,
     )
     return result, json.loads(seen.read_text()), storage
 
@@ -625,6 +628,94 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
     assert result.error == "the agent did not finish in 1s"
     # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
     assert rotations == [REFRESHED]
+
+
+#: Where codex 0.159.2 keeps one agent's rollout, and its first line (`session_meta`).
+SESSIONS = ".codex/sessions/2026/10/12"
+MAIN_ID = "019a0000-0000-7000-8000-00000000000a"
+CHILD_ID = "019a0000-0000-7000-8000-00000000000b"
+WRITE_SESSIONS = (
+    "import json\n"
+    f"sessions = home / {SESSIONS!r}\n"
+    "sessions.mkdir(parents=True)\n"
+    "for sid, source in (\n"
+    f"    ({MAIN_ID!r}, 'exec'),\n"
+    f"    ({CHILD_ID!r}, {{'subagent': {{'thread_spawn':"
+    f" {{'parent_thread_id': {MAIN_ID!r}, 'depth': 1}}}}}}),\n"
+    "):\n"
+    "    meta = {'type': 'session_meta', 'payload': {'id': sid, 'source': source}}\n"
+    "    said = {'type': 'event_msg', 'payload': {'message': 'my token is at-old'}}\n"
+    "    (sessions / f'rollout-2026-10-12T16-09-30-{sid}.jsonl').write_text(\n"
+    "        json.dumps(meta) + '\\n' + json.dumps(said) + '\\n'\n"
+    "    )\n"
+)
+
+
+def _kept(root: Path) -> dict[str, str]:
+    """Every trace a run kept, by its name under the run's `traces/` prefix."""
+    prefix = root / "plugin-runs"
+    return {
+        path.relative_to(prefix).as_posix().split("/traces/", 1)[1]: path.read_text()
+        for path in prefix.glob("*/traces/**/*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+async def test_every_run_keeps_each_agents_trace_masked_in_the_bucket(
+    tmp_path: Path, exit_code: int
+) -> None:
+    """Principal (2026-10-12): traces went with the container; every run, finished or
+    failed, now keeps the CLI's output and each agent's rollout, masked."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        exit_code=exit_code,
+        then=WRITE_SESSIONS,
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert sorted(kept) == [
+        "cli/stderr.txt",
+        "cli/stdout.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl",
+    ]
+    child = kept[f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl"]
+    assert MAIN_ID in child.splitlines()[0]  # the subagent still names its parent
+    assert all("at-old" not in text and "rt-old" not in text for text in kept.values())
+    assert "codex/auth.json" not in " ".join(kept)
+
+
+async def test_a_timed_out_run_still_keeps_its_traces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent stopped at its timeout leaves its rollouts, and they are kept."""
+    from ge_core.run_plugins import PluginManifest
+
+    real = PluginManifest.model_validate
+
+    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The shipped manifest with a one-second agent timeout."""
+        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+
+    monkeypatch.setattr(PluginManifest, "model_validate", short)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=WRITE_SESSIONS + "import time; time.sleep(30)\n",
+        traces=store,
+    )
+
+    assert result.exit_code == -1
+    assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in _kept(
+        tmp_path / "bucket"
+    )
 
 
 def test_an_order_carries_no_secret_value() -> None:

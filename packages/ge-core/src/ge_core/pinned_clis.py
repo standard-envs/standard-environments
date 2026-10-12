@@ -98,6 +98,8 @@ class PluginRun:
     argv: tuple[str, ...]
     effort: tuple[str, ...] = ()
     api_key_env: str | None = None
+    #: Globs under HOME for the files the CLI keeps of a run (its sessions); kept whole.
+    traces: tuple[str, ...] = ()
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -167,11 +169,17 @@ def _run(cli: str, raw: object) -> PluginRun | None:
     if not any("{prompt}" in part for part in argv):
         raise ValueError(f"{cli}: run.argv must pass the {{prompt}}")
     key = raw.get("api_key_env")
+    traces = tuple(str(glob) for glob in raw.get("traces") or ())
+    for glob in traces:
+        parts = PurePosixPath(glob)
+        if not glob or parts.is_absolute() or ".." in parts.parts:
+            raise ValueError(f"{cli}: run.traces must stay inside HOME")
     return PluginRun(
         skills_dir=str(skills),
         argv=argv,
         effort=tuple(str(part) for part in raw.get("effort") or ()),
         api_key_env=None if key is None else str(key),
+        traces=traces,
     )
 
 

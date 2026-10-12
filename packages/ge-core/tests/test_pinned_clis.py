@@ -379,6 +379,19 @@ def test_a_run_row_that_escapes_home_or_takes_no_prompt_is_refused(
         load_rows(_row_with_run(tmp_path, 'skills_dir = "../x"\nargv = ["{prompt}"]\n'))
     with pytest.raises(ValueError, match="prompt"):
         load_rows(_row_with_run(tmp_path, 'skills_dir = "s"\nargv = ["run"]\n'))
+    with pytest.raises(ValueError, match="traces must stay inside HOME"):
+        load_rows(
+            _row_with_run(
+                tmp_path, 'skills_dir = "s"\nargv = ["{prompt}"]\ntraces = ["../*"]\n'
+            )
+        )
+
+
+def test_codex_keeps_every_agents_rollout_as_a_trace() -> None:
+    """Codex's row names where each agent's rollout lands under HOME."""
+    codex = pinned_clis.pinned_cli("codex")
+    assert codex is not None and codex.run is not None
+    assert codex.run.traces == (".codex/sessions/**/*.jsonl",)
 
 
 def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
