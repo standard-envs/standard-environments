@@ -22,7 +22,7 @@ depends_on: []
 
 # LiteLLM 1.97.0 Runtime Route Inventory
 
-The OpenAPI document from the then-deployed, digest-pinned LiteLLM 1.97.0 image (the gateway runs 1.100.4 since 2026-10-12) has
+The OpenAPI document from the then-deployed, digest-pinned LiteLLM 1.97.0 image (the gateway is pinned to 1.100.4 since 2026-10-12) has
 521 paths. Thirteen are health-prefixed and 150 begin with known management
 families such as key, model, user, team, budget, spend, configuration,
 credential, organization, files, batches, fine-tuning, vector-store, guardrail,

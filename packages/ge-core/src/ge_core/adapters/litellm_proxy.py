@@ -705,7 +705,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_key_response(response: httpx.Response) -> bool:
-        # Pinned LiteLLM 1.100.4 contract: key_management_endpoints.py:4212.
+        # Pinned LiteLLM 1.100.4 contract: key_management_endpoints.py's "No keys found".
         if response.status_code != 404:
             return False
         try:
@@ -720,7 +720,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_saved_not_live_response(response: httpx.Response) -> bool:
-        """LiteLLM's reload-degraded 500 (1.100.4 model_management_endpoints.py:2465):
+        """LiteLLM's reload-degraded 500 (1.100.4 model_management_endpoints.py):
         the DB write is durable, and only the handling pod's reload lagged."""
         if response.status_code != 500:
             return False
