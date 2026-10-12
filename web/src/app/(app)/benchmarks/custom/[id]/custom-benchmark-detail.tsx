@@ -203,7 +203,8 @@ function CustomBenchmarkDetailView({
     setBusy(true);
     setActionError(undefined);
     try {
-      const result = await deleteCustomBenchmark(benchmarkId, deletion.preview_token);
+      const asked = deletion;
+      const result = await deleteCustomBenchmark(benchmarkId, asked.preview_token);
       const reread = () =>
         Promise.all([
           refreshAfterDelete(),
@@ -222,7 +223,12 @@ function CustomBenchmarkDetailView({
         result.outcome === "kept"
           ? "Its runs were deleted, but the benchmark changed meanwhile and was kept."
           : `${result.remaining} run${result.remaining === 1 ? "" : "s"} still to remove; ` +
-              "the benchmark is archived until then. Delete again once they finish.",
+              "the benchmark is archived until then. " +
+              (asked.later > 0
+                ? "Delete again now for the next batch."
+                : asked.still_running > 0
+                  ? "Delete again once they finish."
+                  : "Some are held back by a share, an analysis or a public score."),
       );
     } catch (error) {
       // The confirm spends its preview token, so a refused one needs a fresh preview.

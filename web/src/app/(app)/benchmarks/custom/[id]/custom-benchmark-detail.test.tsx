@@ -1506,3 +1506,24 @@ it("drops a refused confirm's spent token so the next click previews again", asy
   await user.click(await screen.findByRole("button", { name: "Delete…" }));
   expect(preview).toHaveBeenCalledTimes(2);
 });
+
+it("says another delete can run now when the cap left finished runs behind", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue(
+    deletionPreview({ deletable: 200, later: 50 }),
+  );
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+    deleted_job_ids: [],
+    failed_job_ids: [],
+    remaining: 50,
+    outcome: "archived",
+  });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText(/Delete again now for the next batch/)).toBeInTheDocument();
+  expect(screen.queryByText(/once they finish/)).toBeNull();
+});
