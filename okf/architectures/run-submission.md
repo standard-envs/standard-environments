@@ -2282,8 +2282,9 @@ container killed during that upload still leaves the result the run is filed fro
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
   each subagent; the sign-in file never matches.
-Each file is masked in bounded pieces (`scrubber.scrub` plus the run's own credential values),
-each cut at a newline or a character no credential holds, and never refused. A name masking
+Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
+holding at most 16 MiB: only a longer line is cut, at a character no credential value holds.
+Nothing is refused. A name masking
 changed gets the file's index so two stay apart. A file that fails to upload is logged and never fails the run. Nothing reads
 these traces back yet.
 Before keeping either, it matches the run's own credential values literally (an API key

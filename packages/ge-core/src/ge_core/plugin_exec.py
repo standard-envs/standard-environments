@@ -374,27 +374,27 @@ def _masked(text: str, material: Sequence[str]) -> str:
     return text
 
 
-#: How much of a trace is read at a time, and the most held looking for a safe cut.
+#: How much of a trace is read at a time, and the longest line masked whole.
 TRACE_CHUNK = 1024 * 1024
 TRACE_HOLD = 16 * 1024 * 1024
-#: Where a piece may end when it has no newline: characters no credential holds.
+#: Where a line past the hold is cut: characters no credential value holds.
 _CUTS = ' \t",;'
 
 
 def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
-    """Copy *source* to *target* masked, holding at most `TRACE_HOLD`: a piece ends at a
-    newline, else where no credential has a character, else at the hold itself."""
+    """Copy *source* to *target* masked a line at a time, holding at most `TRACE_HOLD`:
+    only a longer line is cut, where no credential value has a character."""
     carry = ""
     for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
         text = carry + piece
         cut = text.rfind("\n")
         if cut < 0:
-            cut = max(text.rfind(mark) for mark in _CUTS)
-        if cut < 0:
             if len(text) < TRACE_HOLD:
-                carry = text
+                carry = text  # a shape can span spaces and quotes: mask the line whole
                 continue
-            cut = len(text) - 1
+            cut = max(text.rfind(mark) for mark in _CUTS)
+            if cut < 0:
+                cut = len(text) - 1
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
     if carry:

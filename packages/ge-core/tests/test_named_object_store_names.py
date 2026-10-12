@@ -114,3 +114,56 @@ async def test_gcs_names_limit_asks_the_bucket_for_one_page_only() -> None:
         "p/00000004.jsonl",
         "p/00000005.jsonl",
     ]
+
+
+class _UploadBlob:
+    """A blob that records the file it was handed."""
+
+    def __init__(self, name: str, uploads: list[tuple[str, str, str]]) -> None:
+        self.name, self._uploads = name, uploads
+
+    def upload_from_filename(self, path: str, *, content_type: str) -> None:
+        """Record the upload: object name, file path and content type."""
+        self._uploads.append((self.name, path, content_type))
+
+
+class _UploadBucket:
+    """A bucket whose blobs record their uploads."""
+
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, str, str]] = []
+
+    def blob(self, name: str) -> _UploadBlob:
+        """The blob called *name*."""
+        return _UploadBlob(name, self.uploads)
+
+
+class _UploadClient:
+    """A GCS client holding one recording bucket."""
+
+    def __init__(self) -> None:
+        self.held = _UploadBucket()
+
+    def bucket(self, name: str) -> _UploadBucket:
+        """The recording bucket, for the CAS bucket's name only."""
+        assert name == "cas-bucket"
+        return self.held
+
+
+async def test_gcs_store_uploads_a_trace_file_from_disk_under_its_name(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): the production store streams the masked file itself, under the
+    trace's own object name."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _UploadClient()
+    store = GcsNamedObjectStore("cas-bucket", project="p", client=client)
+    masked = tmp_path / "0"
+    masked.write_text("line\n")
+
+    await store.write_file("plugin-runs/a/traces/cli/stdout.jsonl", masked)
+
+    assert client.held.uploads == [
+        ("plugin-runs/a/traces/cli/stdout.jsonl", str(masked), "text/plain")
+    ]

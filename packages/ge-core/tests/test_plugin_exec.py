@@ -771,6 +771,50 @@ async def test_a_line_with_no_newline_is_masked_in_bounded_pieces(
     assert "at-old" not in stderr and stderr.count("[redacted]") == 400
 
 
+async def test_a_long_line_is_masked_whole_so_a_keyed_secret_is_not_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gitar (PR 883): a line past one read is masked whole, so a JSON value the
+    scrubber finds by its key is not cut from its key at a quote or a space."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1024)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 8192)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    keyed = '"refresh_token": "opaque-refresh-value-123456"'
+    pad = "a " * ((1024 - keyed.index("opaque") + 3) // 2)
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=f"print({pad + keyed + ' b' * 900!r}, file=sys.stderr)\n",
+        traces=store,
+    )
+
+    assert "opaque-refresh-value" not in _kept(tmp_path / "bucket")["cli/stderr.txt"]
+
+
+async def test_a_refreshed_sign_in_is_masked_in_trace_contents_and_names(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 883): a sign-in the CLI refreshed mid-run is masked in the traces too,
+    in what they hold and in their names."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        rotate=True,
+        then=WRITE_SESSIONS
+        + "(sessions / 'rollout-rt-new.jsonl').write_text('token at-new\\n')\n",
+        traces=store,
+    )
+
+    kept = _kept(tmp_path / "bucket")
+    assert all("at-new" not in text and "rt-new" not in text for text in kept.values())
+    assert not any("rt-new" in name for name in kept)
+
+
 async def test_a_rollout_the_agent_turned_into_a_link_is_not_kept(
     tmp_path: Path,
 ) -> None:
