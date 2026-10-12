@@ -44,7 +44,9 @@ class TaskDeletionRead(BaseModel):
 
 
 @router.post("/{task_id}/delete/preview", response_model=TaskDeletionPreviewRead)
-async def preview(task_id: UUID, principal: Contributor, session: DbSession) -> dict:
+async def preview_task_delete(
+    task_id: UUID, principal: Contributor, session: DbSession
+) -> dict:
     """Count what deleting this version removes, changing nothing."""
     try:
         return await preview_task_deletion(session, principal.user_id, task_id)
@@ -55,7 +57,7 @@ async def preview(task_id: UUID, principal: Contributor, session: DbSession) -> 
 
 
 @router.post("/{task_id}/delete", response_model=TaskDeletionRead)
-async def confirm(
+async def confirm_task_delete(
     task_id: UUID,
     body: TaskDeletionConfirmation,
     principal: Contributor,
