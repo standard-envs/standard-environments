@@ -96,8 +96,10 @@ async def _blockers(session: AsyncSession, task: Task) -> list[str]:
     row = (
         (await session.execute(sa.select(tasks).where(tasks.c.task_id == task.task_id)))
         .mappings()
-        .one()
+        .one_or_none()
     )
+    if row is None:
+        raise TaskDeletionNotFound(f"no task {task.task_id} of yours to delete")
     held = []
     for table, column, target in _blocking_columns():
         value = row[target]
@@ -338,8 +340,17 @@ async def delete_task(
     )
     # An import reuses a done row's version by folder and tree; with its row gone the
     # next import reads the folder again and makes a fresh version.
+    # Review (PR 844) asked to refuse archived memberships: no route unarchives, so a
+    # refusal would strand the version for good; the preview counts every membership,
+    # and the runs the archived benchmark showed go with the version either way.
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
+    # The predecessor now points past this version, so one version stays current.
+    await session.execute(
+        sa.update(Task)
+        .where(Task.superseded_by_task_id == task_id)
+        .values(superseded_by_task_id=task.superseded_by_task_id)
+    )
     await session.delete(task)
     try:
         await session.commit()

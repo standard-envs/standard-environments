@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T22:16:03.257010+00:00"
+timestamp: "2026-10-12T04:55:51Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/task-delete"
+    at: "2026-10-12T04:55:51Z"
+    details: "Task delete review (PR 844, 2026-10-12): the Delete bullet says the page rereads the task list, the repository import views and every run and run-group read after a delete."
+    method: "Read the sentence against refreshAfterDelete in custom-benchmark-detail.tsx; the page test 'deletes a task version only after a preview' fails before the change and passes after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
@@ -424,7 +429,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   the reason and cannot be ticked) with move and remove
   kept local until "Save order", a row's Delete (2026-10-12: a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
-  version and its runs at once; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
+  version and its runs at once, then rereads the task list, the repository import views
+  and every run and run-group read; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
   and Archive. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip

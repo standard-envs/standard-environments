@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-11T21:23:41.500723+00:00"
+timestamp: "2026-10-12T04:55:51Z"
 status: stable
 verified:
+  - by: "claude/task-delete"
+    at: "2026-10-12T04:55:51Z"
+    details: "Task delete review (PR 844, 2026-10-12): the delete section now says an archived benchmark loses the member too, a predecessor is pointed at the deleted version's successor, and a version deleted mid-admission answers 404."
+    method: "Read those sentences against task_deletion.delete_task (the superseded_by_task_id update and the archived-membership note) and _blockers (one_or_none to TaskDeletionNotFound); test_deleting_a_middle_version_keeps_one_current_version and test_a_version_deleted_during_admission_is_not_found fail before the change and pass after. The rest of the note was not re-read."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
@@ -956,7 +961,7 @@ another person's. A version with more runs than one confirmation takes
 completed validity gate run's row goes with the version; the gate job's own row, with
 its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
 its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
-the member has its `updated_at` touched, as the other membership paths do. The owner's own `task_shares` grants and
+the member has its `updated_at` touched, as the other membership paths do; an archived benchmark loses the member too, since no route unarchives one and a refusal would keep the version for good. A predecessor whose `superseded_by_task_id` named the version is pointed at the version's own successor, so deleting v2 of v1, v2, v3 leaves v3 the one current version. A version deleted by another confirmation mid-admission answers 404. The owner's own `task_shares` grants and
 `task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
 from `tasks` and `run_groups` at any depth and fails on a table naming a person that
 is in neither. A job that also ran another task's trial refuses too, since run

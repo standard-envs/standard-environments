@@ -988,3 +988,75 @@ async def test_a_regrade_linked_by_its_retried_trial_deletes_with_its_source(
 
     assert deleted.status_code == 200, deleted.text
     assert set(deleted.json()["deleted_job_ids"]) == {str(original_id), str(regrade_id)}
+
+
+async def test_deleting_a_middle_version_keeps_one_current_version(
+    client, session, users
+) -> None:
+    """Review (PR 844): deleting v2 of v1 -> v2 -> v3 left v1 and v3 both current,
+    since the self key's SET NULL cleared v1's successor."""
+    middle = await _imported_task(session)
+
+    def version(number: int) -> Task:
+        """Another version of the middle task's identity."""
+        other = Task(
+            org=middle.org,
+            name=middle.name,
+            version=number,
+            digest=_digest(f"task-{uuid4()}"),
+            archive_digest=_digest(f"archive-{uuid4()}"),
+            contributor_id=OWNER,
+            title="Team review",
+        )
+        other.visibility = TaskVisibility.PRIVATE
+        return other
+
+    first, latest = version(1), version(3)
+    session.add_all([first, latest])
+    await session.flush()
+    first.superseded_by_task_id = middle.task_id
+    middle.superseded_by_task_id = latest.task_id
+    await session.commit()
+    first_id, latest_id = first.task_id, latest.task_id
+
+    response = await client.post(
+        f"/tasks/{middle.task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 200, response.text
+    session.expire_all()
+    assert (await session.get(Task, first_id)).superseded_by_task_id == latest_id
+
+
+async def test_a_version_deleted_during_admission_is_not_found(
+    client, session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (PR 844): a version another confirmation deleted between the owner read
+    and the reference read raised NoResultFound, a 500."""
+    task = Task(
+        org="code-review-team",
+        name=f"ge-d{uuid4().hex[:4]}",
+        version=1,
+        digest=_digest(f"task-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=OWNER,
+        title="Team review",
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    session.add(task)
+    await session.commit()
+    owned = task_deletion._owned_task
+
+    async def vanishing(db, owner_id, task_id) -> Task:
+        """Reads the version, then the other confirmation deletes it."""
+        found = await owned(db, owner_id, task_id)
+        await db.execute(sa.delete(Task).where(Task.task_id == task_id))
+        return found
+
+    monkeypatch.setattr(task_deletion, "_owned_task", vanishing)
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 404, response.text

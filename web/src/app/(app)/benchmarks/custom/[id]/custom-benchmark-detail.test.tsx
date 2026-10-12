@@ -153,7 +153,8 @@ it("deletes a task version only after a preview that counts what goes", async ()
   expect(remove).toHaveBeenCalledWith(member(1).task.id, "token-1");
   await waitFor(() => expect(rowNames()).toEqual(["task-2-fork"]));
   // Review (PR task-delete): the purged runs and changed groups leave no stale reads.
-  for (const key of ["runs", "run-groups", "run-group"]) {
+  // Review (PR 844): the task list and repository import views also held the deleted version.
+  for (const key of ["runs", "run-groups", "run-group", "tasks", "repo-sources"]) {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
   }
 });

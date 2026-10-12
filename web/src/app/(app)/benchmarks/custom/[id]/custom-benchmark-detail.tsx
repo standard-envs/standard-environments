@@ -119,11 +119,11 @@ function CustomBenchmarkDetailView({
     });
   }
 
-  /** After a task delete: the benchmark, and every runs and run-group read its runs fed. */
+  /** After a task delete: the benchmark, the task and import lists, and every run and group read. */
   async function refreshAfterDelete() {
     await Promise.all([
       refresh(),
-      ...["runs", "run-groups", "run-group"].map((key) =>
+      ...["runs", "run-groups", "run-group", "tasks", "repo-sources"].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] }),
       ),
     ]);
