@@ -366,6 +366,34 @@ async def test_folders_packing_at_once_share_one_github_bound() -> None:
     assert all(packs) and peak == 5 and live == 0
 
 
+async def test_a_failed_or_cancelled_folder_gives_back_its_github_slots() -> None:
+    """Reads closed by a refusal or a cancel free their shared slots, so the next
+    folder on the worker can still take every slot."""
+    slots = asyncio.Semaphore(3)
+    held = asyncio.Event()
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Short for f1; waits forever on g files once all three slots are held."""
+        if file.path.startswith("g"):
+            held.set()
+            await asyncio.Event().wait()
+        yield b"" if file.path == "f1" else b"x"
+
+    with pytest.raises(ValueError, match="f1 is not the 1 bytes"):
+        await _collect(packed([entry(f"f{i}") for i in range(6)], bounded(read, slots)))
+    stuck = asyncio.create_task(
+        _collect(packed([entry(f"g{i}") for i in range(6)], bounded(read, slots)))
+    )
+    await held.wait()
+    stuck.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stuck
+    assert slots._value == 3
+    async with asyncio.timeout(1):
+        for _ in range(3):
+            await slots.acquire()
+
+
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
     """Ten times the folders costs about ten times the time; the old scan cost 100."""
     import time
