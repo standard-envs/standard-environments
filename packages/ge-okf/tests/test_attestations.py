@@ -620,3 +620,21 @@ def test_a_reread_record_cannot_carry_the_dependency_only_prefix(
 
     assert records == [] and "does not start" in problems[0].message
     assert result.exit_code == 2
+
+
+def test_attest_stamps_an_index_note_and_strips_the_method(tmp_path: Path) -> None:
+    """The graph applies records to index notes, so the helper must accept one; a
+    padded method is judged as the validator judges it."""
+    okf = _bundle(tmp_path)
+    index = okf / "architectures" / "index.md"
+    index.write_text(
+        "---\ntype: index\ntitle: Architectures\ndescription: The notes.\n---\n# A\n",
+        encoding="utf-8",
+    )
+    args = ["attest", str(index), "--by", "b", "--name", "n", "--okf", str(okf)]
+
+    stamped = runner.invoke(app, [*args, "--method", "read it"])
+    padded = runner.invoke(app, [*args, "--method", "  Dependency-only: searched"])
+
+    assert stamped.exit_code == 0, stamped.output
+    assert padded.exit_code == 2

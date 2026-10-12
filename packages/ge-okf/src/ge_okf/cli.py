@@ -357,6 +357,7 @@ def attest_cmd(
         raise typer.Exit(code=2)
     kind = "dependency-only" if dependency_only else "reread"
     verdict = "unknown" if dependency_only else status
+    method = method.strip()
     text = method
     if dependency_only and not method.startswith(DEPENDENCY_PREFIX):
         text = f"{DEPENDENCY_PREFIX} {method}"
@@ -378,7 +379,9 @@ def attest_cmd(
         raise typer.Exit(code=2)
     parsed = {
         document.relative_path
-        for document in OKFParser(workspace).parse_directory(root)
+        for document in OKFParser(workspace).parse_directory(
+            root, include_index_documents=True
+        )
     }
     lines = []
     for note in notes:
