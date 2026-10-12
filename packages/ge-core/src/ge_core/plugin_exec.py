@@ -323,6 +323,13 @@ async def store_report(
 
 #: How long a plugin's own completeness check may run once the agent has exited.
 CHECK_TIMEOUT_SEC = 600
+#: Kept beyond the agent's own timeout for the check, the report upload and the result.
+FINISH_RESERVE_SEC = CHECK_TIMEOUT_SEC + 900
+
+
+def execution_timeout(found: Plugin) -> int:
+    """The Cloud Run execution's timeout: the agent's, plus what finishing needs."""
+    return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
 
 
 async def final_check(
@@ -333,7 +340,6 @@ async def final_check(
     out: Path,
     env: dict[str, str],
     launcher: Path,
-    storage: ObjectStorage,
     logs: Path,
     material: Sequence[str] = (),
 ) -> str | None:
@@ -341,10 +347,14 @@ async def final_check(
     is none; run sandboxed without egress, from a fresh copy of the skill."""
     if not found.report.check:
         return None
-    # The agent could edit the skill it ran; the check runs the stored, untouched one.
-    fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home))
-    await storage.materialise_dir(skill[0], fresh)
-    fields = {"skill_dir": str(fresh / skill[1]), "out": str(out)}
+    # The agent could edit the skill it ran; the check runs this image's untouched copy
+    # of its folders, without the staged inputs, which may be gigabytes.
+    fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
+    for folder in found.skill_folders:
+        shutil.copytree(
+            folder, fresh / folder.name, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    fields = {"skill_dir": str(fresh), "out": str(out)}
     argv = [part.format(**fields) for part in found.report.check]
     said = logs / "check.txt"
     with said.open("wb") as output:
@@ -447,7 +457,17 @@ async def run_plugin(
             process = await asyncio.create_subprocess_exec(
                 *launch, stdout=stdout, stderr=stderr
             )
-            exit_code = await process.wait()
+            timeout = found.manifest.agent_timeout_sec
+            try:
+                exit_code = await asyncio.wait_for(process.wait(), timeout)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                return PluginResult(
+                    exit_code=-1,
+                    usage=parse_usage(stdout_path),
+                    error=f"the agent did not finish in {timeout}s",
+                )
         listing = listing_row(order.cli)
         rotated = (
             rotated_signin(listing, home, signin)
@@ -479,7 +499,6 @@ async def run_plugin(
             out=out,
             env=env,
             launcher=launcher,
-            storage=storage,
             logs=logs,
             material=material,
         )

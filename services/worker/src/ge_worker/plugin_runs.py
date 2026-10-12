@@ -43,6 +43,7 @@ from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
     PluginResult,
+    execution_timeout,
     result_name,
 )
 from ge_core.plugin_exec import (
@@ -312,7 +313,7 @@ class PluginRunActivities:
                 "effort": analysis.effort,
                 "credential": _KINDS[credential.kind],
             }
-            timeout = found.manifest.agent_timeout_sec
+            timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         secret = await deps.store.get(secret_ref)
         version = await deps.secrets.ensure_secret(

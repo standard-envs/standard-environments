@@ -140,7 +140,7 @@ def _fake_sandbox(tmp_path: Path) -> Path:
 
 
 #: run-analysis's own check, run by this interpreter: the fake sandbox looks up no PATH.
-REAL_CHECK = (sys.executable, "-I", "{skill_dir}/scripts/ra_report.py", "finish")
+REAL_CHECK = (sys.executable, "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish")
 REAL_CHECK += ("--out", "{out}")
 
 
@@ -508,7 +508,8 @@ def test_run_analysis_declares_its_own_finish_step_as_its_check() -> None:
 
     assert found.manifest.report.check == (
         "python3",
-        "-I",
+        "-E",
+        "-s",
         "{skill_dir}/scripts/ra_report.py",
         "finish",
         "--out",
@@ -536,6 +537,8 @@ async def test_the_plugins_own_check_refuses_an_incomplete_report(
     assert (result.exit_code, result.report) == (0, None)
     assert result.error is not None
     assert result.error.startswith("the plugin's final check refused the report")
+    # Gitar (PR 827): refused by the check itself, never by an import it could not make.
+    assert "Traceback" not in result.error and "run.json" in result.error
 
 
 async def test_a_passing_check_files_the_report_and_runs_without_egress(
@@ -549,6 +552,50 @@ async def test_a_passing_check_files_the_report_and_runs_without_egress(
     assert result.report is not None and result.error is None
     flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
     assert "--allow-egress" not in flags
+
+
+async def test_the_check_runs_the_skill_folders_without_the_staged_inputs(
+    tmp_path: Path,
+) -> None:
+    """Devin (PR 827): the check copies only the skill's own folders, never the staged
+    run files, which may be gigabytes in a memory-backed work tree."""
+    probe = "import os, sys; sys.exit(os.path.exists('{skill_dir}/inputs'))"
+    has_scripts = "import os, sys; sys.exit(not os.path.isfile(sys.argv[1]))"
+
+    without_inputs, _, _ = await _run(
+        tmp_path / "a", CredentialKind.SIGNIN, check=(sys.executable, "-c", probe)
+    )
+    with_scripts, _, _ = await _run(
+        tmp_path / "b",
+        CredentialKind.SIGNIN,
+        check=(sys.executable, "-c", has_scripts, "{skill_dir}/scripts/ra_report.py"),
+    )
+
+    assert without_inputs.report is not None and without_inputs.error is None
+    assert with_scripts.report is not None and with_scripts.error is None
+
+
+async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Devin (PR 827): the agent stops at its own timeout, so the execution's reserve
+    is left for the check and the upload."""
+    from ge_core.run_plugins import PluginManifest
+
+    real = PluginManifest.model_validate
+
+    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The shipped manifest with a one-second agent timeout."""
+        return real({**data, "agent_timeout_sec": 1}, *args, **kwargs)
+
+    monkeypatch.setattr(PluginManifest, "model_validate", short)
+
+    result, _, _ = await _run(
+        tmp_path, CredentialKind.SIGNIN, then="import time; time.sleep(30)\n"
+    )
+
+    assert (result.exit_code, result.report) == (-1, None)
+    assert result.error == "the agent did not finish in 1s"
 
 
 def test_an_order_carries_no_secret_value() -> None:

@@ -29,7 +29,13 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
-from ge_core.plugin_exec import ORDER_ENV, PluginOrder, PluginResult, result_name
+from ge_core.plugin_exec import (
+    FINISH_RESERVE_SEC,
+    ORDER_ENV,
+    PluginOrder,
+    PluginResult,
+    result_name,
+)
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
@@ -213,7 +219,8 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
         "api_key",
     )
     assert (order.skill, order.secret_version) == (skill, launched.secret_version)
-    assert timeout == 21600
+    # Devin (PR 827): the agent's 6 hours, plus the reserve for its check and upload.
+    assert timeout == 21600 + FINISH_RESERVE_SEC
     async with sessions() as session:
         row = await session.get(Analysis, analysis_id)
     assert row is not None and (row.execution, launched.execution) == (

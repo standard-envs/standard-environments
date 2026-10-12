@@ -33,7 +33,9 @@ dirs = ["sections"]
 omit_prefixes = ["draft-"]
 # Run again by the app after the agent exits, from an untouched copy of the skill: every task
 # analyzed, every capability group summarized and SUMMARY.md current, or the run fails.
-check = ["python3", "-I", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}"]
+# -E -s ignore PYTHON* variables and user site-packages; -I would also drop the script's own
+# folder, which holds the modules ra_report.py imports.
+check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}"]
 
 [instruction]
 # What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are

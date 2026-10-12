@@ -4,9 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T09:50:00Z"
+timestamp: "2026-10-12T10:20:00Z"
 status: stable
 verified:
+  - by: "claude/in-app-plugins"
+    at: "2026-10-12T10:20:00Z"
+    details: "Final check review fixes (2026-10-12): the check copies only the skill's folders from the image, the agent stops at its own timeout, and the execution's timeout adds a reserve for the check and upload."
+    method: "Read the changed sentences against plugin_exec.final_check, execution_timeout and run_plugin and ge_worker.plugin_runs.launch; test_the_check_runs_the_skill_folders_without_the_staged_inputs, test_an_agent_past_its_timeout_is_stopped_and_files_no_report and the worker timeout assertion fail on the prior source. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-12T09:50:00Z"
     details: "Final check (2026-10-12): the plugin section adds that the entrypoint reruns the plugin's declared check, offline in the sandbox from a fresh skill copy, and fails the run when it refuses."
@@ -2004,8 +2009,11 @@ and a report file whose name or bytes hold one stores no report and fails the ru
 target: every signed-in user reads a round's analysis (`plugin_exec.credential_material`).
 When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
 `plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
-a fresh copy of the stored skill the agent could not edit. A non-zero exit stores no report and
-fails the run with the check's problem list (`plugin_exec.final_check`).
+this image's copy of the skill's folders (never the staged inputs, nor the copy the agent ran).
+A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
+problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
+`agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
+(`plugin_exec.execution_timeout`).
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.

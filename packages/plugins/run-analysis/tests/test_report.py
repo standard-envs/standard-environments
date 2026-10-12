@@ -382,3 +382,23 @@ def test_a_jobs_report_names_the_jobs_it_left_out(api, out, capsys):
     capsys.readouterr()
 
     assert ra_report.Run(out).scope() == "jobs 36b2c522, eb9b5c4f; eb9b5c4f left out (never ran a trial)"
+
+
+def test_the_manifest_check_passes_a_complete_report_as_the_app_runs_it(analyzed, out, capsys):
+    """Gitar (PR 827): the app runs plugin.toml's check after the agent; with every level
+    written it exits 0, which `-I` (dropping the script's own folder) never could."""
+    import subprocess
+    import sys
+    import tomllib
+
+    write_all_reports(out, capsys)
+    plugin = Path(ra_report.__file__).resolve().parents[2]
+    check = tomllib.loads((plugin / "plugin.toml").read_text())["report"]["check"]
+    fields = {"skill_dir": str(plugin / "src"), "out": str(out)}
+    argv = [sys.executable, *(part.format(**fields) for part in check[1:])]
+
+    passed = subprocess.run(argv, capture_output=True, text=True, check=False)
+    isolated = subprocess.run([sys.executable, "-I", *argv[3:]], capture_output=True, text=True, check=False)
+
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert isolated.returncode != 0 and "ModuleNotFoundError" in isolated.stderr
