@@ -7,6 +7,11 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-11T21:23:41.500723+00:00"
 status: stable
 verified:
+  - by: "claude/batch-gpus-per-task"
+    at: "2026-10-12T03:53:57Z"
+    details: "Attestation only (gpus per task, 2026-10-12): run_group_lanes.py adds gpus to the gcpbatch lane row's per_task_kwargs; this note does not list which sandbox kwargs a group's children may differ on."
+    method: "Searched the body for per_task, per-task, execution plan and gpus; the hits are per-task source builds and the route snapshot's one plan, neither of which names the gcpbatch kwargs."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "The job sandbox paragraph adds sandbox_graded_in_place: a task Harbor cannot regrade is admitted to grade in place on gcpbatch, not refused. The rest of the note was not re-read."
