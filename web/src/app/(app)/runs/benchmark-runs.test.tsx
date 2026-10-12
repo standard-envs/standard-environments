@@ -22,6 +22,7 @@ function run(): Run {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
     taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     taskName: "code-review-1",
+    taskVersion: null,
     org: "dev-contributor",
     dataset: null,
     agent: "codex",

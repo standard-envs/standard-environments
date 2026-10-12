@@ -6,6 +6,11 @@ status: draft
 timestamp: "2026-10-11T17:37:40Z"
 tags: [workos, identity, sessions, security]
 verified:
+  - by: "claude/runs-across-versions"
+    at: "2026-10-12T03:55:07Z"
+    details: "Attestation only (runs across versions, 2026-10-12): runs-client.ts adds the all_versions query parameter and the task_version field; GET /runs and POST /runs/by-tasks keep the same principal and visibility predicate."
+    method: "Read the Benchmark task-run batch reads paragraph; the change touches no session, cookie, API-key or role code. The rest of the note was not re-read."
+    status: pass
   - by: "claude/in-app-plugins"
     at: "2026-10-11T17:37:40Z"
     details: "Attestation only (in-app plugins, 2026-10-11): no text changes; POST /analyses/launch takes a JSON body and no upload slot, and runs-client gains no auth change."

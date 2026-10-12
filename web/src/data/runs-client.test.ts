@@ -132,6 +132,7 @@ describe("fetchRuns", () => {
       jobId: JOB_ID,
       taskId: TASK_ID,
       taskName: "world131-ib-05",
+      taskVersion: null,
       org: "apex-agents",
       dataset: "apex-agents/apex-agents",
       agent: "codex",
@@ -434,6 +435,23 @@ describe("fetchActiveRuns", () => {
 });
 
 describe("runQueryString", () => {
+  it("asks for every version only beside a task", () => {
+    const params = new URLSearchParams(runQueryString({ taskId: TASK_ID, allVersions: true }));
+    expect(params.get("task_id")).toBe(TASK_ID);
+    expect(params.get("all_versions")).toBe("true");
+    expect(new URLSearchParams(runQueryString({ allVersions: true })).has("all_versions")).toBe(
+      false,
+    );
+  });
+
+  it("keeps the version each run ran", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ task_version: 3 })])));
+
+    const result = await fetchRuns({ taskId: TASK_ID, allVersions: true });
+
+    expect(result?.items[0]?.taskVersion).toBe(3);
+  });
+
   it("names a custom benchmark and leaves grouped unset", () => {
     const query = new URLSearchParams(
       runQueryString({ customBenchmark: "5d0c1e2f-0000-4000-8000-00000000c0de" }),
