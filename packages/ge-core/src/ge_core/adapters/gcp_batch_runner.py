@@ -60,6 +60,7 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
+    GRADED_IN_PLACE,
     SECRET_VERSION_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
@@ -1075,8 +1076,15 @@ class GcpBatchRunner:
     def job_dir(self, job_id: UUID) -> Path:
         return self._work_dir / str(job_id)
 
-    def _output_dir(self, job_id: UUID) -> Path:
-        return self.job_dir(job_id) / "grader" / LOCAL_JOBS_SUBDIR / str(job_id)
+    def _output_dir(self, typed: GcpBatchHandle) -> Path:
+        """Where the job's Harbor result lands: the grading phase's tree."""
+        phase = BatchPhase.AGENT if typed.graded_in_place else BatchPhase.GRADER
+        return (
+            self.job_dir(typed.job_id)
+            / phase.value
+            / LOCAL_JOBS_SUBDIR
+            / str(typed.job_id)
+        )
 
     async def _write_handle(self, handle: GcpBatchHandle) -> None:
         """Keep the handle as the job's row before the provider call it precedes."""
@@ -1151,7 +1159,7 @@ class GcpBatchRunner:
             job_id=typed.job_id,
             status=status,
             external_ref=typed.model_dump_json(),
-            output_dir=self._output_dir(typed.job_id),
+            output_dir=self._output_dir(typed),
             # 183: `started_at` means container boot (Batch RUNNING), not job
             # creation; `capacity_acquired_at` is the earlier, distinct stage.
             started_at=typed.agent.running_at,
@@ -1188,13 +1196,18 @@ class GcpBatchRunner:
             raise GcpBatchRefused("job names no tasks")
         return digests
 
-    def _agent_config(self, spec: JobSpec, digests: list[str]) -> dict[str, Any]:
+    def _agent_config(
+        self, spec: JobSpec, digests: list[str], *, graded_in_place: bool = False
+    ) -> dict[str, Any]:
+        """The agent phase's Harbor config; its verifier stays on only when the phase
+        grades in place, since otherwise the grader job regrades its output."""
         config = copy.deepcopy(spec.harbor_job_config)
         for task, digest in zip(config.get("tasks") or [], digests, strict=True):
             task["path"] = f"{TASK_PATH_SCHEME}{digest}"
-        verifier = dict(config.get("verifier") or {})
-        verifier["disable"] = True
-        config["verifier"] = verifier
+        if not graded_in_place:
+            verifier = dict(config.get("verifier") or {})
+            verifier["disable"] = True
+            config["verifier"] = verifier
         config.pop("source_jobs", None)
         # Harbor's debug logging lands in the shipped trial.log; a remote run
         # has no other console to read.
@@ -2377,7 +2390,10 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        agent_config = self._agent_config(spec, digests)
+        graded_in_place = bool(kwargs.get(GRADED_IN_PLACE))
+        agent_config = self._agent_config(
+            spec, digests, graded_in_place=graded_in_place
+        )
         images = kwargs.get("images") or {}
         if not isinstance(images, dict) or not all(
             isinstance(k, str) and isinstance(v, str) for k, v in images.items()
@@ -2400,10 +2416,10 @@ class GcpBatchRunner:
             if spec.model_route is not None
             else None
         )
-        for phase, config in (
-            (BatchPhase.AGENT, agent_config),
-            (BatchPhase.GRADER, self._grader_config(agent_config)),
-        ):
+        phases = [(BatchPhase.AGENT, agent_config)]
+        if not graded_in_place:
+            phases.append((BatchPhase.GRADER, self._grader_config(agent_config)))
+        for phase, config in phases:
             manifest = PhaseManifest(
                 job_id=spec.job_id,
                 phase=phase,
@@ -2466,6 +2482,7 @@ class GcpBatchRunner:
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
+            graded_in_place=graded_in_place,
         )
         await self._write_handle(typed)
         return self._run_handle(typed, RunStatus.RUNNING)
@@ -3166,7 +3183,7 @@ class GcpBatchRunner:
                 done.status,
                 done.error or f"harbor {typed.phase.value} phase {done.status.value}",
             )
-        if typed.phase is BatchPhase.AGENT:
+        if typed.phase is BatchPhase.AGENT and not typed.graded_in_place:
             typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             await self._write_handle(typed)
@@ -3247,8 +3264,8 @@ class GcpBatchRunner:
     # -- collect / cleanup ----------------------------------------------
 
     async def phase_tree(self, handle: RunHandle) -> ManifestPath:
-        """The grader's job output as ingest reads it, from the shipped phase
-        manifests in the lane's bucket; nothing is extracted on this host."""
+        """The grading phase's job output as ingest reads it (the agent's when it
+        grades in place), from the shipped phase manifests; none is extracted here."""
         typed = await self._rehydrate(handle)
         records = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
         handle_json = typed.model_dump_json(indent=2)
@@ -3267,11 +3284,17 @@ class GcpBatchRunner:
             return await load_phase_tree(typed.job_id, phases, handle_json)
 
         tree = await self._provider_read("cas.read", read)
-        job_dir = tree.root / str(typed.job_id)
-        return job_dir / BatchPhase.GRADER.value / LOCAL_JOBS_SUBDIR / str(typed.job_id)
+        phase = BatchPhase.AGENT if typed.graded_in_place else BatchPhase.GRADER
+        return (
+            tree.root
+            / str(typed.job_id)
+            / phase.value
+            / LOCAL_JOBS_SUBDIR
+            / str(typed.job_id)
+        )
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
-        """Harbor's job result, read from the grader's shipped manifest (445)."""
+        """Harbor's job result, read from the grading phase's shipped manifest (445)."""
         try:
             result_path = await self.phase_tree(handle) / "result.json"
         except GcpBatchRefused as exc:  # no handle: Harbor has written no result yet

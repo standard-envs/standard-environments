@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_api.services.regrade import task_regrade_reasons
+from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.task_runtime import (
     COMPOSE_FILES,
@@ -36,7 +37,7 @@ from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
-from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.image_sources import (
     ImageSourceError,
     ImageSources,
@@ -397,7 +398,14 @@ async def resolve_sandbox(
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
             else:
-                reasons.extend(task_regrade_reasons(toml_path.read_text()))
+                try:
+                    config = tomllib.loads(toml_path.read_text())
+                except tomllib.TOMLDecodeError as exc:
+                    reasons.append(f"task.toml is not valid TOML: {exc}")
+                else:
+                    if config_regrade_reasons(config):
+                        # Harbor cannot regrade it, so its one phase grades in place.
+                        kwargs[GRADED_IN_PLACE] = True
                 kwargs.update(_task_gpus(toml_path.read_text()))
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources = (
@@ -788,6 +796,7 @@ async def resolve_run_group_sandboxes(
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     task_gpus: dict[str, dict[str, Any]] = {}
+    task_in_place: set[str] = set()
     for task in tasks:
         found = facts.get(id(task))
         if isinstance(found, BaseException):
@@ -827,24 +836,24 @@ async def resolve_run_group_sandboxes(
                 )
             task_refs.append([])
             continue
-        task_reasons: list[str] = []
         if task.archive_digest is None:
-            task_reasons.append("task has no stored bundle to run")
-        if has_steps:
-            task_reasons.append(
-                "task has [[steps]]; Harbor regrade does not support multi-step tasks"
-            )
-        if mode != "separate":
-            task_reasons.append(
-                "task verifier resolves to shared mode; the grader phase needs "
-                '[verifier] environment_mode = "separate" so it can grade from '
-                "recorded artifacts"
-            )
-        if task_reasons:
             raise JobSubmissionRefused(
-                "gcpbatch refused at submit: " + "; ".join(task_reasons)
+                "gcpbatch refused at submit: task has no stored bundle to run"
             )
+        if regrade_reasons(
+            has_explicit_steps=has_steps, verifier_environment_mode=mode
+        ):
+            # Harbor cannot regrade it, so its one phase grades in place.
+            task_in_place.add(task.archive_digest)
         task_refs.append(list(refs if live_refs is None else live_refs))
+
+    def task_extras(task: StoredRunSubject) -> dict[str, Any]:
+        """The kwargs one task adds to the group's: its GPUs, and grading in place."""
+        digest = task.archive_digest or ""
+        extras = dict(task_gpus.get(digest, {}))
+        if digest in task_in_place:
+            extras[GRADED_IN_PLACE] = True
+        return extras
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
@@ -871,14 +880,11 @@ async def resolve_run_group_sandboxes(
                     dataset=task.org,
                     workflow_id=started[0],
                     run_id=started[1],
-                    environment_kwargs={
-                        **kwargs,
-                        **task_gpus.get(task.archive_digest or "", {}),
-                    },
+                    environment_kwargs={**kwargs, **task_extras(task)},
                 )
             )
             continue
-        child_kwargs = {**kwargs, **task_gpus.get(task.archive_digest or "", {})}
+        child_kwargs = {**kwargs, **task_extras(task)}
         child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:

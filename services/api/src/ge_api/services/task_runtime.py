@@ -148,17 +148,23 @@ def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     return replace(requirements, image_references=inspect_image_references(root))
 
 
+def verifier_environment_mode(raw: Mapping[str, Any]) -> str:
+    """`separate` when task.toml asks for it or gives the verifier its own
+    environment, else `shared`: where Harbor runs the task's verifier."""
+    verifier = raw.get("verifier") or {}
+    mode = verifier.get("environment_mode")
+    if mode is None and verifier.get("environment") is not None:
+        mode = "separate"
+    return "separate" if mode == "separate" else "shared"
+
+
 def inspect_task_runtime_files(
     task_toml: str, dockerfiles: Mapping[str, str], compose_files: Iterable[str] = ()
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)
-    verifier = raw.get("verifier") or {}
-    mode = verifier.get("environment_mode")
-    if mode is None and verifier.get("environment") is not None:
-        mode = "separate"
     return TaskRuntimeRequirements(
-        verifier_environment_mode="separate" if mode == "separate" else "shared",
+        verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
         image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),

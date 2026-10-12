@@ -17,6 +17,11 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body names no steps, verifier mode, sandbox kwarg, regrade or handle schema. Not re-read otherwise."
+    status: pass
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:49:08.548481+00:00"
     method: "Attestation only: manifest.py adds the GE_BATCH_SECRET_VERSION environment-name constant; payload and PhaseManifest schemas are unchanged. Searched this note's body for secret, credential, manifest and environment variable, and read the matching passages. None names the Batch secret environment transport; source-build and gateway contracts are unchanged. No whole-note verification."

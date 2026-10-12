@@ -35,6 +35,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
+  - by: "claude/batch-graded-in-place"
+    at: "2026-10-12T00:51:35Z"
+    details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
+    method: "Attestation only: searched the body for [[steps]], multi-step, shared mode, environment_mode, sandbox columns, environment_kwargs, regrade, grader phase and schema heads; its body mentions regrades only for the judge-route gate on retries and regrades, which this change leaves alone. Not re-read otherwise."
+    status: pass
   - by: "claude/regrade-route-symlink-timeout"
     at: "2026-10-11T02:20:00Z"
     details: "Regrade route, symlinks, messages (2026-10-10): the spend-gate sentence names _regrade_source_judge_route, which refuses a non-owner a kept platform-billed judge."

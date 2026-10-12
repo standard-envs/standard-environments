@@ -17,8 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
 
-#: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership.
-HANDLE_SCHEMA_VERSION = 5
+#: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
+#: 6 adds `graded_in_place`.
+HANDLE_SCHEMA_VERSION = 6
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -141,6 +142,9 @@ class GcpBatchHandle(BaseModel):
     #: 182: for a grading-only regrade, the id whose CAS directory layout
     #: `agent.output_digest` actually uses -- never this job's own id.
     regrade_source_job_id: UUID | None = None
+    #: The task cannot be regraded, so the agent phase grades in place and is the
+    #: job's only phase; older handles read False.
+    graded_in_place: bool = False
 
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:

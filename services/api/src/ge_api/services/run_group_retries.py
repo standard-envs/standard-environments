@@ -1075,6 +1075,7 @@ def _build_frozen_replacement(
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
         sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
+        sandbox_graded_in_place=source.sandbox_graded_in_place,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
         max_attempts=source.max_attempts,

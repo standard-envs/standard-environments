@@ -1279,7 +1279,7 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
     monkeypatch, tmp_path: Path
 ) -> None:
     """422's hold only applies when images are the *only* refusal; a second
-    reason (here: shared verifier mode) still fails the submission outright."""
+    reason (here: a GPU type no shape offers) still fails the submission outright."""
     from ge_api.schemas import SandboxSelection
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_api.services.sandbox import resolve_sandbox
@@ -1289,7 +1289,7 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
     (root / "environment" / "filesystem").mkdir(parents=True)
     (root / "task.toml").write_text(
         BASE + '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
-        '[[steps]]\nname = "a"\n'
+        'gpus = 1\ngpu_types = ["H100"]\n'
     )
 
     @asynccontextmanager
@@ -1312,7 +1312,7 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
-    with pytest.raises(JobSubmissionRefused, match="\\[\\[steps\\]\\]"):
+    with pytest.raises(JobSubmissionRefused, match="H100"):
         await resolve_sandbox(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
             settings=Settings(),

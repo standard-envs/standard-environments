@@ -180,7 +180,7 @@ async def test_a_regrade_of_a_legacy_source_reads_it_from_the_batch_bucket(
     assert (agent / str(source_job_id) / "result.json").is_file()
 
 
-@pytest.mark.parametrize("version", [2, 3, 4])
+@pytest.mark.parametrize("version", [2, 3, 4, 5])
 def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
     version,
 ) -> None:
@@ -189,7 +189,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
 
     from ge_core.gcp_batch.handle import HANDLE_SCHEMA_VERSION, PhaseRecord
 
-    assert HANDLE_SCHEMA_VERSION == 5
+    assert HANDLE_SCHEMA_VERSION == 6
     historical = GcpBatchHandle(
         job_id=uuid4(),
         project=PROJECT,
@@ -199,7 +199,9 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         trees=CAS if version >= 3 else None,
     ).model_dump(mode="json")
     historical["schema_version"] = version
-    historical["agent"].pop("runner_preparation_slot_acquired_at")
+    historical.pop("graded_in_place")
+    if version < 5:
+        historical["agent"].pop("runner_preparation_slot_acquired_at")
     if version < 4:
         historical["agent"].pop("runner_preparation_held_at")
     else:
@@ -207,7 +209,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
 
     upgraded = GcpBatchHandle.model_validate(historical)
 
-    expected = dict(historical, schema_version=5)
+    expected = dict(historical, schema_version=6, graded_in_place=False)
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None
     )
@@ -278,7 +280,7 @@ def test_current_reader_roundtrips_preparation_hold_and_placement_state(phase):
 
     restored = _parse_handle(typed.model_dump_json(), "external_ref")
 
-    assert restored.schema_version == 5
+    assert restored.schema_version == 6
     assert restored.model_dump() == typed.model_dump()
     assert restored.live().runner_preparation_held_at == held_at
     assert restored.trees == CAS
@@ -305,7 +307,7 @@ def test_v1_handle_upgrades_phase_attempts_and_preserves_placement_start():
     }
     upgraded = _parse_handle(json.dumps(raw), "legacy handle.json")
 
-    assert upgraded.schema_version == 5
+    assert upgraded.schema_version == 6
     assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-east1")
     assert upgraded.grader is not None
     assert (upgraded.grader.attempt, upgraded.grader.region) == (3, "us-east1")
