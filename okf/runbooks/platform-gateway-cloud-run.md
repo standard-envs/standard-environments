@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Platform Gateway on Cloud Run"
-description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway."
+description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy, a recurring plan diff, and the interim tunnel topology for a laptop gateway."
 resource: "infra/litellm/gcp/main.tf"
 tags:
   - runbook
@@ -62,7 +62,9 @@ Management isolation is a two-stage cutover. First plan/apply with
 facade without removing the old invocation grant. Point and restart the API and
 workers using section 2, prove mint/infer/usage/revoke, then unset that variable
 and review the final plan that removes the management `allUsers` member. Never
-leave the legacy switch enabled after the final negative-route checks.
+leave the legacy switch enabled after the final negative-route checks. The POC finished the second stage on 2026-10-12:
+an anonymous `/health/liveliness` now returns 403, and the main VM's runtime
+account holds the invoker grant.
 
 > The provider keys reach Terraform as variables and are written into
 > `google_secret_manager_secret_version` resource, so it is persisted in the
@@ -95,14 +97,16 @@ before any gateway writes, preserving the last known roster. Alerting on repeate
 failures remains an operational follow-up; use the execution list during the
 POC.
 
-A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
-met on the first deploy, each with its fix already in `main.tf`:
+A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
+failures met on the first deploy, and one recurring plan diff, each with its fix
+already in `main.tf`:
 
 | Symptom | Cause | Fix in place |
 | --- | --- | --- |
 | `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
 | `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
 | `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
+| Every plan shows the gateway's `config` and `cloudsql` volumes swapping places | Cloud Run returns the volumes as `config`, `cloudsql`, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12) |
 
 Mirroring a new LiteLLM version:
 

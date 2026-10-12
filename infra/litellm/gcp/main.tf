@@ -178,12 +178,7 @@ resource "google_cloud_run_v2_service" "gateway" {
       max_instance_count = var.max_instances
     }
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.litellm.connection_name]
-      }
-    }
+    # Cloud Run returns these in this order; another order reads as a change on every plan.
     volumes {
       name = "config"
       secret {
@@ -192,6 +187,12 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = "latest"
           path    = "config.yaml"
         }
+      }
+    }
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.litellm.connection_name]
       }
     }
 
@@ -207,12 +208,12 @@ resource "google_cloud_run_v2_service" "gateway" {
         startup_cpu_boost = true
       }
       volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
-      volume_mounts {
         name       = "config"
         mount_path = "/config"
+      }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
       }
       dynamic "env" {
         for_each = {
