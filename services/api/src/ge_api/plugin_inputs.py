@@ -233,9 +233,16 @@ async def _stage_trial(
             async with pool:
                 return await _stage_file(reads.services.storage, resolved, path)
 
-        for path, entry in zip(
-            paths, await asyncio.gather(*(stage(path) for path in paths)), strict=True
-        ):
+        tasks = [asyncio.create_task(stage(path)) for path in paths]
+        try:
+            staged = await asyncio.gather(*tasks)
+        except BaseException:
+            # The siblings stop before `resolved` closes, so none reads a closed one.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        for path, entry in zip(paths, staged, strict=True):
             if entry is not None:
                 entries.append(
                     LayerEntry(f"files/{trial_id}/{path}", entry.digest, entry.size)
