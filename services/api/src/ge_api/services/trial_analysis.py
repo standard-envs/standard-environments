@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -353,6 +353,8 @@ async def enqueue_trial_analysis(
     channel = None
     launch_model = model
     source_route = target_job.gateway_route
+    # Keep fresh route selection between spend admission and persistence here;
+    # extracting this single branch would add a multi-value handoff, not reuse.
     if source_route is not None:
         if model != retained_model:
             raise TrialAnalysisRefused("A gateway analysis uses its retained model.")
@@ -769,39 +771,57 @@ async def prepare_trial_analysis(
             wrapper = resolve_task_path(
                 wrapper_reference(f"analysis-{analysis_job_id}"), Path(scratch)
             )
-        snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
-        snapshot.mkdir(parents=True, exist_ok=True)
-        (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
-        (snapshot / "result.json").write_text(
-            scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
-        )
-        for name, artifact in sources.items():
-            if artifact is None:
-                continue
-            target = snapshot / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(scrub(artifact.text))
 
-        from harbor.analyze.analyzer import (
-            DEFAULT_RUBRIC_PATH,
-            PROMPTS_DIR,
-            assemble_analyze_task,
-        )
-        from harbor.analyze.models import (
-            build_analyze_response_model,
-            load_rubric,
-        )
+        def build_wrapper() -> str:
+            """Scrub retained evidence, assemble the Harbor task, and hash its files."""
+            snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
+            snapshot.mkdir(parents=True, exist_ok=True)
+            (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
+            (snapshot / "result.json").write_text(
+                scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
+            )
+            for name, artifact in sources.items():
+                if artifact is None:
+                    continue
+                target = snapshot / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(scrub(artifact.text))
 
-        rubric = load_rubric(DEFAULT_RUBRIC_PATH)
-        assemble_analyze_task(
-            trial_dir=snapshot,
-            task_dir=None,
-            rubric=rubric,
-            template=(PROMPTS_DIR / "analyze.txt").read_text(),
-            output_schema=build_analyze_response_model(rubric).model_json_schema(),
-            dest=wrapper,
-        )
-        digest = harbor_content_digest(wrapper)
+            from harbor.analyze.analyzer import (
+                DEFAULT_RUBRIC_PATH,
+                PROMPTS_DIR,
+                assemble_analyze_task,
+            )
+            from harbor.analyze.models import (
+                build_analyze_response_model,
+                load_rubric,
+            )
+
+            rubric = load_rubric(DEFAULT_RUBRIC_PATH)
+            assemble_analyze_task(
+                trial_dir=snapshot,
+                task_dir=None,
+                rubric=rubric,
+                template=(PROMPTS_DIR / "analyze.txt").read_text(),
+                output_schema=build_analyze_response_model(rubric).model_json_schema(),
+                dest=wrapper,
+            )
+            return harbor_content_digest(wrapper)
+
+        building = asyncio.create_task(asyncio.to_thread(build_wrapper))
+        try:
+            digest = await asyncio.shield(building)
+        except asyncio.CancelledError as cancelled:
+            while not building.done():
+                try:
+                    await asyncio.shield(building)
+                except asyncio.CancelledError:
+                    continue
+                except BaseException:
+                    break
+            with suppress(BaseException):
+                building.result()
+            raise cancelled
         analysis = await session.get(TrialAnalysis, analysis_job_id)
         if analysis is None:
             raise TrialAnalysisRefused("analysis job lost its source association")

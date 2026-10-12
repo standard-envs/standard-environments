@@ -913,6 +913,83 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
     assert read_back.json() == body
 
 
+@pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
+async def test_analysis_wrapper_build_finishes_before_cancellation_cleanup(
+    client, session, corpus, tmp_path, api_app, monkeypatch, environment
+):
+    """Wrapper construction runs off-loop and cancellation drains it before cleanup."""
+    import asyncio
+    import threading
+    from contextlib import suppress
+
+    from harbor.analyze import analyzer
+
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    job.environment = environment
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    started = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    roots = []
+    original_assemble = analyzer.assemble_analyze_task
+
+    def blocked_assemble(**kwargs):
+        """Hold file construction open until the test releases the worker thread."""
+        assert threading.get_ident() != loop_thread
+        roots.append(kwargs["dest"].parent)
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=10), "test did not release the builder"
+        assert roots[0].is_dir(), "staging disappeared while construction was active"
+        result = original_assemble(**kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(analyzer, "assemble_analyze_task", blocked_assemble)
+    preparing = asyncio.create_task(
+        prepare_trial_analysis(
+            session,
+            job,
+            bundle_root=tmp_path / "analysis-bundles",
+            storage=api_app.state.services.storage,
+        )
+    )
+    waiting = asyncio.create_task(started.wait())
+    try:
+        await asyncio.wait((preparing, waiting), return_when=asyncio.FIRST_COMPLETED)
+        if preparing.done():
+            await preparing
+        assert started.is_set()
+        for _ in range(2):
+            preparing.cancel()
+            barrier = asyncio.Event()
+            loop.call_soon(barrier.set)
+            await barrier.wait()
+            assert not preparing.done()
+            assert roots[0].is_dir()
+            assert not finished.is_set()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await preparing
+        assert finished.is_set()
+        assert roots[0].exists() is (environment == "docker")
+    finally:
+        release.set()
+        waiting.cancel()
+        with suppress(asyncio.CancelledError):
+            await waiting
+        with suppress(asyncio.CancelledError):
+            await preparing
+
+
 @pytest.mark.parametrize("upload_fails", [False, True])
 @pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(

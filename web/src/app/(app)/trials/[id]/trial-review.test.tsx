@@ -910,3 +910,52 @@ it("parses retained analysis reports and labels them in the trace list", async (
   expect(screen.getByRole("button", { name: /artifacts\/analysis.json.*analysis report/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /harbor.log.*harbor process log/ })).toBeVisible();
 });
+
+it.each(["replacement", "none", "fetch-error"] as const)("reconciles credential selection after a failed launch (%s)", async (refresh) => {
+  const user = userEvent.setup();
+  const originalId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const replacementId = "4634aa87-8086-4c1a-9b1b-6c81bce40462";
+  const requests: unknown[] = [];
+  let readinessRequests = 0;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/analyze") && init?.method === "POST") {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ detail: { code: "credential_expired", message: "Replace the revoked key" } }, { status: 409 });
+    }
+    if (String(input).endsWith("analysis-readiness")) {
+      readinessRequests += 1;
+      if (readinessRequests > 1 && refresh === "fetch-error") return new Response(null, { status: 503 });
+      const options = readinessRequests === 1 ? [originalId] : refresh === "replacement" ? [replacementId] : [];
+      return Response.json({
+        artifact_available: true, agent: "goose", model: "deepseek/deepseek-flash",
+        credential_required: true, runnable: options.length > 0, blocked_code: null, blocked_reason: null,
+        credential_options: options.map((id) => ({
+          credential_id: id, provider: "deepseek", kind: "api_key",
+          label: id === originalId ? "Original key" : "Replacement key", fingerprint: id, hint: "test-key",
+          credential_source: "byo_api_key", health: "valid", usable: true,
+          is_default: false, unusable_reason: null, created_at: "2026-10-12T12:30:00Z",
+          last_used_at: null, expires_at: null, revoked_at: null,
+        })),
+        preselected_credential_id: options[0] ?? null, platform_gateway_available: true,
+        platform_gateway_reason: null,
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  render(<QueryClientProvider client={queryClient}>
+    <TrialAnalysisControl trialId={TRIAL} devUserId="dev-contributor" agent="goose" model="deepseek/deepseek-flash" />
+  </QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), originalId);
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  await waitFor(() => {
+    expect(readinessRequests).toBe(2);
+    expect(queryClient.isFetching()).toBe(0);
+  });
+  if (refresh === "replacement") await screen.findByRole("option", { name: "Replacement key" });
+  if (refresh === "none") await waitFor(() => expect(screen.queryByRole("combobox", { name: "Credential" })).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Retry analysis" }));
+  const expected = refresh === "none" ? {} : { credential_id: refresh === "replacement" ? replacementId : originalId };
+  await waitFor(() => expect(requests).toEqual([{}, { credential_id: originalId }, expected]));
+});

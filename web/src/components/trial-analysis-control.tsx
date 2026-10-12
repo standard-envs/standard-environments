@@ -85,7 +85,9 @@ export function TrialAnalysisControl({
     queryFn: () => fetchTrialAnalysisReadiness(trialId),
     enabled: false,
   });
-  const selectedCredentialId = credentialId || readiness.data?.preselectedCredentialId;
+  const credentialOptions = readiness.data?.credentialOptions ?? [];
+  const selectedCredentialId = [credentialId, readiness.data?.preselectedCredentialId]
+    .find((id) => id && credentialOptions.some((option) => option.id === id));
   const launch = useMutation({
     mutationFn: () =>
       startTrialAnalysis(trialId, {
