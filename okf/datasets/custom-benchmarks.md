@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-11T22:16:03.257010+00:00"
+timestamp: "2026-10-12T00:13:34.671099+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -20,6 +20,11 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
+  - by: "claude/benchmark-create-with-tasks"
+    at: "2026-10-12T00:13:34Z"
+    details: "Create with tasks (2026-10-12): the My tasks bullet and the owned-version paragraph say POST /custom-benchmarks takes optional tasks and creates the benchmark holding them in one transaction, refusing the whole create when a task is refused."
+    method: "Read against routers/custom_benchmarks.create_benchmark and services/custom_benchmarks (create_custom_benchmark, _owned_versions, _append_members); test_create_takes_the_callers_own_versions_in_order and test_a_create_whose_tasks_are_refused_leaves_no_benchmark cover it. The rest of the note was not re-read."
+    status: pass
   - by: "claude/benchmark-rounds"
     at: "2026-10-11T22:16:03Z"
     details: "Run again review (2026-10-11): the rerun paragraph says a rerun's stored launch carries rerun_of and only such a group replays, so a first launch under a rerun's key is a 409."
@@ -408,8 +413,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   so a fork its author shared stays listed. The header's count is the caller's own
   tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
   forks. Selected versions from My tasks and Forks run as a custom benchmark: one
-  holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created and filled
-  through `POST /custom-benchmarks/{id}/tasks/append` (ui-lab-consoles.md). A create
+  holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created holding them
+  by one `POST /custom-benchmarks` that carries `tasks` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. All three create flows (New task,
   the benchmark, and a selection's benchmark) are held while any runs.
@@ -505,4 +510,4 @@ stops at the first other member, so a superset, a subset, an archived benchmark 
 owner's never does and no benchmark's whole membership is read. The CLI has no selection
 run, so it has no caller.
 
-`POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).
+`POST /custom-benchmarks` takes optional `tasks`, up to 1,000 exact versions the caller owns, and creates the benchmark holding them in request order in one transaction: a repeated task, another owner's, another digest or one past the member limit refuses the create (422) and leaves no benchmark. `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).

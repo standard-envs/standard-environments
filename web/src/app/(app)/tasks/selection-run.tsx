@@ -10,7 +10,6 @@ import {
 } from "@/components/custom-benchmark-form";
 import { Button } from "@/components/ui/button";
 import {
-  appendOwnedTasks,
   createCustomBenchmark,
   findExactBenchmark,
   prefillTaxonomy,
@@ -28,8 +27,6 @@ type Step =
   | { readonly kind: "idle" }
   | { readonly kind: "finding" }
   | { readonly kind: "create"; readonly fields: CustomBenchmarkFields; readonly busy: boolean }
-  /* The benchmark exists but the tasks did not join it; Add them retries the append. */
-  | { readonly kind: "unfilled"; readonly benchmark: CustomBenchmark; readonly busy: boolean }
   | { readonly kind: "ready"; readonly benchmark: CustomBenchmark; readonly reused: boolean };
 
 /** The name a selection's benchmark is offered under, editable before it is created. */
@@ -44,7 +41,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 /** Runs the selected task versions on a live benchmark holding exactly them, reused or
- * created and filled; a parent keys it by the selection, so a new one starts over. */
+ * created with them; a parent keys it by the selection, so a new one starts over. */
 export function SelectionRun({
   devUserId,
   tasks,
@@ -56,19 +53,19 @@ export function SelectionRun({
   devUserId: string;
   tasks: readonly CorpusTask[];
   onClear: () => void;
-  /** Told while a create, append or launch is in flight, so the parent holds the picks. */
+  /** Told while a create or launch is in flight, so the parent holds the picks. */
   onBusyChange?: (busy: boolean) => void;
   /** False for an identity that cannot write: an exact match still runs, none is made. */
   canCreate: boolean;
-  /** True while another create on the page is in flight: no find, create or append
-   * retry starts until it ends. */
+  /** True while another create on the page is in flight: no find or create starts
+   * until it ends. */
   locked: boolean;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [launching, setLaunching] = useState(false);
-  // A selection changed mid-request would unmount this: an empty benchmark, a lost launch.
-  const busy = ((step.kind === "create" || step.kind === "unfilled") && step.busy) || launching;
+  // A selection changed mid-request would unmount this: a lost create or launch.
+  const busy = (step.kind === "create" && step.busy) || launching;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
@@ -122,41 +119,23 @@ export function SelectionRun({
     }
   }
 
-  /** Adds the selection to *benchmark* in selection order, then opens the launcher. */
-  async function fill(benchmark: CustomBenchmark, signal: AbortSignal) {
-    try {
-      const filled = await appendOwnedTasks(benchmark.benchmarkId, versions, signal);
-      if (signal.aborted) return;
-      setStep({ kind: "ready", benchmark: filled, reused: false });
-    } catch (failure) {
-      if (signal.aborted) return;
-      setError(
-        `Created ${benchmark.name}, but its tasks were not added: ${errorText(
-          failure,
-          "request failed",
-        )}`,
-      );
-      setStep({ kind: "unfilled", benchmark, busy: false });
-    } finally {
-      void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(devUserId) });
-    }
-  }
-
-  /** Creates the benchmark; a refusal shows under the form and nothing is added. */
+  /** Creates the benchmark holding the selection in order, in one request, then opens
+   * the launcher; a refusal shows under the form and no benchmark is made. */
   async function create(fields: CustomBenchmarkFields) {
     const signal = nextSignal();
     setError(undefined);
     setStep({ kind: "create", fields, busy: true });
-    let benchmark: CustomBenchmark;
     try {
-      benchmark = await createCustomBenchmark(fields, signal);
+      const benchmark = await createCustomBenchmark(fields, signal, versions);
+      if (signal.aborted) return;
+      setStep({ kind: "ready", benchmark, reused: false });
     } catch (failure) {
       if (signal.aborted) return;
       setError(errorText(failure, "Create request failed"));
       setStep({ kind: "create", fields, busy: false });
-      return;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(devUserId) });
     }
-    await fill(benchmark, signal);
   }
 
   return (
@@ -203,28 +182,6 @@ export function SelectionRun({
         <p role="alert" className="font-mono text-[11.5px] text-danger">
           {error}
         </p>
-      ) : null}
-      {step.kind === "unfilled" ? (
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            disabled={step.busy || locked}
-            onClick={() => {
-              const signal = nextSignal();
-              setError(undefined);
-              setStep({ ...step, busy: true });
-              void fill(step.benchmark, signal);
-            }}
-          >
-            Add the tasks
-          </Button>
-          <Link
-            href={`/benchmarks/custom/${step.benchmark.benchmarkId}`}
-            className="font-mono text-[11.5px] text-accent underline"
-          >
-            Open {step.benchmark.name}
-          </Link>
-        </div>
       ) : null}
       {step.kind === "ready" ? (
         <div className="grid gap-2">

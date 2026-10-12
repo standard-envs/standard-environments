@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import CustomBenchmark, Task
@@ -81,6 +82,65 @@ async def test_create_normalizes_and_stays_private(client, users) -> None:
     assert created["tags"] == ["tuning"]
     assert created["taxonomy_version"] == "v1"
     assert created["task_count"] == 0
+
+
+def _versions(tasks) -> list[dict]:
+    """The exact versions of *tasks* as a create or append body names them."""
+    return [{"task_id": str(task.task_id), "digest": task.digest} for task in tasks]
+
+
+async def test_create_takes_the_callers_own_versions_in_order(
+    client, session, users
+) -> None:
+    """One request creates a benchmark and fills it, in the order asked: either
+    order of the same versions is kept, so it is not the order they are stored in."""
+    forks = await _forks(session, OWNER, 3)
+
+    for name, picked in (("up", [forks[0], forks[2]]), ("down", [forks[2], forks[0]])):
+        created = await _create(
+            client, {**BODY, "name": name, "tasks": _versions(picked)}
+        )
+        listed = await client.get(
+            f"/custom-benchmarks/{created['benchmark_id']}/tasks",
+            headers=as_user(OWNER),
+        )
+
+        assert created["task_count"] == 2
+        assert [item["task"]["task_id"] for item in listed.json()["items"]] == [
+            str(task.task_id) for task in picked
+        ]
+
+
+@pytest.mark.parametrize(
+    "case", ["another digest", "a stranger's task", "a task twice", "past the limit"]
+)
+async def test_a_create_whose_tasks_are_refused_leaves_no_benchmark(
+    client, session, users, monkeypatch, case
+) -> None:
+    """A fill that fails takes the create with it: nothing is listed, and the name
+    is free for the next create, so no empty benchmark is left behind."""
+    mine, theirs = await _forks(session, OWNER, 2), await _forks(session, STRANGER, 1)
+    tasks = _versions(mine)
+    if case == "another digest":
+        tasks[0]["digest"] = "sha256:" + "0" * 64
+    elif case == "a stranger's task":
+        tasks += _versions(theirs)
+    elif case == "a task twice":
+        tasks.append(tasks[0])
+    else:
+        # Refused after the benchmark row is written, so the rollback is what clears it.
+        monkeypatch.setattr(custom_benchmarks, "CUSTOM_BENCHMARK_MEMBER_LIMIT", 1)
+
+    refused = await client.post(
+        "/custom-benchmarks", json={**BODY, "tasks": tasks}, headers=as_user(OWNER)
+    )
+    listed = await client.get("/custom-benchmarks", headers=as_user(OWNER))
+    monkeypatch.undo()
+    again = await _create(client, {**BODY, "tasks": _versions(mine)})
+
+    assert refused.status_code == 422, refused.text
+    assert listed.json()["items"] == []
+    assert again["task_count"] == 2
 
 
 async def test_create_refuses_values_outside_the_registry(client, users) -> None:

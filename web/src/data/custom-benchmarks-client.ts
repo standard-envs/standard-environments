@@ -187,17 +187,31 @@ export async function fetchCustomBenchmark(
   );
 }
 
-/** Creates an empty private benchmark; tasks join it only by being forked into it. */
+/** One exact owned task version, as a benchmark holds it. */
+export interface TaskVersionRef {
+  readonly taskId: string;
+  readonly digest: string;
+}
+
+/** The wire form of exact versions, in order. */
+function versionsBody(tasks: readonly TaskVersionRef[]) {
+  return tasks.map((task) => ({ task_id: task.taskId, digest: task.digest }));
+}
+
+/** Creates a private benchmark, empty or holding the caller's own *tasks* in order; the
+ * server does both in one transaction, so a refused task leaves no empty benchmark. */
 export async function createCustomBenchmark(
   fields: CustomBenchmarkFields,
   signal?: AbortSignal,
+  tasks: readonly TaskVersionRef[] = [],
 ): Promise<CustomBenchmark> {
+  const members = tasks.length > 0 ? { tasks: versionsBody(tasks) } : {};
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
       await fetchCustomBenchmarkJson("/custom-benchmarks", {
         method: "POST",
         signal,
-        body: JSON.stringify(fieldsBody(fields)),
+        body: JSON.stringify({ ...fieldsBody(fields), ...members }),
       }),
     ),
   );
@@ -301,31 +315,6 @@ export async function setCustomBenchmarkOrder(
   });
 }
 
-/** One exact owned task version, as a benchmark holds it. */
-export interface TaskVersionRef {
-  readonly taskId: string;
-  readonly digest: string;
-}
-
-/** Appends the caller's own exact versions in order; members already held stay put. */
-export async function appendOwnedTasks(
-  benchmarkId: string,
-  tasks: readonly TaskVersionRef[],
-  signal?: AbortSignal,
-): Promise<CustomBenchmark> {
-  return benchmarkFromWire(
-    benchmarkWireSchema.parse(
-      await fetchCustomBenchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/tasks/append`, {
-        method: "POST",
-        signal,
-        body: JSON.stringify({
-          tasks: tasks.map((task) => ({ task_id: task.taskId, digest: task.digest })),
-        }),
-      }),
-    ),
-  );
-}
-
 /** The caller's live benchmark holding exactly *selection*, in any order, or null; the
  * server matches the whole member set in one query. */
 export async function findExactBenchmark(
@@ -336,9 +325,7 @@ export async function findExactBenchmark(
     await fetchCustomBenchmarkJson("/custom-benchmarks/match", {
       method: "POST",
       signal,
-      body: JSON.stringify({
-        tasks: selection.map((task) => ({ task_id: task.taskId, digest: task.digest })),
-      }),
+      body: JSON.stringify({ tasks: versionsBody(selection) }),
     }),
   );
   return benchmark === null ? null : benchmarkFromWire(benchmark);
