@@ -3287,8 +3287,9 @@ def test_okf_resolver_leaves_files_outside_okf_and_deleted_notes(
     assert "okf/note.md: one side deleted the note" in left
 
 
+@pytest.mark.parametrize("style", ["diff3", "zdiff3"])
 def test_okf_resolver_takes_our_side_under_diff3_conflicts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str
 ) -> None:
     """Review (PR 852): diff3 hunks kept base lines as ours, failing every note."""
     shared = _entry("claude/older", "2026-10-11T00:00:00Z")
@@ -3303,7 +3304,7 @@ def test_okf_resolver_takes_our_side_under_diff3_conflicts(
             _entry("claude/theirs", "2026-10-12T04:00:00Z") + shared,
             timestamp="2026-10-12T04:00:00Z",
         ),
-        style="diff3",
+        style=style,
     )
 
     assert _run_resolver(tmp_path, monkeypatch) == 0
@@ -3653,3 +3654,32 @@ def test_okf_resolver_refuses_a_timestamp_with_no_utc_offset(
     assert _run_resolver(tmp_path, monkeypatch) == 1
     assert note.read_text() == before
     assert "names no UTC offset" in capsys.readouterr().err
+
+
+def test_okf_resolver_keeps_a_null_extension_field_in_a_mapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An extension field theirs added as `null` survives the mapping merge."""
+
+    def side(by: str, words: str) -> str:
+        """One side's mapping ahead of the shared record."""
+        return _single(
+            by, f"{words} Earlier: First.", f"Read {by}. Earlier: Read first."
+        )
+
+    note = _conflicted_note(
+        tmp_path,
+        _note(
+            _single("claude/first", "First.", "Read first."),
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+        _note(side("claude/ours", "Ours."), timestamp="2026-10-11T00:00:00Z"),
+        _note(
+            side("claude/theirs", "Theirs.") + "  ticket: null\n",
+            timestamp="2026-10-11T00:00:00Z",
+        ),
+    )
+
+    assert _run_resolver(tmp_path, monkeypatch) == 0
+    verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
+    assert "ticket" in verified and verified["ticket"] is None
