@@ -207,6 +207,16 @@ it("shows a bare placeholder, not '— s', for an execution with no agent time",
   expect(cells.filter((text) => text === "—").length).toBeGreaterThan(0);
 });
 
+it("labels a partially timed multi-step trial with its step coverage instead of a bare total", async () => {
+  const run: ObservedRun = { id: "partial", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("partial-trial", 1), metrics: { agent_execution_seconds: { value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="partial" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Trial explorer" }));
+  const cells = [...screen.getAllByRole("table")[0].querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells).toContain("320 s · 1/2 steps");
+});
+
 it("leaves review accuracy out of runs without an answer key", () => {
   mount();
   expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
