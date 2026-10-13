@@ -1494,6 +1494,10 @@ count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Run and run-group readers share the same bounded trial-cost query; existing job
 totals take precedence.
+Run-group summaries preserve retained estimates when a historical job cost is a
+placeholder zero. Zero establishes recorded aggregate scope only when the retained
+summary proves a job-scoped zero or complete measured zero coverage; positive
+recorded costs keep their independent authority across grading retries.
 Run rows retain token usage, recorded spend and separate estimates from every
 execution receipt, including superseded attempts. Grade, configuration and visible trial authority
 still use the successful replacement. Stored job receipts retain aggregate scope;

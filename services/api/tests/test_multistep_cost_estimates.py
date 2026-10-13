@@ -893,3 +893,52 @@ async def test_round_cost_scope_requires_every_receipt_authority(
         .one()
     )
     assert result["retained_recorded_cost_scope"] == expected
+
+
+@pytest.mark.parametrize("original_first", [False, True])
+def test_group_placeholder_zero_keeps_partial_estimate(original_first):
+    """A zero-cost receipt cannot erase partial estimates retained by a regrade."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    group, task, source, alias = (uuid4() for _ in range(4))
+    summary = summarize_trajectories(
+        [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
+    )
+    summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
+    original = RetainedJobProjection(group, task, source, 0, None, None, None)
+    regrade = RetainedJobProjection(
+        group,
+        task,
+        alias,
+        None,
+        None,
+        None,
+        None,
+        retained_metrics=summary,
+        source_agent_job_id=source,
+    )
+    [combined] = _agent_metric_jobs(
+        [original, regrade] if original_first else [regrade, original]
+    )
+    assert combined.retained_metrics["estimated_cost_usd"] == 0.5
+    assert combined.retained_metrics["estimated_trajectories"] == 6
+    assert combined.retained_metrics["known_cost_usd"] is None
+    assert combined.retained_metrics.get("recorded_cost_scope") is None
+    assert combined.retained_metrics["prompt_tokens_covered_trajectories"] == 6
+
+
+@pytest.mark.parametrize("job_scope", [False, True])
+def test_group_preserves_proven_recorded_zero(job_scope):
+    """Complete measured zero and explicit aggregate zero remain recorded free runs."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    summary = summarize_trajectories([{}], [{"total_cost_usd": 0}])
+    if job_scope:
+        summary.update(recorded_cost_scope="job", missing_trajectory_inventory=True)
+    row = RetainedJobProjection(
+        uuid4(), uuid4(), uuid4(), 0, None, None, None, retained_metrics=summary
+    )
+    [combined] = _agent_metric_jobs([row])
+    assert combined.retained_metrics["known_cost_usd"] == 0
+    assert combined.retained_metrics["recorded_cost_scope"] == "job"
+    assert combined.retained_metrics["estimated_cost_usd"] is None

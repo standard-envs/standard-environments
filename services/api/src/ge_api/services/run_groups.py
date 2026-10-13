@@ -2128,14 +2128,27 @@ def _agent_metric_jobs(
             row.retained_metrics is not None and previous.retained_metrics is None
         ):
             by_agent[source] = row
-    return [
-        replace(
-            row,
-            cost_usd=(recorded := _cost_usd(receipts[source])),
-            retained_metrics=with_recorded_job_cost(row.retained_metrics, recorded),
+    combined = []
+    for source, row in by_agent.items():
+        recorded = _cost_usd(receipts[source])
+        summary = row.retained_metrics
+        measured_zero = (
+            summary is not None
+            and summary.get("known_cost_usd") == 0
+            and (
+                summary.get("recorded_cost_scope") == "job"
+                or (
+                    summary.get("total_trajectories", 0) > 0
+                    and summary.get("cost_usd_covered_trajectories")
+                    == summary["total_trajectories"]
+                    and not summary.get("missing_trajectory_inventory")
+                )
+            )
         )
-        for source, row in by_agent.items()
-    ]
+        if recorded != 0 or measured_zero:
+            summary = with_recorded_job_cost(summary, recorded)
+        combined.append(replace(row, cost_usd=recorded, retained_metrics=summary))
+    return combined
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
