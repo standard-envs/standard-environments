@@ -44,6 +44,7 @@ import os
 import re
 import stat
 import tarfile
+import threading
 import zlib
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
@@ -88,7 +89,7 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
+from ge_core.scrubber import is_sensitive_key, scrub, scrub_structure
 from ge_core.storage_stream import CorruptObject, read_exactly
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,11 @@ MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
 _DOWNLOAD_READ_BYTES = 1024 * 1024
 _FLUSH_CHARS = 1024 * 1024
 _MAX_BUFFER_CHARS = 16 * 1024 * 1024
+
+_MAX_TRAJECTORY_STRUCTURE = 100_000
+_MAX_TRAJECTORY_DEPTH = 64
+_TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
+_JSON_STRUCTURE = re.compile(rb'"(?:[^"\\]++|\\.)*+(?:"|$)|[{}\[\],:]|[^"{}\[\],:]++')
 
 #: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
 _DANGLING_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s*$")
@@ -1360,8 +1366,19 @@ def read_sealed_trajectory(
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return authoritative
+    if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        return _read_bounded_trajectories(entries)
+    finally:
+        _TRAJECTORY_READ_SLOTS.release()
+
+
+def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
+    """Bound retained structure before JSON allocation under process read admission."""
     documents = []
     remaining = MAX_AUTHORITATIVE_BYTES
+    structure_remaining = _MAX_TRAJECTORY_STRUCTURE
     for entry in entries:
         opened = _open_entry(entry)
         value = None
@@ -1372,7 +1389,14 @@ def read_sealed_trajectory(
                 remaining -= opened.size
                 try:
                     payload = opened.read_exact()
-                    parsed = json.loads(payload) if payload is not None else None
+                    if payload is None:
+                        return None
+                    structure_remaining = _trajectory_structure_budget(
+                        payload, structure_remaining
+                    )
+                    if structure_remaining < 0:
+                        return None
+                    parsed = json.loads(payload)
                     value = parsed if isinstance(parsed, dict) else None
                 except (OSError, ValueError, RecursionError):
                     pass
@@ -1385,6 +1409,25 @@ def read_sealed_trajectory(
     if combined is not None and _bounded_json_size(combined) is None:
         return None
     return combined
+
+
+def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:
+    """Count containers and members outside strings before allocating JSON objects."""
+    depth = 0
+    for match in _JSON_STRUCTURE.finditer(payload):
+        token = payload[match.start() : match.start() + 1]
+        if token[:1] == b'"':
+            continue
+        if token in (b"{", b"["):
+            depth += 1
+            remaining -= 1
+        elif token in (b"}", b"]"):
+            depth -= 1
+        elif token in (b",", b":"):
+            remaining -= 1
+        if remaining < 0 or depth > _MAX_TRAJECTORY_DEPTH:
+            return -1
+    return remaining
 
 
 def _bounded_json_size(value: Any) -> int | None:
@@ -2314,10 +2357,40 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
 
 
 def _scrubbed_json_chunks(document: dict[str, Any]) -> Iterator[str]:
-    """Serialize bounded playback incrementally through the file-download scrubber."""
-    yield from _scrubbed_text_chunks(
-        json.JSONEncoder(ensure_ascii=False).iterencode(document)
-    )
+    """Scrub complete values before serialization to preserve credential boundaries."""
+    yield from _scrubbed_json_value(document)
+
+
+def _scrubbed_json_value(
+    value: Any, containing_key: str | None = None
+) -> Iterator[str]:
+    """Serialize one value at a time with the shared structured-secret policy."""
+    if isinstance(value, dict):
+        safe_keys = scrub_structure(dict.fromkeys(value), scrub)
+        yield "{"
+        for index, ((key, child), safe_key) in enumerate(
+            zip(value.items(), safe_keys, strict=True)
+        ):
+            if index:
+                yield ", "
+            yield json.dumps(safe_key, ensure_ascii=False) + ": "
+            context = (
+                containing_key
+                if containing_key and is_sensitive_key(containing_key)
+                else key
+            )
+            yield from _scrubbed_json_value(child, context)
+        yield "}"
+    elif isinstance(value, list):
+        yield "["
+        for index, child in enumerate(value):
+            if index:
+                yield ", "
+            yield from _scrubbed_json_value(child, containing_key)
+        yield "]"
+    else:
+        safe = scrub_structure(value, scrub, containing_key=containing_key)
+        yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
 def _scrubbed_text_chunks(chunks: Iterable[str]) -> Iterator[str]:

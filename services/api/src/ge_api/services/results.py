@@ -613,17 +613,6 @@ def _read_trial_results(
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
-            retained_metrics, reasoning_efforts, trajectory_agent = (
-                _collect_retained_agent_evidence(
-                    agent_trial or result_path.parent, session_budget=session_budget
-                )
-            )
-            atif_final_metrics = (
-                complete_metrics(retained_metrics) if retained_metrics else None
-            )
-            resolved_model_name = _resolved_model_name(trajectory_agent)
-            # A batch grader trial's trajectory is not the agent CLI's own.
-            reported_agent = _reported_agent(trajectory_agent)
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -647,6 +636,18 @@ def _read_trial_results(
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+        if verifier_files or (agent_record is not None and agent_trial is not None):
+            retained_metrics, reasoning_efforts, trajectory_agent = (
+                _collect_retained_agent_evidence(
+                    agent_trial or result_path.parent, session_budget=session_budget
+                )
+            )
+            atif_final_metrics = (
+                complete_metrics(retained_metrics) if retained_metrics else None
+            )
+            resolved_model_name = _resolved_model_name(trajectory_agent)
+            # A batch grader trial's trajectory is not the agent CLI's own.
+            reported_agent = _reported_agent(trajectory_agent)
         candidates.append(
             _TrialCandidate(
                 result=payload,

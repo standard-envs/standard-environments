@@ -350,7 +350,7 @@ def test_combined_expansion_is_refused_before_rewriting(tmp_path, monkeypatch):
     )
 
 
-def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
+def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
     """Download construction never eagerly serializes and scrubs the whole trace."""
     from ge_api.services import trial_artifacts
 
@@ -363,7 +363,7 @@ def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
     calls = []
 
     def observe_scrub(text):
-        """Record window sizes without changing the JSON fixture."""
+        """Record complete value sizes without changing the JSON fixture."""
         calls.append(len(text))
         return text
 
@@ -377,7 +377,8 @@ def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
     parsed = json.loads("".join(download.chunks))
     assert len(parsed["steps"]) == 2
     assert len(calls) > 1
-    assert max(calls) <= 320
+    assert calls.count(len("visible " * 500)) == 2
+    assert max(calls) == len("visible " * 500)
 
 
 def test_combined_encoded_observation_obeys_final_byte_budget(tmp_path, monkeypatch):
@@ -400,3 +401,83 @@ def test_combined_encoded_observation_obeys_final_byte_budget(tmp_path, monkeypa
         trial_artifacts, "MAX_AUTHORITATIVE_BYTES", path.stat().st_size * 2
     )
     assert read_sealed_trajectory(resolved) is None
+
+
+@pytest.mark.parametrize("padding", [235, 247, 495])
+def test_combined_json_masks_credentials_across_old_chunk_boundaries(
+    monkeypatch, padding
+):
+    """Whole-value masking preserves credentials that straddle former hard cuts."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import scrub, scrub_structure
+
+    secret = "sk-" + "aB3xY9" * 8
+    document = {
+        "message": "x" * padding + " " + secret + " trailing" * 100,
+        "authorization": "opaque credential",
+    }
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
+    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document))
+    assert secret not in rendered
+    assert "opaque credential" not in rendered
+    assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+def test_combined_structure_is_refused_before_json_allocation(tmp_path, monkeypatch):
+    """Tiny-object expansion is rejected before the JSON object graph is allocated."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 10, raising=False)
+
+    def refuse_parsing(*args, **kwargs):
+        """Parsing must not start after the structural budget is exhausted."""
+        raise AssertionError("JSON allocated before structural check")
+
+    monkeypatch.setattr(trial_artifacts.json, "loads", refuse_parsing)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+def test_combined_structure_budget_is_shared_between_steps(tmp_path, monkeypatch):
+    """Individually acceptable steps still obey one combined structural budget."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    payload = (tmp_path / "trial/steps/first/agent/trajectory.json").read_bytes()
+    used = 1000 - trial_artifacts._trajectory_structure_budget(payload, 1000)
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", used)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+def test_trajectory_structure_ignores_escaped_string_punctuation():
+    """String contents cannot consume the container budget or conceal nesting."""
+    from ge_api.services import trial_artifacts
+
+    payload = json.dumps({"message": '"{}[],: ' * 100}).encode()
+    assert trial_artifacts._trajectory_structure_budget(payload, 2) == 0
+    nested = b"[" * 65 + b"0" + b"]" * 65
+    assert trial_artifacts._trajectory_structure_budget(nested, 1000) == -1
+
+
+def test_combined_read_admission_is_nonblocking_and_reusable(tmp_path, monkeypatch):
+    """Busy readers refuse another allocation and recover after a slot is released."""
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_READ_SLOTS", slots, raising=False)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    slots.acquire()
+    try:
+        assert read_sealed_trajectory(resolved) is None
+    finally:
+        slots.release()
+    assert read_sealed_trajectory(resolved) is not None
+    assert slots.acquire(blocking=False)
+    slots.release()

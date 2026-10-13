@@ -1863,6 +1863,10 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Protected real-agent CLI snapshots retain each discovered step trajectory and
+registry-mapped transcript using the same bounded, steps-first agent inventory.
+Analysis-only projections continue to exclude agent evidence.
+
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
 by `trial_analyses.bundle_digest` and `report_digest`. Digest constraints make these
