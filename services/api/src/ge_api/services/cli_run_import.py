@@ -60,6 +60,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
@@ -957,7 +958,10 @@ async def _set_one_trial_stats(
 
 
 async def _create_run(
-    session: AsyncSession, item: _PlannedTrial, principal: Principal
+    session: AsyncSession,
+    item: _PlannedTrial,
+    principal: Principal,
+    model_catalogs: ModelCatalogService | None = None,
 ) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -973,7 +977,7 @@ async def _create_run(
         )
     )
     await session.flush()
-    await _ingest_run(session, item)
+    await _ingest_run(session, item, model_catalogs)
     session.add(
         CliJobImport(
             job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
@@ -1090,7 +1094,11 @@ def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: Evidenc
     )
 
 
-async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
+async def _ingest_run(
+    session: AsyncSession,
+    item: _PlannedTrial,
+    model_catalogs: ModelCatalogService | None = None,
+) -> None:
     """Project the retained real-agent trial and repair graded timeout failures."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -1116,6 +1124,7 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
         _trial_candidates=[candidate],
+        model_catalogs=model_catalogs,
         _record_harbor_job_id=False,
         _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
     )
@@ -1479,6 +1488,7 @@ async def apply_cli_run_import(
     private_storage: ObjectStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    model_catalogs: ModelCatalogService | None = None,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
     evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
@@ -1501,10 +1511,10 @@ async def apply_cli_run_import(
         await prelock_trial_identities(session, pending_payloads)
         for item in planned:
             if not item.run_exists:
-                await _create_run(session, item, principal)
+                await _create_run(session, item, principal, model_catalogs)
                 created_runs += 1
             else:
-                await _ingest_run(session, item)
+                await _ingest_run(session, item, model_catalogs)
             artifact_snapshots_attached += int(
                 await _preserve_artifacts(
                     session,

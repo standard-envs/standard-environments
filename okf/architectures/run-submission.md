@@ -1434,15 +1434,19 @@ adding the overlapping sources or charging reasoning tokens again. Split Batch
 jobs read the source agent phase, never the grader's trajectory.
 
 A separate cost estimate rates known usage against the model's frozen JobModelTarget
-or JobGatewayRoute prices in the database. It preserves recorded costs and cache
-rates, matches canonical model identity, and names the catalog observation time.
+or JobGatewayRoute prices in the database. Where historical runs lack a frozen
+price, worker ingestion and CLI imports can use the existing cached model catalog.
+That fallback is labeled current advertised catalog API pricing, with its endpoint,
+freshness and observation time; the retained projection keeps the rate snapshot.
+The estimator preserves recorded costs and cache rates and matches canonical model
+identity. A list or page read never requests a provider catalog.
 Missing usage or pricing reduces coverage. Context pricing tiers and non-token
 fees are excluded and stated in the pricing basis; an estimate is never written
 as measured cost or billed spend. Run, trial, private/public round and run-group
 projections carry the same usage coverage and separate estimate. Grader-only
 retries count the original agent execution once. Historical rows require retained
-artifact re-ingestion to gain this projection; rendering never fetches today's
-catalog or turns missing cost into zero.
+artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
+Rendering never turns missing cost into zero.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count

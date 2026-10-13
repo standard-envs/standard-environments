@@ -1,7 +1,8 @@
-"""Rate retained usage against immutable model prices admitted for its job."""
+"""Rate retained usage against frozen prices or explicitly current catalog prices."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -11,7 +12,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.ports.model_gateway import FreshnessRequirement
 
 if TYPE_CHECKING:
     from ge_api.schemas import RetainedMetricsRead
@@ -30,8 +33,9 @@ async def estimate_retained_cost(
     harness: str,
     model: str | None,
     summary: Mapping[str, Any] | None,
+    catalogs: ModelCatalogService | None = None,
 ) -> dict[str, Any] | None:
-    """Keep explicit measurements; price missing costs from the job's frozen DB rows."""
+    """Keep measurements, then frozen rates, then current advertised rates."""
     if summary is None:
         return None
     result = dict(summary)
@@ -52,6 +56,7 @@ async def estimate_retained_cost(
     )
     route = await session.get(JobGatewayRoute, job_id)
     prices: dict[str, tuple[Any, Any, Any, Any]] = {}
+    current_sources: dict[str, dict[str, Any]] = {}
     observed = {target.price_observed_at.isoformat() for target in targets}
     for target in targets:
         prices[
@@ -78,16 +83,88 @@ async def estimate_retained_cost(
         for name in (route.model, route.deployment_alias, route.upstream_model):
             if name is not None:
                 prices[canonical_model(name) or name] = price
+    if catalogs is not None:
+        requested = {
+            trajectory.get("model_name") or model
+            for trajectory in result.get("trajectories", [])
+            if metric_number(
+                trajectory.get("metrics", {}).get("total_prompt_tokens"), count=True
+            )
+            is not None
+            and metric_number(
+                trajectory.get("metrics", {}).get("total_completion_tokens"), count=True
+            )
+            is not None
+            and metric_number(trajectory.get("metrics", {}).get("total_cost_usd"))
+            is None
+        }
+        for name in sorted(value for value in requested if isinstance(value, str)):
+            selected = canonical_model(name) or name
+            if selected in prices:
+                continue
+            prefix = name.partition("/")[0]
+            providers = [
+                provider
+                for provider in catalogs.providers.values()
+                if provider.id == prefix or provider.harbor_model_prefix == prefix
+            ]
+            direct = [provider for provider in providers if provider.id == prefix]
+            providers = direct or providers
+            if len(providers) != 1:
+                continue
+            provider_id = providers[0].id
+            try:
+                async with asyncio.timeout(5):
+                    catalog = await catalogs.catalog(
+                        provider_id, freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE
+                    )
+            except Exception:  # noqa: BLE001 -- optional pricing must not fail result ingestion
+                continue
+            matching = [
+                entry
+                for entry in catalog.models
+                if entry.price is not None
+                and canonical_model(entry.harbor_model_name) == selected
+            ]
+            if len(matching) != 1:
+                continue
+            advertised_price = matching[0].price
+            assert advertised_price is not None
+            prices[selected] = (
+                advertised_price.input_usd_per_token,
+                advertised_price.output_usd_per_token,
+                advertised_price.input_cache_read_usd_per_token,
+                advertised_price.input_cache_write_usd_per_token,
+            )
+            current_sources[selected] = {
+                "model_name": name,
+                "source": catalog.endpoint,
+                "freshness": catalog.freshness.value,
+                "observed_at": advertised_price.observed_at.isoformat(),
+                "input_usd_per_token": str(advertised_price.input_usd_per_token),
+                "output_usd_per_token": str(advertised_price.output_usd_per_token),
+                "cache_read_usd_per_token": str(
+                    advertised_price.input_cache_read_usd_per_token
+                )
+                if advertised_price.input_cache_read_usd_per_token is not None
+                else None,
+                "cache_write_usd_per_token": str(
+                    advertised_price.input_cache_write_usd_per_token
+                )
+                if advertised_price.input_cache_write_usd_per_token is not None
+                else None,
+            }
     costs: list[Decimal] = []
     estimated = False
+    used_current: dict[str, dict[str, Any]] = {}
     for trajectory in result.get("trajectories", []):
         metrics = trajectory.get("metrics", {})
         measured = metric_number(metrics.get("total_cost_usd"))
         if measured is not None:
             costs.append(Decimal(str(measured)))
             continue
-        selected = canonical_model(trajectory.get("model_name") or model)
-        rates = prices.get(selected or "")
+        selected_key = canonical_model(trajectory.get("model_name") or model)
+        rates = prices.get(selected_key or "")
         prompt = metric_number(metrics.get("total_prompt_tokens"), count=True)
         completion = metric_number(metrics.get("total_completion_tokens"), count=True)
         if rates is None or prompt is None or completion is None:
@@ -116,17 +193,28 @@ async def estimate_retained_cost(
             continue
         costs.append(amount)
         estimated = True
+        if selected_key in current_sources:
+            used_current[selected_key] = current_sources[selected_key]
     if estimated:
         result["estimated_cost_usd"] = float(sum(costs))
         result["estimated_trajectories"] = len(costs)
         observed_text = ", ".join(sorted(observed)) or "not recorded"
-        result["pricing_basis"] = (
-            f"Frozen catalog token rates (observed {observed_text}); "
-            "context tiers and non-token fees excluded"
+        basis = (
+            f"Frozen catalog token rates (observed {observed_text})"
+            if not used_current
+            else "; ".join(
+                f"Current advertised catalog API token rates from {source['source']} "
+                f"(observed {source['observed_at']}; {source['freshness']})"
+                for source in used_current.values()
+            )
         )
+        if used_current and observed:
+            basis = f"Frozen catalog token rates (observed {observed_text}); {basis}"
+        result["pricing_basis"] = f"{basis}; context tiers and non-token fees excluded"
+        result["pricing_sources"] = list(used_current.values())
     if not estimated and result.get("known_prompt_tokens"):
         result["pricing_basis"] = (
-            "No matching frozen catalog price for the retained usage"
+            "No matching frozen or current advertised catalog price for retained usage"
         )
     return result
 

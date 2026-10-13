@@ -101,6 +101,7 @@ from ge_api.services.trial_artifacts import (
     projection_eligible,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -1179,6 +1180,7 @@ async def ingest_job_result(
     gateway_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
+    model_catalogs: ModelCatalogService | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -1451,6 +1453,7 @@ async def ingest_job_result(
                     or slot_task_id,
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
+                    _model_catalogs=model_catalogs,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
@@ -1574,6 +1577,7 @@ async def ingest_trial_result(
     _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
+    _model_catalogs: ModelCatalogService | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
@@ -2154,12 +2158,10 @@ async def ingest_trial_result(
         else None
     )
 
-    retained = await estimate_retained_cost(
-        session,
-        source_agent_job_id or job_id,
-        agent_info.get("name", ""),
-        model_info.get("name"),
-        evidence.retained_metrics,
+    retained = (
+        dict(evidence.retained_metrics)
+        if evidence.retained_metrics is not None
+        else None
     )
     if retained is not None:
         harbor_totals = _token_cost_totals(usage_record)
@@ -2181,7 +2183,6 @@ async def ingest_trial_result(
         if (
             cost == 0
             and cost_source is CostMeasurementSource.HARBOR_CONTEXT
-            and retained.get("known_prompt_tokens")
             and not retained.get("cost_usd_covered_trajectories")
         ):
             cost, cost_source = None, None
@@ -2201,7 +2202,14 @@ async def ingest_trial_result(
                 retained[f"{field}_covered_trajectories"] = retained[
                     "total_trajectories"
                 ]
-        harbor_payload[RETAINED_METRICS_KEY] = retained
+        harbor_payload[RETAINED_METRICS_KEY] = await estimate_retained_cost(
+            session,
+            source_agent_job_id or job_id,
+            agent_info.get("name", ""),
+            model_info.get("name"),
+            retained,
+            catalogs=_model_catalogs,
+        )
 
     values: dict[str, Any] = {
         "trial_id": trial_id,

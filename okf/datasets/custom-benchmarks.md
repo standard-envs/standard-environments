@@ -444,7 +444,8 @@ Each row carries mean score, best grade, and a "full marks" count (reward of 1.0
 There is no pass rate: the platform defines no passing threshold and rubric scores are
 fractional, so a rate would invent one. Cost per full-marks task is all cost over the
 round divided by that count. Retained multi-step usage also carries known input/output subtotals and trajectory
-coverage. Cost estimates use frozen job catalog rates and remain separate from
+coverage. Cost estimates prefer frozen job rates, then explicitly current advertised
+catalog rates, and remain separate from
 recorded cost and reward-per-dollar metrics; missing steps or prices stay partial.
 The public dataset round reader shares this aggregation with private rounds.
 

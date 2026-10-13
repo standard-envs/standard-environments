@@ -183,6 +183,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
 from ge_api.services.results import _read_trial_results, ingest_job_result
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import get_settings
 from ge_core.models.catalog import ComponentKind, ImageOrigin
 from ge_core.models.market import CredentialSource
@@ -1409,6 +1410,7 @@ async def ingest_job(
     *,
     limit: int | None = None,
     dry_run: bool = False,
+    model_catalogs: ModelCatalogService | None = None,
 ) -> JobIngestReport:
     """Index a Harbor job output directory: the job, then every trial in it.
 
@@ -1512,6 +1514,7 @@ async def ingest_job(
         credential_source=CredentialSource.UNKNOWN,
         output_dir=job_dir,
         _trial_candidates=ingestable,
+        model_catalogs=model_catalogs,
     )
     report.rewards_written = summary.n_rewards
     quarantined = {item.trial_id: item for item in summary.quarantined}

@@ -61,7 +61,12 @@ async def test_estimates_use_dynamic_frozen_prices_and_keep_partial_coverage(
         catalog_observed_at=None,
     )
     result = await estimate_retained_cost(
-        _Session(route), uuid4(), "codex", "gateway-alias", _summary()
+        _Session(route),
+        uuid4(),
+        "codex",
+        "gateway-alias",
+        _summary(),
+        catalogs=object(),
     )
     assert result["known_cost_usd"] == 0.5
     assert result["estimated_cost_usd"] == pytest.approx(expected)
@@ -119,3 +124,86 @@ def test_grader_only_retries_do_not_duplicate_agent_cost():
         RetainedJobProjection(group, task, new_attempt, 0.25, None, None, None),
     ]
     assert _cost_usd(_agent_metric_jobs(rows)) == 0.75
+
+
+async def test_current_advertised_catalog_fills_missing_frozen_prices():
+    """Historical estimates retain the current API price and observation."""
+    from datetime import UTC, datetime
+
+    from ge_core.ports.model_gateway import ModelPrice
+
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0.001"),
+        output_usd_per_token=Decimal("0.003"),
+        observed_at=datetime(2026, 10, 13, tzinfo=UTC),
+    )
+
+    class Catalogs:
+        """A shared cached provider catalog with one exact model match."""
+
+        providers = {
+            "openrouter": SimpleNamespace(
+                id="openrouter", harbor_model_prefix="openrouter"
+            )
+        }
+
+        async def catalog(self, provider, *, freshness):
+            """Return the catalog's current advertised price once for this model."""
+            return SimpleNamespace(
+                models=[
+                    SimpleNamespace(
+                        harbor_model_name="openrouter/vendor/model", price=price
+                    )
+                ],
+                endpoint="https://catalog.example/api",
+                freshness=SimpleNamespace(value="fresh"),
+            )
+
+    result = await estimate_retained_cost(
+        _Session(None),
+        uuid4(),
+        "codex",
+        "openrouter/vendor/model",
+        _summary(),
+        catalogs=Catalogs(),
+    )
+    assert result["estimated_cost_usd"] == pytest.approx(0.63)
+    assert result["estimated_trajectories"] == 2
+    assert "Current advertised catalog API" in result["pricing_basis"]
+    assert result["pricing_sources"][0]["observed_at"] == "2026-10-13T00:00:00+00:00"
+    assert result["pricing_sources"][0]["input_usd_per_token"] == "0.001"
+
+
+async def test_complete_measured_cost_avoids_catalog_lookup():
+    """A recorded provider total never invokes optional estimate pricing."""
+    summary = summarize_trajectories([{}], [{"total_cost_usd": 0.25}])
+    result = await estimate_retained_cost(
+        _Session(None),
+        uuid4(),
+        "codex",
+        "openrouter/vendor/model",
+        summary,
+        catalogs=object(),
+    )
+    assert result["known_cost_usd"] == 0.25
+    assert result["estimated_cost_usd"] is None
+
+
+async def test_missing_completion_usage_does_not_fetch_a_catalog():
+    """Pricing needs both token counters; a prompt-only artifact stays unpriced."""
+    summary = summarize_trajectories([{}], [{"total_prompt_tokens": 10}])
+    summary["trajectories"] = [
+        {
+            "model_name": "openrouter/vendor/model",
+            "metrics": {"total_prompt_tokens": 10},
+        }
+    ]
+    result = await estimate_retained_cost(
+        _Session(None),
+        uuid4(),
+        "codex",
+        "openrouter/vendor/model",
+        summary,
+        catalogs=object(),
+    )
+    assert result["estimated_cost_usd"] is None
