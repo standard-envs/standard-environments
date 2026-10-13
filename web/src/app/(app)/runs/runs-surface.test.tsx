@@ -225,8 +225,8 @@ describe("RunsSurface table", () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  it("offers no Delete run on a run still in progress", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status: "running", trialIds: [] })]));
+  it.each(["pending", "running"] as const)("offers no Delete run on a %s run", async (status) => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, trialIds: [] })]));
     renderRuns();
 
     expect(await screen.findByRole("button", { name: "Cancel apex-agents/world131-ib-05" })).toBeInTheDocument();
