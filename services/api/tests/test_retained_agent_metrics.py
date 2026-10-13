@@ -240,7 +240,6 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
     tmp_path, monkeypatch, limit
 ):
     """Later trials keep recorded metrics and ATIF effort after session I/O runs out."""
-    from pathlib import Path
 
     monkeypatch.setattr(
         results, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
@@ -275,7 +274,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
         session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
         monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 2 * session_bytes)
     opened = []
-    original = Path.open
+    original = results._open_retained_session
 
     def open_session(path, *args, **kwargs):
         """Count session objects actually opened, excluding trajectory metadata."""
@@ -283,7 +282,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
             opened.append(path)
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", open_session)
+    monkeypatch.setattr(results, "_open_retained_session", open_session)
     candidates = results._read_trial_results(tmp_path).candidates
     assert len(opened) == 2
     assert [candidate.evidence.atif_final_metrics for candidate in candidates] == [
@@ -423,3 +422,81 @@ def test_retained_effort_uses_harness_registry(tmp_path, harness, effort, expect
         {"agent": {"name": harness, "extra": {"reasoning_effort": effort}}},
     )
     assert results.collect_reasoning_efforts(tmp_path) == expected
+
+
+def test_unreadable_step_inventory_is_optional(tmp_path, monkeypatch):
+    """Unreadable step inventory cannot abort ingestion or revive root totals."""
+    _write(tmp_path / "agent/trajectory.json", {"final_metrics": {"total_cost_usd": 1}})
+    original = results.os.scandir
+
+    def denied(path):
+        """Deny only the step inventory."""
+        if str(path).endswith("/steps"):
+            raise PermissionError("unreadable retained steps")
+        return original(path)
+
+    monkeypatch.setattr(results.os, "scandir", denied)
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ())
+
+
+def test_session_huge_integer_is_optional(tmp_path):
+    """A malformed JSON integer cannot hide later valid explicit effort."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    path = tmp_path / "agent/sessions/run.jsonl"
+    path.parent.mkdir()
+    path.write_text(
+        '{"bad":'
+        + "1" * 5000
+        + "}\n"
+        + json.dumps({"type": "turn_context", "payload": {"effort": "high"}})
+    )
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ("high",))
+
+
+def test_special_session_is_never_opened_blocking(tmp_path, monkeypatch):
+    """A retained FIFO must be rejected before any blocking text open."""
+    import os
+    from pathlib import Path
+
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    path = tmp_path / "agent/sessions/run.jsonl"
+    path.parent.mkdir()
+    os.mkfifo(path)
+    original = Path.open
+
+    def guarded(path, *args, **kwargs):
+        """Fail instead of hanging if the old blocking FIFO open is attempted."""
+        if path.name == "run.jsonl":
+            raise AssertionError("blocking FIFO open attempted")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded)
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ())
+
+
+def test_manifest_session_nonmatches_are_bounded(tmp_path):
+    """Nonmatching entries consume the same traversal allowance as JSONL files."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    _write(tmp_path / "agent/sessions/ignored.txt", {})
+    files = {"agent/trajectory.json": (tmp_path / "agent/trajectory.json").read_bytes()}
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), files)
+    children = tree._children["agent/sessions"]
+    count = 0
+
+    class ManyNonmatches:
+        """Represent a large directory without allocating a large fixture."""
+
+        def __iter__(self):
+            """Reject traversal beyond the entry allowance."""
+            nonlocal count
+            for _ in range(4097):
+                count += 1
+                assert count <= 4096, "unbounded nonmatching session traversal"
+                yield from children
+
+    tree._children["agent/sessions"] = ManyNonmatches()
+    assert results.collect_retained_agent_metadata(tree.root) == (None, ())
+    assert count == 4096
