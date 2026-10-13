@@ -6,6 +6,7 @@ const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_tr
 describe("retained usage labels", () => {
   it("shows estimated cost and missing trajectory coverage", () => {
     expect(retainedCostLabel(null, partial)).toBe("$0.4987 estimated · partial (6/8 trajectories)");
+    expect(retainedCostLabel(null, partial, "Not recorded", false)).toBe("$0.4987 estimated");
     expect(retainedTokenLabel(null, partial, "prompt")).toBe("4,747,516 · partial (6/8 trajectories)");
   });
 

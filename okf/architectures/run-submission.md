@@ -1568,6 +1568,8 @@ validate numeric bounds before casting and retain other known metrics on overflo
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.
+Completed graded-run tables show estimated costs as amount plus “estimated”;
+trajectory coverage and pricing basis remain in the cost tooltip.
 Rendering never turns missing cost into zero. Groups without a completed Job summary
 aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
 and deduplicate source-agent receipts. Individual and summed token counts must fit

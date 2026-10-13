@@ -27,11 +27,12 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
 }
 
 /** Label estimates and known subtotals with their original trajectory coverage. */
-export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded"): string {
+export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
   if (hasRecordedCost(cost, metrics)) {
     return `$${cost.toFixed(2)}${metrics?.recorded_cost_scope === "job" ? " recorded · aggregate" : ""}`;
   }
   if (metrics?.estimated_cost_usd != null) {
+    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)} estimated`;
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
     return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""} (${metrics.estimated_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
   }
