@@ -10,6 +10,7 @@ import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import * as identityStore from "@/lib/identity-store";
 
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 
@@ -673,5 +674,318 @@ describe("TasksPage", () => {
     expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
     expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
+  });
+
+  it("deletes a benchmark from its card's menu", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 4,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    const remove = vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 0,
+      outcome: "deleted",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    expect(await screen.findByText(/Delete it and 4 runs/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(remove).toHaveBeenCalledWith(customBenchmark().benchmarkId, "token");
+    // Review (PR 890): the deleted card leaves the list once it is read again.
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Tuning set/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("deletes a task version from its row's menu, naming what goes first", async () => {
+    let deleted = false;
+    mockTaskLists(() =>
+      deleted ? { ...taskPage(0, "Mine"), items: [], total: 0 } : taskPage(0, "Mine"),
+    );
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-zero",
+      version: 1,
+      runCount: 2,
+      trialCount: 2,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: "task-token",
+    });
+    const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      deleted = true;
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-zero/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    expect(await screen.findByText(/Delete page-zero v1 with 2 runs/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete task" }));
+
+    expect(remove).toHaveBeenCalledWith(expect.any(String), "task-token");
+    // Review (PR 890): the deleted row leaves the list once it is read again.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull(),
+    );
+  });
+
+  it("keeps a partial delete's note and a link back once the archived card leaves the list", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 200,
+      later: 40,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 40,
+      outcome: "archived",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/40 runs still to remove/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open it to delete again" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${customBenchmark().benchmarkId}`,
+    );
+  });
+
+  // Review (delete menus): a ticked task deleted from its row still reached the run section.
+  it("drops a task deleted from its row out of the run selection", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-zero",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: "task-token",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    expect(await screen.findByRole("region", { name: "Run selection" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Actions for .*page-zero/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull());
+  });
+
+  // Review (PR 890): deleting the only task on page 2 left "no tasks" with no way back.
+  it("steps back a page when a delete empties a later one", async () => {
+    let secondDeleted = false;
+    mockTaskLists((offset) =>
+      offset === 0
+        ? { ...taskPage(0, "Mine"), total: secondDeleted ? 1 : 2 }
+        : secondDeleted
+          ? { ...EMPTY_PAGE, total: 1, limit: 1, offset }
+          : taskPage(1, "Second"),
+    );
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-one",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: null,
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      secondDeleted = true;
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("Mine");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+    // The delete rereads the list, finds page 2 empty, and steps back to page 1.
+    expect(await screen.findByText("Mine")).toBeInTheDocument();
+    expect(screen.queryByText("Second")).toBeNull();
+    expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();
+  });
+
+  // Review (PR 890): the API deletes a public benchmark only for an admin.
+  it("offers a contributor no delete on a public benchmark's card", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark({ visibility: "public" }),
+    ]);
+
+    renderPage();
+    await screen.findByRole("link", { name: /Tuning set/ });
+
+    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
+  });
+
+  // Review (PR 890): an admin may delete a public benchmark, so its card offers Delete.
+  it("offers an admin delete on a public benchmark's card", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark({ visibility: "public" }),
+    ]);
+    const preview = vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 0,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+
+    expect(await screen.findByText(/Delete it and 0 runs/)).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledWith(customBenchmark().benchmarkId);
+  });
+
+  // Review (PR 890): a kept benchmark changed under the delete, so no retry is offered.
+  it("offers no retry link when a delete kept the benchmark", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    // A kept benchmark still exists: here it went public while its runs were deleted.
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([customBenchmark()])
+      .mockResolvedValue([customBenchmark({ visibility: "public" })]);
+    vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+      preview_token: "token",
+      expires_at: "2099-10-12T12:10:00Z",
+      deletable: 1,
+      later: 0,
+      still_running: 0,
+      held_back: 0,
+      last_activity_at: "2026-10-12T12:00:00Z",
+    });
+    vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockResolvedValue({
+      deleted_job_ids: [],
+      failed_job_ids: [],
+      remaining: 0,
+      outcome: "kept",
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open it to delete again" })).toBeNull();
+  });
+
+  // Review (PR 890): a task whose visibility is unknown offers no Delete.
+  it("offers no Delete task when a version's visibility is unknown", async () => {
+    mockTaskLists(() => ({
+      ...taskPage(0, "Mine"),
+      items: [ownTask({ title: "Mine", visibility: undefined })],
+    }));
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
+  });
+
+  // Review (PR 890): the Forks table steps back too when a delete empties its page.
+  it("steps back a page when a delete empties a later fork page", async () => {
+    let secondDeleted = false;
+    vi.spyOn(datasetApi, "fetchOwnTaskPage").mockImplementation(async (query) => {
+      if (!query.forked) return EMPTY_PAGE;
+      if (query.offset === 0) return { ...taskPage(0, "First fork"), total: secondDeleted ? 1 : 2 };
+      return secondDeleted
+        ? { ...EMPTY_PAGE, total: 1, limit: 1, offset: query.offset }
+        : taskPage(1, "Second fork");
+    });
+    vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
+      name: "page-one",
+      version: 1,
+      runCount: 0,
+      trialCount: 0,
+      benchmarkCount: 0,
+      runGroupCount: 0,
+      previewToken: null,
+    });
+    vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      secondDeleted = true;
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("First fork");
+    await user.click(screen.getByRole("button", { name: "Next forks" }));
+    await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+    expect(await screen.findByText("First fork")).toBeInTheDocument();
+    expect(screen.queryByText("Second fork")).toBeNull();
+  });
+
+  // Review (PR 890): the API deletes private versions only, so others offer no Delete.
+  it("offers Delete task only on a private version", async () => {
+    mockTaskLists(() => ({
+      ...taskPage(0, "Mine"),
+      items: [ownTask({ title: "Mine", visibility: "listed" })],
+    }));
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
+  });
+
+  it("offers no delete menus to a read-only identity", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark()]);
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
 });

@@ -938,6 +938,8 @@ export interface CorpusTask {
   readonly primaryCapabilityKey?: string | null;
   /** The API's pre-run check; absent when it does not report one. */
   readonly runReadiness?: RunReadiness;
+  /** Who may read this version; absent where a caller's rows do not carry it. */
+  readonly visibility?: z.infer<typeof taskReadWireSchema>["visibility"];
 }
 
 /** Whether a task version may run, and why not when it may not. */
@@ -986,6 +988,7 @@ export function corpusTaskFromWire(
     primaryDomainKey: wire.domains.find((term) => term.primary)?.key ?? null,
     primaryCapabilityKey:
       wire.capabilities.find((term) => term.primary)?.key ?? null,
+    visibility: wire.visibility,
     ...(wire.run_readiness
       ? {
           runReadiness: {

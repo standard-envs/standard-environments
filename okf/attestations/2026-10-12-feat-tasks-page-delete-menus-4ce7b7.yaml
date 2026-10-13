@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-tasks-page-delete-menus"
+  at: "2026-10-12T22:46:38Z"
+  kind: reread
+  status: pass
+  method: "Delete menus (2026-10-12, PR 890 review round): read the Deleting a benchmark paragraph, the detail-page bullet and the held-controls sentence against custom-benchmark-detail.tsx, custom-benchmark-cards.tsx, components/benchmark-delete.tsx, components/task-delete.tsx, components/ui/row-menu.tsx and tasks/page.tsx; the rest of the note was not re-read."
+  details: "Delete menus (2026-10-12): \u22ef menus on My benchmarks cards, My tasks and Forks rows and the detail header; one useTaskDeletion hook for both task tables; Delete task only on private versions; an emptied later page steps back."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-tasks-page-delete-menus"
+  at: "2026-10-12T22:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (delete menus, 2026-10-12): web/src/data/dataset-client.ts adds an optional visibility to CorpusTask, read from the task wire. Searched the body for CorpusTask, corpusTaskFromWire and taskReadWireSchema; the hits name primaryDomainKey, primaryCapabilityKey and runReadiness, which still hold, and no claim lists CorpusTask's fields in full. Not re-read otherwise."
+  details: "Attestation only: CorpusTask gains an optional visibility from the task wire; no claim in this note lists its fields."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-tasks-page-delete-menus"
+  at: "2026-10-12T22:48:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (delete menus, 2026-10-12): web/src/data/dataset-client.ts adds an optional visibility to CorpusTask, read from the task wire. Searched the body for CorpusTask, corpusTaskFromWire and taskReadWireSchema; the hits name primaryDomainKey, primaryCapabilityKey and runReadiness, which still hold, and no claim lists CorpusTask's fields in full. Not re-read otherwise."
+  details: "Attestation only: CorpusTask gains an optional visibility from the task wire; no claim in this note lists its fields."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-tasks-page-delete-menus"
+  at: "2026-10-12T22:48:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (delete menus, 2026-10-12): web/src/data/dataset-client.ts adds an optional visibility to CorpusTask, read from the task wire. Searched the body for CorpusTask, corpusTaskFromWire and taskReadWireSchema; the hits name primaryDomainKey, primaryCapabilityKey and runReadiness, which still hold, and no claim lists CorpusTask's fields in full. Not re-read otherwise."
+  details: "Attestation only: CorpusTask gains an optional visibility from the task wire; no claim in this note lists its fields."

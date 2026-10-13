@@ -200,3 +200,14 @@ export async function fetchPluginRunFile(
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
   return { filename: `${analysisId}-${path.split("/").pop() ?? "file"}`, blob: await response.blob() };
 }
+
+/** Every file the run kept, as one `.zip` named for the run; fetched like one file. */
+export async function fetchPluginRunArchive(
+  analysisId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/runs/${encodeURIComponent(analysisId)}/archive`, {
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `plugin-run-${analysisId}.zip`, blob: await response.blob() };
+}
