@@ -506,9 +506,10 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   `ge-runs.<deployment>`. A host-lane job routed by a process that serves no host queue
   is left unowned, with a warning naming the lane (`lanes.task_queue_for`).
 - A schema mismatch, unreadable schema revision, stale connection schema, or a lost
-  or still-held control lease (a dropped database connection can leave the old session
-  holding it briefly) stops polling and drains the worker before replacing its Python
-  process. Restarts wait
+  control lease stops polling and drains the worker before replacing its Python
+  process. A control lease still held at startup (by another worker, or by this one's
+  old session after a dropped connection) is refused before anything polls, and the
+  process is replaced the same way to retry. Restarts wait
   5, 10, 20, then at most 30 seconds, reloading code and configuration on each attempt;
   reaching worker startup resets the delay. Ctrl-C or SIGTERM stops the wait.
   Other `WorkerFailFast` faults still exit 1. This applies to local and hosted workers;

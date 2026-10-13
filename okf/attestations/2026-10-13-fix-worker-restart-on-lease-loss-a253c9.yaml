@@ -19,3 +19,10 @@
   status: pass
   method: "Gitar finding (2026-10-13): reread the second-holder sentence against acquire_control_lease (ControlLeaseHeld names the holder) and main's restart path (it retries with backoff). The rest of the note was not re-read."
   details: "A second holder now retries with backoff and takes over once the first stops."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-worker-restart-on-lease-loss"
+  at: "2026-10-13T16:12:42Z"
+  kind: reread
+  status: pass
+  method: "CodeRabbit finding (2026-10-13): reread the restart bullet against main.run (ControlLeaseHeld raised by acquire_control_lease before Temporal or any queue) and main.main's restart path. The rest of the note was not re-read."
+  details: "A held lease at startup is refused before polling and retried; only a lost lease drains a running worker."
