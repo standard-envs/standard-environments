@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    Contributor,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     GateHistoryRung,
     GateHistoryTrial,
     JobSubmission,
+    Review,
     RunGroupTaskRevision,
     Submission,
     Task,
@@ -37,6 +39,7 @@ from ge_api.services.owned_run_deletion import (
     freeze_deletable_runs,
     regrade_lineage,
 )
+from ge_api.services.review import CONTRIBUTOR_COUNTERS
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.task_deletion import (
     DELETABLE,
@@ -179,27 +182,22 @@ def _cleared(draft_id: UUID) -> dict[str, sa.ColumnElement[bool] | None]:
 
 async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDraft:
     """The owned draft, refused while in review, while a published version is not
-    private or held by someone else, or while a published run also ran other tasks."""
+    private or held by someone else, or while a published run also ran other tasks;
+    an accepted submission goes with a private draft, as a closed one does."""
     draft = await _owned(session, owner_id, draft_id)
     revisions, published = _revisions(draft_id), _published(draft_id)
-    sealed = set(
-        await session.scalars(
-            sa.select(Submission.state).where(
+    in_review = await session.scalar(
+        sa.select(
+            sa.exists().where(
                 sa.or_(
                     Submission.draft_revision_id.in_(revisions),
                     Submission.task_id.in_(published),
                 ),
-                Submission.state.in_(SEALED_STATES),
+                Submission.state.in_(SEALED_STATES - {ReviewState.ACCEPTED}),
             )
         )
     )
-    # Accepted is final, so its refusal names no step the owner could take.
-    if ReviewState.ACCEPTED in sealed:
-        raise DraftDeletionRefused(
-            f"draft {draft.org}/{draft.name} has an accepted submission; "
-            "an accepted submission keeps its draft as the record"
-        )
-    if sealed:
+    if in_review:
         raise DraftDeletionRefused(
             f"draft {draft.org}/{draft.name} has a submission in review; "
             "withdraw it or wait for the review first"
@@ -344,6 +342,27 @@ async def delete_draft(
     return DraftDeletionResult(deleted, failed, 0, "deleted")
 
 
+async def _uncount_reviews(session: AsyncSession, submissions: sa.Select) -> None:
+    """Take each deleted review's decision back off its contributor's counts; an earned
+    status stays, since a reviewer granted it."""
+    counted = await session.execute(
+        sa.select(Submission.contributor_id, Review.decision, sa.func.count())
+        .join(Review, Review.submission_id == Submission.submission_id)
+        .where(
+            Submission.submission_id.in_(submissions),
+            Review.decision.in_(CONTRIBUTOR_COUNTERS),
+        )
+        .group_by(Submission.contributor_id, Review.decision)
+    )
+    for contributor_id, decision, reviews in counted:
+        column = CONTRIBUTOR_COUNTERS[decision]
+        await session.execute(
+            sa.update(Contributor)
+            .where(Contributor.user_id == contributor_id)
+            .values({column: sa.func.greatest(column - reviews, 0)})
+        )
+
+
 async def _remove(
     session: AsyncSession, draft: TaskDraft, published: list[Task]
 ) -> None:
@@ -360,6 +379,15 @@ async def _remove(
     )
     rungs = sa.select(GateHistoryRung.history_rung_id).where(
         GateHistoryRung.history_id.in_(histories)
+    )
+    await _uncount_reviews(
+        session,
+        sa.select(Submission.submission_id).where(
+            sa.or_(
+                Submission.draft_revision_id.in_(revisions),
+                Submission.task_id.in_(tasks),
+            )
+        ),
     )
     for statement in (
         # Review note (PR 892): a closed (rejected or withdrawn) submission goes with

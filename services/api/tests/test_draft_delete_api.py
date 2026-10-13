@@ -13,9 +13,11 @@ import pytest
 import sqlalchemy as sa
 import test_custom_benchmark_rounds_api as rounds
 import test_draft_gate_schema as gates
+import test_draft_review_submission as submissions
 import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
+    Contributor,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
@@ -25,18 +27,20 @@ from ge_api.db.tables import (
     GateHistoryTrial,
     Job,
     JobSubmission,
+    Review,
     Submission,
     Task,
     TaskDraft,
     Trial,
     ValidityGateRun,
 )
-from ge_api.services import draft_deletion, owned_run_deletion
+from ge_api.services import draft_deletion, owned_run_deletion, review
 from ge_api.services.task_deletion import remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
-from ge_core.models.review import ReviewState
+from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.runner import RunStatus
 
 OWNER = drafts.OWNER
@@ -185,6 +189,14 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     assert "in review" in refused.json()["detail"]
 
     submission.state = ReviewState.REJECTED
+    session.add(
+        Review(
+            submission_id=submission.submission_id,
+            reviewer_id=users["reviewer"],
+            decision=ReviewDecision.REJECT,
+        )
+    )
+    contributor = await _contributor(session, rejected=2)
     await session.commit()
     preview = await _preview(client, revision.draft_id)
     confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
@@ -192,28 +204,64 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     assert await _gone(
         session, Submission, Submission.submission_id == submission.submission_id
     )
+    await session.refresh(contributor)
+    assert contributor.rejected_task_count == 1
 
 
-async def test_an_accepted_submission_keeps_its_draft_and_says_so(
+async def _contributor(session, *, accepted: int = 0, rejected: int = 0) -> Contributor:
+    """The owner's contributor row with the counts the review flow would have left."""
+    contributor = await session.get(Contributor, OWNER) or Contributor(
+        user_id=OWNER, handle=f"h-{uuid4().hex[:8]}"
+    )
+    contributor.accepted_task_count = accepted
+    contributor.rejected_task_count = rejected
+    contributor.status = ContributorStatus.ACTIVE
+    session.add(contributor)
+    return contributor
+
+
+async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
     client, session, users, bundle_storage
 ) -> None:
-    """Review (Gitar): accepted is final, so the refusal names no wait or withdrawal."""
+    """An accepted submission whose version stayed private goes with its draft, its
+    reviews and that version; only a non-private version holds the draft."""
     _, revision = await _draft(session, bundle_storage)
-    session.add(
-        Submission(
-            draft_revision_id=revision.revision_id,
-            contributor_id=OWNER,
-            state=ReviewState.ACCEPTED,
-            assigned_reviewer_id=users["reviewer"],
-        )
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
     )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
+    # As the review flow left it: this acceptance plus one from another task, which
+    # the delete must leave counted; the contributor was promoted.
+    contributor = await _contributor(session, accepted=2)
     await session.commit()
 
-    refused = await _preview(client, revision.draft_id)
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
 
-    assert refused.status_code == 409
-    assert "accepted" in refused.json()["detail"]
-    assert "wait" not in refused.json()["detail"]
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(
+        session, Submission, Submission.submission_id == submission.submission_id
+    )
+    assert await _gone(session, Review, Review.review_id == review.review_id)
+    assert await _gone(session, Task, Task.task_id == published.task_id)
+    assert await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
+    # Review (PR 909): the deleted acceptance leaves the counts; status stays.
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 1
+    assert contributor.status is ContributorStatus.ACTIVE
 
 
 async def test_a_private_version_published_from_the_draft_goes_with_it(
@@ -252,6 +300,44 @@ async def test_a_shared_version_published_from_the_draft_refuses_the_delete(
 
     assert refused.status_code == 409
     assert "shared" in refused.json()["detail"]
+
+
+async def test_an_accepted_shared_version_still_refuses_and_keeps_its_review(
+    client, session, users, bundle_storage
+) -> None:
+    """Acceptance never lifts the visibility refusal: a non-private version and its
+    accepted review stay, and so does the draft."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.contributor_id = OWNER
+    published.visibility = TaskVisibility.SHARED
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
+    )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "shared" in refused.json()["detail"]
+    for table, match in (
+        (Task, Task.task_id == published.task_id),
+        (Submission, Submission.submission_id == submission.submission_id),
+        (Review, Review.review_id == review.review_id),
+        (TaskDraft, TaskDraft.draft_id == revision.draft_id),
+    ):
+        assert not await _gone(session, table, match)
 
 
 async def test_the_drafts_gate_history_goes_with_it(
@@ -667,3 +753,100 @@ async def test_a_published_version_someone_else_ran_holds_the_draft(
     assert refused.status_code == 409
     assert "still used by" in refused.json()["detail"]
     assert not await _gone(session, Task, Task.task_id == published.task_id)
+
+
+async def test_an_approval_adds_to_the_stored_count_not_a_stale_one(
+    session, users
+) -> None:
+    """An approval increments in SQL, so a decrement committed meanwhile holds."""
+    contributor = await _contributor(session, accepted=1)
+    await session.commit()
+    await session.get(Contributor, OWNER)
+    # Another transaction's draft delete takes the count back meanwhile.
+    await session.execute(
+        sa.update(Contributor)
+        .where(Contributor.user_id == OWNER)
+        .values(accepted_task_count=0)
+        .execution_options(synchronize_session=False)
+    )
+
+    await review._update_contributor_counts(
+        session, Submission(contributor_id=OWNER), ReviewDecision.APPROVE
+    )
+    await session.flush()
+
+    stored = await session.scalar(
+        sa.select(Contributor.accepted_task_count).where(Contributor.user_id == OWNER)
+    )
+    assert stored == 1
+    assert contributor.status is ContributorStatus.ACTIVE
+
+
+async def test_a_draft_approved_through_review_goes_whole(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A draft approved through `review.decide`, with all the rows approval writes,
+    deletes whole and takes its approval back off the contributor's count."""
+    contributor = await _contributor(session)
+    await session.flush()
+    draft_id, revision_id, _ = await submissions.approved_draft(
+        session, tmp_path, users
+    )
+    await session.commit()
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 1
+    task_id = await session.scalar(
+        sa.select(Task.task_id).where(Task.source_draft_revision_id == revision_id)
+    )
+
+    preview = await _preview(client, draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, Task, Task.task_id == task_id)
+    assert await _gone(session, Submission, Submission.draft_revision_id == revision_id)
+    assert await _gone(
+        session, GateHistory, GateHistory.draft_revision_id == revision_id
+    )
+    assert await _gone(session, TaskDraft, TaskDraft.draft_id == draft_id)
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 0
+
+
+async def test_an_accepted_submission_of_a_published_version_is_uncounted_too(
+    client, session, users, bundle_storage
+) -> None:
+    """A submission made against a private published version, not the revision, goes
+    with the draft and takes its approval off the contributor's count."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    submission = Submission(
+        task_id=published.task_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
+    )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
+    contributor = await _contributor(session, accepted=2)
+    await session.commit()
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, Review, Review.review_id == review.review_id)
+    assert await _gone(
+        session, Submission, Submission.submission_id == submission.submission_id
+    )
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 1
