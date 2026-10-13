@@ -609,9 +609,9 @@ run, so it has no caller.
 ## Task QA
 
 Admins can discuss selected tasks, terminal runs and ready analyses in the private
-benchmark's Task QA panel. Opening it loads member choices on any tab, including
-Runs and Prompts deep links. The panel stays outside tab content, so switching to
-Analyze or Prompts preserves the conversation. Selected prompt proposals require
+benchmark's Task QA tab, after Prompts. Opening it loads member choices and shows
+the chat inline. The workspace stays mounted when switching tabs, preserving the
+conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and
 judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.

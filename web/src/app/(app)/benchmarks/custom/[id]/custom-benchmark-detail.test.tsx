@@ -994,6 +994,14 @@ it("reads no members when it opens on the Runs view", async () => {
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 });
 
+it("opens Tasks for a non-admin following a Task QA link", async () => {
+  serve([member(1)]);
+  renderDetail("qa");
+  expect(await screen.findByRole("table", { name: "Benchmark tasks" })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s deep link", async (view) => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   localStorage.clear();

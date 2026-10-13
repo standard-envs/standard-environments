@@ -97,7 +97,8 @@ function CustomBenchmarkDetailView({
   const label = useTaxonomyLabels();
   const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
-  const [view, selectView] = useUrlView(initialView);
+  const [requestedView, selectView] = useUrlView(initialView);
+  const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
   // Set during render, React's pattern for state that follows a prop, so no effect pass.
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
