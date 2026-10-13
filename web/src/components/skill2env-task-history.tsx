@@ -48,7 +48,7 @@ function TaskHistoryScope({
     };
   }, []);
   const history = useQuery({
-    queryKey: ["skill2env", "history", userId, taskId],
+    queryKey: queryKeys.skill2envHistory(userId, taskId),
     queryFn: ({ signal }) => fetchSkillTaskHistory(taskId, signal),
     retry: false,
     refetchInterval: (query) =>
@@ -90,7 +90,7 @@ function TaskHistoryScope({
   useEffect(() => {
     if (validationId && TERMINAL_JOB_STATUSES.has(validationStatus ?? "")) {
       void client.invalidateQueries({
-        queryKey: ["skill2env", "history", userId, taskId],
+        queryKey: queryKeys.skill2envHistory(userId, taskId),
       });
     }
   }, [client, taskId, userId, validationId, validationStatus]);
@@ -176,11 +176,11 @@ function TaskHistoryScope({
           queryKey: [...queryKeys.trials(taskId), userId],
         });
         await client.invalidateQueries({
-          queryKey: ["skill2env", "sharing-trials", userId, taskId],
+          queryKey: queryKeys.skill2envSharingTrials(userId, taskId),
         });
         if (mounted.current) await history.refetch();
         else await client.invalidateQueries({
-          queryKey: ["skill2env", "history", userId, taskId],
+          queryKey: queryKeys.skill2envHistory(userId, taskId),
         });
       } else {
         const generation = await revalidateSkillTask(taskId);

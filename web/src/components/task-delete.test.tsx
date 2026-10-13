@@ -108,16 +108,16 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
 
   const { client } = renderMenu();
   const gone = ownTask().id;
-  // Each read the version owns, seeded as production keys it, beside another task's.
+  /** Every read one task version owns, keyed as production keys it. */
   const reads = (taskId: string) => [
     queryKeys.task(taskId),
     queryKeys.taskInspection(taskId, "dev-user"),
     queryKeys.previewWorkspace(taskId, "dev-user"),
     queryKeys.launchTask(taskId, "dev-user"),
     queryKeys.activeRun(taskId, "dev-user"),
-    ["skill2env", "history", "dev-user", taskId],
-    ["skill2env", "sharing-trials", "dev-user", taskId],
-    ["skill2env", "sharing-requests", "dev-user", taskId],
+    queryKeys.skill2envHistory("dev-user", taskId),
+    queryKeys.skill2envSharingRequests("dev-user", taskId),
+    queryKeys.skill2envSharingTrials("dev-user", taskId, `sha256:${taskId}`),
   ];
   for (const key of [...reads(gone), ...reads("another-task")]) {
     client.setQueryData(key, { seeded: true });
