@@ -183,20 +183,69 @@ async def test_only_an_owned_private_task_saves_without_review(
     draft = await _edit(client, forked["task"]["task_id"], "Shared edit.\n")
     refused = await _save(client, draft)
     assert refused.status_code == 409
-    assert "private" in refused.json()["detail"]
+    assert "fork" in refused.json()["detail"]
 
 
-async def test_a_new_task_draft_still_goes_through_review(client, users) -> None:
-    """A draft with no base task is refused; new tasks go through review."""
+async def test_a_new_task_draft_saves_as_its_first_private_version(
+    session, client, users
+) -> None:
+    """A draft with no base task mints version 1, private and the author's, unreviewed."""
     created = await client.post(
         "/drafts",
         json={"org": OWNER, "name": "brand-new", "description": ""},
         headers=as_user(OWNER),
     )
     assert created.status_code in (200, 201), created.text
-    refused = await _save(client, created.json())
-    assert refused.status_code == 409
-    assert "review" in refused.json()["detail"]
+    saved = await _save(client, created.json())
+    assert saved.status_code == 201, saved.text
+    task = await session.get(Task, saved.json()["task_id"])
+    assert task is not None
+    assert (task.org, task.name, task.version) == (OWNER, "brand-new", 1)
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.contributor_id == OWNER
+    assert task.state is ReviewState.DRAFT
+
+    # The draft now edits that task, so the next save is version 2.
+    edited = await _write(client, created.json(), "instruction.md", "v2\n")
+    assert edited.status_code == 200, edited.text
+    again = await _save(client, edited.json())
+    assert again.status_code == 201, again.text
+    assert again.json()["version"] == 2
+
+
+async def test_a_fork_draft_saves_as_a_private_fork_of_its_parent(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork draft's save keeps the parent lineage; the parent's own archive is
+    inherited, so it does not refuse the save."""
+    bundle = write_bundle(tmp_path / "parent")
+    (bundle / "environment" / "repo.tar.gz").write_bytes(b"\x1f\x8b-fixture")
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            bundle,
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+    forked = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        json={"name": "forked-widget"},
+        headers=as_user(OWNER),
+    )
+    assert forked.status_code == 201, forked.text
+
+    saved = await _save(client, forked.json())
+    assert saved.status_code == 201, saved.text
+    task = await session.get(Task, saved.json()["task_id"])
+    assert task is not None
+    assert task.forked_from_digest == parent.digest
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.version == 1
 
 
 async def test_the_same_draft_saves_again_as_the_next_version(

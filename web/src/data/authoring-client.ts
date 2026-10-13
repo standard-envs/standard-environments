@@ -492,6 +492,13 @@ export async function openTaskDraft(taskId: string, signal?: AbortSignal): Promi
 }
 
 /** Whether a draft's base is the caller's own private task, which saves without review. */
+/** Visibilities only review reaches; an edit of a task holding one is submitted. */
+export const PUBLIC_VISIBILITIES: ReadonlySet<string> = new Set([
+  "rfq_submitted",
+  "benchmark",
+  "listed",
+]);
+
 export async function fetchDraftBase(
   taskId: string,
   signal?: AbortSignal,

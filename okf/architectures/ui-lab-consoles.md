@@ -260,7 +260,12 @@ version that passed the schema check builds its images on demand with no trust s
 (run-submission.md), which the task tables render. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run
-precondition, and save the task's next private version. Until the base task has
+precondition, and save the task's next private version. A new-task draft and a fork
+draft (no base task) show "Save version" too, and their save mints version 1, private
+and the author's (#908). A draft whose base is shared, collaborative or someone else's
+shows a disabled "Fork to edit": such a task is edited through a fork, which is the
+editor's own private copy. Only a draft of a public task (`rfq_submitted`, `benchmark`,
+`listed`) keeps Submit, since review is the way to public. Until the base task has
 loaded the slot shows a disabled "Checking…", so Submit never flashes on private
 work. The saved version is `draft`, and no version of the owner's private task
 offers Submit, superseded ones included, since private work is saved, not
