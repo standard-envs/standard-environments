@@ -90,7 +90,9 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
         assert row.package in install
     if row.digests_kwarg is not None:
         accepted = set(inspect.signature(agent.__init__).parameters)
-        accepted |= set(getattr(agent, "options_model", None).model_fields)
+        accepted |= set(
+            getattr(getattr(agent, "options_model", None), "model_fields", {})
+        )
         assert row.digests_kwarg in accepted
 
 

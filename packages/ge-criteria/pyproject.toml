@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 # rewardkit supplies the @criterion decorator and the registry these functions
 # register into. It is a hard dependency: without it there is nothing to import.
+# The fork pin moves with ge-core's on merge, not after 14 days: it moves daily and is
+# our own fork (principal, 2026-09-30); see packages/ge-core/pyproject.toml.
 dependencies = [
     "ge-core",
     "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@bbc545371711ddb17deafeb473fd6adf9d04ba34#subdirectory=packages/rewardkit",

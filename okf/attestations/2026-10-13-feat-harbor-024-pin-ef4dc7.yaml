@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
   details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:28:38Z"
+  kind: reread
+  status: pass
+  method: "Counted HARBOR_PINNED_NATIVE_AGENT_NAMES (45) and CUSTOM_AGENT_BINDINGS (12); test_roster_page_is_bounded_and_reports_the_unpaged_total asserts the sum."
+  details: "Contract overview's roster total is 57 rows (45 native harnesses at 0.24 plus 12 direct policies)."

@@ -60,7 +60,7 @@ covers:
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,
-which includes all 53 current roster rows; explicit `limit` and `offset` remain
+which includes all 57 current roster rows; explicit `limit` and `offset` remain
 bounded pagination controls.
 
 Direct policies use the OpenRouter API-key credential path. Their binding,
