@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:07:48Z"
+  kind: reread
+  status: pass
+  method: "Draft delete (2026-10-12): read the 'Deleting a draft' section against draft_deletion.py (_admit, _live_gates, _job_ids, _remove), task_deletion (lock_versions, jobs_with_other_tasks, remove_version, _blockers), owned_run_deletion.regrade_lineage and migration d7e1a9c3b502; test_draft_delete_api.py's 14 tests pass. The task delete section was re-read for the lock_versions and jobs_with_other_tasks split and still holds. The rest of the note was not re-read."
+  details: "Draft delete (2026-10-12): new section on POST /drafts/{id}/delete, its rounds, removal order, lock order, refusals and the NO ACTION keys and ge.draft_delete trigger exception."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:07:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (draft delete, 2026-10-12): main.py registers routers/draft_deletion; owned_run_deletion gains regrade_lineage, moved unchanged from benchmark_deletion; ge_core review gains SEALED_STATES used by gate.py and authoring.py; test_migrations runs deferred checks before re-enabling the revision trigger. Searched the body for router, owned_run_deletion, run deletion, append-only, draft_revisions, task_drafts, review states and migrations; the run-deletion sentences still hold and no claim names the rest. Not re-read otherwise."
+  details: "Attestation only: draft delete adds a router, a shared lineage query and a shared review-state set; no claim in this note changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:07:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (draft delete, 2026-10-12): main.py registers routers/draft_deletion; owned_run_deletion gains regrade_lineage, moved unchanged from benchmark_deletion; ge_core review gains SEALED_STATES used by gate.py and authoring.py; test_migrations runs deferred checks before re-enabling the revision trigger. Searched the body for router, owned_run_deletion, run deletion, append-only, draft_revisions, task_drafts, review states and migrations; the run-deletion sentences still hold and no claim names the rest. Not re-read otherwise."
+  details: "Attestation only: draft delete adds a router, a shared lineage query and a shared review-state set; no claim in this note changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:07:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (draft delete, 2026-10-12): main.py registers routers/draft_deletion; owned_run_deletion gains regrade_lineage, moved unchanged from benchmark_deletion; ge_core review gains SEALED_STATES used by gate.py and authoring.py; test_migrations runs deferred checks before re-enabling the revision trigger. Searched the body for router, owned_run_deletion, run deletion, append-only, draft_revisions, task_drafts, review states and migrations; the run-deletion sentences still hold and no claim names the rest. Not re-read otherwise."
+  details: "Attestation only: draft delete adds a router, a shared lineage query and a shared review-state set; no claim in this note changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:07:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (draft delete, 2026-10-12): main.py registers routers/draft_deletion; owned_run_deletion gains regrade_lineage, moved unchanged from benchmark_deletion; ge_core review gains SEALED_STATES used by gate.py and authoring.py; test_migrations runs deferred checks before re-enabling the revision trigger. Searched the body for router, owned_run_deletion, run deletion, append-only, draft_revisions, task_drafts, review states and migrations; the run-deletion sentences still hold and no claim names the rest. Not re-read otherwise."
+  details: "Attestation only: draft delete adds a router, a shared lineage query and a shared review-state set; no claim in this note changes."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:08:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (draft delete, 2026-10-12): authoring.py reads the sealed review states from ge_core's SEALED_STATES instead of an inline list (same four states). Searched the body for submitted, in review, review state and editable; no claim names them. Not re-read otherwise."
+  details: "Attestation only: authoring.py's sealed-state list moves to ge_core; no claim here changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:42:34Z"
+  kind: reread
+  status: pass
+  method: "Draft delete review round 3 (2026-10-12): re-read the 'Deleting a draft' section against delete_draft (lock_versions, then _admit with populate_existing, then the remaining count) and test_draft_delete_api.py's 20 tests. The rest of the note was not re-read."
+  details: "Draft delete locks versions before the draft row and counts live work under the locks."

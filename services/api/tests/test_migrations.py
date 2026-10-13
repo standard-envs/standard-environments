@@ -1585,6 +1585,8 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
                 sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
                 {"draft": draft_id},
             )
+            # The draft keys check at commit; run those checks before the ALTER.
+            connection.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
             connection.execute(
                 sa.text(
                     "ALTER TABLE draft_revisions ENABLE TRIGGER "
@@ -1741,6 +1743,8 @@ def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
                 sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
                 {"draft": draft_id},
             )
+            # The draft keys check at commit; run those checks before the ALTER.
+            connection.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
             connection.execute(
                 sa.text(
                     "ALTER TABLE draft_revisions ENABLE TRIGGER "
@@ -1874,6 +1878,8 @@ def test_draft_quality_migration_refuses_to_drop_paid_evidence(
                 sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
                 {"draft": draft_id},
             )
+            # The draft keys check at commit; run those checks before the ALTER.
+            connection.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
             connection.execute(
                 sa.text(
                     "ALTER TABLE draft_revisions ENABLE TRIGGER "
