@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-run-row-delete"
+  at: "2026-10-13T17:03:38Z"
+  kind: reread
+  status: pass
+  method: "Read the owner run deletion passage against routers/owned_run_deletion.py (preview and confirm routes) and the new web/src/components/run-delete.tsx plus completed-runs-table.tsx. The rest of the note was not re-read."
+  details: "Adds the per-run \u22ef Delete run menu on every completed-runs table, shown only on the viewer's own runs."
