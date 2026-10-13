@@ -247,6 +247,9 @@ async def _manifests_in_tree(
 ) -> list[str]:
     """Every `ge.toml` in the tree at *commit*, or none when GitHub truncates the tree
     (an import refuses that tree anyway)."""
+    # Review note (PR 893): one tree read per manifest read, the same read every import
+    # makes; no cache (in-memory caches are banned) and the session hold is PR 797's
+    # accepted trade. Flooding it takes an invited user's own repository.
     try:
         entries = await github.tree(token, full_name, commit)
     except (GithubFileMissing, ValueError):
