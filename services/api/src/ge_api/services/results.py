@@ -293,6 +293,14 @@ def _reads_verifier_files(
     )
 
 
+@dataclass(slots=True)
+class _RetainedSessionBudget:
+    """Session-object reads remaining across one ingestion's metadata projection."""
+
+    remaining_files: int
+    remaining_bytes: int
+
+
 @dataclass(frozen=True, slots=True)
 class _TrialEvidence:
     """Platform-created candidate data that cannot arrive in Harbor mappings."""
@@ -493,6 +501,9 @@ def _read_trial_results(
             trial_ids=trial_ids,
         )
     candidates: list[_TrialCandidate] = []
+    session_budget = _RetainedSessionBudget(
+        _MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES
+    )
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
         digest = _read_lock_digest(result_path.parent / "lock.json")
@@ -528,7 +539,7 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics, reasoning_efforts = collect_retained_agent_metadata(
-                agent_trial or result_path.parent
+                agent_trial or result_path.parent, session_budget=session_budget
             )
             trajectory_agent = _trajectory_agent(result_path.parent)
             resolved_model_name = _resolved_model_name(trajectory_agent)
@@ -809,7 +820,7 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
 
 
 def collect_retained_agent_metadata(
-    trial_dir: TaskPath,
+    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
 ) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
     """Read each bounded trajectory once for ingestion's metrics and effort."""
     agents = _agent_directories(trial_dir)
@@ -821,17 +832,25 @@ def collect_retained_agent_metadata(
             metrics.append((document or {}).get("final_metrics"))
             yield document
 
-    efforts = _collect_reasoning_efforts(agents, documents())
+    efforts = _collect_reasoning_efforts(
+        agents, documents(), session_budget=session_budget
+    )
     return _collect_atif_final_metrics(trial_dir, agents, metrics), efforts
 
 
 def _collect_reasoning_efforts(
-    agents: list[TaskPath], documents: Iterable[Mapping[str, Any] | None]
+    agents: list[TaskPath],
+    documents: Iterable[Mapping[str, Any] | None],
+    *,
+    session_budget: _RetainedSessionBudget | None = None,
 ) -> tuple[str, ...]:
     """Read explicit effort from parsed trajectories and bounded Codex sessions."""
     efforts: set[str] = set()
-    remaining = _MAX_ATIF_BYTES
-    remaining_files = _MAX_RETAINED_SESSION_FILES
+    budget = (
+        session_budget
+        if session_budget is not None
+        else _RetainedSessionBudget(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
+    )
     for agent_dir, document in zip(agents, documents, strict=True):
         agent = (document or {}).get("agent")
         if not isinstance(agent, Mapping):
@@ -842,18 +861,22 @@ def _collect_reasoning_efforts(
             efforts.add(effort)
         if agent.get("name") != "codex":
             continue
-        paths = list(islice(agent_dir.glob("sessions/**/*.jsonl"), remaining_files + 1))
-        if len(paths) > remaining_files:
-            remaining_files = 0
+        if budget.remaining_files == 0 or budget.remaining_bytes == 0:
             continue
-        remaining_files -= len(paths)
+        paths = list(
+            islice(agent_dir.glob("sessions/**/*.jsonl"), budget.remaining_files + 1)
+        )
+        if len(paths) > budget.remaining_files:
+            budget.remaining_files = 0
+            continue
+        budget.remaining_files -= len(paths)
         for path in sorted(paths):
             try:
                 size = path.stat().st_size
-                if size > remaining:
-                    remaining = 0
+                if size > budget.remaining_bytes:
+                    budget.remaining_bytes = 0
                     break
-                remaining -= size
+                budget.remaining_bytes -= size
                 with path.open(encoding="utf-8") as session:
                     for line in session:
                         try:

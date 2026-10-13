@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from ge_api.services import results
 
 
@@ -231,3 +233,66 @@ def test_ingestion_metadata_reads_each_trajectory_once(tmp_path, monkeypatch):
     assert candidate.evidence.atif_final_metrics == {"total_cost_usd": 1.0}
     assert candidate.evidence.reasoning_efforts == ("high", "low")
     assert len(reads) == len(set(reads)) == 2
+
+
+@pytest.mark.parametrize("limit", ["files", "bytes"])
+def test_ingestion_session_budget_is_shared_without_discarding_atif(
+    tmp_path, monkeypatch, limit
+):
+    """Later trials keep recorded metrics and ATIF effort after session I/O runs out."""
+    from pathlib import Path
+
+    monkeypatch.setattr(
+        results, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
+    )
+    for number in range(3):
+        trial = tmp_path / f"trial-{number}"
+        _write(
+            trial / "result.json",
+            {
+                "id": f"11111111-1111-4111-8111-{number:012d}",
+                "trial_name": trial.name,
+                "agent_info": {"name": "codex"},
+                "verifier_environment_mode": "shared",
+                "verifier_result": {"rewards": {"reward": 1}},
+            },
+        )
+        _write(
+            trial / "agent/trajectory.json",
+            {
+                "agent": {"name": "codex", "extra": {"reasoning_effort": "low"}},
+                "final_metrics": {"total_cost_usd": 0.5},
+            },
+        )
+        _write(
+            trial / "agent/sessions/run.jsonl",
+            {
+                "type": "turn_context",
+                "payload": {"effort": "high", "padding": "x" * 200},
+            },
+        )
+    if limit == "bytes":
+        session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
+        monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 2 * session_bytes)
+    opened = []
+    original = Path.open
+
+    def open_session(path, *args, **kwargs):
+        """Count session objects actually opened, excluding trajectory metadata."""
+        if path.suffix == ".jsonl":
+            opened.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_session)
+    candidates = results._read_trial_results(tmp_path).candidates
+    assert len(opened) == 2
+    assert [candidate.evidence.atif_final_metrics for candidate in candidates] == [
+        {"total_cost_usd": 0.5},
+        {"total_cost_usd": 0.5},
+        {"total_cost_usd": 0.5},
+    ]
+    assert [candidate.evidence.reasoning_efforts for candidate in candidates] == [
+        ("high", "low"),
+        ("high", "low"),
+        ("low",),
+    ]
