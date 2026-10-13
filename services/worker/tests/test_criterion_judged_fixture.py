@@ -18,6 +18,8 @@ from reference_receipt_stager import (
     stage_reference_run,
 )
 
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
+
 BASE_SHA = "f327d14c20f290c4fa50ca3f763250587904caf9"
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"
 REPO = Path(__file__).resolve().parents[3]
@@ -57,10 +59,11 @@ def test_g2_manifest_binds_exact_source_lock_and_dependencies() -> None:
     }
     # The capture remains immutable evidence from its recorded 0.21 source tree;
     # the current runtime is independently pinned and must not rewrite history.
-    assert importlib.metadata.version("harbor") == "0.22.0"
+    assert importlib.metadata.version("harbor") == HARBOR_PINNED_VERSION
     assert importlib.metadata.version("litellm") == "1.100.4"
+    # harbor-rewardkit ships from the same fork commit as harbor, so it moves with it.
     for package, expected in manifest["versions"].items():
-        if package in {"harbor", "litellm"}:
+        if package in {"harbor", "harbor-rewardkit", "litellm"}:
             continue
         assert importlib.metadata.version(package) == expected
 

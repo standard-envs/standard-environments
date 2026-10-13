@@ -813,13 +813,13 @@ def test_config_reasoning_efforts_exposes_only_registry_values() -> None:
         {
             "agents": [
                 {"name": "codex", "kwargs": {"reasoning_effort": "xhigh"}},
-                {"name": "claude-code", "kwargs": {"reasoning_effort": "ultracode"}},
+                {"name": "claude-code", "kwargs": {"reasoning_effort": "max"}},
                 {"name": "claude-code"},
                 {"name": "codex", "kwargs": {"reasoning_effort": "secret"}},
                 {"name": "unknown", "kwargs": {"reasoning_effort": "high"}},
             ]
         }
-    ) == ["xhigh", "ultracode", "provider_default", "high"]
+    ) == ["xhigh", "max", "provider_default", "high"]
     assert config_reasoning_efforts({"agents": [{"name": "opencode"}]}) == [
         "provider_default"
     ]
@@ -883,9 +883,7 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["evaluation_configuration_unresolved_count"] == 1
 
 
-@pytest.mark.parametrize(
-    "harness,effort", [("codex", "high"), ("claude-code", "ultracode")]
-)
+@pytest.mark.parametrize("harness,effort", [("codex", "high"), ("claude-code", "max")])
 async def test_run_uses_recorded_trajectory_effort_instead_of_launch_default(
     client, corpus, harness, effort
 ):

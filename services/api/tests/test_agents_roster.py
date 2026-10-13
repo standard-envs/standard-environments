@@ -33,6 +33,7 @@ from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -181,7 +182,7 @@ async def test_source_proven_gateway_handoff_names_the_missing_smoke(
     assert mini_swe["state"] == "unavailable"
     assert mini_swe["routing"]["classification"] == "shared-routing"
     assert mini_swe["reason"] == (
-        "Pinned Harbor 0.22.0 mini-swe-agent has a source-proven "
+        f"Pinned Harbor {HARBOR_PINNED_VERSION} mini-swe-agent has a source-proven "
         "OpenAI-compatible LiteLLM handoff; this exact harness/model route is "
         "awaiting a retained smoke run."
     )
@@ -1688,7 +1689,7 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import load_native_agent_definitions
-    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_PINNED_NATIVE_AGENT_NAMES
 
     confirmed = load_native_agent_definitions()
     original_import = builtins.__import__
@@ -1703,7 +1704,7 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
     definitions = load_native_agent_definitions()
 
     assert tuple(item.name for item in definitions) == (
-        *HARBOR_0_22_NATIVE_AGENT_NAMES,
+        *HARBOR_PINNED_NATIVE_AGENT_NAMES,
         *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
     )
     assert [
@@ -1865,7 +1866,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
-    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_PINNED_NATIVE_AGENT_NAMES
 
     original_import = builtins.__import__
     attempted_factory_imports = 0
@@ -1892,7 +1893,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     assert attempted_factory_imports == 1
     assert all(response.status_code == 200 for response in responses)
     assert [entry["name"] for entry in responses[0].json()["items"]] == [
-        *HARBOR_0_22_NATIVE_AGENT_NAMES,
+        *HARBOR_PINNED_NATIVE_AGENT_NAMES,
         *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
     ]
     by_name = {entry["name"]: entry for entry in responses[0].json()["items"]}
@@ -1927,7 +1928,7 @@ async def _register(
 async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_PINNED_NATIVE_AGENT_NAMES
 
     response = await client.get(
         "/agents?limit=2&offset=1", headers=as_user(users["contributor"])
@@ -1940,7 +1941,7 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     # invariant that made this line wrong once: live discovery and the offline
     # fallback have to name the same roster. A Harbor bump that adds an agent
     # moves both, and a bump that moves only one is the bug worth catching.
-    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES) + len(
+    assert page["total"] == len(HARBOR_PINNED_NATIVE_AGENT_NAMES) + len(
         CUSTOM_AGENT_BINDINGS
     )
     assert page["limit"] == 2
@@ -3153,7 +3154,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
         assert by_name[harness]["satisfying_credential_id"] is None, harness
     for harness in ("goose", "aider"):
         assert by_name[harness]["reason"] == (
-            f"Pinned Harbor 0.22.0 {harness} does not accept provider "
+            f"Pinned Harbor {HARBOR_PINNED_VERSION} {harness} does not accept provider "
             "openrouter, and declares no supported credential provider of its "
             "own; provider-selectable models are not offered until their "
             "credential path can be proven."
@@ -3190,7 +3191,6 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         rederive_harness_provider_support,
     )
 
-    assert HARBOR_PINNED_VERSION == "0.22.0"
     assert metadata_version("harbor") == HARBOR_PINNED_VERSION
     assert PROVIDERS["openrouter"].api_key_envs[0] == OPENROUTER_API_KEY_ENV
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
@@ -3703,7 +3703,8 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
     assert claude["reasoning_effort"]["catalog_field"] is None
     assert claude["reasoning_effort"]["gateway_providers"] == ["openrouter"]
-    assert "ultracode" in claude["reasoning_effort"]["choices"]
+    # Upstream #3073 dropped "ultracode": Claude Code never accepted it.
+    assert "max" in claude["reasoning_effort"]["choices"]
     assert claude["max_turns"]["kind"] == "int"
     assert by_name["oracle"]["launch_options"] == []
     denied = {"test_cmd", "config_file", "permission_mode", "max_budget_usd"}

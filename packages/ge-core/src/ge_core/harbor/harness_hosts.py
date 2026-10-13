@@ -51,6 +51,7 @@ UNRESOLVED_PROVIDERS = frozenset(
         "cline",
         "databricks",
         "doubao",
+        "meta",
         "minimax-cn",
         "ollama",
         "tetrate",

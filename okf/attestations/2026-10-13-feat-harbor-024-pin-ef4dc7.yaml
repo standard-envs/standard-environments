@@ -1,0 +1,77 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against provider_support.py, harness_hosts.py, launch_options.py, evaluation_config.py, pin.py, agent_roster.py and quality.py in this diff; older dated sections not re-read."
+  details: "Adds 'Harbor 0.24 pin (2026-10-13)': options_model kwargs, ultracode removed, four new agents' rows, _TOKENS redaction compatibility, HARBOR_PINNED_VERSION in pin.py, renamed fallback names, quality output digest."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read Changing the pin and the manifest example against pyproject pins and uv.lock in this diff."
+  details: "Changing the pin step 1 names the 2026-10-13 move to bbc54537 (patched/v0.24.0); the manifest example wheel is harbor-0.24.0."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read both sentences against HARBOR_PINNED_NATIVE_AGENT_NAMES and test_agents_roster.py; the rest of the note was searched for 0.22 and ultracode only."
+  details: "Contract overview counts the pinned Harbor's native harnesses (45 at 0.24); claude-code reasoning_effort choices end at max, ultracode removed."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:27Z"
+  kind: reread
+  status: pass
+  method: "Read the section against scaffold.py, upstream CHANGELOG v0.24.0 entries, verifier_mode.py at the pin, and the beast scan output (.notes/scratch/2026-10-13-harbor-update)."
+  details: "Adds 'RewardKit 0.2 and separate verifiers at Harbor 0.24': per-file scoring, judge TOML validation, verifier image precedence, the beast corpus scan, and the scaffold's version stamp source."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."

@@ -361,6 +361,37 @@ lockfile, API/worker services, and a rebuilt Batch runner image. A local image
 build does not constitute a cloud rollout.
 
 
+## Harbor 0.24 pin (2026-10-13)
+
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `bbc54537`
+(fork branch `patched/v0.24.0`). What moved:
+
+- Agents declare their kwargs on an `options_model` (a pydantic model that forbids
+  extra keys) instead of `__init__` parameters. `launch_options` reads its fields
+  next to `CLI_FLAGS` / `ENV_VARS`, and harness-release digests and hermes'
+  `agent_settings` are looked up there. Built-in agents now refuse an unknown kwarg,
+  and Harbor no longer defaults reasoning effort to `high`.
+- claude-code's `reasoning_effort` no longer offers `ultracode` (upstream #3073):
+  Claude Code never accepted it. Older runs recorded with it show no effort label.
+- Four new upstream agents have provider rows and live profiles: code-puppy
+  (anthropic, openai, openai-responses, google through `_NATIVE_PROVIDERS`), fx-dev
+  (fx from the dev channel, read through fx's source), muse-code (pins provider
+  `meta`, which Harbor gives no fixed endpoint, so it is in `UNRESOLVED_PROVIDERS`)
+  and strands (a task-supplied factory picks the model, so it is `OPAQUE` for egress).
+  None has a retained gateway proof yet.
+- Harbor stopped treating `..._TOKENS` names as secrets (#2925). Runs recorded
+  earlier store aider's `AIDER_MAX_CHAT_HISTORY_TOKENS` as `****`, so
+  `evaluation_config` accepts either rule's redaction of the value the row sends.
+- `HARBOR_PINNED_VERSION` lives in `ge_core/harbor/pin.py` and is read by the
+  provider table, the scaffold's `harbor_version` stamp and the quality checks. It
+  sits there because the worker's Temporal workflow sandbox imports the scaffold and
+  refuses the provider table's module-load `Path.resolve`.
+- The API's no-Harbor fallback list is `HARBOR_PINNED_NATIVE_AGENT_NAMES`, in 0.24's
+  `AgentFactory` order; a roster test fails when it drifts.
+
+The quality checks' output-prompt digest changed because the fork's analyze patch
+names the result's absolute path; rubric and prompt digests are unchanged.
+
 ## Routine pin moves at 92832cdd (2026-09-30)
 
 GE pins Harbor and RewardKit to `92832cdde2a3ccde0338af1b59f8fed3fa097519` on the

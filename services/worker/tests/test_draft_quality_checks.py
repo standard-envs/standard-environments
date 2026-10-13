@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from ge_api.testing import write_bundle
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 
 EXPECTED_CRITERIA = {
     "behavior_in_task_description",
@@ -65,7 +66,7 @@ def _emit(wrapper: Path, document: object, output: Path) -> subprocess.Completed
 def test_pinned_quality_definition_has_the_exact_harbor_021_contract() -> None:
     definition = _quality_module().load_quality_definition()
 
-    assert definition.harbor_version == "0.22.0"
+    assert definition.harbor_version == HARBOR_PINNED_VERSION
     assert definition.agent == "claude-code"
     assert definition.model == "claude-sonnet-4-6"
     assert set(definition.criteria) == EXPECTED_CRITERIA
@@ -76,8 +77,9 @@ def test_pinned_quality_definition_has_the_exact_harbor_021_contract() -> None:
     assert definition.prompt_digest == (
         "sha256:49d7c0b529bd4bd42edcb5d342a0b865c27137bfe821ccc7923c280de61b9ed0"
     )
+    # The fork's analyze-absolute-result-path patch names the result's absolute path.
     assert definition.output_digest == (
-        "sha256:17c9c6f5dec0ebb61f7b19dcc01e1dda1d258ce3f5aeed59d773682580a39f0b"
+        "sha256:c3ee4ffa0468f0d5c462bdb43a23bd44102b2121f71ab65a1570a5947f4e6e3d"
     )
 
 

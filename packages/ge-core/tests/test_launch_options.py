@@ -108,7 +108,9 @@ def test_a_later_continuation_option_stays_hidden() -> None:
 def test_claude_code_options_come_straight_from_harbor() -> None:
     options = {o.name: o for o in user_facing_launch_options("claude-code")}
 
-    assert "ultracode" in options["reasoning_effort"].choices
+    # Upstream #3073 dropped "ultracode": Claude Code never accepted it.
+    assert "max" in options["reasoning_effort"].choices
+    assert "ultracode" not in options["reasoning_effort"].choices
     assert options["reasoning_effort"].catalog_field is None
     assert options["max_turns"].kind == "int"
     assert "allowed_tools" not in options  # denied by name
@@ -130,8 +132,8 @@ def test_admission_coerces_kinds_and_refuses_everything_else() -> None:
         "reasoning_effort": "xhigh"
     }
     assert admit_launch_options(
-        "claude-code", {"max_turns": "12", "reasoning_effort": "ultracode"}
-    ) == {"max_turns": 12, "reasoning_effort": "ultracode"}
+        "claude-code", {"max_turns": "12", "reasoning_effort": "max"}
+    ) == {"max_turns": 12, "reasoning_effort": "max"}
     assert admit_launch_options("aider", {"stream": "false"}) == {"stream": False}
     with pytest.raises(
         LaunchOptionRefused, match="does not accept launch option test_cmd"

@@ -1,14 +1,15 @@
-"""Launch options read from the pinned Harbor agents' ``CLI_FLAGS`` / ``ENV_VARS``,
-filtered by one user-facing policy, and admitted as ``agents[].kwargs`` (2026-09-14)."""
+"""Launch options read from pinned Harbor agents' ``options_model`` (or legacy
+``CLI_FLAGS``/``ENV_VARS``), filtered by one policy, admitted as agent kwargs."""
 
 from __future__ import annotations
 
 import inspect
 import re
+import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Any, Literal, cast
+from typing import Any, Literal, Union, cast, get_args, get_origin
 
 from ge_core.harbor.custom_agents import custom_agent_binding, load_custom_agent_class
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
@@ -138,9 +139,47 @@ def _scalar(value: Any) -> Scalar | None:
     return value if isinstance(value, str | int | bool) else None
 
 
+def _option_from_field(name: str, field: Any) -> LaunchOption | None:
+    """A launch option for one ``Cli``/``Env``-annotated options-model field, or
+    ``None`` for a field that is not a scalar or carries neither annotation."""
+    from harbor.agents.options import cli_annotation, env_annotation
+
+    if cli_annotation(field) is not None:
+        source = "cli_flag"
+    elif env_annotation(field) is not None:
+        source = "env_var"
+    else:
+        return None
+    annotation = field.annotation
+    if get_origin(annotation) in (Union, types.UnionType):
+        members = [a for a in get_args(annotation) if a is not type(None)]
+        annotation = members[0] if len(members) == 1 else None
+    choices: tuple[str, ...] = ()
+    if get_origin(annotation) is Literal:
+        kind, choices = "enum", tuple(str(c) for c in get_args(annotation))
+    elif annotation in (bool, int, str):
+        kind = annotation.__name__
+    else:
+        return None
+    default = None if field.is_required() else _scalar(field.default)
+    return LaunchOption(
+        name=name,
+        kind=cast(LaunchOptionKind, kind),
+        choices=choices,
+        default=default,
+        source=source,  # type: ignore[arg-type]
+    )
+
+
 def declared_launch_options(agent_class: type[Any]) -> tuple[LaunchOption, ...]:
-    """Harbor's ``CLI_FLAGS`` then ``ENV_VARS`` of one agent class, first name wins."""
+    """The agent's ``options_model`` fields bound to a flag or variable, then its
+    legacy ``CLI_FLAGS`` and ``ENV_VARS``; first name wins."""
     options: dict[str, LaunchOption] = {}
+    model = getattr(agent_class, "options_model", None)
+    for name, field in (getattr(model, "model_fields", None) or {}).items():
+        option = _option_from_field(name, field)
+        if option is not None:
+            options[name] = option
     for source, attr in (("cli_flag", "CLI_FLAGS"), ("env_var", "ENV_VARS")):
         for descriptor in getattr(agent_class, attr, None) or ():
             name = getattr(descriptor, "kwarg", None)
@@ -170,7 +209,10 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
     names = {option.name for option in declared}
-    accepted = inspect.signature(agent_class.__init__).parameters
+    accepted = set(inspect.signature(agent_class.__init__).parameters)
+    accepted |= set(
+        getattr(getattr(agent_class, "options_model", None), "model_fields", {})
+    )
     for name in bindings:
         if name not in names and name in accepted:
             # A constructor kwarg Harbor renders as a flag itself (agy's

@@ -89,7 +89,9 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
     else:
         assert row.package in install
     if row.digests_kwarg is not None:
-        assert row.digests_kwarg in inspect.signature(agent.__init__).parameters
+        accepted = set(inspect.signature(agent.__init__).parameters)
+        accepted |= set(getattr(agent, "options_model", None).model_fields)
+        assert row.digests_kwarg in accepted
 
 
 @pytest.mark.parametrize("harness", _IGNORES_VERSION)

@@ -1315,9 +1315,11 @@ def test_every_agent_settings_row_names_an_adapter_that_takes_them() -> None:
             and issubclass(member, BaseInstalledAgent)
             and member.__module__ == row.module
         ]
-        assert [adapter.ACCEPTS_AGENT_SETTINGS for adapter in adapters] == [True], (
-            harness
-        )
+        accepts = [
+            "agent_settings" in adapter.options_model.model_fields
+            for adapter in adapters
+        ]
+        assert accepts == [True], harness
 
 
 def test_no_compaction_setting_names_a_context_size() -> None:

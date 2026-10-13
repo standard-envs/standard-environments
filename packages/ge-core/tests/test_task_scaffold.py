@@ -33,7 +33,7 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     assert first == second
     # The task targets a Harbor *release*; the pin stamp is a separate fact and
     # under a git pin it is not a version at all.
-    assert first.harbor_version == "0.22.0"
+    assert first.harbor_version == module.SUPPORTED_HARBOR_VERSION
     assert pinned_harbor_version()
     assert first.qualified_name == "acme/demo"
     assert first.directories == ("environment",)

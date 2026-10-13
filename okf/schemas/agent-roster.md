@@ -56,7 +56,7 @@ covers:
 
 ## Contract Overview
 
-`GET /agents` resolves every native Harbor 0.22 harness and twelve maintained
+`GET /agents` resolves every native harness of the pinned Harbor (45 at 0.24) and twelve maintained
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,
@@ -234,7 +234,7 @@ default, the roster no longer hides the native path. Each item carries:
   (str|int|bool|enum), choices, default, source, catalog_field, gateway_providers}`. A row with
   `catalog_field: "efforts"` takes its choices from the picked catalog model's
   `efforts` (codex `reasoning_effort`); every other row carries Harbor's
-  declared choices (claude-code `reasoning_effort` incl. `ultracode`,
+  declared choices (claude-code `reasoning_effort` up to `max`; Harbor 0.24 dropped `ultracode`,
   `max_turns`). `gateway_providers` lists providers accepting the option on a
   gateway route: OpenRouter reasoning effort is intersected with catalog efforts.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)

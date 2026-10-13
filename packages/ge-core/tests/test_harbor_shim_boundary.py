@@ -16,6 +16,7 @@ import stat
 import sys
 import textwrap
 from dataclasses import dataclass
+from importlib.metadata import version as metadata_version
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -304,7 +305,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert (
         Path(control.capture["interpreter"]).resolve() == Path(sys.executable).resolve()
     )
-    assert control.capture["harbor_version"] == "0.22.0"
+    assert control.capture["harbor_version"] == metadata_version("harbor")
     assert (
         control.capture["source_sha256"]
         == "d669dc6d61b985e8d779f8d7663fcf7926bd33bdb03564eb8e5d4ab4c046bf09"

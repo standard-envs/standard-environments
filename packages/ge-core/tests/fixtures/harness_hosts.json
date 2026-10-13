@@ -280,6 +280,28 @@
       "bun.sh"
     ]
   },
+  "code-puppy": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh"
+    ]
+  },
   "codex": {
     "inference": [
       "chatgpt.com",
@@ -597,6 +619,29 @@
       "fx.sh"
     ]
   },
+  "fx-dev": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "fx.sh"
+    ]
+  },
   "gemini-cli": {
     "inference": [
       "cloudcode-pa.googleapis.com",
@@ -891,6 +936,29 @@
       "astral.sh"
     ]
   },
+  "muse-code": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "dev.meta.ai"
+    ]
+  },
   "nemo-agent": {
     "inference": [],
     "setup": [
@@ -1110,6 +1178,28 @@
       "files.pythonhosted.org",
       "astral.sh",
       "acli.atlassian.com"
+    ]
+  },
+  "strands": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh"
     ]
   },
   "swe-agent": {

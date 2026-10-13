@@ -51,15 +51,15 @@ def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> Non
     assert retained_reasoning_effort(arbitrary) is None
     assert (
         public_reasoning_effort(
-            harness="claude-code", kwargs={"reasoning_effort": "ultracode"}
+            harness="claude-code", kwargs={"reasoning_effort": "max"}
         )
-        == "ultracode"
+        == "max"
     )
     claude_tier = {
         "agent_info": {"name": "claude-code"},
-        "config": {"agent": {"kwargs": {"reasoning_effort": "ultracode"}}},
+        "config": {"agent": {"kwargs": {"reasoning_effort": "max"}}},
     }
-    assert retained_reasoning_effort(claude_tier) == "ultracode"
+    assert retained_reasoning_effort(claude_tier) == "max"
     assert public_reasoning_effort(harness="codex", kwargs=None) == "provider_default"
     assert public_reasoning_effort(harness=None, kwargs={}) is None
 

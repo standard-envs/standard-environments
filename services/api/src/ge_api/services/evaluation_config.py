@@ -215,12 +215,18 @@ def _safe_secret_value(name: str, value: str) -> bool:
     return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
 
 
+#: Harbor before 0.24 (#2925) also treated a `..._TOKENS` name as sensitive, so runs
+#: recorded then store aider's compaction variable as `****`.
+_PRE_024_SENSITIVE_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|AUTH", re.I)
+
+
 def _is_harbor_redaction_of(name: str, expected: str, stored: str) -> bool:
-    """Whether `stored` is what Harbor keeps of `expected` under a name it treats as
-    sensitive (aider's `..._TOKENS` compaction variable is stored as `****`)."""
+    """Whether `stored` is Harbor's redaction of `expected` under a sensitive name, by
+    0.24's rule or the older one that recorded runs used."""
     from harbor.utils.env import is_sensitive_env_key, redact_sensitive_value
 
-    return is_sensitive_env_key(name) and stored == redact_sensitive_value(expected)
+    sensitive = is_sensitive_env_key(name) or bool(_PRE_024_SENSITIVE_NAME.search(name))
+    return sensitive and stored == redact_sensitive_value(expected)
 
 
 def _is_canonical_uuid(value: str) -> bool:
