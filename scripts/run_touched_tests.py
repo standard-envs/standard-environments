@@ -29,6 +29,8 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.ts",
     ".test.tsx",
 )
+PYTHON_LINT_CONFIGS = frozenset({"ruff.toml", ".ruff.toml", "mypy.ini", "setup.cfg"})
+PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version"})
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
@@ -220,9 +222,7 @@ def contract_targets(paths: list[str]) -> list[str]:
         or path.endswith((".tf", ".tf.json"))
         for path in paths
     )
-    python_config = any(
-        Path(path).name in {"pyproject.toml", "uv.lock"} for path in paths
-    )
+    python_config = any(Path(path).name in PYTHON_RUNTIME_INPUTS for path in paths)
     if dependency:
         targets.append("contracts-policy")
     if python_config:
@@ -252,7 +252,8 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
         path in {"Makefile", "scripts/run_touched_tests.py"} for path in production
     )
     python = shared or any(
-        path.endswith(".py") or Path(path).name in {"pyproject.toml", "uv.lock"}
+        path.endswith(".py")
+        or Path(path).name in PYTHON_RUNTIME_INPUTS | PYTHON_LINT_CONFIGS
         for path in production
     )
     web = shared or any(
@@ -335,6 +336,10 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     for path in paths:
         if test_kind(path) is not None or _is_okf_note(path):
             continue
+        if Path(path).name in PYTHON_LINT_CONFIGS:
+            continue
+        if path.startswith("docs/"):
+            python_roots.append("cli/tests/test_repo_tooling.py")
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.
@@ -346,13 +351,14 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
                 # bake them in.
                 python_roots.append(python_surface(path) or "cli/tests")
             continue
-        if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
+        if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))
         elif path.startswith("web/"):
             web = True
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
                 python_roots.append("cli/tests/test_temp_folder_guard.py")
+                python_roots.extend(_suites_naming(path))
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
@@ -500,6 +506,7 @@ def execute(
 
 
 def execute_gate(paths: list[str], *, full: bool = False) -> None:
+    """Run affected contracts, language checks and behavioral tests for one tree."""
     _, _, unknown = touched_surfaces(paths)
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
     if unmapped_code and not full:

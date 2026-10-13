@@ -87,3 +87,50 @@ def test_package_documentation_does_not_select_language_or_api_contracts(
     """A package location does not turn prose into executable code."""
     targets, _ = gate.production_gate([path])
     assert targets.split() == ["contracts-okf", "contracts-temp"]
+
+
+@pytest.mark.parametrize("path", ["web/package.json", "web/pnpm-lock.yaml"])
+def test_web_dependency_edit_keeps_security_floor_reader(path: str) -> None:
+    """Narrowing CLI coverage must retain tests that read the web dependency files."""
+    roots, web, _ = gate.touched_surfaces([path])
+    assert web
+    assert "cli/tests/test_aikido_dependency_floors.py" in roots
+
+
+def test_new_retired_doc_keeps_the_directory_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The docs-directory rule covers names no existing reader can mention."""
+    monkeypatch.chdir(tmp_path)
+    roots, _, _ = gate.touched_surfaces(["docs/never-mentioned-before.md"])
+    assert "cli/tests/test_repo_tooling.py" in roots
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/plugins/ruff.toml",
+        "packages/plugins/code-review/ruff.toml",
+        ".ruff.toml",
+        ".python-version",
+    ],
+)
+def test_python_tool_input_keeps_language_checks(path: str) -> None:
+    """Lint configurations and interpreter pins affect the selected Python checks."""
+    targets, _ = gate.production_gate([path])
+    assert {"lint-py", "type-py"} <= set(targets.split())
+    assert "lint-web" not in targets.split()
+
+
+def test_shared_lint_configuration_does_not_invent_a_plugin_suite() -> None:
+    """The plugins directory is a container, not a Python package with tests."""
+    assert gate.touched_surfaces(["packages/plugins/ruff.toml"]) == ([], False, [])
+
+
+def test_interpreter_pin_retains_every_python_suite() -> None:
+    """An interpreter change affects runtime tests across the Python workspace."""
+    assert gate.touched_surfaces([".python-version"]) == (
+        ["packages", "services", "cli"],
+        False,
+        [],
+    )
