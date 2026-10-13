@@ -1497,7 +1497,9 @@ totals take precedence.
 Run-group summaries preserve retained estimates when a historical job cost is a
 placeholder zero. Zero establishes recorded aggregate scope only when the retained
 summary proves a job-scoped zero or complete measured zero coverage; positive
-recorded costs keep their independent authority across grading retries.
+recorded costs keep their independent authority across grading retries. Group currency
+uses those same proven receipts, and combined summaries claim aggregate recorded
+scope only when every constituent has authoritative cost; mixed groups keep estimates.
 Run rows retain token usage, recorded spend and separate estimates from every
 execution receipt, including superseded attempts. Grade, configuration and visible trial authority
 still use the successful replacement. Stored job receipts retain aggregate scope;

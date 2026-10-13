@@ -942,3 +942,41 @@ def test_group_preserves_proven_recorded_zero(job_scope):
     assert combined.retained_metrics["known_cost_usd"] == 0
     assert combined.retained_metrics["recorded_cost_scope"] == "job"
     assert combined.retained_metrics["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize("recorded_cost", [0, 0.7])
+def test_group_mixed_receipts_keep_partial_estimate(recorded_cost):
+    """A recorded sibling cannot turn another execution's placeholder into a receipt."""
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    measured = summarize_trajectories([{}], [{"total_cost_usd": recorded_cost}])
+    partial = summarize_trajectories([{}, {}], [{"total_prompt_tokens": 10}, {}])
+    partial.update(estimated_cost_usd=0.5, estimated_trajectories=1)
+    jobs = [
+        RetainedJobProjection(
+            uuid4(), uuid4(), uuid4(), cost, None, None, None, retained_metrics=summary
+        )
+        for cost, summary in [(recorded_cost, measured), (0, partial)]
+    ]
+    normalized = _agent_metric_jobs(jobs)
+    combined = combine_summaries([row.retained_metrics for row in normalized])
+    assert _cost_usd(normalized) is None
+    assert combined.get("recorded_cost_scope") is None
+    assert combined["estimated_cost_usd"] == recorded_cost + 0.5
+
+
+def test_group_placeholder_uses_complete_retained_receipt():
+    """A complete measured retained receipt supersedes an old scalar placeholder."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    summary = summarize_trajectories([{}], [{"total_cost_usd": 0.7}])
+    row = RetainedJobProjection(
+        uuid4(), uuid4(), uuid4(), 0, None, None, None, retained_metrics=summary
+    )
+    [combined] = _agent_metric_jobs([row])
+    assert combined.cost_usd == 0.7
+    assert combined.retained_metrics["known_cost_usd"] == 0.7
