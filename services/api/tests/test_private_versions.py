@@ -272,6 +272,17 @@ async def test_a_fork_draft_saves_as_a_private_fork_of_its_parent(
     assert task.visibility is TaskVisibility.PRIVATE
     assert task.version == 1
 
+    # Review (#920): the fork draft cannot follow the saved task (its lineage is
+    # immutable), so a further save points at that task's own Edit instead.
+    edited = await _write(client, forked.json(), "instruction.md", "Again.\n")
+    assert edited.status_code == 200, edited.text
+    again = await _save(client, edited.json())
+    assert again.status_code == 409
+    assert "edit the saved task" in again.json()["detail"]
+    opened = await client.post(f"/tasks/{task.task_id}/drafts", headers=as_user(OWNER))
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["base_task_id"] == str(task.task_id)
+
 
 async def test_the_same_draft_saves_again_as_the_next_version(
     session, client, users, bundle_storage, tmp_path: Path
