@@ -206,7 +206,7 @@ export function Workbench({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
     });
     void queryClient.invalidateQueries({
-      queryKey: ["skill2env", "history", identity.userId, taskId],
+      queryKey: queryKeys.skill2envHistory(identity.userId, taskId),
     });
     /* A retained trial ingested before the job's own status turns terminal
        can still have a partial archive; re-read once it does. */

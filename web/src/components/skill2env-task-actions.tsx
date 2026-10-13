@@ -9,6 +9,7 @@ import {
   customBenchmarkKeys,
 } from "@/data/custom-benchmarks-hooks";
 import { fetchTaskRuns } from "@/data/dataset-client";
+import { queryKeys } from "@/data/hooks";
 import {
   appendGeneratedTask,
   fetchSkillSharingRequests,
@@ -49,7 +50,7 @@ export function Skill2EnvTaskActions({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requests = useQuery({
-    queryKey: ["skill2env", "sharing-requests", userId, taskId],
+    queryKey: queryKeys.skill2envSharingRequests(userId, taskId),
     queryFn: ({ signal }) => fetchSkillSharingRequests(taskId, signal),
     enabled: canWrite,
   });
@@ -57,7 +58,7 @@ export function Skill2EnvTaskActions({
     (request) => request.status === "pending",
   );
   const runs = useInfiniteQuery({
-    queryKey: ["skill2env", "sharing-trials", userId, taskId, digest],
+    queryKey: queryKeys.skill2envSharingTrials(userId, taskId, digest),
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) =>
       fetchTaskRuns(taskId, digest, signal, { offset: pageParam }),
@@ -104,7 +105,7 @@ export function Skill2EnvTaskActions({
           includeTrials ? trialIds : [],
         );
         client.setQueryData(
-          ["skill2env", "sharing-requests", userId, taskId],
+          queryKeys.skill2envSharingRequests(userId, taskId),
           [...(requests.data ?? []), request],
         );
         setNotice(
