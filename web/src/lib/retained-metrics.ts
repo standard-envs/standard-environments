@@ -26,7 +26,7 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
   return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
 }
 
-/** Label estimates and known subtotals with their original trajectory coverage. */
+/** Label retained costs; includeCoverage=false omits coverage only for estimates. */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
   if (hasRecordedCost(cost, metrics)) {
     return `$${cost.toFixed(2)}${metrics?.recorded_cost_scope === "job" ? " recorded · aggregate" : ""}`;
