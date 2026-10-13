@@ -35,9 +35,9 @@ def test_partial_step_cost_is_not_a_trial_total(tmp_path):
         },
     )
     _write(tmp_path / "steps/second/agent/trajectory.json", {"final_metrics": None})
-    assert not (results.collect_atif_final_metrics(tmp_path) or {}).get(
+    assert (results.collect_atif_final_metrics(tmp_path) or {}).get(
         "total_cost_usd"
-    )
+    ) is None
 
 
 def test_retained_codex_effort_comes_from_each_step_session(tmp_path):
@@ -305,3 +305,38 @@ async def test_partial_retained_usage_is_exposed_without_a_complete_trial_total(
     assert read.retained_metrics.total_trajectories == 8
     assert read.retained_metrics.prompt_tokens_covered_trajectories == 6
     assert read.retained_metrics.known_prompt_tokens == 600
+
+
+def test_codex_session_budget_keeps_observed_effort_and_later_atif(
+    tmp_path, monkeypatch
+):
+    """Session limits do not erase known effort or skip later retained metadata."""
+    for name, effort in [("first", "high"), ("second", "medium")]:
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {"agent": {"name": "codex", "extra": {"reasoning_effort": effort}}},
+        )
+    session = tmp_path / "steps/first/agent/sessions/run.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text(" " * 257)
+    monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 256)
+    assert results.collect_reasoning_efforts(tmp_path) == ("high", "medium")
+
+
+def test_codex_session_bad_line_does_not_hide_later_turn_context(tmp_path):
+    """One truncated event does not invalidate subsequent recorded turn effort."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    session = tmp_path / "agent/sessions/run.jsonl"
+    session.parent.mkdir(parents=True)
+    event = {"type": "turn_context", "payload": {"effort": "high"}}
+    session.write_text("{truncated\n" + json.dumps(event) + "\n")
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def test_explicit_atif_effort_without_codex_sessions(tmp_path):
+    """An agent's explicit ATIF effort is retained without Codex session evidence."""
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "terminus-2", "extra": {"reasoning_effort": "low"}}},
+    )
+    assert results.collect_reasoning_efforts(tmp_path) == ("low",)

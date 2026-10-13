@@ -761,6 +761,7 @@ class JobSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
+        """Validate task selection and the shared launch-option routing policy."""
         draft_selector = (
             self.draft_id is not None or self.expected_revision_id is not None
         )
@@ -778,23 +779,7 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
-        if (self.model_effort is not None or self.agent_options) and (
-            (
-                self.gateway is not None
-                and (
-                    self.model_effort is not None
-                    or set(self.agent_options) - {"reasoning_effort"}
-                )
-            )
-            or (
-                len(self.targets or []) != 1
-                and (len(self.agents) != 1 or len(self.models or []) > 1)
-            )
-        ):
-            raise ValueError(
-                "launch options apply to one agent with at most one model, "
-                "or one exact target; gateway routes accept reasoning_effort only"
-            )
+        require_valid_launch_options(self)
         return self
 
 
@@ -1113,6 +1098,7 @@ class RunGroupLaunchRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
+        """Validate target selection and the shared launch-option routing policy."""
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -1120,24 +1106,31 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
-        if (self.model_effort is not None or self.agent_options) and (
-            (
-                self.gateway is not None
-                and (
-                    self.model_effort is not None
-                    or set(self.agent_options) - {"reasoning_effort"}
-                )
-            )
-            or (
-                len(self.targets or []) != 1
-                and (len(self.agents) != 1 or len(self.models or []) > 1)
-            )
-        ):
-            raise ValueError(
-                "launch options apply to one agent with at most one model, "
-                "or one exact target; gateway routes accept reasoning_effort only"
-            )
+        require_valid_launch_options(self)
         return self
+
+
+def require_valid_launch_options(
+    request: JobSubmitRequest | RunGroupLaunchRequest,
+) -> None:
+    """Apply one route and target-selection policy to both launch request kinds."""
+    if (request.model_effort is not None or request.agent_options) and (
+        (
+            request.gateway is not None
+            and (
+                request.model_effort is not None
+                or set(request.agent_options) - {"reasoning_effort"}
+            )
+        )
+        or (
+            len(request.targets or []) != 1
+            and (len(request.agents) != 1 or len(request.models or []) > 1)
+        )
+    ):
+        raise ValueError(
+            "launch options apply to one agent with at most one model, "
+            "or one exact target; gateway routes accept reasoning_effort only"
+        )
 
 
 def require_one_task_source(

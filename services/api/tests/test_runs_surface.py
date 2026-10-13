@@ -2243,3 +2243,27 @@ async def test_run_does_not_present_partial_trial_cost_as_total(
     trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
     row = _row(await _page(client, RUNNER), job)
     assert row["cost_usd"] is None
+
+
+@pytest.mark.parametrize(
+    ("source", "cost", "expected"),
+    [
+        ("harbor_context", 0.0, None),
+        ("model_gateway_snapshot", 0.0, None),
+        ("atif_final_metrics", 0.0, 0.0),
+        ("harbor_context", 0.3, 0.3),
+        ("model_gateway_snapshot", 0.3, 0.3),
+    ],
+)
+async def test_run_trial_cost_fallback_requires_measured_zero(
+    client, corpus, session, source, cost, expected
+):
+    """Default zero counters stay unknown while explicit free ATIF totals survive."""
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = cost
+    trial.cost_measurement_source = source
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] == expected

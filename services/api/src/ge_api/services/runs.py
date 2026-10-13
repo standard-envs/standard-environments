@@ -98,6 +98,7 @@ from ge_core.models.load_settings import (
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -985,6 +986,7 @@ async def _trial_evidence_by_job(
             Trial.trial_id,
             Trial.cost_usd,
             Trial.harbor_payload[RETAINED_METRICS_KEY],
+            Trial.cost_measurement_source,
             Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
                 "trajectory_efforts"
@@ -1008,13 +1010,22 @@ async def _trial_evidence_by_job(
         trial_id,
         trial_cost,
         summary,
+        cost_source,
         observed_harness,
         trajectory_efforts,
         observed_agent_kwargs,
     ) in trial_rows.all():
         if job_id is not None:
             trials.setdefault(job_id, []).append(trial_id)
-            costs.setdefault(job_id, []).append(trial_cost)
+            costs.setdefault(job_id, []).append(
+                trial_cost
+                if trial_cost is not None
+                and (
+                    trial_cost > 0
+                    or cost_source == CostMeasurementSource.ATIF_FINAL_METRICS
+                )
+                else None
+            )
             if isinstance(summary, dict):
                 summaries.setdefault(job_id, []).append(summary)
             if isinstance(trajectory_efforts, list):

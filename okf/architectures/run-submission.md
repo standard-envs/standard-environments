@@ -1421,6 +1421,11 @@ Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
 projection. Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
+Session byte limits and malformed events keep already observed effort; the
+projection records available evidence without claiming every turn was readable.
+Missing job cost falls back to retained trial costs only when the expected trial
+count is complete and every trial has a measured cost. A zero fallback requires
+explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
