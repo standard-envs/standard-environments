@@ -350,7 +350,8 @@ The work-dir flock covers the host queue only (2026-10-05). A worker that serves
 takes a Postgres session advisory lock keyed by `ge-control:<deployment>`
 (`ge_worker.control_lease`) on its own connection, named
 `ge-control:<host>:<pid>` in `pg_stat_activity`. A second holder on any host
-refuses before it touches Temporal and names the first; a dropped lease
+refuses before it touches Temporal and names the first, then retries with the
+restart backoff, so it takes over once the first stops; a dropped lease
 connection drains the worker through `fail_fast`, and it restarts with the schema
 faults' backoff, waiting out a lease its old session still holds.
 

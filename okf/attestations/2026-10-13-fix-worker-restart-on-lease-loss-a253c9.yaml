@@ -12,3 +12,10 @@
   status: pass
   method: "Lease restart (2026-10-13): reread the control-lease paragraph and the activity-boundary fault sentence against ge_worker.main.main (ControlLeaseLost and ControlLeaseHeld restart with the schema faults' backoff) and control_lease.acquire_control_lease; test_schema_gate.py passes. The rest of the note was not re-read."
   details: "A dropped or still-held control lease now restarts the worker with backoff; other fatal faults still exit 1."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-worker-restart-on-lease-loss"
+  at: "2026-10-13T15:46:42Z"
+  kind: reread
+  status: pass
+  method: "Gitar finding (2026-10-13): reread the second-holder sentence against acquire_control_lease (ControlLeaseHeld names the holder) and main's restart path (it retries with backoff). The rest of the note was not re-read."
+  details: "A second holder now retries with backoff and takes over once the first stops."
