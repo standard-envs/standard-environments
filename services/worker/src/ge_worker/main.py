@@ -51,7 +51,12 @@ from ge_worker.activities import (
     fail_fast,
     fail_fast_causes,
 )
-from ge_worker.control_lease import ControlLease, acquire_control_lease
+from ge_worker.control_lease import (
+    ControlLease,
+    ControlLeaseHeld,
+    ControlLeaseLost,
+    acquire_control_lease,
+)
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
@@ -329,13 +334,16 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
 
 
 def main() -> None:
-    """Reload after schema faults; leave unrelated fatal errors to the operator."""
+    """Reload after schema or control-lease faults; leave other fatal errors to the
+    operator."""
     try:
         asyncio.run(run())
     except (
         DatabaseSchemaMismatch,
         DatabaseSchemaUnreadable,
         WorkerRestartRequired,
+        ControlLeaseLost,
+        ControlLeaseHeld,
     ) as exc:
         _restart_after_schema_fault(exc)
     except WorkerFailFast as exc:

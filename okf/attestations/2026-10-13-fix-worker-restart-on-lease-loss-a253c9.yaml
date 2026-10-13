@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-worker-restart-on-lease-loss"
+  at: "2026-10-13T15:25:58Z"
+  kind: reread
+  status: pass
+  method: "Lease restart (2026-10-13): read the restart bullet against ge_worker.main.main (ControlLeaseLost and ControlLeaseHeld join the schema faults in _restart_after_schema_fault) and control_lease.acquire_control_lease; test_schema_gate.py's 14 tests pass, including both lease faults restarting after backoff and a generic WorkerFailFast still exiting 1. The rest of the note was not re-read."
+  details: "A lost or still-held control lease now restarts the worker with the schema faults' backoff instead of exiting."

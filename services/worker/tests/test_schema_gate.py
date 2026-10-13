@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_worker import main as worker_main
+from ge_worker.control_lease import ControlLeaseHeld, ControlLeaseLost
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -120,6 +121,9 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
         DatabaseSchemaMismatch(("136a1b2c3d4e",)),
         DatabaseSchemaUnreadable(RuntimeError("offline")),
         WorkerRestartRequired("stale connection schema"),
+        # A dropped connection loses the lease; its old session may still hold it.
+        ControlLeaseLost("control lease for 'local-djb' lost: connection closed"),
+        ControlLeaseHeld("local-djb", "pid 4242 on host-a"),
     ],
 )
 def test_schema_fault_restarts_the_interpreter_after_backoff(
