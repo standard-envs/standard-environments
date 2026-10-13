@@ -81,7 +81,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.models.review import ReviewState
+from ge_core.models.review import SEALED_STATES
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -450,14 +450,7 @@ async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -
     locked = await session.scalar(
         sa.select(Submission.submission_id).where(
             Submission.draft_revision_id == revision_id,
-            Submission.state.in_(
-                [
-                    ReviewState.SUBMITTED,
-                    ReviewState.IN_REVIEW,
-                    ReviewState.CHANGES_REQUESTED,
-                    ReviewState.ACCEPTED,
-                ]
-            ),
+            Submission.state.in_(SEALED_STATES),
         )
     )
     if locked is not None:

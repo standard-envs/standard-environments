@@ -6,6 +6,7 @@ Drafts, revisions and draft runs are written as `test_run_groups_drafts` writes 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -15,7 +16,9 @@ import test_draft_gate_schema as gates
 import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
+    DraftQualityCheckRun,
     DraftRevision,
+    DraftRevisionGateResult,
     DraftRevisionRun,
     GateHistory,
     Job,
@@ -23,12 +26,14 @@ from ge_api.db.tables import (
     Submission,
     Task,
     TaskDraft,
+    Trial,
     ValidityGateRun,
 )
 from ge_api.services import owned_run_deletion
 from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
+from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
 from ge_core.ports.runner import RunStatus
 
 OWNER = drafts.OWNER
@@ -260,5 +265,183 @@ async def test_revisions_stay_append_only_outside_a_draft_delete(
             sa.delete(DraftRevision).where(
                 DraftRevision.revision_id == revision.revision_id
             )
+        )
+    await session.rollback()
+
+
+async def _gated(
+    session, revision: DraftRevision, *, quality_status=RunStatus.SUCCEEDED
+):
+    """A passed gate on the revision with a sealed quality check, written in the shape
+    `test_draft_review_submission` uses for a gated draft; returns the quality job."""
+    digest = revision.harbor_digest
+    history = GateHistory(
+        digest=digest,
+        draft_revision_id=revision.revision_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    oracle = JobSubmission(harbor_job_config={}, status=RunStatus.SUCCEEDED)
+    quality = JobSubmission(harbor_job_config={}, status=quality_status)
+    session.add_all([history, oracle, quality])
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=oracle.job_id,
+            draft_revision_id=revision.revision_id,
+            digest=digest,
+            rung=GateRung.ORACLE,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftQualityCheckRun(
+            job_id=quality.job_id,
+            revision_id=revision.revision_id,
+            digest=digest,
+            predecessor_oracle_job_id=oracle.job_id,
+            harbor_version="fixture",
+            agent="fixture",
+            model="fixture",
+            rubric_digest=digest,
+            prompt_digest=digest,
+            output_digest=digest,
+            evidence_history_id=history.history_id,
+            result_recorded_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftRevisionGateResult(
+            revision_id=revision.revision_id,
+            digest=digest,
+            nop_reward=0.0,
+            oracle_reward=1.0,
+            canary_present=True,
+            schema_valid=True,
+            quality_check_passed=True,
+            quality_check_job_id=quality.job_id,
+            evidence_history_id=history.history_id,
+            checked_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    return quality
+
+
+async def test_a_sealed_quality_check_goes_with_the_draft(
+    client, session, users, bundle_storage
+) -> None:
+    """Review: the sealed quality run's own trigger refused the delete with a 500."""
+    _, revision = await _draft(session, bundle_storage)
+    quality = await _gated(session, revision)
+
+    preview = await _preview(client, revision.draft_id)
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["outcome"] == "deleted"
+    assert await _gone(
+        session, DraftQualityCheckRun, DraftQualityCheckRun.job_id == quality.job_id
+    )
+
+
+async def test_a_running_quality_check_keeps_the_draft_like_a_running_run(
+    client, session, users, bundle_storage
+) -> None:
+    """Review: a live gate is counted as still running and keeps the draft, no refusal."""
+    _, revision = await _draft(session, bundle_storage)
+    await _gated(session, revision, quality_status=RunStatus.RUNNING)
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["still_running"] == 1
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "kept"
+    assert confirm.json()["remaining"] == 1
+
+
+async def test_a_published_run_that_also_ran_another_task_refuses(
+    client, session, users, bundle_storage
+) -> None:
+    """Review: run deletion purges whole jobs, so one holding another task's trial refuses."""
+    base, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add(Job(job_id=job.job_id, n_total_trials=2, harbor_payload={}))
+    await session.flush()
+    for task in (published, base):
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name=f"trial-{uuid4().hex[:8]}",
+                task_id=task.task_id,
+                task_name=task.name,
+                task_digest=task.digest,
+                agent_name="codex",
+                submitted_by=OWNER,
+                credential_source=CredentialSource.UNKNOWN,
+            )
+        )
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "also ran other tasks" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("table", ["gate_history", "gate_history_rungs"])
+async def test_gate_history_stays_append_only_outside_a_draft_delete(
+    session, users, bundle_storage, table
+) -> None:
+    """Review: the migration opens gate history DELETE to the draft delete alone."""
+    _, revision = await _draft(session, bundle_storage)
+    job = await gates._job(session)
+    await gates._insert_run(
+        session,
+        job_id=job.job_id,
+        digest=revision.harbor_digest,
+        revision_id=revision.revision_id,
+    )
+    history_id = await gates._insert_history(
+        session, digest=revision.harbor_digest, revision_id=revision.revision_id
+    )
+    await gates._insert_rung(session, history_id=history_id, job_id=job.job_id)
+    await session.commit()
+
+    with pytest.raises(Exception, match="append-only"):
+        await session.execute(
+            sa.text(f"DELETE FROM {table} WHERE history_id = :history_id"),
+            {"history_id": history_id},
+        )
+    await session.rollback()
+
+
+async def test_revisions_still_refuse_an_update(session, users, bundle_storage) -> None:
+    """Review: UPDATE stays refused on revisions, inside a draft delete or not."""
+    _, revision = await _draft(session, bundle_storage)
+    await session.execute(sa.text("SELECT set_config('ge.draft_delete', 'on', true)"))
+
+    with pytest.raises(Exception, match="append-only"):
+        await session.execute(
+            sa.update(DraftRevision)
+            .where(DraftRevision.revision_id == revision.revision_id)
+            .values(sequence=9)
         )
     await session.rollback()

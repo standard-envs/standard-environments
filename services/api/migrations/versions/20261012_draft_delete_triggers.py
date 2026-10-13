@@ -1,7 +1,5 @@
-"""Let the owner's draft delete remove its revisions and their gate history: the
-append-only triggers still refuse every UPDATE, and every DELETE outside a transaction
-that set `ge.draft_delete` (only `services/draft_deletion.py` sets it); the draft's own
-keys check at commit (NO ACTION), since RESTRICT cannot defer past the draft-revision cycle."""
+"""Draft delete: append-only triggers allow DELETE only where `ge.draft_delete` is set
+(draft_deletion.py); the draft's own keys check at commit, as RESTRICT cannot defer."""
 
 from alembic import op
 
@@ -10,7 +8,7 @@ down_revision = "c4e8a1f6d203"
 branch_labels = None
 depends_on = None
 
-#: Gate history's rule as migration 0900 wrote it, with `{delete}` for its DELETE branch.
+#: Gate history's rule as migration 0900 wrote it, `{delete}` in its DELETE branch.
 GATE_HISTORY = """
 CREATE OR REPLACE FUNCTION gate_history_immutable_except_promotion() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -89,7 +87,7 @@ CYCLE = (
 
 
 def _rekey(ondelete: str) -> None:
-    """Recreate the draft's own keys with `ondelete`, deferred to the commit as before."""
+    """Recreate the draft's own keys with `ondelete`, deferred to the commit."""
     for table, name, columns, referred, referred_columns in CYCLE:
         op.drop_constraint(name, table, type_="foreignkey")
         op.create_foreign_key(
@@ -104,8 +102,25 @@ def _rekey(ondelete: str) -> None:
         )
 
 
+#: The sealed quality-run rule as migration 0500 wrote it, with `{delete}` before it.
+SEALED_QUALITY = """
+CREATE OR REPLACE FUNCTION preserve_sealed_draft_quality_run() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN {delete} END IF;
+  IF OLD.result_recorded_at IS NOT NULL THEN
+    RAISE EXCEPTION 'sealed draft quality run is append-only'
+      USING ERRCODE = '23000';
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END;
+$$;
+"""
+
+
 def upgrade() -> None:
-    """Add the draft-delete exception to the revision, gate history and child triggers."""
+    """Add the draft-delete exception to the revision, gate and quality triggers."""
     _rekey("NO ACTION")
     op.execute(
         "CREATE OR REPLACE FUNCTION reject_draft_revision_mutation() RETURNS trigger "
@@ -114,6 +129,7 @@ def upgrade() -> None:
         "RAISE EXCEPTION 'draft revisions are append-only'; END; $$"
     )
     op.execute(GATE_HISTORY.replace("{delete}", ALLOWED))
+    op.execute(SEALED_QUALITY.replace("{delete}", ALLOWED))
     op.execute(
         "CREATE FUNCTION diagnostics_append_only_except_draft_delete() RETURNS trigger "
         "LANGUAGE plpgsql AS $$ BEGIN "
@@ -124,8 +140,9 @@ def upgrade() -> None:
     for table in CHILDREN:
         op.execute(f"DROP TRIGGER trg_{table}_append_only ON {table}")
         op.execute(
-            f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
-            "FOR EACH ROW EXECUTE FUNCTION diagnostics_append_only_except_draft_delete()"
+            f"CREATE TRIGGER trg_{table}_append_only "
+            f"BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW "
+            "EXECUTE FUNCTION diagnostics_append_only_except_draft_delete()"
         )
 
 
@@ -135,11 +152,13 @@ def downgrade() -> None:
     for table in CHILDREN:
         op.execute(f"DROP TRIGGER trg_{table}_append_only ON {table}")
         op.execute(
-            f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
-            "FOR EACH ROW EXECUTE FUNCTION diagnostics_append_only()"
+            f"CREATE TRIGGER trg_{table}_append_only "
+            f"BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW "
+            "EXECUTE FUNCTION diagnostics_append_only()"
         )
     op.execute("DROP FUNCTION diagnostics_append_only_except_draft_delete()")
     op.execute(GATE_HISTORY.replace("{delete}", ""))
+    op.execute(SEALED_QUALITY.replace("{delete}", "NULL;"))
     op.execute(
         "CREATE OR REPLACE FUNCTION reject_draft_revision_mutation() RETURNS trigger "
         "LANGUAGE plpgsql AS $$ BEGIN "

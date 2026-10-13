@@ -31,7 +31,6 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
-from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
@@ -43,18 +42,13 @@ from ge_api.services.task_deletion import (
     DELETABLE,
     _blockers,
     _others,
+    jobs_with_other_tasks,
+    lock_versions,
     remove_version,
 )
-from ge_core.models.review import ReviewState
+from ge_core.models.review import SEALED_STATES
 from ge_core.ports.runner import RunStatus
 
-#: A submission reviewers are working on holds its draft (the principal, 2026-10-12).
-OPEN_REVIEW = (
-    ReviewState.SUBMITTED,
-    ReviewState.IN_REVIEW,
-    ReviewState.CHANGES_REQUESTED,
-    ReviewState.ACCEPTED,
-)
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
@@ -104,18 +98,57 @@ def _published(draft_id: UUID) -> sa.Select[tuple[UUID]]:
     )
 
 
+def _published_job_ids(draft_id: UUID) -> sa.Select[tuple[UUID]]:
+    """The jobs that ran one of the draft's published versions."""
+    published = _published(draft_id)
+    return sa.union(
+        sa.select(JobSubmission.job_id).where(JobSubmission.task_id.in_(published)),
+        sa.select(Trial.job_id).where(Trial.task_id.in_(published)),
+    )
+
+
 def _job_ids(draft_id: UUID) -> sa.Select[tuple[UUID]]:
     """The harbor runs of the draft's revisions and of its published versions, with
     their regrades and retries."""
-    published = _published(draft_id)
     seed = sa.union(
         sa.select(DraftRevisionRun.job_id).where(
             DraftRevisionRun.revision_id.in_(_revisions(draft_id))
         ),
-        sa.select(JobSubmission.job_id).where(JobSubmission.task_id.in_(published)),
-        sa.select(Trial.job_id).where(Trial.task_id.in_(published)),
+        _published_job_ids(draft_id),
     ).subquery()
     return regrade_lineage(sa.select(seed.c.job_id))
+
+
+async def _live_gates(session: AsyncSession, draft_id: UUID) -> int:
+    """The draft's gate and quality-check jobs still queued or running; the draft stays
+    until they finish, as it does for its own runs."""
+    revisions, published = _revisions(draft_id), _published(draft_id)
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(
+                JobSubmission.status.in_(_ACTIVE),
+                JobSubmission.job_id.in_(
+                    sa.union(
+                        sa.select(ValidityGateRun.job_id).where(
+                            sa.or_(
+                                ValidityGateRun.draft_revision_id.in_(revisions),
+                                ValidityGateRun.task_id.in_(published),
+                            )
+                        ),
+                        sa.select(DraftQualityCheckRun.job_id).where(
+                            sa.or_(
+                                DraftQualityCheckRun.revision_id.in_(revisions),
+                                DraftQualityCheckRun.task_id.in_(published),
+                            )
+                        ),
+                    )
+                ),
+            )
+        )
+        or 0
+    )
 
 
 async def _owned(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDraft:
@@ -145,7 +178,7 @@ def _cleared(draft_id: UUID) -> dict[str, sa.ColumnElement[bool] | None]:
 
 async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDraft:
     """The owned draft, refused while in review, while a published version is not
-    private or is held by someone else, or while one of its gate runs is live."""
+    private or held by someone else, or while a published run also ran other tasks."""
     draft = await _owned(session, owner_id, draft_id)
     revisions, published = _revisions(draft_id), _published(draft_id)
     reviewing = await session.scalar(
@@ -156,7 +189,7 @@ async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDr
                 Submission.draft_revision_id.in_(revisions),
                 Submission.task_id.in_(published),
             ),
-            Submission.state.in_(OPEN_REVIEW),
+            Submission.state.in_(SEALED_STATES),
         )
     )
     if reviewing:
@@ -180,33 +213,17 @@ async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDr
                 f"{label} was published from this draft and is still used by "
                 + ", ".join(held)
             )
-    gating = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(JobSubmission)
-        .where(
-            JobSubmission.status.in_(_ACTIVE),
-            JobSubmission.job_id.in_(
-                sa.union(
-                    sa.select(ValidityGateRun.job_id).where(
-                        sa.or_(
-                            ValidityGateRun.draft_revision_id.in_(revisions),
-                            ValidityGateRun.task_id.in_(published),
-                        )
-                    ),
-                    sa.select(DraftQualityCheckRun.job_id).where(
-                        sa.or_(
-                            DraftQualityCheckRun.revision_id.in_(revisions),
-                            DraftQualityCheckRun.task_id.in_(published),
-                        )
-                    ),
-                )
-            ),
-        )
+    published_ids = list(await session.scalars(published))
+    shared = await jobs_with_other_tasks(
+        session,
+        list(await session.scalars(_published_job_ids(draft_id))),
+        published_ids,
     )
-    if gating:
+    # Run deletion purges whole jobs, so one that also ran another task is refused.
+    if shared:
         raise DraftDeletionRefused(
-            "a gate or quality check of this draft is still queued or running; "
-            "let it finish first"
+            f"{shared} runs of this draft's published versions also ran other tasks; "
+            "delete those runs from the runs page first"
         )
     return draft
 
@@ -243,13 +260,14 @@ async def preview_draft_deletion(
         .order_by(Task.version)
     )
     names = [f"{task.org}/{task.name} v{task.version}" for task in published]
+    gates = await _live_gates(session, draft_id)
     await session.commit()
     return DraftDeletionPreview(
         preview_token=token,
         expires_at=expires_at,
         deletable=len(frozen),
         later=eligible - len(frozen),
-        still_running=len(jobs) - len(finished),
+        still_running=len(jobs) - len(finished) + gates,
         held_back=len(finished) - eligible,
         revisions=revisions or 0,
         published_versions=names,
@@ -288,22 +306,24 @@ async def delete_draft(
         # A draft another confirm deleted meanwhile is gone, not kept.
         gone = await session.get(TaskDraft, draft_id) is None
         return DraftDeletionResult(deleted, failed, 0, "deleted" if gone else "kept")
-    remaining = len(await _open_jobs(session, draft_id))
+    remaining = len(await _open_jobs(session, draft_id)) + await _live_gates(
+        session, draft_id
+    )
     if remaining:
         await session.commit()
         return DraftDeletionResult(deleted, failed, remaining, "kept")
     published = list(
         await session.scalars(
-            sa.select(Task)
-            .where(Task.task_id.in_(_published(draft_id)))
-            .order_by(Task.task_id)
-            .with_for_update()
+            sa.select(Task).where(Task.task_id.in_(_published(draft_id)))
         )
     )
-    for task in published:
-        await lock_task_identity(session, task.org, task.name)
-    await _remove(session, draft, published)
+    await lock_versions(
+        session, [(task.org, task.name, task.task_id) for task in published]
+    )
+    # Checked again under the locks, so nothing lands between this check and the commit.
+    draft = await _admit(session, owner_id, draft_id)
     try:
+        await _remove(session, draft, published)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()

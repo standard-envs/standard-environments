@@ -1150,8 +1150,9 @@ answers 404. The delete works in rounds like a benchmark delete:
   lineage (`regrade_lineage`, shared with the benchmark delete) is the runs of its
   revisions (`draft_revision_runs`), the runs of task versions published from it, and
   every regrade and retry of those.
-- **What stays for later:** a run still queued or running, or one past the cap, keeps
-  the draft (outcome `kept`, `remaining` > 0).
+- **What stays for later:** a run still queued or running, a gate or quality check
+  still queued or running, or a run past the cap keeps the draft (outcome `kept`,
+  `remaining` > 0).
 
 With no run left, one transaction removes, children first:
 1. its submissions;
@@ -1172,7 +1173,8 @@ With no run left, one transaction removes, children first:
 - a published version that is not private;
 - a published version some other reference still holds (`_blockers` with the tables
   this delete clears, plus `_others`);
-- a queued or running gate or quality check.
+- a run of a published version that also ran another task, since run deletion purges
+  whole jobs (`task_deletion.jobs_with_other_tasks`, the check task delete uses).
 
 **What made it possible** (migration `d7e1a9c3b502`):
 - The three draft keys (draft to current revision, revision to draft, revision to
@@ -1180,11 +1182,12 @@ With no run left, one transaction removes, children first:
   which Postgres checks per row even when the key is deferrable, so the draft and its
   revisions could not go in any order.
 - The append-only triggers on `draft_revisions`, `gate_history`, `gate_history_rungs`
-  and `gate_history_trials` still refuse every UPDATE. They also refuse every DELETE,
+  and `gate_history_trials`, and the sealed quality-run trigger on
+  `draft_quality_check_runs`, still refuse every UPDATE. They also refuse every DELETE,
   except inside a transaction that ran `set_config('ge.draft_delete', 'on', true)`,
   which only `draft_deletion._remove` does.
 
-Tests: `services/api/tests/test_draft_delete_api.py`.
+The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py`.
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 

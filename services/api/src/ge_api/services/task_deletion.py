@@ -229,12 +229,8 @@ async def _admit(
         raise TaskDeletionRefused(
             "a run of this task is still queued or running; cancel it or let it finish"
         )
-    # Run deletion purges a whole job, so a job that also ran other tasks is refused.
-    shared = await session.scalar(
-        sa.select(sa.func.count(sa.distinct(Trial.job_id))).where(
-            Trial.job_id.in_([run.job_id for run in runs]),
-            Trial.task_id.is_distinct_from(task_id),
-        )
+    shared = await jobs_with_other_tasks(
+        session, [run.job_id for run in runs], [task_id]
     )
     if shared:
         raise TaskDeletionRefused(
@@ -314,36 +310,7 @@ async def delete_task(
                 "the task was kept, so preview again to retry them"
             )
         deleted = list(outcome["deleted_job_ids"])
-    # Identity, benchmarks by id, then the task, so a version save (identity first) and
-    # a launch (benchmark FOR SHARE, then the task) each meet it without a cycle.
-    await lock_task_identity(session, org, name)
-    await session.execute(
-        sa.select(CustomBenchmark.benchmark_id)
-        .where(
-            CustomBenchmark.benchmark_id.in_(
-                sa.select(CustomBenchmarkTask.benchmark_id).where(
-                    CustomBenchmarkTask.task_id == task_id
-                )
-            )
-        )
-        .order_by(CustomBenchmark.benchmark_id)
-        .with_for_update()
-    )
-    # The row lock blocks a launch's foreign-key check until the delete ends, so
-    # nothing references the version between this last check and the commit.
-    await session.execute(
-        sa.select(Task.task_id).where(Task.task_id == task_id).with_for_update()
-    )
-    # Locked too: a row filed on a group the delete removes would go by cascade.
-    await session.execute(
-        sa.select(RunGroup.group_id)
-        .where(
-            RunGroup.group_id.in_(
-                sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
-            )
-        )
-        .with_for_update()
-    )
+    await lock_versions(session, [(org, name, task_id)])
     task, remaining = await _admit(session, owner_id, task_id)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
@@ -406,3 +373,62 @@ async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
         group.planned_trial_count = (
             group.selected_task_count * group.target_count * group.n_attempts
         )
+
+
+async def jobs_with_other_tasks(
+    session: AsyncSession, job_ids: list[UUID], task_ids: list[UUID]
+) -> int:
+    """How many of *job_ids* also ran a task outside *task_ids*: run deletion purges a
+    whole job, so such a job would take another task's trials with it."""
+    return (
+        await session.scalar(
+            sa.select(sa.func.count(sa.distinct(Trial.job_id))).where(
+                Trial.job_id.in_(job_ids), Trial.task_id.not_in(task_ids)
+            )
+        )
+        or 0
+    )
+
+
+async def lock_versions(
+    session: AsyncSession, versions: list[tuple[str, str, UUID]]
+) -> None:
+    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id,
+    then the task rows and their run groups, the order a save and a launch also use."""
+    task_ids = [task_id for _, _, task_id in versions]
+    # A version save takes the identity before its benchmarks, and a launch holds its
+    # benchmark FOR SHARE before it needs the task, so this order meets both.
+    for org, name in sorted({(org, name) for org, name, _ in versions}):
+        await lock_task_identity(session, org, name)
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkTask.benchmark_id).where(
+                    CustomBenchmarkTask.task_id.in_(task_ids)
+                )
+            )
+        )
+        .order_by(CustomBenchmark.benchmark_id)
+        .with_for_update()
+    )
+    # The row lock blocks a launch's foreign-key check until the delete ends.
+    await session.execute(
+        sa.select(Task.task_id)
+        .where(Task.task_id.in_(task_ids))
+        .order_by(Task.task_id)
+        .with_for_update()
+    )
+    # Locked too: a row filed on a group the delete removes would go by cascade.
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(
+            RunGroup.group_id.in_(
+                sa.select(RunGroupTask.group_id).where(
+                    RunGroupTask.task_id.in_(task_ids)
+                )
+            )
+        )
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
