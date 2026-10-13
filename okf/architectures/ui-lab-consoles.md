@@ -111,6 +111,14 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
 - **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
 
+Retained run, trial, transcript and trajectory views label token subtotals and cost
+estimates with their trajectory coverage. The API retains the pricing basis,
+including frozen or current advertised catalog rates; missing cost never renders
+as zero. Both task inspectors preserve these labels, and the hero inspector's
+known-cost summary marks missing runs as partial. Retained playback names each
+source trajectory and excludes cross-source timestamps from duration and stall
+calculations, so parallel steps do not imply one sequential execution.
+
 ### 5. Published Task Bundle Inspector
 
 The task inspector presents a collapsible manifest tree beside an on-demand text
