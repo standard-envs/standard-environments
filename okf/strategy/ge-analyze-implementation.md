@@ -387,3 +387,12 @@ Follow-up references survive source deletion: benchmark and task deletion refuse
 references from analyses outside their actual cascade set before purging runs and
 recheck before final deletion. A deferred foreign key permits complete internal
 chains to be removed atomically while retaining every surviving predecessor link.
+
+Saved and indexed configuration identity now also retains the job API's frozen
+execution lane, agent/judge quantization and sampling, model load settings, and
+parallel slots, including failed launches with no trial. `execution_lane` is
+separate from the observed Harbor `environment`; nested object key order is ignored
+while array order is retained. This projection is not the complete internal
+run-group fingerprint: unexposed context windows, compaction and credential or
+infrastructure identity are not inferred. The shared frozen-configuration fixture
+checks each exposed field on both projections, plus order-only equivalence.

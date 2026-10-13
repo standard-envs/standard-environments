@@ -33,11 +33,19 @@ function measured(value: number | null, source: string) {
   return { value, source, covered: value == null ? 0 : 1, eligible: 1 };
 }
 
-// Group environment names the runner, not the retained Harbor environment type.
-// Indexed configuration leaves environment unavailable until result evidence supplies it.
+// execution_lane retains the submitted runner separately from the Harbor environment type.
+// Only fields exposed by the job API participate; this is not its full internal fingerprint.
 const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
-const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() }).extend(configurationSchema.shape);
+const frozenJobSchema = z.object({
+  environment: z.string().nullable().optional(),
+  model_quantization: z.string().nullable().optional(), judge_model_quantization: z.string().nullable().optional(),
+  model_sampling: z.record(z.string(), z.union([z.number(), z.string()])).nullable().optional(),
+  judge_model_sampling: z.record(z.string(), z.union([z.number(), z.string()])).nullable().optional(),
+  model_load_settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
+  model_parallel_slots: z.number().int().nullable().optional(),
+});
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() }).extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional() });
 
 /** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
@@ -61,7 +69,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
     const target = slots.length === 1 ? group.targets[row.targetOrdinal] : undefined;
     const promoted = { agent_version: target?.harnessVersion, judge: target?.judge, reasoning_effort: target?.reasoningEffort, model_provider: target?.modelProvider };
-    const jobConfiguration = Object.fromEntries(configurationFields.flatMap((key) => job[key] != null ? [[key, job[key]]] : []));
+    const frozenConfiguration = Object.fromEntries(Object.entries(frozenJobSchema.parse(job)).filter(([, value]) => value != null).map(([key, value]) => [key === "environment" ? "execution_lane" : key, value]));
+    const jobConfiguration = { ...frozenConfiguration, ...Object.fromEntries(configurationFields.flatMap((key) => job[key] != null ? [[key, job[key]]] : [])) };
     const base: ExecutionMetrics = {
       execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,

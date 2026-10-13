@@ -81,10 +81,17 @@ export function matchedTasks(baseline: readonly ExecutionMetrics[], candidate: r
   }).sort((a, b) => a.delta - b.delta);
 }
 
+/** Sort object fields recursively; array order remains part of the recorded configuration. */
+function canonicalConfiguration(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalConfiguration);
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, canonicalConfiguration(item)]));
+  return value;
+}
+
 /** Keep model and harness revisions distinct while leaving task digests to the task matcher. */
 export function configurationKey(e: ExecutionMetrics): string {
-  const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest").sort(([a], [b]) => a.localeCompare(b)));
-  return JSON.stringify({ harness: e.harness, model: e.model, ...configuration });
+  const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest"));
+  return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }
 
 /** Sum input and output only on the same attempts; never combine different coverage cohorts. */

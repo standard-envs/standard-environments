@@ -346,3 +346,59 @@ def test_platform_effort_survives_missing_artifacts(tmp_path):
         assert saved["configuration"]["judge"] == {"model": "judge"}
         rows.append(saved)
     assert len(ra_compare.groups({"schema": 1, "extractor_version": 1, "executions": rows})) == 2
+
+
+@pytest.mark.parametrize("with_trial", [False, True])
+def test_frozen_job_configuration_contract(tmp_path, with_trial):
+    """Shared job fields survive saved reports and separate every recorded cohort."""
+    from pathlib import Path
+
+    import ra_compare
+    import ra_fetch
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/frozen_configuration.json").read_text())
+
+    class Api:
+        """Supply one recorded trial without artifact files."""
+
+        def json(self, path):
+            """Return the identity of the requested trial."""
+            return {"trial_id": path.rsplit("/", 1)[-1], "agent_name": "codex", "model_name": "m"}
+
+    def saved(fields):
+        """Project the frozen job through the production saved-report extractor."""
+        job = {
+            "job_id": "j",
+            "task_id": "t",
+            "status": "failed",
+            "trial_ids": ["a4af93f9-2c41-4558-b7ae-13764f3b526b"] if with_trial else [],
+            **fields,
+        }
+        return ra_metrics.execution(tmp_path, ra_fetch.job_executions(Api(), job, None)[0])
+
+    baseline = saved(fixture["job"])
+    assert fixture["configuration"].items() <= baseline["configuration"].items()
+    assert "environment" not in baseline["configuration"]
+    for field, value in fixture["changes"].items():
+        assert ra_compare.configuration(saved({**fixture["job"], field: value})) != ra_compare.configuration(
+            baseline
+        ), field
+    reordered = {
+        key: dict(reversed(list(value.items()))) if isinstance(value, dict) else value
+        for key, value in fixture["job"].items()
+    }
+    assert ra_compare.configuration(saved(reordered)) == ra_compare.configuration(baseline)
+    changed_order = {
+        **fixture["job"],
+        "model_load_settings": {
+            **fixture["job"]["model_load_settings"],
+            "llama_extra_args": list(reversed(fixture["job"]["model_load_settings"]["llama_extra_args"])),
+        },
+    }
+    assert ra_compare.configuration(saved(changed_order)) != ra_compare.configuration(baseline)
+    folder = tmp_path / "raw/missing"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"config": {"environment": {"type": "docker"}}}))
+    observed = saved(fixture["job"])["configuration"]
+    assert observed["environment"] == "docker"
+    assert observed["execution_lane"] == "gcpbatch"

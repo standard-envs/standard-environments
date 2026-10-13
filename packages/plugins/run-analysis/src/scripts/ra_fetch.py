@@ -262,18 +262,32 @@ def job_executions(
                 "cost_usd": facts.get("cost_usd"),
                 "cost_measurement_source": facts.get("cost_measurement_source"),
                 "configuration": {
-                    key: configuration.get(key)
-                    for key in (
-                        "agent_name",
-                        "reasoning_effort",
-                        "agent_version",
-                        "reported_agent_version",
-                        "model_provider",
-                        "resolved_model_name",
-                        "judge",
-                        "verifier_environment_mode",
-                        "task_digest",
-                    )
+                    "execution_lane": job.get("environment"),
+                    **{
+                        key: job.get(key)
+                        for key in (
+                            "model_quantization",
+                            "judge_model_quantization",
+                            "model_sampling",
+                            "judge_model_sampling",
+                            "model_load_settings",
+                            "model_parallel_slots",
+                        )
+                    },
+                    **{
+                        key: configuration.get(key)
+                        for key in (
+                            "agent_name",
+                            "reasoning_effort",
+                            "agent_version",
+                            "reported_agent_version",
+                            "model_provider",
+                            "resolved_model_name",
+                            "judge",
+                            "verifier_environment_mode",
+                            "task_digest",
+                        )
+                    },
                 },
                 "files": {"dir": None, "count": 0, "bytes": 0, "omitted": [], "complete": trial is None},
             }

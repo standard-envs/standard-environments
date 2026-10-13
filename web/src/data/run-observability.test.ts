@@ -194,3 +194,23 @@ it("omits unavailable configuration values and falls back to job then target fie
   const execution = (await fetchRunObservability("group", new AbortController().signal)).executions[0];
   expect(execution.configuration).toEqual({ agent_name: "codex", agent_version: "job-version", reasoning_effort: "low" });
 });
+
+
+it.each([false, true])("preserves the shared frozen job configuration contract (trial=%s)", async (withTrial) => {
+  const { default: fixture } = await import("../../../packages/plugins/run-analysis/tests/fixtures/frozen_configuration.json");
+  /** Read a job with or without retained trial artifacts through the real indexed projection. */
+  async function projected(fields: Record<string, unknown>) {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+      trial_ids: withTrial ? [TRIAL] : [], status: "failed", ...fields,
+    } : { trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
+      started_at: null, finished_at: null, cost_usd: null }), { status: 200 })));
+    return (await fetchRunObservability("group", new AbortController().signal)).executions[0];
+  }
+  const baseline = await projected(fixture.job);
+  expect(baseline.configuration).toMatchObject(fixture.configuration);
+  expect(baseline.configuration).not.toHaveProperty("environment");
+  for (const [key, value] of Object.entries(fixture.changes)) expect(configurationKey(await projected({ ...fixture.job, [key]: value })), key).not.toBe(configurationKey(baseline));
+  const reordered = Object.fromEntries(Object.entries(fixture.job).map(([key, value]) => [key, value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).reverse()) : value]));
+  expect(configurationKey(await projected(reordered))).toBe(configurationKey(baseline));
+  expect(configurationKey(await projected({ ...fixture.job, model_load_settings: { ...fixture.job.model_load_settings, llama_extra_args: [...fixture.job.model_load_settings.llama_extra_args].reverse() } }))).not.toBe(configurationKey(baseline));
+});
