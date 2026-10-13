@@ -339,6 +339,9 @@ function BenchmarkRunLauncherIntent({
       : null;
   const refusal =
     overCap ??
+    (promptArms?.qaProposalId && comparedVersions > 1
+      ? "Task QA comparisons require exactly one target version. Remove extra versions to launch the committed and edited arms."
+      : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??

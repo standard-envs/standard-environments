@@ -257,19 +257,24 @@ class QaTools:
         value = await read_manifest_file(
             self.reads.services.storage, entries, args["path"]
         )
-        source = await self.cite(
-            {
-                **identity,
-                "task_id": str(task_id),
-                "path": value.path,
-                "digest": value.digest,
-                "url": f"/tasks/drafts/{identity['draft_id']}?job={identity['job_id']}"
-                if identity["draft_id"]
-                else f"/tasks/{task_id}?job={identity['job_id']}"
-                if identity["job_id"]
-                else f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}",
-            }
+        source = {
+            **identity,
+            "task_id": str(task_id),
+            "path": value.path,
+            "digest": value.digest,
+        }
+        source_id = digest(json.dumps(source, sort_keys=True).encode()).removeprefix(
+            "sha256:"
         )
+        source.update(
+            source_id=source_id,
+            url=(
+                f"/task-qa/{self.conversation.session_id}/turns/{self.turn.turn_id}/sources/{source_id}"
+                if identity["job_id"] or identity["draft_id"]
+                else f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}"
+            ),
+        )
+        source = await self.cite(source)
         return self._window(value.content, args, source)
 
     async def _analysis(self, args: dict[str, Any]) -> Analysis:

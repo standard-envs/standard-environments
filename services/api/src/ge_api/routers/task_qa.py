@@ -40,6 +40,7 @@ from ge_api.services.task_qa import (
     authorize_context,
     broker_session,
     create_session,
+    failed_turn_errors,
     runtime_allowed,
     selected_context,
     session_for,
@@ -101,9 +102,9 @@ def _session(row: TaskQaSession) -> dict[str, Any]:
     }
 
 
-def _turn(row: TaskQaTurn) -> dict[str, Any]:
+def _turn(row: TaskQaTurn, error: str | None = None) -> dict[str, Any]:
     """Expose the exact question, answer, scope, usage and retrieval evidence."""
-    return {
+    result = {
         name: getattr(row, name)
         for name in (
             "turn_id",
@@ -118,6 +119,8 @@ def _turn(row: TaskQaTurn) -> dict[str, Any]:
             "created_at",
         )
     }
+    result["error"] = error if row.status == "failed" else None
+    return result
 
 
 def _event(row: TaskQaEvent) -> dict[str, Any]:
@@ -227,9 +230,10 @@ async def read_session(
         .where(TaskQaProposal.session_id == session_id)
         .order_by(TaskQaProposal.created_at)
     )
+    errors = await failed_turn_errors(db, session_id)
     return {
         **_session(row),
-        "turns": [_turn(turn) for turn in turns],
+        "turns": [_turn(turn, errors.get(turn.turn_id)) for turn in turns],
         "proposals": [_proposal(proposal) for proposal in proposals],
         "cursor": row.next_sequence - 1,
         "artifacts": row.artifacts,
@@ -311,7 +315,7 @@ async def feedback(
     if turn is None or turn.session_id != session_id:
         raise HTTPException(404, "Turn not found")
     turn.feedback = body.value
-    return _turn(turn)
+    return _turn(turn, (await failed_turn_errors(db, session_id)).get(turn_id))
 
 
 @router.get("/sessions/{session_id}/stream")
@@ -643,3 +647,42 @@ async def artifact(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.get("/sessions/{session_id}/turns/{turn_id}/sources/{source_id}")
+async def read_cited_source(
+    session_id: UUID,
+    turn_id: UUID,
+    source_id: str,
+    principal: CurrentUser,
+    db: DbSession,
+    services: CoreServices,
+    config: ApiConfig,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Any:
+    """Read a cited file from its frozen turn source without opening a mutable draft."""
+    row = await session_for(db, principal, session_id)
+    turn = await db.get(TaskQaTurn, turn_id)
+    if turn is None or turn.session_id != row.session_id:
+        raise HTTPException(404, "Conversation source not found")
+    source = next(
+        (item for item in turn.evidence if item.get("source_id") == source_id), None
+    )
+    if source is None:
+        raise HTTPException(404, "Conversation source not found")
+    db.expunge(turn)
+    result = await QaTools(db, principal, row, turn, run_reads(services, config)).call(
+        "task_file",
+        {
+            "task_id": source["task_id"],
+            "job_id": source["job_id"],
+            "path": source["path"],
+            "source": source["namespace"],
+            "offset": offset,
+        },
+    )
+    if result["source"]["source_id"] != source_id:
+        raise HTTPException(
+            409, "The cited source no longer matches its retained identity"
+        )
+    return result

@@ -54,12 +54,14 @@ export function messages(turns: QaTurn[]): ThreadMessageLike[] {
         {
           type: "text",
           text:
-            turn.answer ||
-            (turn.status === "queued"
-              ? "Waiting for the conversation runtime…"
-              : turn.status === "running"
-                ? "Reading selected evidence…"
-                : `Turn ${turn.status}.`),
+            turn.status === "failed" && turn.error
+              ? [turn.answer, turn.error].filter(Boolean).join("\n\n")
+              : turn.answer ||
+                (turn.status === "queued"
+                  ? "Waiting for the conversation runtime…"
+                  : turn.status === "running"
+                    ? "Reading selected evidence…"
+                    : `Turn ${turn.status}.`),
         },
       ],
       status:

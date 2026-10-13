@@ -35109,6 +35109,80 @@
         ]
       }
     },
+    "/task-qa/sessions/{session_id}/turns/{turn_id}/sources/{source_id}": {
+      "get": {
+        "description": "Read a cited file from its frozen turn source without opening a mutable draft.",
+        "operationId": "readCitedSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Readcitedsource"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Cited Source",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
     "/tasks": {
       "get": {
         "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, and anything explicitly shared with you. Nothing else -- being\nreviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",

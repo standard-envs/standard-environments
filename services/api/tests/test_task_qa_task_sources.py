@@ -1,6 +1,7 @@
 """Task QA reads the exact selected execution's immutable task bytes."""
 
 from types import SimpleNamespace
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import pytest
@@ -19,8 +20,10 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     TaskDraft,
 )
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.task_qa import authorize_context, digest
 from ge_api.services.task_qa_tools import QaTools
+from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -131,11 +134,13 @@ async def arms(request, client, session, users, bundle_storage, tmp_path, api_ap
             "job_ids": [str(baseline.job_id), str(edited.job_id)],
         },
     )
-    turn = SimpleNamespace(context=context, context_revision=1, evidence=[])
+    turn = SimpleNamespace(
+        turn_id=uuid4(), context=context, context_revision=1, evidence=[]
+    )
     tools = QaTools(
         session,
         principal,
-        SimpleNamespace(benchmark_id=None),
+        SimpleNamespace(session_id=uuid4(), benchmark_id=None),
         turn,
         _reads(api_app, None),
     )
@@ -155,7 +160,9 @@ async def test_each_arm_reads_its_executed_prompt_and_retains_identity(arms):
     assert source["manifest_digest"] == revision.manifest_digest
     assert source["task_digest"] == revision.harbor_digest
     assert source["job_id"] == str(edited.job_id)
-    assert source["url"] == f"/tasks/drafts/{revision.draft_id}?job={edited.job_id}"
+    assert source["url"].startswith(
+        f"/task-qa/{tools.conversation.session_id}/turns/{tools.turn.turn_id}/sources/"
+    )
     listed = await tools.task_files({**args, "job_id": str(edited.job_id)})
     prompt = next(item for item in listed["items"] if item["path"] == "instruction.md")
     assert prompt["digest"] == source["digest"]
@@ -370,3 +377,65 @@ async def test_overlay_folder_name_does_not_hide_unrelated_step(overlay_arm):
     )
     assert value["content"] == "Executed review step.\n"
     assert value["source"]["namespace"] == "task"
+
+
+async def test_citation_keeps_executed_revision_after_draft_advances(
+    arms, client, session
+):
+    """Following a citation reads the frozen file, never the draft's current editor."""
+    tools, task, _, edited, revision = arms
+    result = await tools.task_file(
+        {
+            "task_id": str(task.task_id),
+            "job_id": str(edited.job_id),
+            "path": "instruction.md",
+        }
+    )
+    conversation = TaskQaSession(
+        session_id=tools.conversation.session_id,
+        owner_id=RUNNER,
+        context=tools.turn.context,
+        plugin_version="test",
+        model="test",
+    )
+    session.add(conversation)
+    await session.flush()
+    session.add(
+        TaskQaTurn(
+            turn_id=tools.turn.turn_id,
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            message="Read prompt",
+            context=tools.turn.context,
+            context_revision=1,
+            status="completed",
+            evidence=tools.turn.evidence,
+        )
+    )
+    later = DraftRevision(
+        draft_id=revision.draft_id,
+        parent_revision_id=revision.revision_id,
+        sequence=2,
+        manifest_digest=task.archive_digest,
+        harbor_digest=task.digest,
+        created_by=RUNNER,
+    )
+    session.add(later)
+    await session.flush()
+    draft = await session.get(TaskDraft, revision.draft_id)
+    draft.current_revision_id = later.revision_id
+    await session.commit()
+    url = urlparse(result["source"]["url"]).path.replace(
+        "/task-qa/", "/task-qa/sessions/", 1
+    )
+    response = await client.get(url, headers=as_user(RUNNER))
+    assert response.status_code == 200, response.text
+    assert response.json()["content"] == "Edited executed prompt.\n"
+    assert response.json()["source"]["revision_id"] == str(revision.revision_id)
+    assert response.json()["source"]["digest"] == result["source"]["digest"]
+    denied = await client.get(url, headers=as_user("dev-admin"))
+    assert denied.status_code == 404
+    missing = await client.get(
+        url.rsplit("/", 1)[0] + "/missing", headers=as_user(RUNNER)
+    )
+    assert missing.status_code == 404

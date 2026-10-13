@@ -49,6 +49,8 @@ covers:
   - "services/worker/src/ge_worker/task_qa.py"
   - "services/worker/src/ge_worker/workflows/dispatcher.py"
   - "services/worker/src/ge_worker/workflows/task_qa.py"
+  - "web/src/app/(app)/task-qa/[sessionId]/turns/[turnId]/sources/[sourceId]/page.tsx"
+  - "web/src/app/(app)/task-qa/[sessionId]/turns/[turnId]/sources/[sourceId]/source-view.tsx"
   - "web/package.json"
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
@@ -94,7 +96,8 @@ only restoring the last selected conversation requires local storage.
 
 Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;
-opening a conversation rechecks all current and historical evidence scopes.
+older pages remain reachable through Load older conversations. Opening a
+conversation rechecks all current and historical evidence scopes.
 SSE rechecks those scopes before every event batch and every 15 seconds while idle.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
@@ -113,8 +116,11 @@ QA and prompt-workspace routes share HTTP error translation in `workspace_errors
 Tools list files separately from reading them. Each read records its source IDs,
 path, digest and available step/session identity. Trial outcome pages record each
 trial URL and a digest of its returned projection. Task-file citations retain their
-job, revision, manifest and source namespace; run links open the job workbench. Task citations open the read-only
-inspector at the file. Text reads are paginated, bounded to 32 MiB per artifact;
+job, revision, manifest and source namespace. Executed task-file citations open a
+read-only source view bound to the turn and exact file identity; advancing the draft
+does not change the displayed bytes. The view reauthorizes the owner and frozen
+source before each page. Published task citations open the read-only inspector at
+the file. Text reads are paginated, bounded to 32 MiB per artifact;
 ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
 large steps. There is no 20-report selection cap. The model receives selected IDs,
 then retrieves evidence through the broker rather than receiving all stored run data.
@@ -142,7 +148,9 @@ before returning. Refreshed credentials are retained on idle and error exits.
 Command setup, restoration, streaming and checkpoint publication have named helpers;
 the session loop retains ownership of cancellation and cleanup. A native stdout
 disconnect raises through failure cleanup, which retains available traces and
-records the failed turn before the generation exits.
+records the failed turn before the generation exits. Failed events retain scrubbed
+error details; history, exports and the transcript project the reason alongside
+any partial answer without changing usage or evidence records.
 
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
@@ -167,9 +175,12 @@ draft/workspace transaction. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
+For My Tasks and ordinary collections, the task set comes from the proposing
+turn's saved scope, so later evidence changes cannot alter the comparison.
 The review shows all prompt differences in those arms, including existing workspace
 edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
-launcher submits committed and edited arms with the same model, effort, judge,
+launcher accepts one target version for QA and submits committed and edited arms
+with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;

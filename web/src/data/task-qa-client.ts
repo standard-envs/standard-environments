@@ -12,6 +12,7 @@ export interface QaTurn {
   turn_id: string;
   message: string;
   answer: string;
+  error?: string | null;
   status: string;
   context_revision: number;
   usage: Record<string, unknown>;

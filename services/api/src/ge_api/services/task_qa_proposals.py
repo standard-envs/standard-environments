@@ -383,6 +383,15 @@ async def prepare_experiment(
     key_prefix: str,
 ) -> dict[str, Any]:
     """Freeze executable prompt arms for the existing reviewed comparison launcher."""
+    turn = await db.get(TaskQaTurn, proposal.turn_id)
+    if (
+        row.owner_id != principal.user_id
+        or proposal.session_id != row.session_id
+        or turn is None
+        or turn.session_id != row.session_id
+    ):
+        raise HTTPException(404, "Proposal turn not found in this conversation")
+    context = await authorize_context(db, principal, row.benchmark_id, turn.context)
     benchmark_id = await repository_benchmark(db, row)
     if proposal.status != "approved":
         raise HTTPException(
@@ -398,7 +407,7 @@ async def prepare_experiment(
             raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
     if benchmark_id is None:
         drafts = {}
-        for task_id in row.context.get("task_ids", []):
+        for task_id in context.get("task_ids", []):
             draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
             revision, other_changes = await workspace._draft_state(
                 db, storage, UUID(task_id), draft.draft_id

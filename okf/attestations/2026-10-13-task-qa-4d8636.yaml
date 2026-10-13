@@ -216,3 +216,17 @@
   status: pass
   method: "Read shared HTTP mapping and native runtime sections against workspace_errors, both router imports, plugin_session helper extraction and real stdout-disconnect tests; other sections were not reverified in this follow-up."
   details: "Shared error mapping removes sibling-router imports; named native lifecycle helpers preserve checkpoint and failure cleanup behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:05:04Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA conversation, evidence and comparison passages and the private UI section against paginated history, frozen source view, failed-event projection, proposal-turn task selection and launcher target limits; unrelated UI sections were not reverified."
+  details: "Older history remains reachable; failures survive reload; citations show immutable files; comparison scope remains tied to the proposal and exactly two arms."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:05:04Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA conversation, evidence and comparison passages and the private UI section against paginated history, frozen source view, failed-event projection, proposal-turn task selection and launcher target limits; unrelated UI sections were not reverified."
+  details: "Older history remains reachable; failures survive reload; citations show immutable files; comparison scope remains tied to the proposal and exactly two arms."

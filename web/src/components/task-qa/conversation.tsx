@@ -106,7 +106,14 @@ export function Conversation({
                     ...(["completed", "failed", "interrupted"].includes(
                       event.kind,
                     )
-                      ? { status: event.kind }
+                      ? {
+                          status: event.kind,
+                          error:
+                            event.kind === "failed" &&
+                            typeof event.payload.error === "string"
+                              ? event.payload.error
+                              : null,
+                        }
                       : {}),
                   },
             );

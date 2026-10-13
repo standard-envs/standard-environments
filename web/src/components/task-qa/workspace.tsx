@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
@@ -41,16 +41,25 @@ export function TaskQaWorkspace({
   const client = useQueryClient();
   const scope = benchmarkId ?? "my-tasks";
   const historyKey = ["task-qa-history", identity.userId, scope];
-  const history = useQuery({
+  const history = useInfiniteQuery({
     queryKey: historyKey,
     enabled: open && capabilities.isAdmin,
-    queryFn: ({ signal }) =>
-      qaRequest<{ items: Pick<QaSession, "session_id" | "title">[] }>(
-        `/sessions${benchmarkId ? `?benchmark_id=${benchmarkId}` : ""}`,
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => {
+      const params = new URLSearchParams();
+      if (benchmarkId) params.set("benchmark_id", benchmarkId);
+      if (pageParam) params.set("offset", String(pageParam));
+      return qaRequest<{
+        items: Pick<QaSession, "session_id" | "title">[];
+        next_offset: number | null;
+      }>(
+        `/sessions${params.size ? `?${params}` : ""}`,
         "GET",
         undefined,
         signal,
-      ),
+      );
+    },
+    getNextPageParam: (lastPage) => lastPage.next_offset,
   });
 
   /** Remember a conversation ID, without storing its private content in local storage. */
@@ -141,12 +150,21 @@ export function TaskQaWorkspace({
               onChange={(event) => select(event.target.value || null)}
             >
               <option value="">Choose a conversation</option>
-              {history.data?.items.map((row) => (
+              {history.data?.pages.flatMap((page) => page.items).map((row) => (
                 <option value={row.session_id} key={row.session_id}>
                   {row.title} · {row.session_id.slice(0, 8)}
                 </option>
               ))}
             </select>
+            {history.hasNextPage ? (
+              <button
+                className="button-secondary"
+                disabled={history.isFetchingNextPage}
+                onClick={() => void history.fetchNextPage()}
+              >
+                {history.isFetchingNextPage ? "Loading older conversations…" : "Load older conversations"}
+              </button>
+            ) : null}
             <button
               className="button-secondary"
               onClick={() => void create()}

@@ -105,3 +105,17 @@ Mypy checked 264 sources; scoped Ruff and OKF impact checks passed.
 After these changes, the local native runtime resumed the private Code Review
 conversation, read its selected `task.toml`, and answered that it defines eight
 steps with the exact task-inspector source link. The browser returned to ready.
+
+
+A later review checked restored failure reasons, history beyond fifty sessions,
+immutable draft citations, and comparison configuration. Eight API and four UI
+regressions failed before their fixes; the combined affected evidence API checks
+then passed 45 cases and the four UI suites passed 100. The existing QA API suite
+also passed in the 25-case terminal/proposal run. TypeScript and mypy (263 API
+sources) passed. Source-view tests advance a draft after execution and verify
+the citation still returns the prior revision in direct and run-group cases,
+while another principal and unknown sources receive 404.
+
+The native runtime performed another real task-file read after the changes.
+The retained source opened in the browser's new read-only view with matching
+manifest and file digests. This remains local acceptance, not hosted deployment.

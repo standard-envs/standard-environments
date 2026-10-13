@@ -278,3 +278,26 @@ it("clears the conversation selection when storage removal is blocked", async ()
   await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeInTheDocument();
 });
+
+it("loads older conversations and opens a session beyond the first history page", async () => {
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path === "/sessions") return { items: [row], next_offset: 50 };
+    if (path === "/sessions?offset=50")
+      return { items: [{ session_id: "older-session", title: "Older question" }], next_offset: null };
+    if (path === "/sessions/older-session")
+      return { ...row, session_id: "older-session", turns: [] };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByRole("button", { name: "Load older conversations" }));
+  await screen.findByRole("option", { name: /Older question/ });
+  expect(screen.getByRole("option", { name: /Question/ })).toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "older-session");
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/older-session", "GET", undefined, expect.any(AbortSignal),
+  ));
+  expect(screen.queryByRole("button", { name: "Load older conversations" })).not.toBeInTheDocument();
+});

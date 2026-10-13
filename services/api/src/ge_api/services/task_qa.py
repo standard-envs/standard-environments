@@ -44,6 +44,7 @@ from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub, scrub_structure
 
 PLUGIN = "task-qa"
 ACTIVE_TURNS = ("queued", "running")
@@ -592,6 +593,35 @@ async def broker_session(
     return row
 
 
+def terminal_error(payload: dict[str, Any]) -> str | None:
+    """Project provider error objects as safe text for live and restored turns."""
+    error = payload.get("error")
+    if error is None:
+        return None
+    safe = scrub_structure(error, scrub)
+    return (safe if isinstance(safe, str) else json.dumps(safe, sort_keys=True)) or None
+
+
+async def failed_turn_errors(
+    db: AsyncSession, session_id: UUID
+) -> dict[UUID, str | None]:
+    """Read terminal reasons from their existing durable events in one history query."""
+    events = await db.scalars(
+        sa.select(TaskQaEvent)
+        .where(
+            TaskQaEvent.session_id == session_id,
+            TaskQaEvent.kind == "failed",
+            TaskQaEvent.turn_id.is_not(None),
+        )
+        .order_by(TaskQaEvent.sequence)
+    )
+    return {
+        event.turn_id: terminal_error(event.payload)
+        for event in events
+        if event.turn_id is not None
+    }
+
+
 async def accept_runtime_event(
     db: AsyncSession, row: TaskQaSession, event: QaRuntimeEvent
 ) -> None:
@@ -612,6 +642,8 @@ async def accept_runtime_event(
         turn.answer += str(event.payload.get("text", ""))
     elif event.kind in ("completed", "failed", "interrupted") and turn is not None:
         turn.status = event.kind
+        if event.kind == "failed":
+            event.payload = {**event.payload, "error": terminal_error(event.payload)}
         if event.payload.get("usage"):
             turn.usage = event.payload["usage"]
     elif event.kind == "checkpoint":

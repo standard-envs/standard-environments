@@ -353,5 +353,7 @@ those tabs keep member fetching disabled until the panel opens.
 Task evidence, terminal runs, saved analyses and editable prompts require explicit
 selection; closing the panel leaves an active turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages
-have no entry point. Task citations use `/tasks/{id}/inspect?file=...` to open the
-read-only file view. See [Task QA](task-qa.md) for scope and refusal rules.
+have no entry point. History offers older conversation pages. Published task
+citations open the inspector; executed task-file citations open a read-only view
+of the exact turn source, revision and file digest. QA comparisons accept one
+target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
