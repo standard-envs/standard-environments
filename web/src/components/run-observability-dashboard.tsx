@@ -116,8 +116,9 @@ function taskLabel(rows: readonly ExecutionMetrics[], id: string): string {
 
 /** Executions grouped by immutable task, labelled by task name. */
 function byTask(executions: ExecutionMetrics[]): Group[] {
-  return [...new Set(executions.map((e) => e.task_id))].map((id) => { const rows = executions.filter((e) => e.task_id === id); return { label: taskLabel(rows, id), executions: rows }; })
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const tasks = new Map<string, ExecutionMetrics[]>();
+  for (const e of executions) { const rows = tasks.get(e.task_id); if (rows) rows.push(e); else tasks.set(e.task_id, [e]); }
+  return [...tasks].map(([id, rows]) => ({ label: taskLabel(rows, id), executions: rows })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Executions grouped per run and, where a run mixes them, per recorded configuration. */

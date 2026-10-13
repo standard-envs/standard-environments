@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheHitRate, fiveNumber, meanTurns, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, fiveNumber, meanTurns, metricMean, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -79,6 +79,17 @@ describe("per-task resource summaries", () => {
   it("pools the cache hit rate over executions that recorded both counts", () => {
     expect(cacheHitRate([tokens(1000, 800, 1), tokens(1000, 0, 1), tokens(1000, null, 1)])).toEqual({ value: .4, covered: 2, eligible: 3 });
     expect(cacheHitRate([tokens(null, 5, 1)]).value).toBeNull();
+  });
+
+  it("counts a recorded zero-input execution as measured without dividing by zero", () => {
+    expect(cacheHitRate([tokens(1000, 500, 1), tokens(0, 0, 1)])).toEqual({ value: .5, covered: 2, eligible: 2 });
+    expect(cacheHitRate([tokens(0, 0, 1)])).toEqual({ value: null, covered: 1, eligible: 1 });
+  });
+
+  it("averages only complete measurements, so partially timed multi-step trials do not pull the mean down", () => {
+    const full = { ...execution("a", 1), metrics: { agent_execution_seconds: { value: 600, source: "result.step_results.agent_execution", covered: 5, eligible: 5 } } };
+    const partial = { ...execution("b", 1), metrics: { agent_execution_seconds: { value: 120, source: "result.step_results.agent_execution", covered: 2, eligible: 5 } } };
+    expect(metricMean([full, partial], "agent_execution_seconds")).toEqual({ value: 600, covered: 1, eligible: 2 });
   });
 
   it("counts turns from readable traces and summarises a distribution", () => {

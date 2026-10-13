@@ -49,11 +49,13 @@ const frozenJobSchema = z.object({
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
   task_org: z.string().nullable().optional(), task_name: z.string().nullable().optional() }).extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), harbor_payload: z.unknown().optional() });
-const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() });
-const payloadSchema = z.object({ agent_execution: phaseSchema.nullable().optional(), step_results: z.array(z.object({ agent_execution: phaseSchema.nullable().optional() }).passthrough()).optional() }).passthrough();
+// Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
+const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
+const stepSchema = z.object({ agent_execution: phaseSchema }).passthrough().catch({ agent_execution: null });
+const payloadSchema = z.object({ agent_execution: phaseSchema, step_results: z.array(stepSchema).optional().catch(undefined) }).passthrough();
 
-/** Elapsed seconds of a recorded phase; unordered or absent timestamps stay unknown. */
-function phaseSeconds(phase: z.infer<typeof phaseSchema> | null | undefined): number | null {
+/** Elapsed seconds of a recorded phase; malformed, unordered or absent timestamps stay unknown. */
+function phaseSeconds(phase: z.infer<typeof phaseSchema>): number | null {
   const seconds = phase ? (Date.parse(phase.finished_at) - Date.parse(phase.started_at)) / 1000 : NaN;
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }

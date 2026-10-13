@@ -247,6 +247,17 @@ it("names failed launch slots from the job, and reads namespaced answer keys and
     .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });
 });
 
+it("keeps the timed steps when another step never started, matching the Python extractor", async () => {
+  const payload = { agent_execution: null, step_results: [
+    teamTrial.harbor_payload.step_results[0],
+    { step_name: "late", agent_execution: { started_at: null, finished_at: null } },
+  ] };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
+});
+
 it("unwraps Codex code-mode exec into its tools and shell programs", async () => {
   const { default: cases } = await import("../../../packages/plugins/run-analysis/tests/fixtures/tool_usage.json");
   const { fetchRecordedTrajectory } = await import("./trial-stream");

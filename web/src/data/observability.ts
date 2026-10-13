@@ -110,9 +110,9 @@ export function metricSummary(executions: readonly ExecutionMetrics[], key: stri
   return { ...total, value: key in JUDGE_RATES && total.value != null ? total.value / measured : total.value };
 }
 
-/** Per-execution mean of one measurement over the executions that recorded it. */
+/** Per-execution mean over complete measurements; a partial sum (some steps untimed) would bias the mean low. */
 export function metricMean(executions: readonly ExecutionMetrics[], key: string) {
-  const values = executions.flatMap((e) => e.metrics[key]?.value != null ? [e.metrics[key].value!] : []);
+  const values = executions.flatMap((e) => { const m = e.metrics[key]; return m?.value != null && m.covered === m.eligible ? [m.value] : []; });
   return { value: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, covered: values.length, eligible: executions.length };
 }
 
@@ -139,7 +139,7 @@ export function tokenMix(executions: readonly ExecutionMetrics[]) {
 
 /** Cached share of input, pooled over executions that recorded both counts. */
 export function cacheHitRate(executions: readonly ExecutionMetrics[]) {
-  const rows = executions.filter((e) => e.metrics.input_tokens?.value && e.metrics.cached_tokens?.value != null);
+  const rows = executions.filter((e) => e.metrics.input_tokens?.value != null && e.metrics.cached_tokens?.value != null);
   const input = rows.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0);
   return { value: input ? rows.reduce((sum, e) => sum + e.metrics.cached_tokens.value!, 0) / input : null, covered: rows.length, eligible: executions.length };
 }
