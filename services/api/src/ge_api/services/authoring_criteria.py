@@ -423,6 +423,16 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     return tuple(projected)
 
 
+def _validate_reward_toml(source: str) -> None:
+    """Refuse a reward.toml RewardKit would refuse at discovery (removed `weight`,
+    `$checks`, `[scoring]` or unknown keys); one holding a judge is a judge TOML."""
+    from rewardkit.models import RewardTomlConfig
+
+    raw = tomllib.loads(source)
+    if "judge" not in raw and "criterion" not in raw:
+        RewardTomlConfig.model_validate(raw)
+
+
 def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     """The aggregation in reward.toml of the folder RewardKit runs on: tests/, or the
     rubric folder (tests/<rubric>/) whose dimension folders hold the judge rubrics."""
@@ -436,10 +446,6 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     if source is None:
         return "weighted_mean"
     raw = tomllib.loads(source)
-    # The pinned RewardKit refuses removed or unknown keys (`weight`, `$checks`) here.
-    from rewardkit.models import RewardTomlConfig
-
-    RewardTomlConfig.model_validate(raw)
     rewards = raw.get("reward")
     scoring = raw.get("scoring", {})
     # RewardKit 0.2 keys `[scoring]` by criteria file; a directory-wide table fails.
@@ -599,6 +605,9 @@ def project_criteria_sources(
             reader = NATIVE_RUBRIC_READERS.get(root[1].as_posix()) if root else None
             if reader is not None:
                 criteria.extend(reader(source, path))
+            # RewardKit reads each folder's reward.toml, so every one is validated.
+            if PurePosixPath(path).name == "reward.toml":
+                _validate_reward_toml(source)
             # RewardKit parses every TOML and keeps those with [judge] and criteria.
             if path.endswith(".toml"):
                 criteria.extend(_judge_criteria(source, path))

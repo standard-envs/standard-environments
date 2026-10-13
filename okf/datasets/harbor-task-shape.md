@@ -123,9 +123,12 @@ before the pin moved.
   criteria by file. The directory-wide `weight`, `[scoring]` and `$checks` keys in
   `reward.toml` are removed. GE's scaffold writes one `criteria.py`, so its tasks score
   as before. The authoring editor reads 0.2's `[[reward]]` and per-file
-  `[scoring.<file>]` tables and refuses the removed directory-wide `[scoring]` table.
+  `[scoring.<file>]` tables. It checks every `reward.toml` in the task, nested ones
+  included, with RewardKit's own `RewardTomlConfig`, so the removed `weight`,
+  `[scoring]` and `$checks` forms and any unknown key are refused before a run.
 - **Judge TOMLs are validated at discovery.** An unknown key or value fails the task
-  before the agent runs, instead of being ignored.
+  before the agent runs, instead of being ignored. The editor refuses the same
+  TOMLs first, through RewardKit's `JudgeTomlConfig`.
 - **A separate verifier's own image wins.** A `docker_image` under
   `[verifier.environment]`, or a `Dockerfile` / `docker-compose.yaml` in `tests/`, now
   takes precedence over the inherited agent image; such a verifier must carry its tests.
