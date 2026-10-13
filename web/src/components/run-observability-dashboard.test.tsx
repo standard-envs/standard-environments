@@ -170,8 +170,11 @@ it("requires configuration choices before calculating mixed-model paired improve
 
 /** A team code-review run shaped like recorded run 2e58999a: a failed launch slot, answer-key criteria and Codex tools. */
 function teamRun(): ObservedRun {
+  /** An indexed measurement, covered only when a value was recorded. */
   const measure = (value: number | null) => ({ value, source: "indexed", covered: value == null ? 0 : 1, eligible: 1 });
+  /** A namespaced answer-key criterion for known bug `n`, scored found (1) or missed (0). */
   const bug = (n: number, score: number) => ({ dimension: "validator/recall", criterion_id: `vo-t01-k0${n}`, name: `vo-t01-k0${n}`, score, description: `Health check misses model ${n}` });
+  /** A scored team trial that found the bugs marked 1 in `found`. */
   const trial = (id: string, found: number[]): ExecutionMetrics => ({ ...row(id, found.reduce((a, b) => a + b, 0) / 2), task_id: "task-vo", task_name: "code-review-team/vo-t01",
     criteria: [bug(1, found[0]), bug(2, found[1]), { dimension: "architecture/findings", criterion_id: "style", name: "Style", score: .5 }],
     tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },

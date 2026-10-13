@@ -23,7 +23,7 @@ CONTEXT = {"cd", "export", "set", "source", "."}
 CLAUSES = {"for", "case", "select", "done", "fi", "esac", "}"}
 #: Control words placed before a command; the command after them is the program.
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
-INNER_CALL = re.compile(r"\btools\.([A-Za-z_]\w*)\s*\(")
+INNER_CALL = re.compile(r"tools\.([A-Za-z_]\w*)\s*\(")
 
 
 def literal(source: str, start: int) -> tuple[str | list[str], int] | None:
@@ -64,6 +64,26 @@ def string_literal(source: str, start: int) -> tuple[str, int] | None:
             text.append(char)
         i += 1
     return None
+
+
+def inner_calls(script: str) -> list[tuple[str, int]]:
+    """`tools.<name>(` calls in a code-mode script, skipping text inside string literals."""
+    calls: list[tuple[str, int]] = []
+    i = 0
+    while i < len(script):
+        if script[i] in "\"'`":
+            quoted = string_literal(script, i)
+            if quoted is None:
+                break
+            i = quoted[1]
+            continue
+        match = INNER_CALL.match(script, i) if i == 0 or not (script[i - 1].isalnum() or script[i - 1] == "_") else None
+        if match:
+            calls.append((match.group(1), i))
+            i = match.end()
+        else:
+            i += 1
+    return calls
 
 
 def command_line(value: Any) -> str | None:
@@ -113,14 +133,13 @@ def usage(calls: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
         args: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
         raw_script = args.get(CODE_MODE_TOOLS[name]) if name in CODE_MODE_TOOLS else None
         script = raw_script if isinstance(raw_script, str) else ""
-        inner = list(INNER_CALL.finditer(script))
+        inner = inner_calls(script)
         if not inner:
             count(name, command_line(args.get(SHELL_TOOLS[name])) if name in SHELL_TOOLS else None)
             continue
-        for index, match in enumerate(inner):
-            tool = match.group(1)
-            end = inner[index + 1].start() if index + 1 < len(inner) else len(script)
-            body = script[match.start() : end]
+        for index, (tool, start) in enumerate(inner):
+            end = inner[index + 1][1] if index + 1 < len(inner) else len(script)
+            body = script[start:end]
             key = SHELL_TOOLS.get(tool)
             found = re.search(rf"[\"']?\b{key}[\"']?\s*:\s*", body) if key else None
             value = literal(body, found.end()) if found else None

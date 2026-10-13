@@ -38,6 +38,16 @@
     }
   },
   {
+    "name": "tool-call-text-inside-a-string-is-not-a-call",
+    "calls": [
+      {"function_name": "exec", "arguments": {"input": "const r = await tools.exec_command({cmd:\"rg -n 'tools.get(' src\"});\ntext(`see tools.view_image( ${r.output}`);\n"}}
+    ],
+    "expected": {
+      "tools": {"exec_command": 1},
+      "commands": {"rg": 1}
+    }
+  },
+  {
     "name": "shell-loops-count-their-body",
     "calls": [
       {"function_name": "Bash", "arguments": {"command": "for f in src/*.py; do wc -l \"$f\"; done"}},

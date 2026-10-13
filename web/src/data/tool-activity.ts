@@ -48,6 +48,19 @@ function stringLiteral(source: string, start: number): { value: string; end: num
   return null;
 }
 
+/** `tools.<name>(` calls in a code-mode script, skipping text inside string literals. */
+function innerCalls(script: string): { name: string; index: number }[] {
+  const calls: { name: string; index: number }[] = [];
+  const call = /tools\.([A-Za-z_]\w*)\s*\(/y;
+  for (let i = 0; i < script.length;) {
+    if (script[i] === "\"" || script[i] === "'" || script[i] === "`") { const quoted = stringLiteral(script, i); if (!quoted) break; i = quoted.end; continue; }
+    call.lastIndex = i;
+    const match = !/\w/.test(script[i - 1] ?? "") ? call.exec(script) : null;
+    if (match) { calls.push({ name: match[1], index: i }); i += match[0].length; } else i++;
+  }
+  return calls;
+}
+
 /** Turn an argv array into the command line a shell would run. */
 function commandLine(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -84,11 +97,11 @@ export function toolUsage(calls: readonly RecordedCall[]): { tools: Record<strin
     const name = typeof call.function_name === "string" ? call.function_name : "unknown";
     const args = call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {};
     const script = CODE_MODE_TOOLS[name] ? args[CODE_MODE_TOOLS[name]] : undefined;
-    const inner = typeof script === "string" ? [...script.matchAll(/\btools\.([A-Za-z_]\w*)\s*\(/g)] : [];
+    const inner = typeof script === "string" ? innerCalls(script) : [];
     if (!inner.length) { count(name, SHELL_TOOLS[name] ? commandLine(args[SHELL_TOOLS[name]]) : null); continue; }
-    inner.forEach((match, index) => {
-      const tool = match[1];
-      const body = (script as string).slice(match.index, inner[index + 1]?.index ?? undefined);
+    inner.forEach((found, index) => {
+      const tool = found.name;
+      const body = (script as string).slice(found.index, inner[index + 1]?.index ?? undefined);
       const key = SHELL_TOOLS[tool];
       const at = key ? new RegExp(`["']?\\b${key}["']?\\s*:\\s*`).exec(body) : null;
       count(tool, at ? commandLine(literal(body, at.index + at[0].length)?.value) : null);
