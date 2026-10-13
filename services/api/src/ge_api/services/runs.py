@@ -74,7 +74,10 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
-from ge_api.services.retained_metrics import retained_metrics_read
+from ge_api.services.retained_metrics import (
+    combine_trial_summaries,
+    retained_metrics_read,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
@@ -86,7 +89,7 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY, combine_summaries
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -986,40 +989,6 @@ async def retained_trial_cost_totals(
     return {job_id: float(cost) for job_id, cost in rows.all()}
 
 
-async def retained_trial_summaries(
-    session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, dict[str, Any]]:
-    """Read retained Trial coverage when a Job summary was never completed."""
-    if not job_ids:
-        return {}
-    rows = await session.execute(
-        sa.select(
-            Trial.job_id, Trial.harbor_payload[RETAINED_METRICS_KEY], Job.n_total_trials
-        )
-        .outerjoin(Job, Job.job_id == Trial.job_id)
-        .where(Trial.job_id.in_(job_ids))
-    )
-    summaries: dict[UUID, list[Mapping[str, Any]]] = {}
-    expected: dict[UUID, int | None] = {}
-    for job_id, summary, count in rows:
-        if job_id is None:
-            continue
-        summaries.setdefault(job_id, []).append(
-            summary
-            if isinstance(summary, Mapping)
-            else {"missing_trajectory_inventory": True}
-        )
-        expected[job_id] = count
-    for job_id, values in summaries.items():
-        if len(values) != expected[job_id]:
-            values.append({"missing_trajectory_inventory": True})
-    return {
-        job_id: result
-        for job_id, values in summaries.items()
-        if (result := combine_summaries(values)) is not None
-    }
-
-
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> tuple[
@@ -1056,7 +1025,6 @@ async def _trial_evidence_by_job(
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
     summaries: dict[UUID, list[dict[str, Any]]] = {}
-    receipt_counts: dict[UUID, int] = {}
     expected_counts: dict[UUID, int | None] = {}
     for (
         job_id,
@@ -1069,7 +1037,6 @@ async def _trial_evidence_by_job(
         expected_count,
     ) in trial_rows.all():
         if job_id is not None:
-            receipt_counts[job_id] = receipt_counts.get(job_id, 0) + 1
             expected_counts[job_id] = expected_count
             summaries.setdefault(job_id, []).append(
                 summary
@@ -1098,10 +1065,6 @@ async def _trial_evidence_by_job(
                 job_id, []
             ):
                 observed_efforts[job_id].append(effort)
-
-    for job_id, values in summaries.items():
-        if receipt_counts[job_id] != expected_counts[job_id]:
-            values.append({"missing_trajectory_inventory": True})
 
     configuration_rows = await session.execute(
         sa.select(
@@ -1167,7 +1130,8 @@ async def _trial_evidence_by_job(
         {
             job_id: combined
             for job_id, values in summaries.items()
-            if (combined := combine_summaries(values)) is not None
+            if (combined := combine_trial_summaries(values, expected_counts[job_id]))
+            is not None
         },
     )
 

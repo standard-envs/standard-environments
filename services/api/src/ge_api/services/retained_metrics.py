@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.harbor.trajectory_metrics import MAX_METRIC_COUNT, metric_number
+from ge_core.harbor.trajectory_metrics import (
+    MAX_METRIC_COUNT,
+    combine_summaries,
+    metric_number,
+)
 from ge_core.ports.model_gateway import FreshnessRequirement, ModelCatalog
 
 if TYPE_CHECKING:
@@ -273,6 +277,21 @@ async def estimate_retained_cost(
             "No matching frozen or current advertised catalog price for retained usage"
         )
     return result
+
+
+def combine_trial_summaries(
+    summaries: Sequence[Mapping[str, Any] | None], expected: int | None
+) -> dict[str, Any] | None:
+    """Keep known Trial subtotals without claiming an incomplete Job inventory."""
+    values = [
+        summary
+        if isinstance(summary, Mapping)
+        else {"missing_trajectory_inventory": True}
+        for summary in summaries
+    ]
+    if len(summaries) != expected:
+        values.append({"missing_trajectory_inventory": True})
+    return combine_summaries(values)
 
 
 def _retained_count(expression: Any) -> Any:

@@ -2332,8 +2332,11 @@ The single-task execution lane select and boot-disk field stay within their form
 
 Public-dataset and private-benchmark run-group reads fetch target metadata and
 frozen launch settings together; the regression test requires both projections
-in one statement. Retained metric reads select only
-`harbor_payload.stats.evals`, rather than each job's full Harbor document.
+in one statement. Retained aggregate reads project `harbor_payload.stats.evals`
+and retained coverage rather than each job's full Harbor document. A missing Job
+summary uses a page-scoped grouped Trial projection in that same retained-job read;
+one and three groups stay within the existing nine-query budget. An absent model
+provider adds no metadata key, while a recorded provider remains available for pricing.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
 

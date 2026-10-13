@@ -275,9 +275,11 @@ def _collect_agent_metadata(
             "model_name": agent.get("model_name")
             if isinstance(agent := (projection or {}).get("agent"), Mapping)
             else None,
-            "model_provider": agent.get("provider")
-            if isinstance(agent, Mapping)
-            else None,
+            **(
+                {"model_provider": agent["provider"]}
+                if isinstance(agent, Mapping) and isinstance(agent.get("provider"), str)
+                else {}
+            ),
             "metrics": measured,
         }
         for path, projection, measured in zip(agents, projections, metrics, strict=True)

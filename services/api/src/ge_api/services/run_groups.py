@@ -78,10 +78,12 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
-from ge_api.services.retained_metrics import retained_metrics_read
+from ge_api.services.retained_metrics import (
+    combine_trial_summaries,
+    retained_metrics_read,
+)
 from ge_api.services.runs import (
     retained_trial_cost_totals,
-    retained_trial_summaries,
     skill_overlay_read,
 )
 from ge_api.services.sandbox_stage import (
@@ -1769,6 +1771,17 @@ async def _run_group_reads(
         )
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
+    trial_summaries = (
+        sa.select(
+            Trial.job_id,
+            sa.func.jsonb_agg(Trial.harbor_payload[RETAINED_METRICS_KEY]).label(
+                "metrics"
+            ),
+        )
+        .where(Trial.job_id.in_(sa.select(lineage_jobs.c.job_id)))
+        .group_by(Trial.job_id)
+        .subquery()
+    )
     retained_jobs = await session.execute(
         sa.select(
             lineage_jobs.c.group_id,
@@ -1777,12 +1790,15 @@ async def _run_group_reads(
             Job.cost_usd,
             JobSubmission.source_agent_job_id,
             Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+            trial_summaries.c.metrics.label("trial_summaries"),
+            Job.n_total_trials,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
         .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
         .outerjoin(
             metric_jobs,
@@ -1965,10 +1981,6 @@ async def _run_group_reads(
     retained_costs = await retained_trial_cost_totals(
         session, [row.job_id for row in retained_job_rows if row.cost_usd is None]
     )
-    trial_summaries = await retained_trial_summaries(
-        session,
-        [row.job_id for row in retained_job_rows if row.retained_metrics is None],
-    )
     for row in retained_job_rows:
         retained = RetainedJobProjection(
             group_id=row.group_id,
@@ -1980,7 +1992,8 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
-            retained_metrics=row.retained_metrics or trial_summaries.get(row.job_id),
+            retained_metrics=row.retained_metrics
+            or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
             source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)
