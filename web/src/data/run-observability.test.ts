@@ -250,6 +250,14 @@ it("names failed launch slots from their task read, and reads namespaced answer 
     .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });
 });
 
+it("prefers the whole-run agent phase over the step sum when both are recorded, as the extractor does", async () => {
+  const payload = { ...teamTrial.harbor_payload, agent_execution: { started_at: "2026-10-13T17:45:00Z", finished_at: "2026-10-13T17:55:00Z" } };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.metrics.agent_execution_seconds).toEqual({ value: 600, source: "result.agent_execution", covered: 1, eligible: 1 });
+});
+
 it("keeps a failed slot's task unnamed when its task read is refused", async () => {
   vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path.includes("/tasks/") ? new Response("{}", { status: 404 })
