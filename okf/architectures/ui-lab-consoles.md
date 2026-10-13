@@ -270,7 +270,9 @@ editor's own private copy. Only a draft of a public task (`rfq_submitted`, `benc
 loaded the slot shows a disabled "Checking…", so Submit never flashes on private
 work. The saved version is `draft`, and no version of the owner's private task
 offers Submit, superseded ones included, since private work is saved, not
-reviewed; only the current one offers Edit.
+reviewed; only the current one offers Edit. The task page offers Submit only on a
+public task's version (`PUBLIC_VISIBILITIES`); a shared, collaborative or someone
+else's private task shows none (#908).
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 

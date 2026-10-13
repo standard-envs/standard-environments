@@ -75,3 +75,10 @@
   status: pass
   method: "Read the credential-check sentence against private_versions._changed_files (base None inherits nothing, so every entry is checked); test_a_new_task_save_checks_every_file_it_holds covers it. The rest of the note was not re-read."
   details: "#920 review: the note says a new task inherits nothing, so all its files are checked."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:33:35Z"
+  kind: reread
+  status: pass
+  method: "Read the task-page sentence against offersSubmit in tasks/[id]/workbench.tsx; the 'offers no Submit on' cases in workbench-run-setup.test.tsx fail before the change and pass after. The rest of the note was not re-read."
+  details: "#920 review: the task page offers Submit only on a public task's version."
