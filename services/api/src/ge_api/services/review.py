@@ -741,7 +741,12 @@ async def _update_contributor_counts(
         return
     counter = CONTRIBUTOR_COUNTERS.get(decision)
     if counter is not None:
-        setattr(contributor, counter.key, getattr(contributor, counter.key) + 1)
+        # In SQL, so a draft delete's decrement committed meanwhile is not overwritten.
+        await session.execute(
+            sa.update(Contributor)
+            .where(Contributor.user_id == contributor.user_id)
+            .values({counter: counter + 1})
+        )
     if decision is ReviewDecision.APPROVE and contributor.status.value == "qualifying":
         from ge_core.models.user import ContributorStatus
 

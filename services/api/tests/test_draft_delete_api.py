@@ -33,7 +33,7 @@ from ge_api.db.tables import (
     Trial,
     ValidityGateRun,
 )
-from ge_api.services import draft_deletion, owned_run_deletion
+from ge_api.services import draft_deletion, owned_run_deletion, review
 from ge_api.services.task_deletion import remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -752,3 +752,30 @@ async def test_a_published_version_someone_else_ran_holds_the_draft(
     assert refused.status_code == 409
     assert "still used by" in refused.json()["detail"]
     assert not await _gone(session, Task, Task.task_id == published.task_id)
+
+
+async def test_an_approval_adds_to_the_stored_count_not_a_stale_one(
+    session, users
+) -> None:
+    """An approval increments in SQL, so a decrement committed meanwhile holds."""
+    contributor = await _contributor(session, accepted=1)
+    await session.commit()
+    await session.get(Contributor, OWNER)
+    # Another transaction's draft delete takes the count back meanwhile.
+    await session.execute(
+        sa.update(Contributor)
+        .where(Contributor.user_id == OWNER)
+        .values(accepted_task_count=0)
+        .execution_options(synchronize_session=False)
+    )
+
+    await review._update_contributor_counts(
+        session, Submission(contributor_id=OWNER), ReviewDecision.APPROVE
+    )
+    await session.flush()
+
+    stored = await session.scalar(
+        sa.select(Contributor.accepted_task_count).where(Contributor.user_id == OWNER)
+    )
+    assert stored == 1
+    assert contributor.status is ContributorStatus.ACTIVE
