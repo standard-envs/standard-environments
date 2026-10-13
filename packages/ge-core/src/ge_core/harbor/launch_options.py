@@ -303,8 +303,14 @@ def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
     field = (getattr(model, "model_fields", None) or {}).get(name)
     if field is None:
         return False
+    # `Annotated` needs at least one annotation; a plain field validates its type alone.
+    annotated = (
+        Annotated[field.annotation, *field.metadata]
+        if field.metadata
+        else field.annotation
+    )
     try:
-        TypeAdapter(Annotated[field.annotation, *field.metadata]).validate_python(value)
+        TypeAdapter(annotated).validate_python(value)
     except ValidationError:
         return True
     return False

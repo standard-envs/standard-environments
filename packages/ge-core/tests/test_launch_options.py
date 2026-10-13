@@ -12,6 +12,7 @@ from ge_core.harbor.launch_options import (
     LaunchOption,
     LaunchOptionPolicy,
     LaunchOptionRefused,
+    _options_model_refuses,
     admit_launch_options,
     declared_launch_options,
     launch_options_for,
@@ -273,3 +274,11 @@ def test_harbor_field_bounds_refuse_at_admission() -> None:
     assert admit_launch_options("pi", {"max_turns": 5}) == {"max_turns": 5}
     with pytest.raises(LaunchOptionRefused):
         admit_launch_options("pi", {"max_turns": 0})
+
+
+def test_a_field_without_bounds_is_admitted_not_crashed() -> None:
+    """A plain options_model field carries no metadata; admission validates its
+    type and refuses a wrong one instead of raising TypeError."""
+    assert admit_launch_options("terminus-2", {"max_turns": 7}) == {"max_turns": 7}
+    assert not _options_model_refuses("terminus-2", "max_turns", 7)
+    assert _options_model_refuses("terminus-2", "max_turns", "lots")

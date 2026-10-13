@@ -1153,6 +1153,17 @@ def test_the_removed_directory_wide_scoring_table_is_refused() -> None:
         )
 
 
+@pytest.mark.parametrize("source", ["weight = 2.0\n", '"$checks" = ["files"]\n'])
+def test_the_other_removed_directory_wide_keys_are_refused(source: str) -> None:
+    """RewardKit 0.2's reward.toml model forbids unknown keys: a leftover `weight`
+    or `$checks` fails at discovery, so the editor refuses it too."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/reward.toml", source)])
+
+
 def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:
     """A rubric saved with Windows line endings is parsed like any other, and the
     editor's header split still finds each criterion."""

@@ -436,6 +436,10 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     if source is None:
         return "weighted_mean"
     raw = tomllib.loads(source)
+    # The pinned RewardKit refuses removed or unknown keys (`weight`, `$checks`) here.
+    from rewardkit.models import RewardTomlConfig
+
+    RewardTomlConfig.model_validate(raw)
     rewards = raw.get("reward")
     scoring = raw.get("scoring", {})
     # RewardKit 0.2 keys `[scoring]` by criteria file; a directory-wide table fails.
