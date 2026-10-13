@@ -265,3 +265,11 @@ def test_a_kwarg_the_compaction_row_fills_stays_platform_owned() -> None:
 
     assert "max_turns" in names
     assert "proactive_summarization_threshold" not in names
+
+
+def test_harbor_field_bounds_refuse_at_admission() -> None:
+    """pi's `max_turns` is `Field(ge=1)` in Harbor: 0 is refused here, not at
+    Harbor's preflight."""
+    assert admit_launch_options("pi", {"max_turns": 5}) == {"max_turns": 5}
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options("pi", {"max_turns": 0})

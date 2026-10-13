@@ -145,3 +145,24 @@
   status: pass
   method: "Read the bullet against authoring_criteria._overall_aggregation and its three tests at this head."
   details: "The RewardKit 0.2 bullet says the authoring editor reads [[reward]] and per-file [scoring.<file>] and refuses the removed directory-wide [scoring] table."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against scaffold.DEFAULT_VERIFIER_IMAGE, reward_details.detail_leaves, attempt_outcome.classify_score_reason and ra_metrics.criterion_scores at this head and their tests."
+  details: "Verifier tag line dated 2026-10-13 with RewardKit 0.2.1; the reward-details section names detail_leaves and its three readers (ingest, attempt-outcome score reason, run-analysis metrics)."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against scaffold.DEFAULT_VERIFIER_IMAGE, reward_details.detail_leaves, attempt_outcome.classify_score_reason and ra_metrics.criterion_scores at this head and their tests."
+  details: "Verifier tag line dated 2026-10-13 with RewardKit 0.2.1; the reward-details section names detail_leaves and its three readers (ingest, attempt-outcome score reason, run-analysis metrics)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:20:00Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against ra_metrics.criterion_scores.visit and test_rewardkit_0_2_group_components_keep_their_dimension; the rest of the note not re-read."
+  details: "Criterion charts paragraph says criterion_scores walks RewardKit 0.2 group components and keeps the dimension."

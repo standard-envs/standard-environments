@@ -918,3 +918,27 @@ def test_timeout_refuses_reward_errors_too_deep_to_sanitise():
         }
     }
     assert not graded_agent_timeout(payload, reward_errors=errors)
+
+
+def test_a_grouped_dimension_that_never_judged_is_still_no_answer() -> None:
+    """RewardKit 0.2 nests per-file details in a group; unjudged zeros stay labelled."""
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
+
+    unjudged = {
+        "score": 0.0,
+        "kind": "deterministic",
+        "criteria": [],
+        "note": "no agent output; judge not invoked",
+    }
+    details = {
+        "rubric": {
+            "kind": "group",
+            "score": 0.0,
+            "aggregation": "weighted-mean",
+            "components": [
+                {"name": "recall", "weight": 1.0, "detail": unjudged},
+                {"name": "precision", "weight": 1.0, "detail": unjudged},
+            ],
+        }
+    }
+    assert classify_score_reason(details) == NO_ANSWER

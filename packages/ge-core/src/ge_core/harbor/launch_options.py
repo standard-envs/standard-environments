@@ -292,6 +292,24 @@ def _coerce(
     raise LaunchOptionRefused(f"launch option {option.name} does not accept this value")
 
 
+def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
+    """Whether the agent's own `options_model` field rejects this value, so Harbor's
+    bounds (pi `max_turns` >= 1) refuse at admission rather than at preflight."""
+    from typing import Annotated
+
+    from pydantic import TypeAdapter, ValidationError
+
+    model = getattr(_agent_class(harness), "options_model", None)
+    field = (getattr(model, "model_fields", None) or {}).get(name)
+    if field is None:
+        return False
+    try:
+        TypeAdapter(Annotated[field.annotation, *field.metadata]).validate_python(value)
+    except ValidationError:
+        return True
+    return False
+
+
 def admit_launch_options(
     harness: str,
     values: Mapping[str, Any],
@@ -319,6 +337,13 @@ def admit_launch_options(
                     f"launch option {name} is not offered for the picked model"
                 )
         coerced = _coerce(option, value, policy)
+        # A catalog-bound option's values come from the model catalog, not Harbor's.
+        if option.catalog_field is None and _options_model_refuses(
+            harness, name, coerced
+        ):
+            raise LaunchOptionRefused(
+                f"launch option {name} does not accept this value"
+            )
         if (
             option.catalog_field is not None
             and catalog_choices is not None

@@ -1083,6 +1083,26 @@ def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
     assert projection.aggregation == "all_pass"
 
 
+def test_rewardkit_kebab_case_aggregations_are_read() -> None:
+    """RewardKit 0.2 spells aggregations in kebab case; snake case still works."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    nested = project_criteria_sources(
+        [("tests/reward.toml", '[[reward]]\naggregation = "all-pass"\n')]
+    )
+    named = project_criteria_sources(
+        [
+            (
+                "tests/reward.toml",
+                '[[reward]]\nname = "reward"\naggregation = "required-pass"\n',
+            )
+        ]
+    )
+
+    assert nested.aggregation == "all_pass"
+    assert named.aggregation == "required_pass"
+
+
 def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:
     """RewardKit 0.2's `[scoring.<file>]` scores one criteria file, not the folder."""
     from ge_api.services.authoring_criteria import project_criteria_sources

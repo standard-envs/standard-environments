@@ -402,3 +402,27 @@ def test_frozen_job_configuration_contract(tmp_path, with_trial):
     observed = saved(fixture["job"])["configuration"]
     assert observed["environment"] == "docker"
     assert observed["execution_lane"] == "gcpbatch"
+
+
+def test_rewardkit_0_2_group_components_keep_their_dimension():
+    """RewardKit 0.2 nests a dimension's criteria files under components[].detail."""
+    # Shape written by rewardkit.run 0.2.1 for two files in `quality/`.
+    found = ra_metrics.criterion_scores(
+        {
+            "quality": {
+                "kind": "group",
+                "score": 0.75,
+                "aggregation": "weighted-mean",
+                "components": [
+                    {"name": "content", "weight": 1.0, "detail": {"score": 1.0, "kind": "programmatic",
+                     "criteria": [{"name": "file_contains:a.txt", "value": 1.0}]}},
+                    {"name": "files", "weight": 1.0, "detail": {"score": 0.5, "kind": "programmatic",
+                     "criteria": [{"name": "file_exists:missing.txt", "value": 0.0}]}},
+                ],
+            }
+        }
+    )
+    assert [(row["dimension"], row["criterion_id"]) for row in found] == [
+        ("quality", "file_contains:a.txt"),
+        ("quality", "file_exists:missing.txt"),
+    ]

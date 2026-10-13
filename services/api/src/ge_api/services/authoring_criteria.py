@@ -463,6 +463,9 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
 
 
 def _aggregation(value: object) -> Aggregation:
+    # RewardKit 0.2 spells aggregations in kebab case and still accepts snake case.
+    if isinstance(value, str):
+        value = value.replace("-", "_")
     if value not in _AGGREGATIONS:
         raise ValueError("reward aggregation is invalid")
     return cast(Aggregation, value)
