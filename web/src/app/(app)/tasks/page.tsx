@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { DraftCard } from "@/components/draft-delete";
 import { TaskDeleteMenu } from "@/components/task-delete";
 import {
   CustomBenchmarkForm,
@@ -498,22 +499,7 @@ function IdentityTasksPage({
           </div>
           <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
             {drafts.data.map((draft) => (
-              <li key={draft.draftId}>
-                <Link
-                  href={`/tasks/drafts/${draft.draftId}`}
-                  className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
-                >
-                  <span className="font-mono text-[12px] text-faint">
-                    {draft.org}/
-                  </span>
-                  <span className="font-mono text-[12.5px] font-medium">
-                    {draft.name}
-                  </span>
-                  <span className="ml-2 font-mono text-[10.5px] text-faint">
-                    {draft.state} · {formatRelative(draft.updatedAt)}
-                  </span>
-                </Link>
-              </li>
+              <DraftCard key={draft.draftId} draft={draft} canDelete={capabilities.canWrite} />
             ))}
           </ul>
         </section>

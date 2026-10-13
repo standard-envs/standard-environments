@@ -1,0 +1,124 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as authoringApi from "@/data/authoring-client";
+import type { DraftDeletionPreview, DraftListEntry } from "@/data/authoring-client";
+import { queryKeys } from "@/data/hooks";
+
+import { DraftCard } from "./draft-delete";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** A draft as `GET /drafts` lists it after the client maps it. */
+const DRAFT: DraftListEntry = {
+  draftId: "5f0c2a41-2b8e-4c39-9d1e-3c1f6e2a7b90",
+  org: "acme",
+  name: "triage",
+  state: "draft",
+  updatedAt: "2026-10-12T12:00:00Z",
+};
+
+/** A preview shaped like `POST /drafts/{id}/delete/preview`. */
+function preview(overrides: Partial<DraftDeletionPreview> = {}): DraftDeletionPreview {
+  return {
+    preview_token: "draft-token",
+    expires_at: "2026-10-12T12:05:00Z",
+    deletable: 3,
+    later: 0,
+    still_running: 0,
+    held_back: 0,
+    revisions: 2,
+    published_versions: ["acme/triage v1"],
+    ...overrides,
+  };
+}
+
+/** Renders one draft card under a query client the delete rereads through. */
+function renderCard(canDelete = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const reread = vi.spyOn(client, "invalidateQueries");
+  render(
+    <QueryClientProvider client={client}>
+      <ul>
+        <DraftCard draft={DRAFT} canDelete={canDelete} />
+      </ul>
+    </QueryClientProvider>,
+  );
+  return { client, reread };
+}
+
+/** Opens the card's menu and picks Delete draft…. */
+async function openDelete(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Actions for acme/triage" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete draft…" }));
+}
+
+it("deletes a draft from its card, naming its revisions, runs and published versions", async () => {
+  vi.spyOn(authoringApi, "previewDraftDeletion").mockResolvedValueOnce(preview());
+  const remove = vi.spyOn(authoringApi, "deleteDraft").mockResolvedValueOnce({
+    deleted_job_ids: ["a", "b", "c"],
+    failed_job_ids: [],
+    remaining: 0,
+    outcome: "deleted",
+  });
+  const user = userEvent.setup();
+  const { client, reread } = renderCard();
+  client.setQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"), { seeded: true });
+
+  await openDelete(user);
+  expect(
+    await screen.findByText(/Delete acme\/triage with 2 revisions and 3 runs, and its private acme\/triage v1/),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete draft" }));
+
+  expect(remove).toHaveBeenCalledWith(DRAFT.draftId, "draft-token");
+  await waitFor(() => expect(reread).toHaveBeenCalledWith({ queryKey: ["drafts"] }));
+  // The workbench's reads of the gone draft would answer 404, so they go.
+  expect(client.getQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"))).toBeUndefined();
+});
+
+it("keeps the draft and says what is left when runs remain", async () => {
+  vi.spyOn(authoringApi, "previewDraftDeletion").mockResolvedValueOnce(preview({ still_running: 1 }));
+  vi.spyOn(authoringApi, "deleteDraft").mockResolvedValueOnce({
+    deleted_job_ids: ["a"],
+    failed_job_ids: [],
+    remaining: 1,
+    outcome: "kept",
+  });
+  const user = userEvent.setup();
+  renderCard();
+
+  await openDelete(user);
+  await user.click(await screen.findByRole("button", { name: "Delete draft" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "1 run still to remove; the draft stays until then. Delete again once they finish.",
+  );
+});
+
+it("shows a refused preview's reason beside the card", async () => {
+  vi.spyOn(authoringApi, "previewDraftDeletion").mockRejectedValueOnce(
+    new Error("draft acme/triage has a submission in review; withdraw it or wait for the review first"),
+  );
+  const user = userEvent.setup();
+  renderCard();
+
+  await openDelete(user);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("has a submission in review");
+});
+
+it("offers no menu to someone who cannot write", () => {
+  renderCard(false);
+
+  expect(screen.queryByRole("button", { name: "Actions for acme/triage" })).toBeNull();
+  expect(screen.getByRole("link", { name: /triage/ })).toHaveAttribute(
+    "href",
+    `/tasks/drafts/${DRAFT.draftId}`,
+  );
+});
