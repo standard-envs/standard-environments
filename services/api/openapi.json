@@ -4538,6 +4538,16 @@
             ],
             "title": "Output Tokens"
           },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retry_rate": {
             "title": "Retry Rate",
             "type": "number"
@@ -5690,6 +5700,16 @@
             "minimum": 0.0,
             "title": "Older Version Task Count",
             "type": "integer"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "round_id": {
             "anyOf": [
@@ -14151,6 +14171,135 @@
         "title": "RetainedGradingRead",
         "type": "object"
       },
+      "RetainedMetricsRead": {
+        "description": "Known agent usage and price estimates, with expected trajectory coverage.",
+        "properties": {
+          "cached_tokens_covered_trajectories": {
+            "default": 0,
+            "title": "Cached Tokens Covered Trajectories",
+            "type": "integer"
+          },
+          "completion_tokens_covered_trajectories": {
+            "default": 0,
+            "title": "Completion Tokens Covered Trajectories",
+            "type": "integer"
+          },
+          "cost_usd_covered_trajectories": {
+            "default": 0,
+            "title": "Cost Usd Covered Trajectories",
+            "type": "integer"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "estimated_trajectories": {
+            "default": 0,
+            "title": "Estimated Trajectories",
+            "type": "integer"
+          },
+          "known_cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Cached Tokens"
+          },
+          "known_completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Completion Tokens"
+          },
+          "known_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Cost Usd"
+          },
+          "known_prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Prompt Tokens"
+          },
+          "missing_trajectory_inventory": {
+            "default": false,
+            "title": "Missing Trajectory Inventory",
+            "type": "boolean"
+          },
+          "observed_trajectories": {
+            "minimum": 0.0,
+            "title": "Observed Trajectories",
+            "type": "integer"
+          },
+          "pricing_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Basis"
+          },
+          "prompt_tokens_covered_trajectories": {
+            "default": 0,
+            "title": "Prompt Tokens Covered Trajectories",
+            "type": "integer"
+          },
+          "recorded_cost_scope": {
+            "anyOf": [
+              {
+                "const": "job",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Cost Scope"
+          },
+          "total_trajectories": {
+            "minimum": 0.0,
+            "title": "Total Trajectories",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_trajectories",
+          "observed_trajectories"
+        ],
+        "title": "RetainedMetricsRead",
+        "type": "object"
+      },
       "ReviewCommentIn": {
         "description": "Feedback anchored where the problem is.\n\n`anchor` is a path inside the bundle (`tests/reward.toml`) or a criterion\nid, so the workbench can render the comment next to the thing it is about.",
         "properties": {
@@ -15917,6 +16066,7 @@
         "type": "object"
       },
       "RunGroupRead": {
+        "description": "Run-group configuration, execution progress and retained usage coverage.",
         "properties": {
           "attempts": {
             "$ref": "#/components/schemas/RunGroupAttemptsRead"
@@ -16062,6 +16212,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RunGroupQuotaPacedRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
               },
               {
                 "type": "null"
@@ -17134,6 +17294,16 @@
               }
             ],
             "title": "Replaced By Job Status"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retry_of_job_id": {
             "anyOf": [
@@ -20961,6 +21131,16 @@
             ],
             "title": "Resolved Model Name"
           },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reward": {
             "anyOf": [
               {
@@ -21564,6 +21744,16 @@
               }
             ],
             "title": "Resolved Model Name"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reward": {
             "anyOf": [

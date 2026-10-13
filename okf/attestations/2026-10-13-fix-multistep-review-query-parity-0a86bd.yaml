@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T11:50:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read only retained provider and Run-group read cost sections against the shared coverage reducer, page-scoped Trial aggregate join, optional reader provider projection and existing query/worker regression assertions. No other submission sections or production migration state re-verified."
+  details: "The group fallback shares its existing retained-job read and the one/three-group tests preserve their nine-query ceiling and single target statement. Absent provider evidence creates no new raw metadata key; recorded providers remain available. Both full-gate failures reproduce fresh, two strengthened query cases fail before,385 related Python cases pass after, Ruff format/check,mypy4 and OpenAPI consistency pass."

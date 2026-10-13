@@ -906,3 +906,18 @@ describe("TaskInspector run affordance", () => {
     expect(run.closest("a")).toHaveAttribute("href", `/tasks/${TASK_ID}`);
   });
 });
+
+
+it.each(["standard", "hero"])("shows retained partial estimates in the %s inspector", async (view) => {
+  vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+  vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  const fixture = runs();
+  const items = [...fixture.items];
+  items[0] = { ...items[0], costUsd: null, retainedMetrics: { total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.5, estimated_trajectories: 6, known_prompt_tokens: null, prompt_tokens_covered_trajectories: 0, known_cached_tokens: null, cached_tokens_covered_trajectories: 0, known_completion_tokens: null, completion_tokens_covered_trajectories: 0, known_cost_usd: null, cost_usd_covered_trajectories: 0, pricing_basis: "Frozen catalog token rates" } };
+  vi.mocked(datasetApi.fetchTaskRuns).mockResolvedValue({ ...fixture, items });
+  if (view === "hero") {
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+  } else renderInspector();
+  expect(await screen.findByText("$0.5000 estimated · partial (6/8 trajectories)")).toBeVisible();
+});

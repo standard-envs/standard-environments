@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T11:05:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read only retained metrics, pricing, step playback and inventory sections against extracted reader/Job helpers, trajectory_metrics, retained_metrics, runs/run_groups, trial_artifacts, shared client schema and test database guard. Unrelated submission, console and production migration sections were not re-read."
+  details: "Retained provider and per-call cache writes supply exact-model estimates; partial Job summaries retain Trial evidence. Individual, aggregate and legacy token counters remain within signed64-bit bounds. Sealed steps override incomplete live roots; local/stored inventories and manifest sessions stream before caps. Cached evidence survives client parsing. Only autovacuum workers cease impersonating another test run. Baseline17Python and1web failures plus3supplemental guard/legacy failures; fixed337Python and9schema/4fixture web checks pass, Ruff/mypy9/tsc/ESLint/OpenAPI clean. Mechanical reader/Job extraction preserves public aliases and existing grade/cost assertions."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T11:05:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read only retained metrics, pricing, step playback and inventory sections against extracted reader/Job helpers, trajectory_metrics, retained_metrics, runs/run_groups, trial_artifacts, shared client schema and test database guard. Unrelated submission, console and production migration sections were not re-read."
+  details: "Retained provider and per-call cache writes supply exact-model estimates; partial Job summaries retain Trial evidence. Individual, aggregate and legacy token counters remain within signed64-bit bounds. Sealed steps override incomplete live roots; local/stored inventories and manifest sessions stream before caps. Cached evidence survives client parsing. Only autovacuum workers cease impersonating another test run. Baseline17Python and1web failures plus3supplemental guard/legacy failures; fixed337Python and9schema/4fixture web checks pass, Ruff/mypy9/tsc/ESLint/OpenAPI clean. Mechanical reader/Job extraction preserves public aliases and existing grade/cost assertions."

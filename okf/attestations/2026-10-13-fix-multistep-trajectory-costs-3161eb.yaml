@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T02:52:48Z"
+  kind: reread
+  status: pass
+  method: "Read the retained reasoning/cost, source-agent metrics, round metrics, and artifact playback sections against the changed collector, estimator, queries, and clients; unrelated sections were not re-read."
+  details: "Expected step coverage, frozen DB token estimates, source-agent regrade metrics, group deduplication, and step artifact playback are now reported separately from complete recorded totals."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T02:52:48Z"
+  kind: reread
+  status: pass
+  method: "Read the retained reasoning/cost, source-agent metrics, round metrics, and artifact playback sections against the changed collector, estimator, queries, and clients; unrelated sections were not re-read."
+  details: "Expected step coverage, frozen DB token estimates, source-agent regrade metrics, group deduplication, and step artifact playback are now reported separately from complete recorded totals."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T02:52:48Z"
+  kind: reread
+  status: pass
+  method: "Read the retained reasoning/cost, source-agent metrics, round metrics, and artifact playback sections against the changed collector, estimator, queries, and clients; unrelated sections were not re-read."
+  details: "Expected step coverage, frozen DB token estimates, source-agent regrade metrics, group deduplication, and step artifact playback are now reported separately from complete recorded totals."

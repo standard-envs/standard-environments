@@ -1,12 +1,14 @@
 "use client";
 
+import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
-import { cn, formatDuration, formatUsd } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
@@ -30,7 +32,12 @@ const TIER_LABEL = {
   raw: "raw floor",
 } as const;
 
-function formatTokens(value: number | null, label: string) {
+/** Preserve known input and output subtotals when their complete scalar is absent. */
+function formatTokens(value: number | null, label: string, retainedMetrics: Transcript["retainedMetrics"]) {
+  if (label === "input" || label === "output") {
+    const display = retainedTokenLabel(value, retainedMetrics, label === "input" ? "prompt" : "completion");
+    return display === "—" ? null : `${display} ${label}`;
+  }
   return value === null ? null : `${value.toLocaleString()} ${label}`;
 }
 
@@ -328,7 +335,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           </>
         ) : null}
         {Object.entries(transcript.tokens).map(([label, value]) => {
-          const display = formatTokens(value, label);
+          const display = formatTokens(value, label, transcript.retainedMetrics);
           return display ? (
             <span key={label} className="text-faint">
               {display}
@@ -336,11 +343,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           ) : null;
         })}
         <Sep />
-        {transcript.costUsd === null ? (
-          <span>cost not retained</span>
-        ) : (
-          <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
-        )}
+        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}{running && transcript.costUsd !== null ? " estimated" : ""}</span>
         {transcript.costMeasurementSource ? (
           <span className="text-faint">
             {COST_SOURCE_LABEL[transcript.costMeasurementSource]}

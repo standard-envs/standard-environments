@@ -49,19 +49,15 @@ import hmac
 import json
 import logging
 import math
-import os
-import re
-import stat
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
-from typing import Any, TextIO, cast
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,7 +81,6 @@ from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     RETAINED_REASONING_EFFORTS_KEY,
     evaluation_config,
-    explicit_reasoning_effort,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
 )
@@ -96,6 +91,88 @@ from ge_api.services.evaluation_config_lineage import (
     route_model_parameters,
     source_agent_quantization,
 )
+from ge_api.services.retained_agent_metadata import (
+    _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _MAX_RETAINED_SESSION_FILES as _MAX_RETAINED_SESSION_FILES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _MAX_RETAINED_STEP_ENTRIES as _MAX_RETAINED_STEP_ENTRIES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _agent_directories as _agent_directories,
+)
+from ge_api.services.retained_agent_metadata import (
+    _atif_document as _atif_document,
+)
+from ge_api.services.retained_agent_metadata import (
+    _atif_documents as _atif_documents,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_agent_metadata as _collect_agent_metadata,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_reasoning_efforts as _collect_reasoning_efforts,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_retained_agent_evidence as _collect_retained_agent_evidence,
+)
+from ge_api.services.retained_agent_metadata import (
+    _consistent_trajectory_agent as _consistent_trajectory_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    _reported_agent as _reported_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    _resolved_model_name as _resolved_model_name,
+)
+from ge_api.services.retained_agent_metadata import (
+    _RetainedSessionBudget as _RetainedSessionBudget,
+)
+from ge_api.services.retained_agent_metadata import (
+    _session_metrics as _session_metrics,
+)
+from ge_api.services.retained_agent_metadata import (
+    _step_entries as _step_entries,
+)
+from ge_api.services.retained_agent_metadata import (
+    _trajectory_agent as _trajectory_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    atif_count as atif_count,
+)
+from ge_api.services.retained_agent_metadata import (
+    atif_number as atif_number,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_atif_final_metrics as collect_atif_final_metrics,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_reasoning_efforts as collect_reasoning_efforts,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_retained_agent_metadata as collect_retained_agent_metadata,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_retained_agent_metrics as collect_retained_agent_metrics,
+)
+from ge_api.services.retained_job_metrics import (
+    _harbor_cost_evidence as _harbor_cost_evidence,
+)
+from ge_api.services.retained_job_metrics import (
+    _token_cost_totals as _token_cost_totals,
+)
+from ge_api.services.retained_job_metrics import (
+    copied_harness_estimate_cost,
+    harbor_inventory_matches,
+    project_retained_job_metrics,
+)
+from ge_api.services.retained_metrics import (
+    RetainedPricingCache,
+    combine_trial_summaries,
+    estimate_retained_cost,
+)
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.transcript_projection import record_projection
 from ge_api.services.trial_artifacts import (
@@ -104,6 +181,7 @@ from ge_api.services.trial_artifacts import (
     projection_eligible,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -159,6 +237,13 @@ from ge_core.harbor.reward_errors import (
     invalid_reward_errors,
     normalize_reward_error_kind,
 )
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    complete_metrics,
+    cost_is_estimated,
+    harness_estimate_total,
+    with_recorded_job_cost,
+)
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
     InvalidVerifierDetails,
@@ -182,10 +267,6 @@ from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
-_MAX_ATIF_BYTES = 64 * 1024 * 1024
-_MAX_RETAINED_SESSION_FILES = 1024
-_MAX_RETAINED_SESSION_ENTRIES = 4096
-_MAX_RETAINED_STEP_ENTRIES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -298,15 +379,6 @@ def _reads_verifier_files(
     )
 
 
-@dataclass(slots=True)
-class _RetainedSessionBudget:
-    """Session-object reads remaining across one ingestion's metadata projection."""
-
-    remaining_files: int
-    remaining_bytes: int
-    remaining_entries: int = _MAX_RETAINED_SESSION_ENTRIES
-
-
 @dataclass(frozen=True, slots=True)
 class _TrialEvidence:
     """Platform-created candidate data that cannot arrive in Harbor mappings."""
@@ -317,6 +389,7 @@ class _TrialEvidence:
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
     atif_final_metrics: Mapping[str, Any] | None = None
+    retained_metrics: Mapping[str, Any] | None = None
     reasoning_efforts: tuple[str, ...] = ()
     #: The CLI's own resolved model name from `trajectory.json` (191).
     resolved_model_name: str | None = None
@@ -507,9 +580,7 @@ def _read_trial_results(
             trial_ids=trial_ids,
         )
     candidates: list[_TrialCandidate] = []
-    session_budget = _RetainedSessionBudget(
-        _MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES
-    )
+    session_budget = _RetainedSessionBudget.create()
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
         digest = _read_lock_digest(result_path.parent / "lock.json")
@@ -518,6 +589,7 @@ def _read_trial_results(
         reward_errors = None
         reward_details = None
         atif_final_metrics = None
+        retained_metrics = None
         reasoning_efforts: tuple[str, ...] = ()
         resolved_model_name = None
         reported_agent = None
@@ -544,17 +616,6 @@ def _read_trial_results(
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
-            atif_final_metrics, reasoning_efforts = collect_retained_agent_metadata(
-                agent_trial or result_path.parent, session_budget=session_budget
-            )
-            trajectory_agent = _trajectory_agent(result_path.parent)
-            resolved_model_name = _resolved_model_name(trajectory_agent)
-            # A batch grader trial's trajectory is not the agent CLI's own.
-            reported_agent = _reported_agent(
-                _trajectory_agent(agent_trial)
-                if agent_trial is not None
-                else trajectory_agent
-            )
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -578,6 +639,18 @@ def _read_trial_results(
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+        if verifier_files or (agent_record is not None and agent_trial is not None):
+            retained_metrics, reasoning_efforts, trajectory_agent = (
+                _collect_retained_agent_evidence(
+                    agent_trial or result_path.parent, session_budget=session_budget
+                )
+            )
+            atif_final_metrics = (
+                complete_metrics(retained_metrics) if retained_metrics else None
+            )
+            resolved_model_name = _resolved_model_name(trajectory_agent)
+            # A batch grader trial's trajectory is not the agent CLI's own.
+            reported_agent = _reported_agent(trajectory_agent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -588,6 +661,7 @@ def _read_trial_results(
                     reward_details_present=verifier_files,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
+                    retained_metrics=retained_metrics,
                     reasoning_efforts=reasoning_efforts,
                     resolved_model_name=resolved_model_name,
                     reported_agent_name=reported_agent[0] if reported_agent else None,
@@ -742,300 +816,11 @@ def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None
     return trial_dir, None
 
 
-def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
-    """Stream immediate step entries without glob's unbounded sorting."""
-    steps = trial_dir / "steps"
-    if isinstance(steps, ManifestPath):
-        if steps.is_dir():
-            yield from steps.iterdir_unordered()
-        return
-    assert isinstance(steps, Path)
-    try:
-        with os.scandir(steps) as entries:
-            for disk_entry in entries:
-                yield steps / disk_entry.name
-    except (FileNotFoundError, NotADirectoryError):
-        return
-
-
-def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
-    """Bound the inventory before selecting a root summary or step agents."""
-    try:
-        entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
-    except OSError:
-        return []
-    if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
-        return []
-    root = trial_dir / "agent"
-    if (root / "trajectory.json").is_file():
-        return [root]
-    return [path / "agent" for path in sorted(entries) if path.is_dir()]
-
-
-# The companion PR897 extracts these readers into retained_agent_metadata.py.
-# Keep this parent fix scoped to reader behavior so the stacked extraction stays intact.
-def _session_children(directory: TaskPath) -> Generator[TaskPath, None, None]:
-    """Stream indexed or local children without following local directory symlinks."""
-    if isinstance(directory, ManifestPath):
-        if directory.is_dir():
-            yield from directory.iterdir_unordered()
-        return
-    assert isinstance(directory, Path)
-    if directory.is_symlink():
-        return
-    try:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                yield directory / entry.name
-    except OSError:
-        return
-
-
-def _retained_session_paths(
-    agent_dir: TaskPath, budget: _RetainedSessionBudget
-) -> Iterator[TaskPath]:
-    """Charge every visited session entry against the shared ingestion budget."""
-    pending = [_session_children(agent_dir / "sessions")]
-    try:
-        while pending and budget.remaining_entries:
-            child = next(pending[-1], None)
-            if child is None:
-                pending.pop()
-                continue
-            budget.remaining_entries -= 1
-            if isinstance(child, Path) and child.is_symlink():
-                continue
-            if child.is_dir():
-                pending.append(_session_children(child))
-            elif child.name.endswith(".jsonl"):
-                yield child
-    finally:
-        for entries in pending:
-            entries.close()
-
-
-@contextmanager
-def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
-    """Reject local special files and symlinks without blocking on a raced FIFO."""
-    if isinstance(path, ManifestPath):
-        with path.open(encoding="utf-8") as stream:
-            yield stream
-        return
-    assert isinstance(path, Path)
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(descriptor, encoding="utf-8") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise OSError("retained session is not a regular file")
-        yield stream
-
-
-def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
-    """Read one bounded retained trajectory without trusting its shape."""
-    path = agent_dir / "trajectory.json"
-    try:
-        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
-            return None
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None
-    return document if isinstance(document, Mapping) else None
-
-
-def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
-    """Bound all retained step trajectories before parsing any of their payloads."""
-    remaining = _MAX_ATIF_BYTES
-    for agent in agents:
-        path = agent / "trajectory.json"
-        try:
-            if path.is_file():
-                remaining -= path.stat().st_size
-        except OSError:
-            continue
-        if remaining < 0:
-            yield from (None for _agent in agents)
-            return
-    for agent in agents:
-        yield _atif_document(agent)
-
-
-def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
-    """Sum a metric only when every retained agent step supplies a valid total."""
-    agents = _agent_directories(trial_dir)
-    if not agents:
-        return None
-    metrics = [
-        (document or {}).get("final_metrics") for document in _atif_documents(agents)
-    ]
-    return _collect_atif_final_metrics(trial_dir, agents, metrics)
-
-
-def _collect_atif_final_metrics(
-    trial_dir: TaskPath, agents: list[TaskPath], metrics: list[Any]
-) -> dict[str, Any] | None:
-    """Aggregate already-read final metrics without retaining whole trajectories."""
-    if not agents:
-        return None
-    # A root summary is authoritative; _merge_atif_metrics validates its fields.
-    # Step totals need validation before summing so one invalid step stays unknown.
-    if len(agents) == 1 and agents[0] == trial_dir / "agent":
-        return dict(metrics[0]) if isinstance(metrics[0], Mapping) else None
-    totals: dict[str, Any] = {}
-    for field in (
-        "total_cost_usd",
-        "total_prompt_tokens",
-        "total_cached_tokens",
-        "total_completion_tokens",
-    ):
-        read = atif_number if field == "total_cost_usd" else atif_count
-        values = [
-            read(value, field) if isinstance(value, Mapping) else None
-            for value in metrics
-        ]
-        if all(value is not None for value in values):
-            totals[field] = sum(value for value in values if value is not None)
-    return totals or None
-
-
-def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
-    """Read explicit ATIF effort or Codex turn-context effort, never a default."""
-    agents = _agent_directories(trial_dir)
-    return _collect_reasoning_efforts(agents, _atif_documents(agents))
-
-
-def collect_retained_agent_metadata(
-    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
-) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
-    """Read each bounded trajectory once for ingestion's metrics and effort."""
-    agents = _agent_directories(trial_dir)
-    metrics: list[Any] = []
-
-    def documents() -> Iterator[Mapping[str, Any] | None]:
-        """Keep only metrics after the effort reader consumes each document."""
-        for document in _atif_documents(agents):
-            metrics.append((document or {}).get("final_metrics"))
-            yield document
-
-    efforts = _collect_reasoning_efforts(
-        agents, documents(), session_budget=session_budget
-    )
-    return _collect_atif_final_metrics(trial_dir, agents, metrics), efforts
-
-
-def _collect_reasoning_efforts(
-    agents: list[TaskPath],
-    documents: Iterable[Mapping[str, Any] | None],
-    *,
-    session_budget: _RetainedSessionBudget | None = None,
-) -> tuple[str, ...]:
-    """Read explicit effort from parsed trajectories and bounded Codex sessions."""
-    efforts: set[str] = set()
-    budget = (
-        session_budget
-        if session_budget is not None
-        else _RetainedSessionBudget(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
-    )
-    for agent_dir, document in zip(agents, documents, strict=True):
-        agent = (document or {}).get("agent")
-        if not isinstance(agent, Mapping):
-            continue
-        extra = agent.get("extra")
-        effort = extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
-        accepted = explicit_reasoning_effort(harness=agent.get("name"), value=effort)
-        if accepted is not None:
-            efforts.add(accepted)
-        if agent.get("name") != "codex":
-            continue
-        if budget.remaining_files == 0 or budget.remaining_bytes == 0:
-            continue
-        paths = list(
-            islice(
-                _retained_session_paths(agent_dir, budget), budget.remaining_files + 1
-            )
-        )
-        if len(paths) > budget.remaining_files:
-            budget.remaining_files = 0
-            continue
-        budget.remaining_files -= len(paths)
-        for path in sorted(paths):
-            try:
-                size = path.stat().st_size
-                if size > budget.remaining_bytes:
-                    budget.remaining_bytes = 0
-                    break
-                budget.remaining_bytes -= size
-                with _open_retained_session(path) as session:
-                    for line in session:
-                        try:
-                            event = json.loads(line)
-                        except (ValueError, RecursionError):
-                            continue
-                        if (
-                            not isinstance(event, Mapping)
-                            or event.get("type") != "turn_context"
-                        ):
-                            continue
-                        payload = event.get("payload")
-                        value = (
-                            payload.get("effort")
-                            if isinstance(payload, Mapping)
-                            else None
-                        )
-                        accepted = explicit_reasoning_effort(
-                            harness="codex", value=value
-                        )
-                        if accepted is not None:
-                            efforts.add(accepted)
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-                continue
-    return tuple(sorted(efforts))
-
-
-#: A model id as CLIs print them; bounded so a hostile trajectory cannot
-#: persist megabytes through this column (Codex, PR 262).
-_RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
-
-
 def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | None:
     """Drop a sidecar value the run-credential scrubber would alter (Codex, PR 262)."""
     if value is None or scrub(value) != value:
         return None
     return value
-
-
-def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
-    """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
-    path = trial_dir / "agent" / "trajectory.json"
-    try:
-        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
-            return None
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None
-    if not isinstance(document, Mapping):
-        return None
-    agent = document.get("agent")
-    return agent if isinstance(agent, Mapping) else None
-
-
-def _reported_agent(agent: Mapping[str, Any] | None) -> tuple[str, str] | None:
-    """The trajectory's ``(agent.name, agent.version)``; ingest binds the name."""
-    if agent is None:
-        return None
-    name, version = agent.get("name"), agent.get("version")
-    if not isinstance(name, str) or not isinstance(version, str) or len(version) > 64:
-        return None
-    return name, version
-
-
-def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
-    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
-    model it actually ran, distinct from the requested alias in `ModelInfo`."""
-    if agent is None:
-        return None
-    name = agent.get("model_name")
-    if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
-        return None
-    return name if shape_scrub(name) == name else None
 
 
 def _read_lock_digest(lock_path: TaskPath) -> str | None:
@@ -1061,14 +846,11 @@ async def _receipt_replay_outcome(
     candidates: list[_TrialCandidate],
     n_unreadable: int,
     scrub: Callable[[str], str],
+    model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, Any] | None = None,
 ) -> IngestSummary | None:
-    """Return a no-write terminal outcome for canonical replay or conflict.
-
-    Receipt identity is a private typed value from deep reconciliation. Raw
-    mappings cannot select this policy. Exact replay returns existing counts
-    without touching rows or timestamps; any changed receipt-bound payload
-    reports one fixed conflict and leaves the prior transaction intact.
-    """
+    """Validate receipt identity before backfilling derived usage.
+    Conflicts preserve rows; matching receipts preserve grades, costs and timestamps."""
     protected = [
         candidate
         for candidate in candidates
@@ -1090,12 +872,17 @@ async def _receipt_replay_outcome(
     elif job_replay_hmac is not None and isinstance(job_payload, Mapping):
         bootstrap_payload = dict(job_payload)
         bootstrap_payload.pop(_EVIDENCE_JOB_HMAC, None)
-        job_conflict = stored_job_payload != bootstrap_payload
+        stored_projection = dict(stored_job_payload)
+        stored_projection.pop(RETAINED_METRICS_KEY, None)
+        job_conflict = stored_projection != bootstrap_payload
         if not job_conflict:
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
             # the already-scrubbed projection prevents this repair from storing
             # bytes hidden by a changed credential set.
-            existing_job.harbor_payload = dict(job_payload)
+            existing_job.harbor_payload = {
+                **existing_job.harbor_payload,
+                _EVIDENCE_JOB_HMAC: job_replay_hmac,
+            }
     else:
         # Conflict evidence has no replay authenticator. The stored platform HMAC
         # keeps this fail-closed without comparing current raw credential bytes.
@@ -1190,6 +977,9 @@ async def _receipt_replay_outcome(
             n_unreadable=n_unreadable,
             quarantined=tuple(conflicts),
         )
+    await _backfill_replayed_usage(
+        session, existing_job, protected, model_catalogs, catalog_cache
+    )
     reward_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(TrialReward)
@@ -1207,6 +997,77 @@ async def _receipt_replay_outcome(
         n_cost_records=int(cost_count or 0),
         n_unreadable=n_unreadable,
     )
+
+
+async def _backfill_replayed_usage(
+    session: AsyncSession,
+    job: Job,
+    candidates: list[_TrialCandidate],
+    catalogs: ModelCatalogService | None,
+    catalog_cache: dict[str, Any] | None,
+) -> None:
+    """Backfill derived usage after receipt validation; preserve grades and costs."""
+    changed = False
+    submission = await session.get(JobSubmission, job.job_id)
+    pricing_job_id = (
+        submission.source_agent_job_id if submission else None
+    ) or job.job_id
+    for candidate in candidates:
+        retained = candidate.evidence.retained_metrics
+        if retained is None or not isinstance(candidate.result, dict):
+            continue
+        trial = await session.get(Trial, _uuid(candidate.result.get("id")))
+        if trial is None or RETAINED_METRICS_KEY in trial.harbor_payload:
+            continue
+        summary = await estimate_retained_cost(
+            session,
+            pricing_job_id,
+            trial.agent_name or "",
+            trial.model_name,
+            retained,
+            catalogs=catalogs,
+            catalog_cache=catalog_cache,
+            provider=trial.model_provider,
+        )
+        payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        if candidate.evidence.reasoning_efforts:
+            payload[RETAINED_REASONING_EFFORTS_KEY] = list(
+                candidate.evidence.reasoning_efforts
+            )
+        trial.harbor_payload = payload
+        changed = True
+    if not changed:
+        return
+    await session.flush()
+    summaries = list(
+        await session.scalars(
+            sa.select(Trial.harbor_payload[RETAINED_METRICS_KEY]).where(
+                Trial.job_id == job.job_id
+            )
+        )
+    )
+    summary = combine_trial_summaries(summaries, job.n_total_trials)
+    stats = job.harbor_payload.get("stats")
+    gateway = job.harbor_payload.get(GATEWAY_USAGE_KEY)
+    reported_cost = (
+        atif_number(stats, "cost_usd") if isinstance(stats, Mapping) else None
+    )
+    gateway_cost = (
+        atif_number(gateway, "spend_usd") if isinstance(gateway, Mapping) else None
+    )
+    copied_estimate = (
+        job.cost_usd is not None
+        and reported_cost is not None
+        and not gateway_cost
+        and math.isclose(job.cost_usd, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
+        and copied_harness_estimate_cost(
+            reported_cost, candidates, job.n_total_trials or 0
+        )
+    )
+    if job.cost_usd is not None and job.cost_usd > 0 and not copied_estimate:
+        summary = with_recorded_job_cost(summary, job.cost_usd)
+    if summary is not None:
+        job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
 
 
 async def ingest_job_result(
@@ -1230,6 +1091,8 @@ async def ingest_job_result(
     gateway_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
+    model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, Any] | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -1306,6 +1169,8 @@ async def ingest_job_result(
         # Raw `_ge_*` input was stripped before authentication. Only this
         # platform-created, per-receipt keyed identity can select replay policy.
         payload[_EVIDENCE_JOB_HMAC] = replay_job_hmac
+    if catalog_cache is None:
+        catalog_cache = RetainedPricingCache()
     replay_outcome = await _receipt_replay_outcome(
         session,
         job_id=job_id,
@@ -1314,6 +1179,8 @@ async def ingest_job_result(
         candidates=trial_candidates,
         n_unreadable=n_unreadable,
         scrub=scrub,
+        model_catalogs=model_catalogs,
+        catalog_cache=catalog_cache,
     )
     if replay_outcome is not None:
         return replay_outcome
@@ -1342,6 +1209,38 @@ async def ingest_job_result(
     for column in _JOB_STAT_COLUMNS:
         if stats.get(column) is not None:
             values[column] = stats[column]
+
+    previous_job = (
+        await session.execute(
+            sa.select(
+                Job.cost_usd,
+                Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
+                Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
+                    "gateway_cost"
+                ),
+            ).where(Job.job_id == job_id)
+        )
+    ).one_or_none()
+    previous_cost = (
+        atif_number({"cost": previous_job.cost_usd}, "cost") if previous_job else None
+    )
+    previous_reported_cost = (
+        atif_number({"cost": previous_job.reported_cost}, "cost")
+        if previous_job
+        else None
+    )
+    previous_gateway_cost = (
+        atif_number({"cost": previous_job.gateway_cost}, "cost")
+        if previous_job
+        else None
+    )
+    reported_cost = atif_number(values, "cost_usd")
+    if (
+        previous_cost is not None
+        and previous_cost > 0
+        and (reported_cost is None or reported_cost < previous_cost)
+    ):
+        values["cost_usd"] = previous_cost
 
     await session.execute(
         pg_insert(Job)
@@ -1475,6 +1374,10 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
+    harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
+    ingestion_context = _TrialIngestionContext(
+        model_catalogs, catalog_cache, harbor_replay_costs
+    )
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -1502,6 +1405,7 @@ async def ingest_job_result(
                     or slot_task_id,
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
+                    _context=ingestion_context,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
@@ -1532,6 +1436,22 @@ async def ingest_job_result(
         n_rewards += rewards
         n_costs += int(costed)
 
+    await project_retained_job_metrics(
+        session,
+        job_id,
+        n_trials=n_trials,
+        expected_trials=values["n_total_trials"],
+        n_unreadable=n_unreadable,
+        quarantined=quarantined,
+        payload=payload,
+        trial_candidates=trial_candidates,
+        reported_cost=reported_cost,
+        previous_cost=previous_cost,
+        previous_reported_cost=previous_reported_cost,
+        previous_gateway_cost=previous_gateway_cost,
+        gateway_usage=gateway_usage,
+        harbor_replay_costs=harbor_replay_costs,
+    )
     await session.flush()
     return IngestSummary(
         job_id=job_id,
@@ -1570,6 +1490,15 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
 
 
+@dataclass(slots=True)
+class _TrialIngestionContext:
+    """Shared pricing inputs and cost reconciliation state for one job ingestion."""
+
+    catalogs: ModelCatalogService | None = None
+    catalog_cache: dict[str, Any] | None = None
+    harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -1584,6 +1513,7 @@ async def ingest_trial_result(
     _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
+    _context: _TrialIngestionContext | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
@@ -1608,6 +1538,7 @@ async def ingest_trial_result(
     # Disabling digest resolution keeps the lock digest without a Task join
     # for a non-Task execution subject.
     effective_source = _credential_source(credential_source)
+    context = _context or _TrialIngestionContext()
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
     trial_result = cast(dict[str, Any], strip_reserved_fields(trial_result))
@@ -1781,7 +1712,16 @@ async def ingest_trial_result(
             )
         )
 
-    n_input, n_cache, n_output, cost = _token_cost_totals(scrubbed_trial)
+    usage_record = (
+        dict(evidence.agent_record)
+        if evidence.agent_record is not None
+        else scrubbed_trial
+    )
+    n_input, n_cache, n_output, cost = _token_cost_totals(usage_record)
+    if evidence.retained_metrics is not None and not harbor_inventory_matches(
+        usage_record, evidence.retained_metrics
+    ):
+        n_input = n_cache = n_output = cost = None
     n_input, n_cache, n_output, cost, cost_source = _merge_atif_metrics(
         n_input,
         n_cache,
@@ -1789,14 +1729,31 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    _, placeholder_zero = _harbor_cost_evidence(usage_record, evidence.retained_metrics)
+    if cost_source is CostMeasurementSource.HARBOR_CONTEXT and placeholder_zero:
+        cost, cost_source = None, None
+    if (
+        cost_source is CostMeasurementSource.HARBOR_CONTEXT
+        and evidence.retained_metrics is not None
+        and cost is not None
+        and (estimate := harness_estimate_total(evidence.retained_metrics)) is not None
+        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
+    ):
+        cost, cost_source = None, None
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
         n_input,
         n_output,
         cost,
         cost_source,
-        _per_trial_gateway_usage(_gateway_usage, _trials_in_job),
+        _per_trial_gateway_usage(
+            None if evidence.agent_record is not None else _gateway_usage,
+            _trials_in_job,
+        ),
     )
-    if _canonical_model_provider == SELF_HOSTED_MODEL_PREFIX:
+    if (
+        _canonical_model_provider == SELF_HOSTED_MODEL_PREFIX
+        and evidence.agent_record is None
+    ):
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
@@ -2126,12 +2083,61 @@ async def ingest_trial_result(
         if pinned == agent_info.get("version")
         else VersionCheck.UNVERIFIED
     )
-    existing_source = await session.scalar(
-        sa.select(Trial.credential_source)
-        .where(Trial.trial_id == trial_id)
-        .with_for_update()
+    previous_trial = (
+        await session.execute(
+            sa.select(
+                Trial.credential_source,
+                Trial.cost_usd,
+                Trial.cost_measurement_source,
+                sa.case(
+                    (
+                        Trial.cost_measurement_source
+                        == CostMeasurementSource.HARBOR_CONTEXT,
+                        sa.func.jsonb_path_query_array(
+                            Trial.harbor_payload,
+                            sa.cast(
+                                sa.literal(
+                                    f"$.step_results[0 to {_MAX_RETAINED_STEP_ENTRIES}]"
+                                    '.agent_result.cost_usd ? (@.type() == "number")'
+                                ),
+                                JSONPATH,
+                            ),
+                        ),
+                    ),
+                    else_=None,
+                ).label("harbor_step_costs"),
+                sa.case(
+                    (
+                        sa.func.jsonb_typeof(Trial.harbor_payload["step_results"])
+                        == "array",
+                        sa.func.jsonb_array_length(
+                            Trial.harbor_payload["step_results"]
+                        ),
+                    ),
+                    else_=0,
+                ).label("harbor_step_count"),
+                sa.case(
+                    (
+                        sa.func.jsonb_typeof(
+                            Trial.harbor_payload["agent_result"]["cost_usd"]
+                        )
+                        == "number",
+                        Trial.harbor_payload["agent_result"]["cost_usd"],
+                    ),
+                    else_=None,
+                ).label("harbor_root_cost"),
+                CostAttribution.trial_id.label("ledger_trial_id"),
+            )
+            .outerjoin(CostAttribution, CostAttribution.trial_id == Trial.trial_id)
+            .where(Trial.trial_id == trial_id)
+            .with_for_update(of=Trial)
+        )
+    ).one_or_none()
+    configuration_source = (
+        previous_trial.credential_source
+        if previous_trial is not None
+        else effective_source
     )
-    configuration_source = existing_source or effective_source
     evaluated = (
         evaluation_config(
             scrubbed_trial,
@@ -2152,6 +2158,135 @@ async def ingest_trial_result(
         if source_quantization_proven
         else None
     )
+
+    retained = (
+        dict(evidence.retained_metrics)
+        if evidence.retained_metrics is not None
+        else None
+    )
+    if (
+        retained is not None
+        and cost == 0
+        and cost_source is CostMeasurementSource.HARBOR_CONTEXT
+        and not retained.get("cost_usd_covered_trajectories")
+    ):
+        cost, cost_source = None, None
+    if context.harbor_replay_costs is not None:
+        context.harbor_replay_costs[trial_id] = None
+    if previous_trial is not None:
+        previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
+        previous_trial_source = previous_trial.cost_measurement_source
+        copied_previous_estimate = (
+            retained is not None
+            and previous_trial_source != CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            and previous_trial_cost is not None
+            and (previous_estimate := harness_estimate_total(retained)) is not None
+            and math.isclose(
+                previous_trial_cost, previous_estimate, rel_tol=1e-12, abs_tol=1e-12
+            )
+        )
+        previous_harbor: float | None = None
+        previous_placeholder = False
+        previous_steps = previous_trial.harbor_step_costs
+        if (
+            previous_trial_source == CostMeasurementSource.HARBOR_CONTEXT
+            and isinstance(previous_steps, list)
+            and previous_trial.harbor_step_count == len(previous_steps)
+            and len(previous_steps) <= _MAX_RETAINED_STEP_ENTRIES
+        ):
+            previous_harbor, previous_placeholder = _harbor_cost_evidence(
+                {
+                    "step_results": [
+                        {"agent_result": {"cost_usd": value}}
+                        for value in previous_steps
+                    ],
+                    "agent_result": {"cost_usd": previous_trial.harbor_root_cost},
+                },
+                retained,
+            )
+        copied_previous_harbor = (
+            previous_trial_cost is not None
+            and previous_harbor is not None
+            and math.isclose(
+                previous_trial_cost, previous_harbor, rel_tol=1e-12, abs_tol=1e-12
+            )
+        )
+        copied_previous_partial = copied_previous_harbor and previous_placeholder
+        if (
+            context.harbor_replay_costs is not None
+            and copied_previous_harbor
+            and previous_trial_cost is not None
+        ):
+            context.harbor_replay_costs[trial_id] = (
+                previous_trial_cost,
+                previous_placeholder,
+            )
+        preserve_previous_cost = (
+            not copied_previous_partial
+            and not copied_previous_estimate
+            and previous_trial_cost is not None
+            and (
+                previous_trial_cost > 0
+                or previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
+            )
+            and (
+                cost is None
+                or (
+                    previous_trial_source
+                    == CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                    and cost_source is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                )
+                or (
+                    previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
+                    and cost_source is CostMeasurementSource.HARBOR_CONTEXT
+                )
+            )
+        )
+        if preserve_previous_cost:
+            cost, cost_source = previous_trial_cost, previous_trial_source
+    if retained is not None:
+        harbor_totals = _token_cost_totals(usage_record)
+        if retained.get("total_trajectories", 0) > 1:
+            for index, field in enumerate(
+                ("prompt_tokens", "cached_tokens", "completion_tokens")
+            ):
+                if (
+                    not harbor_totals[index]
+                    and retained.get(f"{field}_covered_trajectories", 0)
+                    < retained["total_trajectories"]
+                ):
+                    if index == 0:
+                        n_input = None
+                    elif index == 1:
+                        n_cache = None
+                    else:
+                        n_output = None
+        if cost is not None:
+            retained["known_cost_usd"] = cost
+            retained["cost_usd_covered_trajectories"] = retained["total_trajectories"]
+            retained["estimated_cost_usd"] = None
+            retained["estimated_trajectories"] = 0
+            retained["pricing_basis"] = None
+        for field, value in (
+            ("prompt_tokens", n_input),
+            ("cached_tokens", n_cache),
+            ("completion_tokens", n_output),
+        ):
+            if value is not None:
+                retained[f"known_{field}"] = value
+                retained[f"{field}_covered_trajectories"] = retained[
+                    "total_trajectories"
+                ]
+        harbor_payload[RETAINED_METRICS_KEY] = await estimate_retained_cost(
+            session,
+            source_agent_job_id or job_id,
+            agent_info.get("name", ""),
+            model_info.get("name"),
+            retained,
+            catalogs=context.catalogs,
+            catalog_cache=context.catalog_cache,
+            provider=model_info.get("provider"),
+        )
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -2300,7 +2435,9 @@ async def ingest_trial_result(
             )
 
     costed = False
-    if any(v is not None for v in (n_input, n_cache, n_output, cost)):
+    if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
+        previous_trial is not None and previous_trial.ledger_trial_id is not None
+    ):
         cost_values = {
             "trial_id": trial_id,
             "job_id": job_id,
@@ -2644,65 +2781,6 @@ async def _intern_model(
     return await session.scalar(statement)
 
 
-def _token_cost_totals(
-    trial_result: dict[str, Any],
-) -> tuple[int | None, int | None, int | None, float | None]:
-    """Transcription of `TrialResult.compute_token_cost_totals()`.
-
-    Single-step trials record an `AgentContext` on `agent_result`; multi-step
-    trials never set that and record one per step instead. Summing whichever is
-    populated -- and returning None rather than 0 when neither reports a field
-    -- is what keeps "not measured" distinguishable from "measured as zero".
-    """
-    contexts: list[dict[str, Any]] = []
-    agent_result = trial_result.get("agent_result")
-    if isinstance(agent_result, dict):
-        contexts = [agent_result]
-    else:
-        steps = trial_result.get("step_results") or []
-        if not isinstance(steps, list):
-            steps = []
-        contexts = [
-            step["agent_result"]
-            for step in steps
-            if isinstance(step, dict) and isinstance(step.get("agent_result"), dict)
-        ]
-
-    totals: dict[str, float | None] = {
-        "n_input_tokens": None,
-        "n_cache_tokens": None,
-        "n_output_tokens": None,
-        "cost_usd": None,
-    }
-    for context in contexts:
-        for field in totals:
-            value = context.get(field)
-            if value is not None:
-                totals[field] = (totals[field] or 0) + value
-
-    return (
-        _int_or_none(totals["n_input_tokens"]),
-        _int_or_none(totals["n_cache_tokens"]),
-        _int_or_none(totals["n_output_tokens"]),
-        totals["cost_usd"],
-    )
-
-
-def atif_number(metrics: Mapping[str, Any], field: str) -> float | None:
-    value = metrics.get(field)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) and number >= 0 else None
-
-
-def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
-    value = metrics.get(field)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None
-    return value
-
-
 def _per_trial_gateway_usage(
     usage: GatewayUsage | None, n_trials: int
 ) -> GatewayUsage | None:
@@ -2768,7 +2846,9 @@ def _merge_atif_metrics(
     source = CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
     if metrics is None:
         return n_input, n_cache, n_output, cost, source
-    atif_cost = atif_number(metrics, "total_cost_usd")
+    atif_cost = (
+        None if cost_is_estimated(metrics) else atif_number(metrics, "total_cost_usd")
+    )
     if atif_cost is not None and (cost is None or cost == 0):
         cost = atif_cost
         source = CostMeasurementSource.ATIF_FINAL_METRICS
@@ -2781,10 +2861,6 @@ def _merge_atif_metrics(
         cost,
         source,
     )
-
-
-def _int_or_none(value: float | None) -> int | None:
-    return None if value is None else int(value)
 
 
 def _uuid(value: Any) -> UUID | None:

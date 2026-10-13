@@ -2744,18 +2744,24 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
-async def test_run_group_list_batches_target_reads(session, users, client) -> None:
+@pytest.mark.parametrize("group_count", [1, 3])
+async def test_run_group_list_batches_target_reads(
+    session, users, client, group_count
+) -> None:
     """A group's target metadata and launch settings share one database round trip."""
     from ge_api.services.run_groups import list_run_groups
     from ge_core.ports.identity import Principal, Role
 
     dataset_id, tasks = await _benchmark(session, count=2)
-    created = await client.post(
-        "/run-groups",
-        json=_request(dataset_id, tasks, key="batched-targets"),
-        headers=as_user(USER),
-    )
-    assert created.status_code == 202, created.text
+    created_ids = set()
+    for index in range(group_count):
+        created = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key=f"batched-targets-{index}"),
+            headers=as_user(USER),
+        )
+        assert created.status_code == 202, created.text
+        created_ids.add(UUID(created.json()["group_id"]))
     statements = []
     connection = (await session.connection()).sync_connection
 
@@ -2775,8 +2781,8 @@ async def test_run_group_list_batches_target_reads(session, users, client) -> No
         )
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
-    assert total == len(rows) == 1
-    assert rows[0].group_id == UUID(created.json()["group_id"])
+    assert total == len(rows) == group_count
+    assert {row.group_id for row in rows} == created_ids
     target_reads = [
         sql
         for sql in statements

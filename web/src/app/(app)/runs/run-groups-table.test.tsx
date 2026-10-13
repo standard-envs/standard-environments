@@ -2034,3 +2034,11 @@ it("offers no Run again while a group still has a task running", async () => {
 
   expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
 });
+
+
+it("shows a group's known partial recorded cost when no estimate is available", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({ cost_usd: null, retained_metrics: { total_trajectories: 8, observed_trajectories: 8, known_cost_usd: 0.25, cost_usd_covered_trajectories: 6 } }))));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  expect(screen.getByText("$0.2500 recorded · partial (6/8 trajectories)")).toBeVisible();
+});

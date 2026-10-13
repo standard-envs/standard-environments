@@ -22,6 +22,7 @@ from ge_api.services.cli_evidence_policy import (
 )
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.cli_run_artifacts import _artifact_digest
+from ge_api.services.retained_agent_metadata import _agent_directories
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
@@ -133,6 +134,7 @@ class _SnapshotBudget:
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
+    """Admit retained root evidence and each step's agent or verifier artifacts."""
     if any(
         relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
     ):
@@ -142,6 +144,8 @@ def _is_read_evidence_path(relative: Path) -> bool:
         return False
     if len(parts) <= 2:
         return True
+    if parts[2] == "agent":
+        return len(parts) == 3 or (len(parts) == 4 and parts[3] == "trajectory.json")
     if parts[2] != "verifier":
         return False
     return len(parts) == 3 or (
@@ -426,7 +430,11 @@ def _protected_projection(
                 "protected real-agent evidence requires safe explicit agent name"
             )
         # The log the harness really writes: `agent/cline.txt` for cline-cli.
-        keep = {"agent/trajectory.json", f"agent/{agent_log_name(agent_name)}"}
+        keep = {
+            (agent.relative_to(source_trial) / name).as_posix()
+            for agent in _agent_directories(source_trial)
+            for name in ("trajectory.json", agent_log_name(agent_name))
+        }
     for relative in sorted(keep):
         source = source_trial / relative
         if source.is_file():

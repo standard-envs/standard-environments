@@ -32,6 +32,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
     round_score_columns,
 )
+from ge_api.services.retained_metrics import retained_metrics_from_row
 
 FULL_MARKS = 1.0
 
@@ -236,6 +237,7 @@ async def custom_benchmark_rounds(
                 complete=bool(row["complete"]),
                 completed_at=row["completed_at"],
                 full_marks_tasks=full_marks,
+                retained_metrics=retained_metrics_from_row(row),
                 cost_usd=float(row["cost_usd"]) if cost_covered else None,
                 cost_covered_tasks=cost_covered,
                 cost_per_full_marks_task=(

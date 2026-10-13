@@ -1,0 +1,7 @@
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T07:43:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the parser-spy fixture diff and searched the reward-details coverage policy; only the physical ATIF read spy changed, with no CTRF producer/schema changes; the CTRF schema note was not re-read."
+  details: "The dependency is named by the reward-details test file; reported agent-version and single-read assertions remain intact."

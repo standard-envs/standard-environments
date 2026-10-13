@@ -236,7 +236,28 @@ async def test_r5a_two_step_platform_run_is_durably_legacy_unverified(
     assert observed == {
         "criterion_rows": EXPECTED_CRITERION_ROWS,
         "reward_dimensions": EXPECTED_REWARD_DIMENSIONS,
-        "raw_ge_projection": {AUTHORITY_KEY: "legacy_unverified"},
+        "raw_ge_projection": {
+            AUTHORITY_KEY: "legacy_unverified",
+            "_ge_retained_metrics": {
+                "total_trajectories": 2,
+                "observed_trajectories": 0,
+                "estimated_trajectories": 0,
+                "estimated_cost_usd": None,
+                "model_names": [],
+                "trajectories": [
+                    {"name": name, "model_name": None, "metrics": {}}
+                    for name in ("alpha", "beta")
+                ],
+                "known_prompt_tokens": None,
+                "prompt_tokens_covered_trajectories": 0,
+                "known_cached_tokens": None,
+                "cached_tokens_covered_trajectories": 0,
+                "known_completion_tokens": None,
+                "completion_tokens_covered_trajectories": 0,
+                "known_cost_usd": None,
+                "cost_usd_covered_trajectories": 0,
+            },
+        },
         "host_attested_present": False,
     }
 

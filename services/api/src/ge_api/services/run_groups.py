@@ -78,7 +78,14 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
-from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
+from ge_api.services.retained_metrics import (
+    combine_trial_summaries,
+    retained_metrics_read,
+)
+from ge_api.services.runs import (
+    retained_trial_cost_totals,
+    skill_overlay_read,
+)
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -119,6 +126,11 @@ from ge_core.harbor.provider_support import (
     harness_takes_compaction,
 )
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    combine_summaries,
+    with_recorded_job_cost,
+)
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
@@ -221,6 +233,7 @@ class RetainedJobProjection:
     started_at: datetime | None
     finished_at: datetime | None
     harbor_evals: object
+    retained_metrics: dict[str, Any] | None = None
     source_agent_job_id: UUID | None = None
 
 
@@ -1758,6 +1771,17 @@ async def _run_group_reads(
         )
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
+    trial_summaries = (
+        sa.select(
+            Trial.job_id,
+            sa.func.jsonb_agg(Trial.harbor_payload[RETAINED_METRICS_KEY]).label(
+                "metrics"
+            ),
+        )
+        .where(Trial.job_id.in_(sa.select(lineage_jobs.c.job_id)))
+        .group_by(Trial.job_id)
+        .subquery()
+    )
     retained_jobs = await session.execute(
         sa.select(
             lineage_jobs.c.group_id,
@@ -1765,12 +1789,16 @@ async def _run_group_reads(
             lineage_jobs.c.job_id,
             Job.cost_usd,
             JobSubmission.source_agent_job_id,
+            Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+            trial_summaries.c.metrics.label("trial_summaries"),
+            Job.n_total_trials,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
         .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
         .outerjoin(
             metric_jobs,
@@ -1964,6 +1992,8 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
+            retained_metrics=row.retained_metrics
+            or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
             source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)
@@ -2023,6 +2053,18 @@ async def _run_group_reads(
             attempts=_attempts(group, attempts_by_group[group.group_id]),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(jobs_by_group[group.group_id]),
+            retained_metrics=retained_metrics_read(
+                combine_summaries(
+                    [
+                        job.retained_metrics
+                        or {
+                            "missing_trajectory_inventory": True,
+                            "known_cost_usd": job.cost_usd,
+                        }
+                        for job in _agent_metric_jobs(jobs_by_group[group.group_id])
+                    ]
+                )
+            ),
             harbor_aggregates=(
                 _harbor_aggregates(metric_jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
@@ -2070,6 +2112,30 @@ def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
     started = [row.started_at for row in jobs if row.started_at is not None]
     finished = [row.finished_at for row in jobs if row.finished_at is not None]
     return (max(finished) - min(started)).total_seconds()
+
+
+def _agent_metric_jobs(
+    jobs: list[RetainedJobProjection],
+) -> list[RetainedJobProjection]:
+    """A grader-only retry shares its original agent's cost and usage once."""
+    by_agent: dict[UUID, RetainedJobProjection] = {}
+    receipts: dict[UUID, list[RetainedJobProjection]] = {}
+    for row in jobs:
+        source = row.source_agent_job_id or row.job_id
+        receipts.setdefault(source, []).append(row)
+        previous = by_agent.get(source)
+        if previous is None or (
+            row.retained_metrics is not None and previous.retained_metrics is None
+        ):
+            by_agent[source] = row
+    return [
+        replace(
+            row,
+            cost_usd=(recorded := _cost_usd(receipts[source])),
+            retained_metrics=with_recorded_job_cost(row.retained_metrics, recorded),
+        )
+        for source, row in by_agent.items()
+    ]
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:

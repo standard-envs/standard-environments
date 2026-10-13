@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-coverage-followup"
+  at: "2026-10-13T15:11:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed pricing, lineage and table-coverage paragraphs against retained_metrics.py, dataset_leaderboard.py, trajectory_metrics.py, worker service.py and custom-benchmark-rounds.tsx. Other note sections were not re-verified."
+  details: "Ingestion caches frozen pricing; worker catalog keys are configured. Unknown cache writes cannot imply zero; invalid tagged totals fall back to call estimates. Same-job receipts match exact trials and ambiguous ancestors remain unknown. Aggregate cost authority and token coverage are preserved. Sequential focused validation: 16 pricing, 3 round SQL, 8 UI and 12 worker/core cases passed. Scoped Ruff/mypy/ESLint passed; no full suite."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-coverage-followup"
+  at: "2026-10-13T15:11:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed pricing, lineage and table-coverage paragraphs against retained_metrics.py, dataset_leaderboard.py, trajectory_metrics.py, worker service.py and custom-benchmark-rounds.tsx. Other note sections were not re-verified."
+  details: "Ingestion caches frozen pricing; worker catalog keys are configured. Unknown cache writes cannot imply zero; invalid tagged totals fall back to call estimates. Same-job receipts match exact trials and ambiguous ancestors remain unknown. Aggregate cost authority and token coverage are preserved. Sequential focused validation: 16 pricing, 3 round SQL, 8 UI and 12 worker/core cases passed. Scoped Ruff/mypy/ESLint passed; no full suite."

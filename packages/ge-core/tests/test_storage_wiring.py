@@ -32,7 +32,13 @@ def test_api_and_worker_have_one_services_storage_authority() -> None:
     """Both callers use the storage on their shared services container."""
     authority = object()
     shadow = object()
-    services = SimpleNamespace(storage=authority, runner=SimpleNamespace(), runners={})
+    services = SimpleNamespace(
+        storage=authority,
+        runner=SimpleNamespace(),
+        runners={},
+        model_gateway=SimpleNamespace(),
+        secrets=None,
+    )
     app = SimpleNamespace(
         state=SimpleNamespace(services=services, bundle_storage=shadow)
     )

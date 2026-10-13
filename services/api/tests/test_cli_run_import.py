@@ -2457,3 +2457,95 @@ def test_import_status_preserves_incomplete_batch_grader():
     }
     evidence = _TrialEvidence(authority="invalid", reason="batch_grader_incomplete")
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
+
+
+async def test_apply_import_prices_retained_usage_with_shared_catalog_cache(
+    session, users, tmp_path
+):
+    """Each imported run receives catalog prices from one shared provider read."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+    from ge_core.ports.model_gateway import ModelPrice
+
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    summary = summarize_trajectories(
+        [{"agent": {"name": "codex", "model_name": "openai/gpt-5.5"}}],
+        [{"total_prompt_tokens": 100, "total_completion_tokens": 10}],
+    )
+    summary["trajectories"] = [
+        {
+            "model_name": "openai/gpt-5.5",
+            "model_provider": "openai",
+            "metrics": {
+                "total_prompt_tokens": 100,
+                "total_cached_tokens": 0,
+                "total_completion_tokens": 10,
+            },
+        }
+    ]
+    inventory = replace(
+        inventory,
+        trials=tuple(
+            replace(
+                artifact,
+                trial_candidate=replace(
+                    artifact.trial_candidate,
+                    evidence=replace(
+                        artifact.trial_candidate.evidence, retained_metrics=summary
+                    ),
+                ),
+            )
+            for artifact in inventory.trials
+        ),
+    )
+    reads = []
+
+    class Catalogs:
+        """One current OpenAI catalog, counted across all imported task runs."""
+
+        providers = {
+            "openai": SimpleNamespace(id="openai", harbor_model_prefix="openai")
+        }
+
+        async def catalog(self, provider, *, freshness):
+            """Record provider I/O and supply an exact advertised model price."""
+            reads.append(provider)
+            return SimpleNamespace(
+                models=[
+                    SimpleNamespace(
+                        harbor_model_name="openai/gpt-5.5",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal("0.001"),
+                            output_usd_per_token=Decimal("0.003"),
+                            observed_at=datetime(2026, 10, 13, tzinfo=UTC),
+                        ),
+                    )
+                ],
+                endpoint="https://catalog.example/api",
+                freshness=freshness,
+            )
+
+    await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        storage=LocalFileStorage(tmp_path / "objects"),
+        snapshot_root=tmp_path / "artifact-cache",
+        model_catalogs=Catalogs(),
+    )
+    assert reads == ["openai"]
+    for artifact in inventory.trials:
+        trial = await session.get(Trial, artifact.source_trial_id)
+        assert trial is not None
+        assert trial.harbor_payload["_ge_retained_metrics"][
+            "estimated_cost_usd"
+        ] == pytest.approx(0.13)
+        job = await session.get(Job, trial.job_id)
+        assert job is not None
+        assert job.harbor_payload["_ge_retained_metrics"][
+            "estimated_cost_usd"
+        ] == pytest.approx(0.13)

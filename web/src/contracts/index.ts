@@ -7,6 +7,25 @@
  * may never import the data layer itself. See src/modules/README.md.
  */
 
+/** Retained agent usage with separate recorded cost, estimates and coverage. */
+export interface RetainedMetrics {
+  readonly total_trajectories: number;
+  readonly observed_trajectories: number;
+  readonly missing_trajectory_inventory?: boolean;
+  readonly known_prompt_tokens: number | null;
+  readonly prompt_tokens_covered_trajectories: number;
+  readonly known_cached_tokens: number | null;
+  readonly cached_tokens_covered_trajectories: number;
+  readonly known_completion_tokens: number | null;
+  readonly completion_tokens_covered_trajectories: number;
+  readonly known_cost_usd: number | null;
+  readonly cost_usd_covered_trajectories: number;
+  readonly recorded_cost_scope?: "job" | null;
+  readonly estimated_cost_usd: number | null;
+  readonly estimated_trajectories: number;
+  readonly pricing_basis: string | null;
+}
+
 /* ── Identity (SPEC §6.2, D2) ─────────────────────────────────────────── */
 
 /** `dev` is a friend the owner promoted: admin reach, not the owner (`admin`). */
@@ -1035,7 +1054,8 @@ export interface Transcript {
   readonly canAnalyze?: boolean;
   readonly startedAt: string;
   readonly durationMs: number;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
+  readonly retainedMetrics?: RetainedMetrics | null;
+  /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** 166: set when the platform classified the attempt as failed before
       scoring (for example the agent never reached a model). */
@@ -1115,7 +1135,8 @@ export interface TrialSummary {
   readonly model: string;
   readonly status: TrialStatus;
   readonly score: number | null;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
+  readonly retainedMetrics?: RetainedMetrics | null;
+  /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** Null while the trial is queued — never an empty string, which parses
       to NaN dates downstream (Devin, PR 101). */

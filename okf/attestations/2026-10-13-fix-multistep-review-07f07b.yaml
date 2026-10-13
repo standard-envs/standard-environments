@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T03:53:11Z"
+  kind: reread
+  status: pass
+  method: "Read retained cost provenance, coverage and round sections against the pinned Harbor Claude converter, aggregate queries, transaction catalog memoization and changed views; unrelated sections were not re-read."
+  details: "Explicit harness estimates remain unbilled, cache creation aliases use write rates, mixed inventory is marked unreported, and all reviewed views keep partial labels."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T03:53:11Z"
+  kind: reread
+  status: pass
+  method: "Read retained cost provenance, coverage and round sections against the pinned Harbor Claude converter, aggregate queries, transaction catalog memoization and changed views; unrelated sections were not re-read."
+  details: "Explicit harness estimates remain unbilled, cache creation aliases use write rates, mixed inventory is marked unreported, and all reviewed views keep partial labels."
