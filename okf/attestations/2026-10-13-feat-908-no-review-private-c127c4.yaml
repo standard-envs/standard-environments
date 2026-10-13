@@ -82,3 +82,17 @@
   status: pass
   method: "Read the task-page sentence against offersSubmit in tasks/[id]/workbench.tsx; the 'offers no Submit on' cases in workbench-run-setup.test.tsx fail before the change and pass after. The rest of the note was not re-read."
   details: "#920 review: the task page offers Submit only on a public task's version."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:34:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because tasks/[id]/workbench.tsx changed (Submit now shown only on a public task's version). Searched this note for submit, Submit and review; its hits are run outcome classification or skill2env's upstream submit.py, none about the task page's Submit button. The note was not re-read."
+  details: "No change: #920's task-page Submit gate is described in ui-lab-consoles.md, not here."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because tasks/[id]/workbench.tsx changed (Submit now shown only on a public task's version). Searched this note for submit, Submit and review; its hits are run outcome classification or skill2env's upstream submit.py, none about the task page's Submit button. The note was not re-read."
+  details: "No change: #920's task-page Submit gate is described in ui-lab-consoles.md, not here."
