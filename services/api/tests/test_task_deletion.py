@@ -443,6 +443,37 @@ async def test_a_job_that_also_ran_another_task_refuses(client, session, users) 
     assert "also ran other tasks" in response.json()["detail"]
 
 
+async def test_a_job_that_also_ran_an_unindexed_task_refuses(
+    client, session, users
+) -> None:
+    """Review (PR 892): a trial of a bundle never indexed has no task_id, and the job
+    holding it must refuse too, as `IS DISTINCT FROM` did before."""
+    task = await _imported_task(session)
+    task_id = task.task_id
+    job = await _run(session, task)
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name="local__1",
+            task_id=None,
+            task_name="local/unindexed",
+            agent_name="claude-code",
+            submitted_by=OWNER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/tasks/{task_id}/delete/preview", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 409
+    assert "also ran other tasks" in response.json()["detail"]
+
+
 async def test_deleting_a_member_shrinks_its_run_groups(client, session, users) -> None:
     """Review (PR task-delete): a group pinning other tasks keeps a consistent count,
     and a group whose only member was this version goes with it."""

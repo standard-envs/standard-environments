@@ -383,7 +383,9 @@ async def jobs_with_other_tasks(
     return (
         await session.scalar(
             sa.select(sa.func.count(sa.distinct(Trial.job_id))).where(
-                Trial.job_id.in_(job_ids), Trial.task_id.not_in(task_ids)
+                Trial.job_id.in_(job_ids),
+                # A trial of a never-indexed bundle has no task_id and is another task.
+                sa.or_(Trial.task_id.is_(None), Trial.task_id.not_in(task_ids)),
             )
         )
         or 0

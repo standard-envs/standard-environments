@@ -21,6 +21,8 @@ from ge_api.db.tables import (
     DraftRevisionGateResult,
     DraftRevisionRun,
     GateHistory,
+    GateHistoryRung,
+    GateHistoryTrial,
     Job,
     JobSubmission,
     Submission,
@@ -292,10 +294,14 @@ async def test_revisions_stay_append_only_outside_a_draft_delete(
 
 
 async def _gated(
-    session, revision: DraftRevision, *, quality_status=RunStatus.SUCCEEDED
+    session,
+    revision: DraftRevision,
+    *,
+    quality_status=RunStatus.SUCCEEDED,
+    oracle_status=RunStatus.SUCCEEDED,
 ):
-    """A passed gate on the revision with a sealed quality check, written in the shape
-    `test_draft_review_submission` uses for a gated draft; returns the quality job."""
+    """A passed gate (with an oracle rung and its trial) and a sealed quality check, in
+    `test_draft_review_submission`'s shape; returns the quality job, history trial."""
     digest = revision.harbor_digest
     history = GateHistory(
         digest=digest,
@@ -307,7 +313,7 @@ async def _gated(
         quality_check_passed=True,
         n_rungs=2,
     )
-    oracle = JobSubmission(harbor_job_config={}, status=RunStatus.SUCCEEDED)
+    oracle = JobSubmission(harbor_job_config={}, status=oracle_status)
     quality = JobSubmission(harbor_job_config={}, status=quality_status)
     session.add_all([history, oracle, quality])
     await session.flush()
@@ -319,6 +325,32 @@ async def _gated(
             rung=GateRung.ORACLE,
         )
     )
+    await session.flush()
+    session.add(Job(job_id=oracle.job_id, n_total_trials=1, harbor_payload={}))
+    rung = GateHistoryRung(
+        history_id=history.history_id,
+        rung=GateRung.ORACLE,
+        job_id=oracle.job_id,
+        reward=1.0,
+        exceptions=0,
+        n_trials=1,
+    )
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=oracle.job_id,
+        trial_name="gate-oracle__1",
+        task_name=f"{revision.draft_id}",
+        task_digest=digest,
+        agent_name="oracle",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add_all([rung, trial])
+    await session.flush()
+    history_trial = GateHistoryTrial(
+        history_rung_id=rung.history_rung_id, trial_id=trial.trial_id
+    )
+    session.add(history_trial)
     await session.flush()
     session.add(
         DraftQualityCheckRun(
@@ -352,7 +384,7 @@ async def _gated(
         )
     )
     await session.commit()
-    return quality
+    return quality, history_trial
 
 
 async def test_a_sealed_quality_check_goes_with_the_draft(
@@ -360,7 +392,7 @@ async def test_a_sealed_quality_check_goes_with_the_draft(
 ) -> None:
     """Review: the sealed quality run's own trigger refused the delete with a 500."""
     _, revision = await _draft(session, bundle_storage)
-    quality = await _gated(session, revision)
+    quality, history_trial = await _gated(session, revision)
 
     preview = await _preview(client, revision.draft_id)
     confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
@@ -370,14 +402,22 @@ async def test_a_sealed_quality_check_goes_with_the_draft(
     assert await _gone(
         session, DraftQualityCheckRun, DraftQualityCheckRun.job_id == quality.job_id
     )
+    # Review (PR 892): the gate's per-trial diagnostics go too, child before parent.
+    assert await _gone(
+        session,
+        GateHistoryTrial,
+        GateHistoryTrial.history_rung_id == history_trial.history_rung_id,
+    )
 
 
+@pytest.mark.parametrize("live", ["quality_status", "oracle_status"])
 async def test_a_running_quality_check_keeps_the_draft_like_a_running_run(
-    client, session, users, bundle_storage
+    client, session, users, bundle_storage, live
 ) -> None:
-    """Review: a live gate counts as still running and keeps the draft, no refusal."""
+    """Review: a live gate or quality check counts as still running and keeps the
+    draft, no refusal; PR 892 adds the validity gate's own arm."""
     _, revision = await _draft(session, bundle_storage)
-    await _gated(session, revision, quality_status=RunStatus.RUNNING)
+    await _gated(session, revision, **{live: RunStatus.RUNNING})
 
     preview = await _preview(client, revision.draft_id)
     assert preview.status_code == 200, preview.text
