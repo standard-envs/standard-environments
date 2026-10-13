@@ -651,6 +651,8 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             suppress(OSError),
             os.scandir(Path(resolved.trial_dir) / "steps") as entries,
         ):
+            # Bound raw entries before filtering: stray files or symlinks must not
+            # make directory discovery an unbounded scan.
             for index, entry in enumerate(entries):
                 if index >= 1_000:
                     return []
