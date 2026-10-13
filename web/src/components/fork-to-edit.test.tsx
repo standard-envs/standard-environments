@@ -63,3 +63,26 @@ it("forks the new task, not the old one's copy, after its task changes", async (
   expect(open).toHaveBeenLastCalledWith(`copy-of-${TASK_A}`);
   expect(fork.mock.calls.filter(([ids]) => ids[0] === TASK_A)).toHaveLength(1);
 });
+
+it("calls a reused copy's failed draft open a draft failure, not a failed fork", async () => {
+  vi.spyOn(forkApi, "forkTasks").mockImplementation(async (ids) => {
+    const [id] = ids;
+    if (id === undefined) throw new Error("forkTasks was called with no task id");
+    return forked(id);
+  });
+  vi.spyOn(authoringApi, "openTaskDraft").mockRejectedValue(new Error("draft unavailable"));
+
+  const { rerender } = render(<ForkToEditButton taskId={TASK_A} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+  expect(await screen.findByText(/draft did not open/)).toBeInTheDocument();
+  rerender(<ForkToEditButton taskId={TASK_B} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+  expect(await screen.findByText(/draft did not open/)).toBeInTheDocument();
+
+  rerender(<ForkToEditButton taskId={TASK_A} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Forked, but its draft did not open: draft unavailable",
+  );
+});

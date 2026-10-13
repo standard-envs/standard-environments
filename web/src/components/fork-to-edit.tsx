@@ -23,6 +23,7 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
   const copies = useRef(new Map<string, string>());
   const [forkedFor, setForkedFor] = useState<string | null>(null);
   const fork = useMutation({
+    /** Forks `forTask` unless a copy is kept for it, then opens a draft on the copy. */
     mutationFn: async (forTask: string) => {
       let copyId = copies.current.get(forTask);
       if (copyId === undefined) {
@@ -31,8 +32,8 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
         if (!made) throw new Error("The fork returned no task");
         copyId = made.id;
         copies.current.set(forTask, copyId);
-        setForkedFor(forTask);
       }
+      setForkedFor(forTask);
       return openTaskDraft(copyId);
     },
     onSuccess: (draftId) => {
