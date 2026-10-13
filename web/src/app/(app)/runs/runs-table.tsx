@@ -22,6 +22,7 @@ import {
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { RunDeleteMenu } from "@/components/run-delete";
 
 /**
  * Every run in one table — searchable, filterable, sortable (principal item
@@ -506,6 +507,9 @@ function RunRow({
           ) : (
             <span className="text-faint">—</span>
           )}
+          <span className="ml-2 inline-block" onClick={(event) => event.stopPropagation()}>
+            <RunDeleteMenu run={run} />
+          </span>
         </td>
       </tr>
       {hasRowError ? (

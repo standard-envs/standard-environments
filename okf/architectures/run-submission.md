@@ -1108,6 +1108,14 @@ CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
 [Skill2Env portfolio API](skill2env-authoring.md).
 
+The completed-runs tables (`CompletedRunsTable`: a task row's graded runs, benchmark and custom
+benchmark detail, in the Details cell) and `/runs` (in the actions cell) put a `⋯` menu with
+Delete run… on each finished run whose `submittedBy` is the viewer, for a writer
+(`web/src/components/run-delete.tsx`); the Skill2Env task history keeps its bulk selection.
+Both drop the deleted runs' cached job, log and trial reads through `forgetDeletedRuns`. It previews that one run,
+confirms in place, and rereads the run lists after the delete. Another user's run, or one still
+pending or running, shows no menu; when the preview refuses (409), the menu shows the server's reason.
+
 ## Deleting a task version with its runs (2026-10-12)
 
 `POST /tasks/{id}/delete/preview` and `POST /tasks/{id}/delete`

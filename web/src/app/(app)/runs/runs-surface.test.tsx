@@ -215,6 +215,24 @@ describe("RunsSurface in-progress aggregation", () => {
 });
 
 describe("RunsSurface table", () => {
+  it("offers Delete run on the viewer's own finished run without opening the row", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+    const user = userEvent.setup();
+    renderRuns();
+
+    await user.click(await screen.findByRole("button", { name: "Actions for run 3990fc52" }));
+    expect(screen.getByRole("menuitem", { name: "Delete run…" })).toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it.each(["pending", "running"] as const)("offers no Delete run on a %s run", async (status) => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, trialIds: [] })]));
+    renderRuns();
+
+    expect(await screen.findByRole("button", { name: "Cancel apex-agents/world131-ib-05" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for run 3990fc52" })).toBeNull();
+  });
+
   it("labels another user's readable trial as shared without claiming restricted access", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ submittedBy: "someone-else" })]));
     renderRuns();

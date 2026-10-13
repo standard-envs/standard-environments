@@ -8,6 +8,7 @@ import type {
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
+import { RunDeleteMenu } from "@/components/run-delete";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -279,6 +280,7 @@ export function CompletedRunsTable({
                         {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1}`}
                       </Link>
                     ))}
+                    <RunDeleteMenu run={run} />
                   </div>
                 </td>
               </tr>
