@@ -122,7 +122,8 @@ before the pin moved.
 - **Each criteria Python file is its own scoring component.** RewardKit 0.2 groups
   criteria by file. The directory-wide `weight`, `[scoring]` and `$checks` keys in
   `reward.toml` are removed. GE's scaffold writes one `criteria.py`, so its tasks score
-  as before.
+  as before. The authoring editor reads 0.2's `[[reward]]` and per-file
+  `[scoring.<file>]` tables and refuses the removed directory-wide `[scoring]` table.
 - **Judge TOMLs are validated at discovery.** An unknown key or value fails the task
   before the agent runs, instead of being ignored.
 - **A separate verifier's own image wins.** A `docker_image` under

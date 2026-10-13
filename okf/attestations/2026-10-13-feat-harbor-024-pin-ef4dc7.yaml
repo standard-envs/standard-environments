@@ -124,3 +124,24 @@
   status: unknown
   method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
   details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:41Z"
+  kind: reread
+  status: pass
+  method: "Read the section against reward_details._detail_items and rewardkit 0.2.1 runner._evaluate_node, and the fixture written by rewardkit.run."
+  details: "reward-details.json section describes RewardKit 0.2's group objects (components[].detail) and that _detail_items walks them; names the real-output fixture."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for ge-verifier, 0.4.2, known_agents and judge parity; its hits are attestation history and reward-errors.json, which this diff does not change. Not re-read otherwise."
+  details: "Named because images/verifier/README.md changed: the judge parity check expects UNOFFERED_REWARDKIT_JUDGES (fx) and the tag is 0.4.3."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:51Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet against authoring_criteria._overall_aggregation and its three tests at this head."
+  details: "The RewardKit 0.2 bullet says the authoring editor reads [[reward]] and per-file [scoring.<file>] and refuses the removed directory-wide [scoring] table."
