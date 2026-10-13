@@ -3411,6 +3411,7 @@ describe("AgentSelector launch options (layer 3)", () => {
   const maxTurns = () =>
     screen.queryByRole("spinbutton", { name: "codex max turns" });
 
+  /** The selected supported effort reaches the gateway target callback. */
   it("offers supported OpenRouter effort and submits the selection", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();

@@ -465,3 +465,39 @@ def test_usage_session_file_count_budget_is_shared_across_steps(tmp_path, monkey
     assert summary["prompt_tokens_covered_trajectories"] == 1
     assert summary["total_trajectories"] == 2
     assert results.collect_atif_final_metrics(tmp_path) is None
+
+
+def test_ingestion_metadata_reads_each_trajectory_once(tmp_path, monkeypatch):
+    """Both retained projections share a single trajectory read per agent step."""
+    trial = tmp_path / "trial"
+    _write(
+        trial / "result.json",
+        {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "trial_name": "trial",
+            "agent_info": {"name": "other"},
+            "verifier_environment_mode": "shared",
+            "verifier_result": {"rewards": {"reward": 1}},
+        },
+    )
+    for step, effort in [("one", "high"), ("two", "low")]:
+        _write(
+            trial / "steps" / step / "agent/trajectory.json",
+            {
+                "agent": {"name": "other", "extra": {"reasoning_effort": effort}},
+                "final_metrics": {"total_cost_usd": 0.5},
+            },
+        )
+    reads = []
+    original = results._atif_document
+
+    def read_once(agent):
+        """Record actual trajectory reads while preserving the parser behavior."""
+        reads.append(agent)
+        return original(agent)
+
+    monkeypatch.setattr(results, "_atif_document", read_once)
+    [candidate] = results._read_trial_results(tmp_path).candidates
+    assert candidate.evidence.atif_final_metrics == {"total_cost_usd": 1.0}
+    assert candidate.evidence.reasoning_efforts == ("high", "low")
+    assert len(reads) == len(set(reads)) == 2

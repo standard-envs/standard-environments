@@ -163,3 +163,10 @@
   status: pass
   method: "Read retained reasoning projection paragraph against collect_reasoning_efforts and its bounded islice enumeration. Other sections were not reread."
   details: "A shared 1024-session-file trial cap is checked before sorting or opening session files. Existing ATIF and earlier session evidence survives overflow. Two regressions failed before the fix; all 12 retained-metadata tests passed afterward, with touched Ruff and mypy clean."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T06:10:00Z"
+  kind: reread
+  status: pass
+  method: "Read retained projection paragraph against the shared streaming collector and existing byte/file budgets. Other sections were not reread. The ingestion read-count regression failed on the baseline four reads versus two, then all 13 retained-metadata tests and 35 web tests passed."
+  details: "Ingestion computes metric and effort projections from one trajectory stream, retaining only metric projections after each effort read. Read-count and null-versus-zero cost-cell regressions verify the shared stream and rendered distinction."

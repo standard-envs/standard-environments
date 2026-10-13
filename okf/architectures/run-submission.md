@@ -1423,6 +1423,7 @@ projection. Run tables prefer those recorded efforts over omitted launch options
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
 Session byte limits, the 1,024-file trial cap, and malformed events keep already
 observed effort; the projection records available evidence without claiming every turn was readable.
+Ingest streams each trajectory once for its metric and effort projections.
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.

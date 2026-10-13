@@ -912,13 +912,64 @@ def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
     return complete_metrics(summary) or None if summary else None
 
 
+def _collect_atif_final_metrics(
+    trial_dir: TaskPath, agents: list[TaskPath], metrics: list[Any]
+) -> dict[str, Any] | None:
+    """Aggregate already-read final metrics without retaining whole trajectories."""
+    if not agents:
+        return None
+    # A root summary is authoritative; _merge_atif_metrics validates its fields.
+    # Step totals need validation before summing so one invalid step stays unknown.
+    if len(agents) == 1 and agents[0] == trial_dir / "agent":
+        return dict(metrics[0]) if isinstance(metrics[0], Mapping) else None
+    totals: dict[str, Any] = {}
+    for field in (
+        "total_cost_usd",
+        "total_prompt_tokens",
+        "total_cached_tokens",
+        "total_completion_tokens",
+    ):
+        read = atif_number if field == "total_cost_usd" else atif_count
+        values = [
+            read(value, field) if isinstance(value, Mapping) else None
+            for value in metrics
+        ]
+        if all(value is not None for value in values):
+            totals[field] = sum(value for value in values if value is not None)
+    return totals or None
+
+
 def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
+    agents = _agent_directories(trial_dir)
+    return _collect_reasoning_efforts(agents, _atif_documents(agents))
+
+
+def collect_retained_agent_metadata(
+    trial_dir: TaskPath,
+) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
+    """Read each bounded trajectory once for ingestion's metrics and effort."""
+    agents = _agent_directories(trial_dir)
+    metrics: list[Any] = []
+
+    def documents() -> Iterator[Mapping[str, Any] | None]:
+        """Keep only metrics after the effort reader consumes each document."""
+        for document in _atif_documents(agents):
+            metrics.append((document or {}).get("final_metrics"))
+            yield document
+
+    efforts = _collect_reasoning_efforts(agents, documents())
+    return _collect_atif_final_metrics(trial_dir, agents, metrics), efforts
+
+
+def _collect_reasoning_efforts(
+    agents: list[TaskPath], documents: Iterable[Mapping[str, Any] | None]
+) -> tuple[str, ...]:
+    """Read explicit effort from parsed trajectories and bounded Codex sessions."""
     efforts: set[str] = set()
     remaining = _MAX_ATIF_BYTES
     remaining_files = _MAX_RETAINED_SESSION_FILES
-    agents = _agent_directories(trial_dir)
-    for agent_dir, document in zip(agents, _atif_documents(agents), strict=True):
+    for agent_dir, document in zip(agents, documents, strict=True):
         agent = (document or {}).get("agent")
         if not isinstance(agent, Mapping):
             continue

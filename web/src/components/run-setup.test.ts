@@ -946,6 +946,7 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
 });
 
 
+/** Live-search capabilities govern admission when the roster is truncated. */
 it("validates OpenRouter effort from a retained live-search pick", () => {
   const catalogModel = {
     providerModelId: "anthropic/new-reasoner", harborModelName: "openrouter/anthropic/new-reasoner",

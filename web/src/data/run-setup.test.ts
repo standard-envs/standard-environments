@@ -196,6 +196,7 @@ describe("configuredRunRequest for a gateway pick past the roster's embedded pag
 });
 
 
+/** Gateway effort survives conversion to the shared submission request. */
 it("serializes selected gateway effort for both benchmark and task submissions", () => {
   const agent: AgentRosterEntry = {
     name: "codex", state: "available", credentialKinds: [],

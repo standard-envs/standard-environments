@@ -1,8 +1,10 @@
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 
 import {
+  CompletedRunsTable,
   runContinuationLabel,
   runSkillOverlayLabel,
   runSamplingLabel,
@@ -204,4 +206,16 @@ describe("runSkillOverlayLabel", () => {
 
 it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
+});
+
+/** Unknown cost remains distinct from an explicitly measured free run. */
+it("renders missing cost separately from measured zero", () => {
+  render(<CompletedRunsTable ariaLabel="Completed costs" runs={[
+    run({ jobId: "missing-cost", model: "missing-cost-model", reasoningEfforts: ["high"], costUsd: null }),
+    run({ jobId: "zero-cost", model: "zero-cost-model", reasoningEfforts: ["high"], costUsd: 0 }),
+  ]} />);
+  const missing = screen.getByText("missing-cost-model").closest("tr")!;
+  const zero = screen.getByText("zero-cost-model").closest("tr")!;
+  expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeInTheDocument();
+  expect(within(zero).getByRole("cell", { name: "$0.00" })).toBeInTheDocument();
 });
