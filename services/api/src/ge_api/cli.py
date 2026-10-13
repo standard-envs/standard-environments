@@ -3274,6 +3274,7 @@ async def _run_image_compose(args: argparse.Namespace) -> int:
 
 
 async def _run_job(args: argparse.Namespace) -> int:
+    """Ingest a retained job with the configured storage and pricing catalog."""
     settings = get_settings()
     secrets = build_secret_store(settings)
     model_catalogs = build_model_catalog_service(

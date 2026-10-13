@@ -590,6 +590,7 @@ class JobService:
         trial_watcher: TrialWatcher | None = None,
         control_lease: ControlLease | None = None,
     ) -> None:
+        """Initialize job execution services and their shared pricing catalog."""
         self._sessionmaker = sessionmaker
         self._control_lease = control_lease
         self._services = services
