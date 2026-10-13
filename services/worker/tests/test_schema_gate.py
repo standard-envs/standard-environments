@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_worker import main as worker_main
+from ge_worker.control_lease import ControlLeaseHeld, ControlLeaseLost
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -120,12 +121,15 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
         DatabaseSchemaMismatch(("136a1b2c3d4e",)),
         DatabaseSchemaUnreadable(RuntimeError("offline")),
         WorkerRestartRequired("stale connection schema"),
+        # A dropped connection loses the lease; its old session may still hold it.
+        ControlLeaseLost("control lease for 'local-djb' lost: connection closed"),
+        ControlLeaseHeld("local-djb", "pid 4242 on host-a"),
     ],
 )
-def test_schema_fault_restarts_the_interpreter_after_backoff(
+def test_restartable_fault_restarts_the_interpreter_after_backoff(
     monkeypatch, fault
 ) -> None:
-    """A schema refusal reloads code with the original launch arguments."""
+    """A schema or control-lease fault reloads code with the original launch args."""
     sleeps: list[float] = []
     executions: list[tuple[str, list[str]]] = []
 
@@ -137,7 +141,7 @@ def test_schema_fault_restarts_the_interpreter_after_backoff(
         """Record process replacement without replacing the test runner."""
         executions.append((executable, argv))
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "ge_worker.main"])
     monkeypatch.setattr("time.sleep", sleeps.append)
@@ -163,7 +167,7 @@ def test_schema_backoff_can_be_interrupted_without_restart(monkeypatch) -> None:
         """Deliver the default SIGINT behavior during backoff."""
         raise KeyboardInterrupt
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr("time.sleep", interrupt)
     monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
@@ -184,7 +188,7 @@ def test_sigterm_during_schema_backoff_stops_and_restores_handler(monkeypatch):
         assert callable(handler), "PID 1 drops the default SIGTERM action"
         handler(signal.SIGTERM, None)
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr("time.sleep", terminate)
     monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
@@ -203,7 +207,7 @@ def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
         "from pathlib import Path\n"
         "from ge_worker import main as worker\n"
         "from ge_worker.schema_gate import DatabaseSchemaMismatch\n"
-        "attempt = int(os.environ.get('GE_WORKER_SCHEMA_RESTART_ATTEMPT', '0'))\n"
+        "attempt = int(os.environ.get('GE_WORKER_RESTART_ATTEMPT', '0'))\n"
         "with Path(sys.argv[1]).open('a') as stream:\n"
         "    stream.write(f'{os.getpid()} {attempt}\\n')\n"
         "async def run():\n"
@@ -214,7 +218,7 @@ def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
         "worker.main()\n"
     )
     env = dict(os.environ)
-    env.pop("GE_WORKER_SCHEMA_RESTART_ATTEMPT", None)
+    env.pop("GE_WORKER_RESTART_ATTEMPT", None)
     completed = subprocess.run(
         [sys.executable, str(probe), str(events)],
         env=env,
