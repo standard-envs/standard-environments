@@ -339,3 +339,6 @@ separately accepted TM-30 credentialed-agent prompt-injection risk.
 Main integration retains deployment-scoped plugin launch reuse alongside comparison
 source, baseline and predecessor identity. A no-op merge migration joins the
 comparison and deployment migrations without rewriting either migration history.
+The migration-history check records the new join; the control-plane path audit
+records main’s benchmark deletion delegate alongside the existing owner-bound
+local-run deletion paths. Neither check permits a general control-plane writer.
