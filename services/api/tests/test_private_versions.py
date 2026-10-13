@@ -538,8 +538,31 @@ async def test_a_saved_revision_cannot_then_be_submitted_for_review(
         },
         headers=as_user(OWNER),
     )
+    # #908: a private task's revision is never reviewed, so this is refused first.
     assert submitted.status_code == 409, submitted.text
-    assert "already saved as a version" in submitted.text
+    assert "only a public task" in submitted.text
+
+
+async def test_a_new_task_draft_cannot_be_submitted_for_review(client, users) -> None:
+    """#908: a new task saves privately; review-only review is for public tasks."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "never-reviewed", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    submitted = await client.post(
+        "/review/submissions",
+        json={
+            "draft_id": created.json()["draft_id"],
+            "expected_revision_id": created.json()["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert submitted.status_code == 409, submitted.text
+    assert "only a public task" in submitted.json()["detail"]
 
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2

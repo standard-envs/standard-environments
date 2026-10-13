@@ -949,10 +949,10 @@ describe("draft deletion", () => {
   });
 });
 
-describe("PUBLIC_VISIBILITIES", () => {
+describe("REVIEWED_VISIBILITIES", () => {
   it("is keyed by TaskVisibility, so an unknown visibility is a type error", () => {
     // @ts-expect-error "publik" is not a TaskVisibility.
-    expect(authoringApi.PUBLIC_VISIBILITIES.has("publik")).toBe(false);
-    expect(authoringApi.PUBLIC_VISIBILITIES.has("benchmark")).toBe(true);
+    expect(authoringApi.REVIEWED_VISIBILITIES.has("publik")).toBe(false);
+    expect(authoringApi.REVIEWED_VISIBILITIES.has("benchmark")).toBe(true);
   });
 });

@@ -370,10 +370,10 @@ describe("editing a private fork", () => {
     ["a shared task", { visibility: "shared" as const, contributorId: "dev-reviewer" }],
     ["a collaborative task", { visibility: "collaborative" as const, contributorId: "dev-reviewer" }],
     ["someone else's private task", { contributorId: "dev-reviewer" }],
-  ])("offers no Submit on %s", async (_label, overrides) => {
+  ])("offers no Submit on %s, only a fork", async (_label, overrides) => {
     renderTask(forkTask(overrides));
 
-    await screen.findAllByText(/apex-0001-fork/);
+    expect(await screen.findByRole("button", { name: "Fork to edit" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
   });
 });

@@ -442,7 +442,12 @@ configuration, and lane readiness before accepting work. Draft approval copies
 the bundle's parsed `runtime_image_policy` into the accepted immutable Task,
 alongside its other runtime requirements. Approving a new-task draft takes the
 task-identity lock before the draft row, as that draft's private save does (#908), so
-the two never deadlock. An on-demand source task can have an
+the two never deadlock. `POST /review/submissions` refuses (409) a `review_only`
+submission unless the task, or a draft's base, is `rfq_submitted`, `benchmark` or
+`listed` (`NOT_USER_SETTABLE`): private, shared and collaborative work saves without
+review, and a new-task or fork draft has no base to review. `rfq` and `catalog`
+submissions are not refused by this, since they are how private work leaves private
+(#908). An on-demand source task can have an
 empty image-reference list while retaining its `on_demand` policy. Each persisted submission
 is driven by its own Temporal `JobWorkflow` in the worker. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.

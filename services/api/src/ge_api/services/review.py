@@ -70,7 +70,7 @@ from ge_core.models.review import (
     can_transition,
     validate_submission_target,
 )
-from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.task import NOT_USER_SETTABLE, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Capability, Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -112,6 +112,20 @@ class ReviewForbidden(PermissionError):
 
 class RevisionAlreadyMinted(RuntimeError):
     """A revision the owner already saved as a version; review cannot mint it again."""
+
+
+class PrivateWorkNotReviewed(RuntimeError):
+    """Review-only review is the way to public; private, shared and collaborative
+    work saves without it (#908), and goes public through a catalog submission."""
+
+
+def refuse_private_review(visibility: TaskVisibility | None) -> None:
+    """Refuse a review-only submission of work whose visibility review never sets."""
+    if visibility not in NOT_USER_SETTABLE:
+        raise PrivateWorkNotReviewed(
+            "only a public task's version is reviewed; save private, shared or "
+            "collaborative work as a version, or fork it to edit"
+        )
 
 
 class AuthoredRunRequired(RuntimeError):
@@ -195,6 +209,8 @@ async def open_submission(
         raise LookupError(f"no task {task_id}")
     if task.contributor_id != principal.user_id and not principal.is_admin:
         raise ReviewForbidden("a task may only be submitted by its contributor")
+    if target is SubmissionTarget.REVIEW_ONLY:
+        refuse_private_review(task.visibility)
 
     gate = await session.get(ValidityGateResult, task_id)
     if gate is None or not gate.passed:
@@ -294,6 +310,13 @@ async def _open_draft_submission(
         raise LookupError(f"no draft {draft_id}")
     if draft.contributor_id != principal.user_id and not principal.is_admin:
         raise LookupError(f"no draft {draft_id}")
+    refuse_private_review(
+        None
+        if draft.base_task_id is None
+        else await session.scalar(
+            sa.select(Task.visibility).where(Task.task_id == draft.base_task_id)
+        )
+    )
     revision = await session.scalar(
         sa.select(DraftRevision)
         .where(DraftRevision.revision_id == draft.current_revision_id)

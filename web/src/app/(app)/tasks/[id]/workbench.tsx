@@ -22,11 +22,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
 import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
+import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
   openTaskDraft,
-  PUBLIC_VISIBILITIES,
+  REVIEWED_VISIBILITIES,
   submitTaskForReview,
 } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
@@ -243,7 +244,7 @@ export function Workbench({
   const editsPrivately = ownsPrivately && task?.canEdit === true;
   // Review is the way to public (#908): only a public task's version is submitted.
   const offersSubmit =
-    task?.visibility !== undefined && PUBLIC_VISIBILITIES.has(task.visibility);
+    task?.visibility !== undefined && REVIEWED_VISIBILITIES.has(task.visibility);
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
      free rung. It is offered while any rung has never run (principal,
@@ -382,6 +383,9 @@ export function Workbench({
           >
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
+        ) : null}
+        {capabilities.canWrite && task && !ownsPrivately && !offersSubmit ? (
+          <ForkToEditButton taskId={task.id} />
         ) : null}
         {!offersSubmit ? null : (
           <Button

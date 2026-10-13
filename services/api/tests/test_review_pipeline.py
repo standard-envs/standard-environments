@@ -43,6 +43,7 @@ from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.services.review import (
     AuthoredRunRequired,
     IllegalTransition,
+    PrivateWorkNotReviewed,
     ReviewForbidden,
     decide,
     open_submission,
@@ -57,7 +58,7 @@ from ge_core.models.review import (
     SubmissionTarget,
     SubmissionTargetError,
 )
-from ge_core.models.task import GateOutcome, GateRung, TaskProvenance
+from ge_core.models.task import GateOutcome, GateRung, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -554,6 +555,45 @@ async def test_submission_persists_declared_catalog_target(
     stored = await session.get(Submission, submission.submission_id)
     assert stored is not None
     assert stored.target is SubmissionTarget.CATALOG
+
+
+@pytest.mark.parametrize(
+    "visibility",
+    [TaskVisibility.PRIVATE, TaskVisibility.SHARED, TaskVisibility.COLLABORATIVE],
+)
+async def test_review_only_refuses_work_that_is_not_public(
+    session, users, bundle_storage, tmp_path, pass_gate, visibility
+) -> None:
+    """#908: review is the way to public, so private, shared and collaborative work
+    saves without it; the refusal comes before the gate is even read."""
+    task = await _task(session, bundle_storage, tmp_path)
+    task.visibility = visibility
+    await session.flush()
+
+    with pytest.raises(PrivateWorkNotReviewed, match="only a public task"):
+        await open_submission(session, CONTRIBUTOR, task.task_id)
+
+
+async def test_a_catalog_submission_of_private_work_is_not_refused_as_private(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    """#908: a catalog submission is the request to go public, so private work may
+    make one; only review-only review of non-public work is refused."""
+    task = await _task(session, bundle_storage, tmp_path)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.PLATFORM,
+        oracle_trial_source=CredentialSource.PLATFORM,
+    )
+
+    submission = await open_submission(
+        session, CONTRIBUTOR, task.task_id, target=SubmissionTarget.CATALOG
+    )
+
+    assert submission.target is SubmissionTarget.CATALOG
 
 
 #: Collection-time ids must be deterministic: a `uuid4()` inside parametrize
