@@ -455,8 +455,17 @@ def drop(repo: Path, slug: str, reason: str) -> dict:
         if _picking(worktree):
             _out(worktree, "cherry-pick", "--abort")
         _out(worktree, "reset", "--quiet", "--hard", current["start"])
+    record: dict = {"slug": slug, "reason": reason}
+    if slug in state["kept"] or slug in state["rewritten"]:
+        # A split patch's earlier commits are already in the stack under another patch.
+        record["only"] = [
+            _out(repo, "log", "-1", "--format=%s", commit)
+            for item in state["queue"]
+            if item["slug"] == slug
+            for commit in item["commits"]
+        ]
     state["queue"] = [item for item in state["queue"] if item["slug"] != slug]
-    state["dropped"].append({"slug": slug, "reason": reason})
+    state["dropped"].append(record)
     _save(repo, state)
     return advance(repo)
 
@@ -476,7 +485,10 @@ def report(state: dict, stack: list[Patch]) -> str:
         lines.append(f"| `{patch.slug}` | {fate} | {patch.why} | `{patch.proof}` |")
     if state["dropped"]:
         lines += ["", "Dropped:", ""]
-        lines += [f"- `{row['slug']}`: {row['reason']}" for row in state["dropped"]]
+        for row in state["dropped"]:
+            only = ", ".join(f"`{subject}`" for subject in row.get("only", ()))
+            part = f", only {only} (its earlier commits stay)" if only else ""
+            lines.append(f"- `{row['slug']}`{part}: {row['reason']}")
     return "\n".join(lines) + "\n"
 
 
@@ -510,6 +522,8 @@ def finish(
     if state["tag"] is not None:
         refs.append(f"refs/tags/{state['tag']}")
     _out(repo, "push", "--quiet", "--atomic", remote, *refs)
+    state["phase"] = "pushed"
+    _save(repo, state)
     if open_pr is not None and stack:
         open_pr(
             base=f"patched/{name}",
@@ -524,6 +538,11 @@ def finish(
 def abort(repo: Path) -> None:
     """Remove the worktree and the two local branches an unpushed run created."""
     state = _require_state(repo)
+    if state["phase"] == "pushed":
+        raise UpdateError(
+            f"{state['name']} is already on the fork; run `update --continue` to "
+            "open its pull request"
+        )
     worktree = Path(state["worktree"])
     if worktree.exists():
         _out(repo, "worktree", "remove", "--force", str(worktree))

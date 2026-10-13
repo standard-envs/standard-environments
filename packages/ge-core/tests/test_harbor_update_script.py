@@ -738,8 +738,9 @@ def test_a_drop_on_a_first_run_records_it_and_does_not_finish_the_run(
     assert _git(origin, "for-each-ref", "--format=%(refname)") == ""
 
 
-def _layered_fork(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A fork whose `alpha` patch has a later fix that edits the file `beta` adds."""
+def _layered_fork(tmp_path: Path, **fix: str) -> tuple[Path, Path, Path]:
+    """A fork whose `alpha` patch has a later fix that edits the file `beta` adds;
+    `fix` adds files to that later commit."""
     upstream = _init(tmp_path / "upstream")
     _commit(upstream, "base", a__txt="a\n")
     _git(upstream, "tag", "v1.0.0")
@@ -752,7 +753,7 @@ def _layered_fork(tmp_path: Path) -> tuple[Path, Path, Path]:
     _git(clone, "switch", "--quiet", "-c", "patched/v1.0.0", "v1.0.0")
     _commit(clone, _patch("add c", "alpha"), c__txt="c\n")
     _commit(clone, _patch("add d", "beta"), d__txt="d\n")
-    _commit(clone, _patch("alpha uses d", "alpha"), d__txt="d\nfor alpha\n")
+    _commit(clone, _patch("alpha uses d", "alpha"), d__txt="d\nfor alpha\n", **fix)
     _commit(clone, _patch("more c", "alpha"), c__txt="c\nmore\n")
     _git(clone, "push", "--quiet", "origin", "patched/v1.0.0", "v1.0.0")
     _git(clone, "switch", "--quiet", "--detach")
@@ -977,3 +978,101 @@ def test_a_stack_with_no_patches_left_opens_no_pull_request(world: World) -> Non
     assert opened == []
     assert mod.load_state(world.clone) is None
     assert _git(world.origin, "rev-parse", "patched/v1.1.0") == world.v110
+
+
+def test_dropping_the_later_part_of_a_split_patch_says_the_earlier_part_stays(
+    tmp_path: Path,
+) -> None:
+    """Its first commit is already in the stack under `beta`; the record and the
+    pull request body must not claim the whole patch was left out."""
+    mod = _load()
+    upstream, origin, clone = _layered_fork(tmp_path, a__txt="a\nours\n")
+    mod.begin(clone, fork_url=str(origin), upstream_url=str(upstream))
+    with pytest.raises(mod.Conflict):
+        mod.advance(clone)
+
+    state = mod.drop(clone, "alpha", "upstream #2 covers the fix")
+
+    assert state["queue"] == []
+    assert state["kept"] == ["alpha", "beta"]
+    assert state["dropped"] == [
+        {
+            "slug": "alpha",
+            "reason": "upstream #2 covers the fix",
+            "only": ["alpha uses d", "more c"],
+        }
+    ]
+    worktree = Path(state["worktree"])
+    subjects = _git(worktree, "log", "--reverse", "--format=%s", "v1.1.0..HEAD")
+    assert subjects.splitlines() == ["add c", "add d"]
+    body = mod.report(state, mod.read_stack(worktree, "v1.1.0", "HEAD"))
+    assert "| `alpha` | kept |" in body
+    assert (
+        "- `alpha`, only `alpha uses d`, `more c` (its earlier commits stay): "
+        "upstream #2 covers the fix" in body
+    )
+
+
+def test_the_gate_runs_both_suites_ruff_on_our_files_and_the_wheel_build(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every push rests on this gate, so its steps and its failure are pinned."""
+    mod = _load()
+    _git(world.clone, "switch", "--quiet", "-c", "work", "patched/v1.0.0")
+    _commit(world.clone, _patch("add code", "delta"), tool__py="x = 1\n")
+    real = subprocess.run
+    ran: list[list[str]] = []
+    built: list[Path] = []
+
+    def record(command, *args, **kwargs):
+        """Record `uv` commands without running them; everything else is real."""
+        if command[0] != "uv":
+            return real(command, *args, **kwargs)
+        ran.append(list(command))
+        if "format" in command:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    monkeypatch.setattr(
+        mod, "build_harbor_wheels", lambda checkout, out: built.append(out) or []
+    )
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.run_gate(world.clone, "v1.0.0")
+
+    assert ran == [
+        ["uv", "sync", "--locked", "--all-extras", "--dev"],
+        ["uv", "run", "pytest", "tests/unit", "packages/rewardkit/tests", "-q"],
+        ["uv", "run", "ruff", "check", "tool.py"],
+        ["uv", "run", "ruff", "format", "--check", "tool.py"],
+    ]
+    assert built == []
+
+
+def test_a_pushed_run_cannot_be_aborted_out_from_under_its_refs(world: World) -> None:
+    """After the push, only `--continue` can open the pull request; an abort would
+    leave the fork's branches with no local run to finish them."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+
+    def no_gh(**request: str) -> None:
+        """Stand in for a `gh pr create` that is not signed in."""
+        raise subprocess.CalledProcessError(1, ["gh", "pr", "create"])
+
+    gate = lambda worktree, base: None  # noqa: E731
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.finish(world.clone, push=True, gate=gate, open_pr=no_gh)
+
+    assert mod.load_state(world.clone)["phase"] == "pushed"
+    with pytest.raises(mod.UpdateError, match="--continue"):
+        mod.abort(world.clone)
+    assert _git(world.clone, "branch", "--list", "sync/v1.1.0") != ""
+    opened: list[dict] = []
+    mod.finish(world.clone, push=True, gate=gate, open_pr=lambda **r: opened.append(r))
+    assert [request["head"] for request in opened] == ["sync/v1.1.0"]
+    assert mod.load_state(world.clone) is None
