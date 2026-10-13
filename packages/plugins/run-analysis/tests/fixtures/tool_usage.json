@@ -1,0 +1,75 @@
+[
+  {
+    "name": "codex-code-mode-exec",
+    "calls": [
+      {"function_name": "exec", "arguments": {"input": "const r = await tools.exec_command({cmd:\"cat /opt/review-skills/review-architecture/SKILL.md\",workdir:\"/workspace/repo\",max_output_tokens:20000});\ntext(r.output);\n"}},
+      {"function_name": "exec", "arguments": {"input": "const a = await tools.exec_command({cmd:\"cd /workspace/repo && git diff --stat\"});\nconst b = await tools.exec_command({\"cmd\": \"rg -n 'health' src\"});\ntext(a.output + b.output);\n"}},
+      {"function_name": "exec", "arguments": {"input": "await tools.apply_patch({input: `*** Begin Patch\\n*** End Patch`});"}},
+      {"function_name": "exec", "arguments": {"input": "text(JSON.stringify({ok: true}));"}}
+    ],
+    "expected": {
+      "tools": {"exec_command": 3, "apply_patch": 1, "exec": 1},
+      "commands": {"cat": 1, "git": 1, "rg": 1}
+    }
+  },
+  {
+    "name": "claude-code-bash",
+    "calls": [
+      {"function_name": "Bash", "arguments": {"command": "git log --oneline -5", "description": "Show recent commits"}},
+      {"function_name": "Bash", "arguments": {"command": "FOO=1 sudo /usr/bin/python3 -m pytest -q"}},
+      {"function_name": "Read", "arguments": {"file_path": "/workspace/repo/README.md"}},
+      {"function_name": "Bash", "arguments": {"command": "cd /workspace/repo; cd src"}}
+    ],
+    "expected": {
+      "tools": {"Bash": 3, "Read": 1},
+      "commands": {"git": 1, "python3": 1, "cd": 1}
+    }
+  },
+  {
+    "name": "argv-shell-command",
+    "calls": [
+      {"function_name": "shell", "arguments": {"command": ["bash", "-lc", "ls -la && cat x"]}},
+      {"function_name": "bash", "arguments": {"command": "timeout 30 npm test"}},
+      {"function_name": "run_shell_command", "arguments": {"command": "  "}}
+    ],
+    "expected": {
+      "tools": {"shell": 1, "bash": 1, "run_shell_command": 1},
+      "commands": {"ls": 1, "npm": 1}
+    }
+  },
+  {
+    "name": "tool-call-text-inside-a-string-is-not-a-call",
+    "calls": [
+      {"function_name": "exec", "arguments": {"input": "const r = await tools.exec_command({cmd:\"rg -n 'tools.get(' src\"});\ntext(`see tools.view_image( ${r.output}`);\n"}}
+    ],
+    "expected": {
+      "tools": {"exec_command": 1},
+      "commands": {"rg": 1}
+    }
+  },
+  {
+    "name": "shell-loops-count-their-body",
+    "calls": [
+      {"function_name": "Bash", "arguments": {"command": "for f in src/*.py; do wc -l \"$f\"; done"}},
+      {"function_name": "Bash", "arguments": {"command": "if ! rg -q foo src; then echo missing; fi"}},
+      {"function_name": "Bash", "arguments": {"command": "while read line; do grep x \"$line\"; done < files.txt"}}
+    ],
+    "expected": {
+      "tools": {"Bash": 3},
+      "commands": {"wc": 1, "rg": 1, "read": 1}
+    }
+  },
+  {
+    "name": "wrapper-options",
+    "calls": [
+      {"function_name": "Bash", "arguments": {"command": "sudo -u postgres psql -c 'select 1'"}},
+      {"function_name": "Bash", "arguments": {"command": "timeout --preserve-status 30 npm test"}},
+      {"function_name": "Bash", "arguments": {"command": "timeout -s KILL 5m sudo -E -u app env -i PATH=/bin nice -n 5 make check"}},
+      {"function_name": "Bash", "arguments": {"command": "env -u HOME --chdir=/repo python3 run.py"}}
+    ],
+    "expected": {
+      "tools": {"Bash": 4},
+      "commands": {"psql": 1, "npm": 1, "make": 1, "python3": 1}
+    }
+  }
+]

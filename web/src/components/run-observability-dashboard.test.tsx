@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { RunObservabilityDashboard, type ObservedRun } from "./run-observability-dashboard";
 import type { ExecutionMetrics } from "@/data/observability";
 
@@ -17,7 +17,7 @@ function row(id: string, reward: number | null, outcome = "scored"): ExecutionMe
 /** Mount with independent query caches for each test. */
 function mount(criteria: ExecutionMetrics["criteria"] = [], rewards?: number[]) {
   const runs: ObservedRun[] = [
-    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => ({ ...row(`reward-${i}`, reward), metrics: { cost_usd: { value: i + 1, source: "indexed", covered: 1, eligible: 1 }, wall_seconds: { value: i + 10, source: "timestamps", covered: 1, eligible: 1 } } })) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => ({ ...row(`reward-${i}`, reward), metrics: { cost_usd: { value: i + 1, source: "indexed", covered: 1, eligible: 1 }, wall_seconds: { value: i + 10, source: "timestamps", covered: 1, eligible: 1 }, agent_execution_seconds: { value: i + 5, source: "result.agent_execution", covered: 1, eligible: 1 } } })) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
     { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
   ];
   return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
@@ -86,7 +86,7 @@ it("includes rewards outside the unit interval in the distribution", () => {
 
 it.each([[-3, -1, 0, 2], [-2, -2], [0, 0]])("keeps raw reward points inside both scatter plots for %j", (...rewards) => {
   mount([], rewards);
-  for (const label of ["Score versus Reported cost ($)", "Score versus Trial duration (seconds)"]) {
+  for (const label of ["Score versus Reported cost ($)", "Score versus Agent time (seconds)"]) {
     const chart = screen.getByRole("img", { name: label });
     const points = [...chart.querySelectorAll("circle")];
     expect(points).toHaveLength(rewards.length);
@@ -166,4 +166,142 @@ it("requires configuration choices before calculating mixed-model paired improve
   await user.selectOptions(baseChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
   await user.selectOptions(candidateChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
   expect(screen.getByText(/1 shared scored tasks · 0 improved · 1 regressed · mean paired change -0.75/, { selector: "p" })).toBeInTheDocument();
+});
+
+/** A team code-review run shaped like recorded run 2e58999a: a failed launch slot, answer-key criteria and Codex tools. */
+function teamRun(): ObservedRun {
+  /** An indexed measurement, covered only when a value was recorded. */
+  const measure = (value: number | null) => ({ value, source: "indexed", covered: value == null ? 0 : 1, eligible: 1 });
+  /** A namespaced answer-key criterion for known bug `n`, scored found (1) or missed (0). */
+  const bug = (n: number, score: number) => ({ dimension: "validator/recall", criterion_id: `vo-t01-k0${n}`, name: `vo-t01-k0${n}`, score, description: `Health check misses model ${n}` });
+  /** A scored team trial that found the bugs marked 1 in `found`. */
+  const trial = (id: string, found: number[]): ExecutionMetrics => ({ ...row(id, found.reduce((a, b) => a + b, 0) / 2), task_id: "task-vo", task_name: "code-review-team/vo-t01",
+    criteria: [bug(1, found[0]), bug(2, found[1]), { dimension: "architecture/findings", criterion_id: "style", name: "Style", score: .5 }],
+    tools: { exec: 2 }, inner_tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },
+    metrics: { weighted_recall: measure(.5), key_recall: measure(found.reduce((a, b) => a + b, 0) / 2), key_precision: measure(.25), key_f1: measure(.3), weighted_key_f1: measure(.3),
+      known_bugs: measure(2), matched_bugs: measure(found.reduce((a, b) => a + b, 0)), submitted_findings: measure(4),
+      input_tokens: measure(1000), cached_tokens: measure(800), output_tokens: measure(100), cost_usd: measure(.4), agent_execution_seconds: measure(600) } });
+  return { id: "teamrun1", label: "gpt-6-luna", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("slot", null, "failed"), trial_id: null, task_id: "task-vo", task_name: "code-review-team/vo-t01" }, trial("t1", [1, 0]), trial("t2", [0, 0]),
+  ] } };
+}
+
+it("shows review accuracy, known bugs by description and Codex shell programs for an answer-key run", () => {
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
+  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "git 6" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
+});
+
+it("gives configurations that differ only in judge distinct Compare labels", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const judged = (id: string, judge: string): ExecutionMetrics => ({ ...row(id, .5), configuration: { judge },
+    metrics: { cost_usd: { value: .1, source: "indexed", covered: 1, eligible: 1 } } });
+  const run: ObservedRun = { id: "judgesrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [judged("j1", "claude-haiku-5-5"), judged("j2", "gpt-6-luna")] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="judgesrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
+  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("judgesru"));
+  expect(labels).toHaveLength(2);
+  expect(new Set(labels).size).toBe(2);
+});
+
+it("shows review trends in Compare only when a selected run has an answer key", async () => {
+  const plain: ObservedRun = { id: "plainrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("p1", .5)] } };
+  const { unmount } = render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, { ...plain, id: "plainrun2" }]} baselineId="plainrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.queryByRole("heading", { name: /^Review accuracy · vs answer key/ })).not.toBeInTheDocument();
+  unmount();
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, teamRun()]} baselineId="plainrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
+});
+
+it("sums the review headline over trials with complete answer-key evidence only", () => {
+  const run = teamRun();
+  // judgeMetrics keeps `submitted_findings` when criterion evidence is missing, while known and matched stay unavailable.
+  const noEvidence = { ...run.report.executions[1], execution_id: "t3", trial_id: "t3", criteria: [],
+    metrics: { ...run.report.executions[1].metrics, known_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 }, matched_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 } } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ ...run, report: { ...run.report, executions: [...run.report.executions, noEvidence] } }]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+});
+
+it("does not count a partial cost subtotal as measured in the total-cost coverage", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const run: ObservedRun = { id: "partialcost", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("partial-cost", 1), metrics: { cost_usd: { value: .2, source: "trajectory.steps", covered: 1, eligible: 3 } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="partialcost" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Total cost" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!);
+  expect(cost.getByText(/0\/1 measured/)).toBeInTheDocument();
+  expect(cost.queryByText(/1\/1 measured/)).not.toBeInTheDocument();
+});
+
+it("shows a bare placeholder, not '— s', for an execution with no agent time", async () => {
+  mount();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Trial explorer" }));
+  const cells = [...screen.getAllByRole("table")[0].querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells).not.toContain("— s");
+  expect(cells.filter((text) => text === "—").length).toBeGreaterThan(0);
+});
+
+it("labels a partially timed multi-step trial with its step coverage instead of a bare total", async () => {
+  const run: ObservedRun = { id: "partial", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("partial-trial", 1), metrics: { agent_execution_seconds: { value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="partial" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Trial explorer" }));
+  const cells = [...screen.getAllByRole("table")[0].querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells).toContain("320 s · 1/2 steps");
+});
+
+it("labels input as split-unknown, not as uncached, when cached tokens are not reported", () => {
+  const measure = { source: "indexed", covered: 1, eligible: 1 };
+  const run: ObservedRun = { id: "nocache", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("no-cache", 1), metrics: { input_tokens: { value: 1000, ...measure }, output_tokens: { value: 100, ...measure } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="nocache" /></QueryClientProvider>);
+  const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
+  expect(within(tokens).getByLabelText("org/task Input (cache split not reported) 1,000")).toBeInTheDocument();
+  expect(within(tokens).queryByLabelText(/Input \(not cached\)/)).not.toBeInTheDocument();
+});
+
+it("leaves review accuracy out of runs without an answer key", () => {
+  mount();
+  expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Known bugs found/ })).not.toBeInTheDocument();
+});
+
+it("reports cost, time and tokens per task and per run with Artificial Analysis-style tabs", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByText("Cost per task").closest("div")).toHaveTextContent("$0.4000");
+  expect(screen.getByText("Agent time per task").closest("div")).toHaveTextContent("600 s");
+  const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
+  expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
+  expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
+  await user.click(within(tokens).getByRole("tab", { name: "Cache hit rate" }));
+  expect(within(tokens).getByRole("button", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
+  await user.click(within(tokens).getByRole("tab", { name: "Input vs. output" }));
+  expect(within(tokens).getByRole("img", { name: "Output tokens versus Input tokens" }).querySelectorAll("circle")).toHaveLength(2);
+  const cost = screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!;
+  await user.click(within(cost).getByRole("tab", { name: "Total cost" }));
+  expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
+  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 600 s · 2/3 measured" })).toBeInTheDocument();
 });

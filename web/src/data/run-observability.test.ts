@@ -215,3 +215,83 @@ it.each([false, true])("preserves the shared frozen job configuration contract (
   expect(configurationKey(await projected(reordered))).toBe(configurationKey(baseline));
   expect(configurationKey(await projected({ ...fixture.job, model_load_settings: { ...fixture.job.model_load_settings, llama_extra_args: [...fixture.job.model_load_settings.llama_extra_args].reverse() } }))).not.toBe(configurationKey(baseline));
 });
+
+/** A team code-review trial shaped like recorded trial 1b5d4bba: namespaced recall criteria and per-step timings. */
+const teamTrial = {
+  trial_id: TRIAL, task_id: TASK, task_name: "code-review-team/vo-t01", agent_name: "codex", model_name: "model", exception_type: null,
+  started_at: "2026-10-13T17:40:00Z", finished_at: "2026-10-13T18:20:00Z", cost_usd: .4, n_input_tokens: 1000, n_cache_tokens: 800, n_output_tokens: 50,
+  reward: .5, attempt_outcome: null,
+  rewards: [["findings", 2], ["recall", .5], ["reward", .5], ["validator/findings", 2], ["validator/recall", .5], ["architecture/findings", 4]]
+    .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null })),
+  criterion_results: [0, 1].map((score, i) => ({ dimension: "validator/recall", criterion_id: `vo-t01-k0${i + 1}`, criterion_name: `vo-t01-k0${i + 1}`,
+    score, weight: 2, passed: score === 1, raw: score ? "yes" : "no", reasoning: null, description: `Known bug ${i + 1}`, status: "scored", error: null,
+    attempts: null, kind: "agent", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" })),
+  harbor_payload: { agent_execution: null, step_results: [
+    { step_name: "security", agent_execution: { started_at: "2026-10-13T17:45:07Z", finished_at: "2026-10-13T17:50:27Z" } },
+    { step_name: "tests", agent_execution: { started_at: "2026-10-13T17:50:30Z", finished_at: "2026-10-13T17:54:59Z" } },
+  ] },
+};
+
+it("names failed launch slots from their task read, and reads namespaced answer keys and per-step agent time", async () => {
+  const failedJob = "55555555-5555-4555-8555-555555555555", failedTask = "66666666-6666-4666-8666-666666666666";
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: failedJob, taskId: failedTask, targetOrdinal: 0 }, { jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
+  // `JobSubmissionRead` carries no task name, so the failed slot's only source is `GET /tasks/{id}`.
+  const fetchMock = vi.fn(async (path: string) => new Response(JSON.stringify(path.includes(`/jobs/${failedJob}`) ? { trial_ids: [], status: "failed", task_id: failedTask }
+    : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", task_id: TASK }
+    : path.includes(`/tasks/${failedTask}`) ? { id: failedTask, org: "code-review-team", name: "vo-t02" } : teamTrial), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const [failed, scored] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(failed).toMatchObject({ trial_id: null, outcome: "failed", task_name: "code-review-team/vo-t02" });
+  expect(fetchMock.mock.calls.filter(([path]) => String(path).includes("/tasks/"))).toHaveLength(1);
+  expect(scored.metrics.key_recall.value).toBe(.5);
+  expect(scored.metrics.key_precision.value).toBe(.5);
+  expect(scored.metrics.agent_execution_seconds).toMatchObject({ value: 320 + 269, covered: 2, eligible: 2 });
+  expect(metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [scored] }).executions[0].criteria[0])
+    .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });
+});
+
+it("prefers the whole-run agent phase over the step sum when both are recorded, as the extractor does", async () => {
+  const payload = { ...teamTrial.harbor_payload, agent_execution: { started_at: "2026-10-13T17:45:00Z", finished_at: "2026-10-13T17:55:00Z" } };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.metrics.agent_execution_seconds).toEqual({ value: 600, source: "result.agent_execution", covered: 1, eligible: 1 });
+});
+
+it("keeps a failed slot's task unnamed when its task read is refused", async () => {
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.includes("/tasks/") ? new Response("{}", { status: 404 })
+    : new Response(JSON.stringify({ trial_ids: [], status: "failed", task_id: TASK }), { status: 200 })));
+  const [failed] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(failed).toMatchObject({ outcome: "failed", task_id: TASK, task_name: null });
+});
+
+it("keeps the timed steps when another step never started, matching the Python extractor", async () => {
+  const payload = { agent_execution: null, step_results: [
+    teamTrial.harbor_payload.step_results[0],
+    { step_name: "late", agent_execution: { started_at: null, finished_at: null } },
+  ] };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
+});
+
+it("unwraps Codex code-mode exec into its tools and shell programs", async () => {
+  const { default: cases } = await import("../../../packages/plugins/run-analysis/tests/fixtures/tool_usage.json");
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  vi.mocked(fetchRecordedTrajectory).mockResolvedValueOnce({ kind: "trajectory", trajectory: {
+    schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" },
+    steps: [{ step_id: 1, source: "agent", tool_calls: cases[0].calls.map((c, i) => ({ tool_call_id: `call-${i}`, ...c })) }],
+  } } as never);
+  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {},
+  }] });
+  const result = (await loadRunTraces(report)).executions[0];
+  expect(result.inner_tools).toEqual(cases[0].expected.tools);
+  expect(result.commands).toEqual(cases[0].expected.commands);
+  // Version-1 contract: `tool_calls` and `tools` count the recorded call objects, so older saved reports stay comparable.
+  expect(result.tools).toEqual({ exec: 4 });
+  expect(result.metrics.tool_calls.value).toBe(4);
+});

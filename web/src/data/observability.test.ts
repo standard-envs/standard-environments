@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, executionTokens, fiveNumber, meanTurns, quantile, metricMean, tokenMix, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -47,9 +47,9 @@ it("does not combine input-only and output-only attempts into a fabricated total
   const a = execution("a", 0), b = execution("b", 1);
   a.metrics.input_tokens = { value: 100, covered: 1, eligible: 1, source: "indexed" };
   b.metrics.output_tokens = { value: 20, covered: 1, eligible: 1, source: "indexed" };
-  expect(totalTokens([a, b])).toEqual({ value: null, covered: 0, eligible: 2 });
+  expect(tokenMix([a, b])).toMatchObject({ total: null, covered: 0, eligible: 2 });
   a.metrics.output_tokens = { value: 0, covered: 1, eligible: 1, source: "indexed" };
-  expect(totalTokens([a, b])).toEqual({ value: 100, covered: 1, eligible: 2 });
+  expect(tokenMix([a, b])).toMatchObject({ total: 100, covered: 1, eligible: 2 });
 });
 
 it("shares scored-repeat pairing and draft provenance with the saved extractor", async () => {
@@ -61,4 +61,54 @@ it("shares scored-repeat pairing and draft provenance with the saved extractor",
   expect(pairs).toHaveLength(1);
   expect(pairs[0]).toMatchObject({ taskId: fixture.expected.task_id, before: fixture.expected.baseline, after: fixture.expected.candidate, delta: fixture.expected.delta });
   expect(Boolean(pairs[0].draftChanged)).toBe(fixture.expected.draft_changed);
+});
+
+/** Attach indexed token counts to a minimal execution; null leaves the count unrecorded. */
+function tokens(input: number | null, cached: number | null, output: number | null): ExecutionMetrics {
+  const e = execution(`t-${input}-${cached}-${output}`, 1);
+  for (const [key, value] of [["input_tokens", input], ["cached_tokens", cached], ["output_tokens", output]] as const) if (value != null) e.metrics[key] = { value, source: "indexed", covered: 1, eligible: 1 };
+  return e;
+}
+
+describe("per-task resource summaries", () => {
+  it("splits cached input only when every counted execution reports it", () => {
+    expect(tokenMix([tokens(1000, 800, 100), tokens(500, 100, 50)])).toMatchObject({ uncachedInput: 300, cachedInput: 450, output: 75, total: 825, covered: 2, eligible: 2 });
+    expect(tokenMix([tokens(1000, 800, 100), tokens(500, null, 50), tokens(10, 0, null)])).toMatchObject({ uncachedInput: null, cachedInput: null, input: 750, total: 825, covered: 2, eligible: 3 });
+  });
+
+  it("pools the cache hit rate over executions that recorded both counts", () => {
+    expect(cacheHitRate([tokens(1000, 800, 1), tokens(1000, 0, 1), tokens(1000, null, 1)])).toEqual({ value: .4, covered: 2, eligible: 3 });
+    expect(cacheHitRate([tokens(null, 5, 1)]).value).toBeNull();
+  });
+
+  it("treats a partially recorded trace token count as unmeasured in per-execution figures", () => {
+    const partial = tokens(400, 100, 50);
+    partial.metrics.input_tokens = { value: 400, source: "trajectory.steps", covered: 2, eligible: 5 };
+    expect(executionTokens(partial)).toBeNull();
+    expect(tokenMix([tokens(1000, 800, 100), partial])).toMatchObject({ total: 1100, covered: 1, eligible: 2 });
+    expect(cacheHitRate([tokens(1000, 800, 100), partial])).toEqual({ value: .8, covered: 1, eligible: 2 });
+  });
+
+  it("leaves out executions whose cached count exceeds input, as the token split does", () => {
+    expect(cacheHitRate([tokens(1000, 1200, 1), tokens(1000, 500, 1)])).toEqual({ value: .5, covered: 1, eligible: 2 });
+  });
+
+  it("counts a recorded zero-input execution as measured without dividing by zero", () => {
+    expect(cacheHitRate([tokens(1000, 500, 1), tokens(0, 0, 1)])).toEqual({ value: .5, covered: 2, eligible: 2 });
+    expect(cacheHitRate([tokens(0, 0, 1)])).toEqual({ value: null, covered: 1, eligible: 1 });
+  });
+
+  it("averages only complete measurements, so partially timed multi-step trials do not pull the mean down", () => {
+    const full = { ...execution("a", 1), metrics: { agent_execution_seconds: { value: 600, source: "result.step_results.agent_execution", covered: 5, eligible: 5 } } };
+    const partial = { ...execution("b", 1), metrics: { agent_execution_seconds: { value: 120, source: "result.step_results.agent_execution", covered: 2, eligible: 5 } } };
+    expect(metricMean([full, partial], "agent_execution_seconds")).toEqual({ value: 600, covered: 1, eligible: 2 });
+  });
+
+  it("counts turns from readable traces and summarises a distribution", () => {
+    const traced = { ...execution("a", 1), trace_steps: [1, 2, 3].map((turn) => ({ turn, input_tokens: null, output_tokens: null, cached_tokens: null, cost_usd: null })) };
+    expect(meanTurns([traced, execution("b", 1)])).toEqual({ value: 3, covered: 1, eligible: 2 });
+    expect(fiveNumber([4, 1, 3, 2])).toEqual([1, 1.75, 2.5, 3.25, 4]);
+    expect(fiveNumber([])).toBeNull();
+    expect([quantile([4, 1, 3, 2], .5), quantile([10, 20], .95), quantile([], .5)]).toEqual([2.5, 19.5, null]);
+  });
 });
