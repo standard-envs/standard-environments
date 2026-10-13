@@ -1,0 +1,54 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as authoringApi from "@/data/authoring-client";
+import * as forkApi from "@/data/custom-benchmarks-client";
+
+import { ForkToEditButton } from "./fork-to-edit";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
+const TASK_A = "a0000000-0000-4000-8000-00000000000a";
+const TASK_B = "b0000000-0000-4000-8000-00000000000b";
+
+afterEach(() => {
+  push.mockReset();
+  vi.restoreAllMocks();
+});
+
+/** Renders the button in a fresh query client, as both workbenches mount it. */
+function providers({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+}
+
+/** A fork of `taskId` whose copy is named after it. */
+function forked(taskId: string) {
+  return {
+    forks: [{ id: `copy-of-${taskId}` } as forkApi.ForkResult["forks"][number]],
+    benchmark: null,
+  };
+}
+
+it("forks the new task, not the old one's copy, after its task changes", async () => {
+  const fork = vi
+    .spyOn(forkApi, "forkTasks")
+    .mockImplementation(async (ids) => forked(ids[0] as string));
+  const open = vi
+    .spyOn(authoringApi, "openTaskDraft")
+    .mockRejectedValueOnce(new Error("draft unavailable"))
+    .mockResolvedValue("draft-b");
+
+  const { rerender } = render(<ForkToEditButton taskId={TASK_A} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+  expect(await screen.findByText(/draft did not open/)).toBeInTheDocument();
+
+  rerender(<ForkToEditButton taskId={TASK_B} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/drafts/draft-b"));
+  expect(fork).toHaveBeenLastCalledWith([TASK_B], { kind: "none" });
+  expect(open).toHaveBeenLastCalledWith(`copy-of-${TASK_B}`);
+});

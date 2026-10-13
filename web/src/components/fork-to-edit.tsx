@@ -18,19 +18,21 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const mounted = useMountedRef();
-  // A fork that succeeded is kept, so retrying a failed draft open forks no second copy.
-  const copyId = useRef<string | null>(null);
+  // A fork that succeeded is kept for its task, so retrying a failed draft open forks
+  // no second copy, and a button reused for another task never opens the first copy.
+  const copy = useRef<{ readonly taskId: string; readonly id: string } | null>(null);
   const [forked, setForked] = useState(false);
   const fork = useMutation({
     mutationFn: async () => {
-      if (copyId.current === null) {
+      if (copy.current?.taskId !== taskId) {
+        setForked(false);
         const { forks } = await forkTasks([taskId], { kind: "none" });
-        const copy = forks[0];
-        if (!copy) throw new Error("The fork returned no task");
-        copyId.current = copy.id;
+        const made = forks[0];
+        if (!made) throw new Error("The fork returned no task");
+        copy.current = { taskId, id: made.id };
         setForked(true);
       }
-      return openTaskDraft(copyId.current);
+      return openTaskDraft(copy.current.id);
     },
     onSuccess: (draftId) => {
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
