@@ -303,6 +303,23 @@ describe("run row menu", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it("shows the server's reason and offers the menu again when the confirm is refused", async () => {
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    vi.spyOn(skill2env, "deleteOwnerRuns").mockRejectedValue(
+      new skill2env.Skill2EnvRequestError("deletion preview expired", 409),
+    );
+    const user = userEvent.setup();
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
+
+    await openDelete(user);
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("deletion preview expired");
+    expect(screen.queryByRole("button", { name: "Delete run" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Actions for run aaaabbbb" })).toBeEnabled();
+  });
+
   it("reports a run the server failed to delete", async () => {
     vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
