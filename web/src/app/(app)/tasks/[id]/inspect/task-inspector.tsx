@@ -20,6 +20,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import { HeroTaskInspectorView } from "./hero-task-inspector-view";
 
 export interface TaskInspectorViewProps {
+  readonly initialFile?: string;
   readonly task: TaskInspection;
   readonly devUserId: string;
   readonly manifest: ReturnType<typeof useTaskManifest>;
@@ -28,6 +29,7 @@ export interface TaskInspectorViewProps {
 }
 
 interface TaskInspectorControllerProps {
+  readonly initialFile?: string;
   readonly taskId: string;
   readonly View: ComponentType<TaskInspectorViewProps>;
 }
@@ -40,14 +42,15 @@ interface TaskInspectorControllerProps {
  * task they do not own — which is everyone this page exists for. The workbench
  * stays one click away for the people who can use it.
  */
-export function TaskInspector({ taskId }: { taskId: string }) {
-  return <TaskInspectorController taskId={taskId} View={HeroTaskInspectorView} />;
+export function TaskInspector({ taskId, initialFile }: { taskId: string; initialFile?: string }) {
+  return <TaskInspectorController taskId={taskId} initialFile={initialFile} View={HeroTaskInspectorView} />;
 }
 
 /** One data and permission contract for task-inspector renderers.
  * Views may change chrome, never data or viewer permissions. */
 export function TaskInspectorController({
   taskId,
+  initialFile,
   View,
 }: TaskInspectorControllerProps) {
   const { identity, capabilities } = useIdentity();
@@ -75,6 +78,7 @@ export function TaskInspectorController({
 
   return (
     <View
+      initialFile={initialFile}
       task={task}
       devUserId={identity.userId}
       manifest={manifest}

@@ -1,0 +1,341 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as qa from "@/data/task-qa-client";
+import { TaskQa } from "./task-qa";
+
+vi.mock("@/lib/identity", () => ({
+  useIdentity: () => ({
+    identity: { userId: "admin" },
+    capabilities: { isAdmin: true },
+  }),
+}));
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: () => null,
+}));
+vi.mock("@/app/(app)/tasks/selection-run", () => ({
+  SelectionRun: () => null,
+}));
+vi.mock("@/data/task-qa-client", () => ({
+  qaRequest: vi.fn(),
+  qaStream: vi.fn(),
+}));
+vi.mock("@/data/dataset-client", () => ({
+  fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
+}));
+vi.mock("@/data/analyses-client", () => ({
+  fetchAnalyses: vi.fn().mockResolvedValue([]),
+}));
+
+const context = {
+  task_ids: ["task"],
+  group_ids: [],
+  job_ids: [],
+  analysis_ids: [],
+  editable_paths: [],
+};
+let row: qa.QaSession;
+let queryClient: QueryClient;
+let notify: Parameters<typeof qa.qaStream>[2];
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Render real assistant-ui primitives against retained server state. */
+function mount() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  queryClient = client;
+  return render(
+    <QueryClientProvider client={client}>
+      <TaskQa
+        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    value: vi.fn(),
+    configurable: true,
+  });
+  localStorage.clear();
+  localStorage.setItem("ge.task-qa:admin:my-tasks", "session");
+  row = {
+    session_id: "session",
+    title: "Question",
+    context,
+    context_revision: 1,
+    status: "idle",
+    model: "codex",
+    error: null,
+    turns: [
+      {
+        turn_id: "turn",
+        message: "Why?",
+        answer: "",
+        status: "running",
+        context_revision: 1,
+        usage: {},
+        evidence: [],
+        feedback: null,
+      },
+    ],
+    proposals: [],
+    cursor: 3,
+    artifacts: [],
+  };
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
+    if (path === "/sessions") return { items: [row] };
+    if (path.endsWith("/prompts")) return [];
+    if (path.includes("/task-runs")) return { items: [], next_offset: null };
+    if (method === "PUT") {
+      row = {
+        ...row,
+        context: (body as { context: qa.QaContext }).context,
+        context_revision: 2,
+      };
+      return row;
+    }
+    return row;
+  });
+  vi.mocked(qa.qaStream).mockImplementation(
+    (_id, _cursor, onEvent, onConnection) => {
+      notify = onEvent;
+      onConnection(true);
+      return vi.fn();
+    },
+  );
+});
+
+it("replays ordered text once and restores saved history when reopened", async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  const delta = {
+    sequence: 4,
+    kind: "text",
+    turn_id: "turn",
+    payload: { text: "Grounded answer." },
+  };
+  act(() => {
+    notify(delta);
+    notify(delta);
+  });
+  expect(await screen.findByText("Grounded answer.")).toBeInTheDocument();
+  expect(
+    screen.queryByText("Grounded answer.Grounded answer."),
+  ).not.toBeInTheDocument();
+  row = {
+    ...row,
+    cursor: 4,
+    turns: [
+      { ...row.turns[0], answer: "Grounded answer.", status: "completed" },
+    ],
+  };
+  await user.click(screen.getByRole("button", { name: "Close Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  expect(await screen.findByText("Grounded answer.")).toBeInTheDocument();
+  expect(
+    vi
+      .mocked(qa.qaRequest)
+      .mock.calls.some(([path]) => path.endsWith("/messages")),
+  ).toBe(false);
+});
+
+it("selects an unrunnable task only after explicit Apply", async () => {
+  row = { ...row, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/Evidence ·/));
+  await user.click(screen.getByLabelText("Broken runtime task"));
+  expect(
+    vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT"),
+  ).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() =>
+    expect(qa.qaRequest).toHaveBeenCalledWith(
+      "/sessions/session/context",
+      "PUT",
+      {
+        expected_revision: 1,
+        context: { ...context, task_ids: ["task", "unrunnable"] },
+      },
+    ),
+  );
+});
+
+it("does not rewind streamed text when an older history refetch resolves", async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let resolve!: (value: qa.QaSession) => void;
+  const delayed = new Promise<qa.QaSession>((done) => {
+    resolve = done;
+  });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions/session" ? delayed : previous(path, ...args),
+  );
+  const refresh = queryClient.invalidateQueries({
+    queryKey: ["task-qa", "admin", "session"],
+  });
+  act(() =>
+    notify({
+      sequence: 4,
+      kind: "text",
+      turn_id: "turn",
+      payload: { text: "Retain this streamed answer." },
+    }),
+  );
+  await screen.findByText("Retain this streamed answer.");
+  await act(async () => {
+    resolve(row);
+    await refresh;
+  });
+  expect(screen.getByText("Retain this streamed answer.")).toBeInTheDocument();
+  expect(
+    queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])
+      ?.cursor,
+  ).toBe(4);
+});
+
+it("resets comparison selection when configuring another proposal", async () => {
+  const user = userEvent.setup();
+  row.turns = [];
+  row.proposals = ["a", "b"].map((id) => ({
+    proposal_id: id,
+    rationale: id,
+    status: "approved",
+    changes: [],
+    result: {},
+  }));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/experiment")) {
+      const id = path.includes("/a/") ? "task-a" : "task-b";
+      return {
+        task_ids: [id],
+        affected_task_ids: [id],
+        task_drafts: {},
+        prompt_diffs: [],
+        committed_overlay_id: null,
+        edited_overlay_id: null,
+        commit: "fixture",
+      };
+    }
+    return previous(path, ...args);
+  });
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const buttons = await screen.findAllByRole("button", {
+    name: "Configure comparison",
+  });
+  await user.click(buttons[0]);
+  expect(await screen.findByRole("checkbox", { name: "task-a" })).toBeChecked();
+  await user.click(buttons[1]);
+  expect(await screen.findByRole("checkbox", { name: "task-b" })).toBeChecked();
+  expect(
+    screen.queryByRole("checkbox", { name: "task-a" }),
+  ).not.toBeInTheDocument();
+});
+
+it("creates and selects a conversation when storage writes are blocked", async () => {
+  localStorage.clear();
+  row.turns = [];
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) =>
+    path === "/sessions" && method === "POST"
+      ? row
+      : previous(path, method, ...args),
+  );
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Conversation history" })).toHaveValue("session"),
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("clears the conversation selection when storage removal is blocked", async () => {
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "");
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeInTheDocument();
+});
+
+it("loads older conversations and opens a session beyond the first history page", async () => {
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path === "/sessions") return { items: [row], next_offset: 50 };
+    if (path === "/sessions?offset=50")
+      return { items: [{ session_id: "older-session", title: "Older question" }], next_offset: null };
+    if (path === "/sessions/older-session")
+      return { ...row, session_id: "older-session", turns: [] };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByRole("button", { name: "Load older conversations" }));
+  await screen.findByRole("option", { name: /Older question/ });
+  expect(screen.getByRole("option", { name: /Question/ })).toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "older-session");
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/older-session", "GET", undefined, expect.any(AbortSignal),
+  ));
+  expect(screen.queryByRole("button", { name: "Load older conversations" })).not.toBeInTheDocument();
+});
+
+it("returns to earlier task runs to revise selections across more than fifty runs", async () => {
+  row = { ...row, turns: [] };
+  const runs = Array.from({ length: 51 }, (_, index) => ({
+    job_id: `run-${String(index).padStart(4, "0")}`,
+    task_id: "task",
+    status: "succeeded",
+    created_at: "2026-10-13",
+  }));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.includes("/task-runs")) {
+      const offset = Number(new URL(path, "http://localhost").searchParams.get("offset"));
+      return { items: runs.slice(offset, offset + 50), next_offset: offset === 0 ? 50 : null };
+    }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.click(await screen.findByRole("checkbox", { name: /run-0000/ }));
+  await user.click(screen.getByRole("button", { name: "More task runs" }));
+  await user.click(await screen.findByRole("checkbox", { name: /run-0050/ }));
+  expect(screen.getByRole("button", { name: "More task runs" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Previous task runs" }));
+  const first = await screen.findByRole("checkbox", { name: /run-0000/ });
+  expect(first).toBeChecked();
+  expect(screen.getByRole("button", { name: "Previous task runs" })).toBeDisabled();
+  await user.click(first);
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/context", "PUT", {
+      expected_revision: 1,
+      context: { ...context, job_ids: ["run-0050"] },
+    },
+  ));
+});

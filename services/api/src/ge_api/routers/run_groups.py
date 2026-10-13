@@ -569,8 +569,15 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
+    proposal = None
+    if body.qa_proposal_id:
+        from ge_api.services.task_qa_proposals import validate_experiment
+
+        proposal = await validate_experiment(
+            session, principal, body.qa_proposal_id, body
+        )
     with http_refusals():
-        return await submit_comparison(
+        result = await submit_comparison(
             principal,
             session,
             services,
@@ -581,6 +588,14 @@ async def create_run_group_comparison(
             image_publisher,
             image_liveness,
         )
+    if proposal is not None:
+        proposal.result = {
+            **proposal.result,
+            "comparison_id": str(result.comparison_id),
+            "benchmark_id": str(result.groups[0].custom_benchmark_id),
+            "group_ids": [str(group.group_id) for group in result.groups],
+        }
+    return result
 
 
 async def submit_comparison(

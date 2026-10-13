@@ -2837,6 +2837,18 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
         ("skill2env_sources", "snapshot"),
+        # QA retains whole request, event, proposal and native-usage documents.
+        # Status, lease, ownership and ordering remain relational; SQL reads no JSON.
+        ("task_qa_events", "payload"),
+        ("task_qa_proposals", "changes"),
+        ("task_qa_proposals", "experiment"),
+        ("task_qa_proposals", "result"),
+        ("task_qa_sessions", "artifacts"),
+        ("task_qa_sessions", "context"),
+        ("task_qa_sessions", "token_totals"),
+        ("task_qa_turns", "context"),
+        ("task_qa_turns", "evidence"),
+        ("task_qa_turns", "usage"),
         ("user_cli_models", "requested"),
         ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"

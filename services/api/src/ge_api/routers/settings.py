@@ -898,11 +898,18 @@ def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRea
     """One shipped plugin with its settings; an unsaved one shows the defaults."""
     return PluginSettingsRead(
         plugin=found.name,
+        conversational=found.manifest.conversational,
         title=found.manifest.title,
         version=found.version,
         description=found.manifest.description,
         targets=[AnalysisTarget(kind) for kind in found.targets],
-        launch=PluginLaunch(row.launch) if row else PluginLaunch.EVERYONE,
+        launch=PluginLaunch(row.launch)
+        if row
+        else (
+            PluginLaunch.ADMINS
+            if found.manifest.conversational
+            else PluginLaunch.EVERYONE
+        ),
         agent=row.agent if row else None,
         model=row.model if row else None,
         credential_id=row.credential_id if row else None,

@@ -936,6 +936,48 @@ describe("BenchmarkRunLauncher", () => {
     expect(compare).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { proposal: true, versions: ["0.10.0"], expectedRuns: 2 },
+    { proposal: true, versions: ["0.10.0", "0.9.0"], expectedRuns: 0 },
+    { proposal: false, versions: ["0.10.0", "0.9.0"], expectedRuns: 4 },
+  ])("limits QA proposal=$proposal comparison with $versions to one target version", async ({ proposal, versions, expectedRuns }) => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 500, offset: 0,
+    });
+    stubAgentRoster({
+      items: [{ ...rosterEntry(), harnessVersions: {
+        versions: ["0.10.0", "0.9.0"], newestVersion: "0.10.0", syncedAt: "2026-09-23T20:00:00Z",
+      } }], total: 1, limit: 100, offset: 0,
+    });
+    const compare = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(expectedRuns || 2));
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      promptArms: {
+        ...(proposal ? { qaProposalId: "qa-proposal" } : {}),
+        committedOverlayId: null, editedOverlayId: null, taskDrafts: {},
+      },
+    });
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    for (const version of versions) {
+      await user.selectOptions(harness, "aider");
+      const pickers = screen.getAllByRole("combobox", { name: "aider version" });
+      await user.selectOptions(pickers[pickers.length - 1]!, version);
+    }
+    const launch = screen.getByRole("button", { name: "Launch run group" });
+    if (!expectedRuns) {
+      expect(screen.getByText(/Task QA comparisons require exactly one target version/)).toBeInTheDocument();
+      expect(launch).toBeDisabled();
+      expect(compare).not.toHaveBeenCalled();
+    } else {
+      expect(launch).toBeEnabled();
+      await user.click(launch);
+      await waitFor(() => expect(compare).toHaveBeenCalledOnce());
+      expect(compare.mock.calls[0]![0].runs).toHaveLength(expectedRuns);
+      expect(compare.mock.calls[0]![0].qaProposalId).toBe(proposal ? "qa-proposal" : undefined);
+    }
+  });
+
   it("launches nothing and shows the refusal when a compared version is refused (PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

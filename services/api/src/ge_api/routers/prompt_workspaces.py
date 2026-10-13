@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
@@ -33,9 +32,6 @@ from ge_api.prompt_workspace_schemas import (
 )
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.prompt_workspaces import (
-    WorkspaceInvalid,
-    WorkspaceNotFound,
-    WorkspaceRefused,
     build_overlays,
     clear_picks,
     discard_prompt_file,
@@ -48,6 +44,7 @@ from ge_api.services.prompt_workspaces import (
     save_prompt_file,
     set_picks,
 )
+from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.github_app import (
     GithubAuthorizationFailed,
     authorize_url,
@@ -63,28 +60,6 @@ _ERRORS: dict[int | str, dict[str, str]] = {
     422: {"description": "The path or change is not one the workspace can take"},
     502: {"description": "GitHub did not answer"},
 }
-_WORKSPACE_FAILURES = (
-    WorkspaceNotFound,
-    WorkspaceRefused,
-    WorkspaceInvalid,
-    httpx.HTTPError,
-)
-
-
-def workspace_error(exc: Exception) -> HTTPException:
-    """Maps a workspace error to its HTTP status: 404, 409, 422, else 502."""
-    if isinstance(exc, WorkspaceNotFound):
-        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
-    if isinstance(exc, WorkspaceRefused):
-        return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
-    if isinstance(exc, WorkspaceInvalid):
-        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
-    answered = (
-        f"GitHub answered {exc.response.status_code}"
-        if isinstance(exc, httpx.HTTPStatusError)
-        else "GitHub did not answer"
-    )
-    return HTTPException(status.HTTP_502_BAD_GATEWAY, detail=answered)
 
 
 async def _capped_body(request: Request) -> bytes:
@@ -119,7 +94,7 @@ async def read_prompts(
     instruction, with the workspace's edits marked."""
     try:
         listing = await list_prompts(session, storage, principal, benchmark_id, github)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return listing
@@ -144,7 +119,7 @@ async def read_file(
         chunks = await read_prompt_file(
             session, storage, principal, github, benchmark_id, path
         )
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return StreamingResponse(chunks, media_type="text/plain; charset=utf-8")
@@ -181,7 +156,7 @@ async def put_file(
         edit = await save_prompt_file(
             session, storage, principal, github, benchmark_id, path, data
         )
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return edit
@@ -203,7 +178,7 @@ async def discard_file(
     """Drops the edited copy, or writes an instruction's committed text back."""
     try:
         await discard_prompt_file(session, storage, principal, benchmark_id, path)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -235,7 +210,7 @@ async def post_overlays(
             benchmark_id,
             key_prefix=services.settings.identity.api_key_prefix,
         )
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return overlays
@@ -261,7 +236,7 @@ async def post_instructions(
         outcome = await edit_instructions(
             session, storage, principal, benchmark_id, body
         )
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return outcome
@@ -282,7 +257,7 @@ async def read_tree(
     """Every folder and file of the imported commit, to pick prompts from."""
     try:
         tree = await prompt_tree(session, principal, benchmark_id, github)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return tree
@@ -305,7 +280,7 @@ async def put_picks(
     """Skill folders and files of the imported commit; each must exist there."""
     try:
         await set_picks(session, storage, principal, benchmark_id, github, body)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return body
@@ -323,7 +298,7 @@ async def delete_picks(
     """The manifest's `[prompts]` lists this benchmark's prompts again."""
     try:
         await clear_picks(session, principal, benchmark_id)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -346,7 +321,7 @@ async def start_pull_request(
     complete; the callback hands the code to the push route."""
     try:
         await load_base(session, principal, benchmark_id, writable=True)
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     state = pull_state(github.config, principal.user_id, str(benchmark_id))
     return PromptPullRequestStart(
@@ -382,7 +357,7 @@ async def post_pull_request(
         )
     except GithubAuthorizationFailed as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-    except _WORKSPACE_FAILURES as exc:
+    except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
     return pushed

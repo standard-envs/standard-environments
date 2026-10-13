@@ -19,9 +19,9 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
-import { customBenchmarkSource } from "@/data/run-groups-client";
+import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 
-import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, type PromptArms } from "../runs/benchmark-run-launcher";
 
 type Step =
   | { readonly kind: "idle" }
@@ -50,6 +50,8 @@ export function SelectionRun({
   canCreate,
   locked,
   actions,
+  promptArms,
+  onLaunched,
 }: {
   devUserId: string;
   tasks: readonly CorpusTask[];
@@ -63,6 +65,8 @@ export function SelectionRun({
   locked: boolean;
   /** Other things to do with the selection, shown beside Clear (Analyze). */
   actions?: ReactNode;
+  promptArms?: PromptArms;
+  onLaunched?: (groups: readonly RunGroup[]) => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -209,6 +213,8 @@ export function SelectionRun({
               selectedTaskCount={count}
               totalTaskCount={count}
               onLaunchingChange={setLaunching}
+              promptArms={promptArms}
+              onLaunched={onLaunched}
             />
           </fieldset>
         </div>

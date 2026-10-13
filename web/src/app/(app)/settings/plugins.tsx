@@ -72,7 +72,9 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const vault = useVault(identity.userId);
-  const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
+  const [launch, setLaunch] = useState<PluginLaunch>(
+    plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
+  );
   const [chosen, setChosen] = useState<readonly RunTargetSelection[] | null>(() => {
     const saved = selectionOf(plugin);
     return saved ? [saved] : null;
@@ -119,7 +121,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
         <label className="grid max-w-[340px] gap-1 font-mono text-[10.5px] text-faint">
           who can launch it
           <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-            {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
+            {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
               <option key={value} value={value}>
                 {LAUNCH_LABEL[value]}
               </option>

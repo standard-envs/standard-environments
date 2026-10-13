@@ -1,0 +1,281 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:31:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new Task QA note and the prompt workspace, plugin runtime, storage location, Temporal plugin dispatch, private UI and TM-30 passages against the changed services, worker, harness and UI. Unrelated sections were not re-audited."
+  details: "Adds private admin conversations, selected evidence, checkpoint storage, step prompt approval and fixed-configuration comparisons."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for plugin, prompt, Task QA, credential and dispatcher references against the Task QA diff. These existing systems were not fully re-read or re-verified."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:34:08Z"
+  kind: reread
+  status: pass
+  method: "Read the private benchmark page and new Task QA section against the panel mount and run launcher; unrelated membership and publication sections were not re-verified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:45:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ordinary private collection routing against repository_benchmark and the red-then-green manual benchmark API test; the architecture note reflects the draft fallback."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa"
+  at: "2026-10-13T16:12:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA architecture against the broker, turn watcher, SSE client, proposal approval and CLI registry; updated timeout, reconnect, rotation and read-lock behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa"
+  at: "2026-10-13T16:42:42Z"
+  kind: reread
+  status: pass
+  method: "Checked the Task QA table document fields and all SQL reads against the category-B guard; verified native checkpoint disk operations execute only in the plugin job, and recorded both contracts in the architecture note."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:05:00Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA architecture against owner checks, SSE delivery authorization, runtime idle polling, UI module extraction and the shared trial detail loader."
+  details: "Owner-only conversations including admins; metadata-only history; idle authorization interval with fresh checks before evidence delivery; shared trial service."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:05:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected test_jobs_api.py diff and searched this note for its test dependency; only a logger patch target moved from router to projection service. Did not reread WorkOS setup or auth adapters."
+  details: "No sign-in, fixture identity, or WorkOS setup behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:13:46Z"
+  kind: reread
+  status: pass
+  method: "Read private Task QA passages and benchmark member-loading contract against custom-benchmark-detail, workspace onOpen and deep-link regressions. Unrelated page and dataset sections were not re-audited."
+  details: "Opening QA lazily loads member choices on Runs and Prompts; unopened tabs retain their no-members behavior."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:13:46Z"
+  kind: reread
+  status: pass
+  method: "Read private Task QA passages and benchmark member-loading contract against custom-benchmark-detail, workspace onOpen and deep-link regressions. Unrelated page and dataset sections were not re-audited."
+  details: "Opening QA lazily loads member choices on Runs and Prompts; unopened tabs retain their no-members behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:22:42Z"
+  kind: reread
+  status: pass
+  method: "Read exact task-source freezing, direct/group revision bindings, skill-overlay namespace and trial citations against the QA architecture and new regression tests; verified worker env-file placement against compose."
+  details: "Executed revisions and injected skills remain distinct from published tasks; citations retain source identity and unavailable bindings refuse fallback."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:30:24Z"
+  kind: reread
+  status: pass
+  method: "Read the conversation section against workspace selection and its blocked-storage regressions; other sections were not reverified in this follow-up."
+  details: "Conversation creation and selection work when browser storage is blocked; restoring selection remains best-effort."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:47:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA integration section and shared workspace_errors mapper against both router imports; the rest of the note was not reverified."
+  details: "Both APIs share workspace refusal and sanitized transport error translation without sibling-router imports."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:50:08Z"
+  kind: reread
+  status: pass
+  method: "Read shared HTTP mapping and native runtime sections against workspace_errors, both router imports, plugin_session helper extraction and real stdout-disconnect tests; other sections were not reverified in this follow-up."
+  details: "Shared error mapping removes sibling-router imports; named native lifecycle helpers preserve checkpoint and failure cleanup behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:05:04Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA conversation, evidence and comparison passages and the private UI section against paginated history, frozen source view, failed-event projection, proposal-turn task selection and launcher target limits; unrelated UI sections were not reverified."
+  details: "Older history remains reachable; failures survive reload; citations show immutable files; comparison scope remains tied to the proposal and exactly two arms."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:05:04Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA conversation, evidence and comparison passages and the private UI section against paginated history, frozen source view, failed-event projection, proposal-turn task selection and launcher target limits; unrelated UI sections were not reverified."
+  details: "Older history remains reachable; failures survive reload; citations show immutable files; comparison scope remains tied to the proposal and exactly two arms."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:11:35Z"
+  kind: reread
+  status: pass
+  method: "Read runtime section against turn dispatch, failure recovery, checkpoint callbacks and detached task completion; confirmed the native test logs, without rereading unrelated sections."
+  details: "Named turn and recovery phases retain lifecycle order; detached exceptions are observed without exposing their messages."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:14:08Z"
+  kind: reread
+  status: pass
+  method: "Read proposal approval and experiment preparation against synchronize_workspace and inspect_task_draft, and their existing workspace callers; inspected the relevant Task QA sections only."
+  details: "Shared synchronization and draft inspection are public service operations rather than private cross-service imports."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:14:08Z"
+  kind: reread
+  status: pass
+  method: "Read proposal approval and experiment preparation against synchronize_workspace and inspect_task_draft, and their existing workspace callers; inspected the relevant Task QA sections only."
+  details: "Shared synchronization and draft inspection are public service operations rather than private cross-service imports."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:35:17Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Task QA and prompt workspace notes against current checkpoint staging, pinned session arguments, import rebasing and corresponding focused test results; no hosted deployment verified."
+  details: "Checkpoint staging is off-loop and cancellation drains it; image staging loads the actual plugin; rebasing drops removed step paths and preserves surviving edits. Pinned CLI request capture refutes the claimed shell tool path."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:35:17Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Task QA and prompt workspace notes against current checkpoint staging, pinned session arguments, import rebasing and corresponding focused test results; no hosted deployment verified."
+  details: "Checkpoint staging is off-loop and cancellation drains it; image staging loads the actual plugin; rebasing drops removed step paths and preserves surviving edits. Pinned CLI request capture refutes the claimed shell tool path."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:36:33Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA note against checkpoint staging, session argv, settings launch normalization and focused tests; hosted deployment not verified."
+  details: "Added saved Everyone to Admins only settings normalization; all seven settings cases, TypeScript and scoped ESLint pass."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:52:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA note against startup interrupt and worker cancellation checks, bidirectional task-run selection, retained prompt CAS sources and authorized source rendering; inspected the focused before/after test outputs. Hosted deployment was not verified."
+  details: "Stop retires startup capabilities; runs can be paged backward; prompt citations retain exact read bytes across edits and approval."

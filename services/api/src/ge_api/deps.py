@@ -564,8 +564,8 @@ def get_repo_import_starter(request: Request) -> RepoImportStarter:
 ImportStarter = Annotated[RepoImportStarter, Depends(get_repo_import_starter)]
 
 
-async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
-    """A GitHub App client for this request; 503 when the deployment has no App."""
+async def get_optional_github_app(request: Request) -> AsyncIterator[GithubApp | None]:
+    """Create a GitHub client only when configured, for mixed-source workspaces."""
     injected = getattr(request.app.state, "github_app", None)
     if injected is not None:
         yield cast(GithubApp, injected)
@@ -574,12 +574,22 @@ async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
 
     config = github_app_config(get_api_config(request))
     if config is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GitHub repositories are not configured on this deployment",
-        )
+        yield None
+        return
     async with httpx.AsyncClient(timeout=30) as client:
         yield GithubApp(config, client)
+
+
+OptionalGithub = Annotated[GithubApp | None, Depends(get_optional_github_app)]
+
+
+async def get_github_app(github: OptionalGithub) -> GithubApp:
+    """Require GitHub only for routes that operate on a connected repository."""
+    if github is None:
+        raise HTTPException(
+            503, "GitHub repositories are not configured on this deployment"
+        )
+    return github
 
 
 Github = Annotated[GithubApp, Depends(get_github_app)]

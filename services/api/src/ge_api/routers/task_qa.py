@@ -1,0 +1,711 @@
+"""Private Task QA sessions and the capability-authenticated runtime broker."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from time import monotonic
+from typing import Annotated, Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
+
+from ge_api.db.session import get_sessionmaker
+from ge_api.db.tables.task_qa import (
+    TaskQaEvent,
+    TaskQaProposal,
+    TaskQaSession,
+    TaskQaTurn,
+)
+from ge_api.deps import (
+    Admin,
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    OptionalGithub,
+    Storage,
+)
+from ge_api.plugin_inputs import run_reads
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    accept_runtime_event,
+    append_event,
+    authorize_context,
+    broker_session,
+    create_session,
+    failed_turn_errors,
+    runtime_allowed,
+    selected_context,
+    session_for,
+    submit_message,
+)
+from ge_api.services.task_qa_tools import QaTools
+from ge_api.services.task_tree import TaskTreeError, read_manifest_file
+from ge_api.task_qa_schemas import (
+    QaContextUpdate,
+    QaCreate,
+    QaFeedback,
+    QaMessage,
+    QaRuntimeEvent,
+    QaToolCall,
+)
+from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_core.layer_manifest import LayerEntry
+from ge_core.scrubber import scrub
+
+
+class QaRoute(APIRoute):
+    """Translate workspace refusals consistently across conversation operations."""
+
+    def get_route_handler(self):
+        """The prompt service uses the same errors inside and outside chat."""
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            """Expose only the existing workspace error contract to the caller."""
+            try:
+                return await handler(request)
+            except WORKSPACE_FAILURES as exc:
+                raise workspace_error(exc) from exc
+
+        return handle
+
+
+router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
+
+
+def _session(row: TaskQaSession) -> dict[str, Any]:
+    """Expose conversation state without broker capabilities or credential
+    identifiers."""
+    return {
+        name: getattr(row, name)
+        for name in (
+            "session_id",
+            "benchmark_id",
+            "title",
+            "context",
+            "context_revision",
+            "plugin_version",
+            "agent",
+            "model",
+            "effort",
+            "status",
+            "error",
+            "created_at",
+            "updated_at",
+        )
+    }
+
+
+def _turn(row: TaskQaTurn, error: str | None = None) -> dict[str, Any]:
+    """Expose the exact question, answer, scope, usage and retrieval evidence."""
+    result = {
+        name: getattr(row, name)
+        for name in (
+            "turn_id",
+            "message",
+            "context_revision",
+            "context",
+            "status",
+            "answer",
+            "usage",
+            "evidence",
+            "feedback",
+            "created_at",
+        )
+    }
+    result["error"] = error if row.status == "failed" else None
+    return result
+
+
+def _event(row: TaskQaEvent) -> dict[str, Any]:
+    """A stable sequence drives both initial history and stream reconnection."""
+    return {
+        name: getattr(row, name)
+        for name in ("sequence", "turn_id", "kind", "payload", "created_at")
+    }
+
+
+def _proposal(row: TaskQaProposal) -> dict[str, Any]:
+    """Return the reviewable candidate and any approved experiment receipts."""
+    return {
+        name: getattr(row, name)
+        for name in (
+            "proposal_id",
+            "turn_id",
+            "rationale",
+            "changes",
+            "status",
+            "experiment",
+            "result",
+            "approved_at",
+        )
+    }
+
+
+@router.get("/sessions")
+async def list_sessions(
+    principal: CurrentUser,
+    db: DbSession,
+    benchmark_id: UUID | None = None,
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """List the creator's own conversation titles within the current workspace."""
+    rows = list(
+        await db.scalars(
+            sa.select(TaskQaSession)
+            .where(
+                TaskQaSession.owner_id == principal.user_id,
+                TaskQaSession.benchmark_id == benchmark_id,
+            )
+            .order_by(TaskQaSession.updated_at.desc(), TaskQaSession.session_id)
+            .offset(offset)
+            .limit(51)
+        )
+    )
+    return {
+        "items": [
+            {"session_id": row.session_id, "title": row.title} for row in rows[:50]
+        ],
+        "next_offset": offset + 50 if len(rows) > 50 else None,
+    }
+
+
+async def _validate_editable_paths(
+    db: DbSession,
+    storage: Storage,
+    principal: Admin,
+    github: OptionalGithub,
+    row: TaskQaSession,
+    context: dict[str, Any],
+) -> None:
+    """Creation and selection updates admit the same executable prompt paths."""
+    from ge_api.services.task_qa_proposals import editable_prompts
+
+    if not context.get("editable_paths"):
+        return
+    available = await editable_prompts(db, storage, principal, github, row, context)
+    if not set(context["editable_paths"]).issubset(
+        {item["path"] for item in available}
+    ):
+        raise HTTPException(
+            422, "One or more selected files are not executable prompt text"
+        )
+
+
+@router.post("/sessions", status_code=201)
+async def start_session(
+    body: QaCreate,
+    principal: Admin,
+    db: DbSession,
+    github: OptionalGithub,
+    storage: Storage,
+) -> dict[str, Any]:
+    """Start a conversation without launching compute until its first message."""
+    row = await create_session(db, principal, body)
+    await _validate_editable_paths(db, storage, principal, github, row, row.context)
+    await db.commit()
+    return _session(row)
+
+
+@router.get("/sessions/{session_id}")
+async def read_session(
+    session_id: UUID, principal: CurrentUser, db: DbSession
+) -> dict[str, Any]:
+    """Restore a conversation after navigation, reconnect or runtime shutdown."""
+    # The short read lock keeps the restored answers and SSE cursor consistent.
+    row = await session_for(db, principal, session_id, lock=True)
+    turns = await db.scalars(
+        sa.select(TaskQaTurn)
+        .where(TaskQaTurn.session_id == session_id)
+        .order_by(TaskQaTurn.created_at, TaskQaTurn.turn_id)
+    )
+    proposals = await db.scalars(
+        sa.select(TaskQaProposal)
+        .where(TaskQaProposal.session_id == session_id)
+        .order_by(TaskQaProposal.created_at)
+    )
+    errors = await failed_turn_errors(db, session_id)
+    return {
+        **_session(row),
+        "turns": [_turn(turn, errors.get(turn.turn_id)) for turn in turns],
+        "proposals": [_proposal(proposal) for proposal in proposals],
+        "cursor": row.next_sequence - 1,
+        "artifacts": row.artifacts,
+    }
+
+
+@router.put("/sessions/{session_id}/context")
+async def update_context(
+    session_id: UUID,
+    body: QaContextUpdate,
+    principal: Admin,
+    db: DbSession,
+    github: OptionalGithub,
+    storage: Storage,
+) -> dict[str, Any]:
+    """Explicit selection changes affect future turns, never an in-flight question."""
+    row = await session_for(db, principal, session_id, lock=True)
+    if row.context_revision != body.expected_revision:
+        raise HTTPException(409, "Evidence selection changed in another tab")
+    if await db.scalar(
+        sa.select(TaskQaTurn.turn_id).where(
+            TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS)
+        )
+    ):
+        raise HTTPException(409, "Wait for the active turn before changing evidence")
+    context = await authorize_context(
+        db, principal, row.benchmark_id, body.context.model_dump(mode="json")
+    )
+    await _validate_editable_paths(db, storage, principal, github, row, context)
+    row.context, row.context_revision = context, row.context_revision + 1
+    await append_event(
+        db, row, "context", {"revision": row.context_revision, "context": context}
+    )
+    return _session(row)
+
+
+@router.post("/sessions/{session_id}/messages")
+async def send_message(
+    session_id: UUID, body: QaMessage, principal: Admin, db: DbSession
+) -> dict[str, Any]:
+    """Queue an idempotent turn for the deployment's durable dispatcher."""
+    row = await session_for(db, principal, session_id, lock=True)
+    return _turn(await submit_message(db, principal, row, body))
+
+
+@router.post("/sessions/{session_id}/interrupt")
+async def interrupt(
+    session_id: UUID, principal: Admin, db: DbSession
+) -> dict[str, Any]:
+    """Stop only this conversation's active turn; evaluations have separate controls."""
+    # The short read lock keeps the restored answers and SSE cursor consistent.
+    row = await session_for(db, principal, session_id, lock=True)
+    turns = await db.scalars(
+        sa.select(TaskQaTurn).where(
+            TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS)
+        )
+    )
+    for turn in turns:
+        turn.interrupt_requested = True
+        if turn.status == "queued":
+            turn.status = "interrupted"
+            await append_event(db, row, "interrupted", {}, turn_id=turn.turn_id)
+    if row.status in ("queued", "starting"):
+        row.status, row.token_hash = "idle", None
+    return {"requested": True}
+
+
+@router.put("/sessions/{session_id}/turns/{turn_id}/feedback")
+async def feedback(
+    session_id: UUID,
+    turn_id: UUID,
+    body: QaFeedback,
+    principal: CurrentUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Retain explicit feedback for later conversation evaluation and curation."""
+    await session_for(db, principal, session_id)
+    turn = await db.get(TaskQaTurn, turn_id)
+    if turn is None or turn.session_id != session_id:
+        raise HTTPException(404, "Turn not found")
+    turn.feedback = body.value
+    return _turn(turn, (await failed_turn_errors(db, session_id)).get(turn_id))
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream(
+    session_id: UUID,
+    request: Request,
+    principal: CurrentUser,
+    after: int = Query(0, ge=0),
+    last_event_id: Annotated[str | None, Header()] = None,
+) -> StreamingResponse:
+    """Replay ordered events, releasing database sessions between stream ticks."""
+    factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    try:
+        cursor = max(after, int(last_event_id or 0))
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid event cursor") from exc
+    async with factory() as db:
+        await session_for(db, principal, session_id)
+
+    async def frames() -> AsyncIterator[str]:
+        """Reauthorize the viewer on every batch and resume from the last sequence."""
+        nonlocal cursor
+        last_authorized = monotonic()
+        while not await request.is_disconnected():
+            async with factory() as db:
+                rows = list(
+                    await db.scalars(
+                        sa.select(TaskQaEvent)
+                        .where(
+                            TaskQaEvent.session_id == session_id,
+                            TaskQaEvent.sequence > cursor,
+                        )
+                        .order_by(TaskQaEvent.sequence)
+                        .limit(200)
+                    )
+                )
+                if rows or monotonic() - last_authorized >= 15:
+                    current = await DatabasePrincipalRepository.read_principal(
+                        db, principal.user_id
+                    )
+                    if current is None:
+                        yield "event: unavailable\ndata: {}\n\n"
+                        return
+                    try:
+                        await session_for(db, current, session_id)
+                    except HTTPException:
+                        yield "event: unavailable\ndata: {}\n\n"
+                        return
+                    last_authorized = monotonic()
+            for event in rows:
+                cursor = event.sequence
+                payload = json.dumps(jsonable_encoder(_event(event)))
+                yield f"id: {cursor}\ndata: {payload}\n\n"
+            if not rows:
+                yield ": heartbeat\n\n"
+                await asyncio.sleep(1)
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/sessions/{session_id}/export")
+async def export(
+    session_id: UUID, principal: CurrentUser, db: DbSession
+) -> dict[str, Any]:
+    """Export provenance and feedback without enrolling any conversation in training."""
+    return {
+        "schema": "ge.task-qa.export.v1",
+        "conversation": await read_session(session_id, principal, db),
+    }
+
+
+@router.post("/runtime/{session_id}/{generation}/next")
+async def runtime_next(
+    session_id: UUID,
+    generation: int,
+    db: DbSession,
+    x_qa_capability: Annotated[str, Header()],
+) -> dict[str, Any]:
+    """Claim one queued turn or return the active turn's interrupt flag."""
+    row = await broker_session(db, session_id, generation, x_qa_capability)
+    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+    if principal is None:
+        raise HTTPException(403, "Conversation owner is inactive")
+    await runtime_allowed(db, row, principal)
+    row.status = "running"
+    turn = await db.scalar(
+        sa.select(TaskQaTurn)
+        .where(TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS))
+        .order_by(TaskQaTurn.created_at)
+        .limit(1)
+    )
+    if turn is None:
+        return {"command": "idle"}
+    await session_for(db, principal, session_id)
+    if turn.status == "running":
+        return {
+            "command": "interrupt" if turn.interrupt_requested else "turn",
+            "turn_id": turn.turn_id,
+            "message": turn.message,
+            "context": selected_context(turn.context),
+            "effort": row.effort,
+        }
+    turn.status = "running"
+    await append_event(db, row, "started", {}, turn_id=turn.turn_id)
+    return {
+        "command": "turn",
+        "turn_id": turn.turn_id,
+        "message": turn.message,
+        "context": selected_context(turn.context),
+        "effort": row.effort,
+    }
+
+
+@router.post("/runtime/{session_id}/{generation}/events")
+async def runtime_event(
+    session_id: UUID,
+    generation: int,
+    body: QaRuntimeEvent,
+    db: DbSession,
+    x_qa_capability: Annotated[str, Header()],
+) -> dict[str, bool]:
+    """Accept masked events only from the fenced session container."""
+    row = await broker_session(db, session_id, generation, x_qa_capability)
+    await accept_runtime_event(db, row, body)
+    return {"accepted": True}
+
+
+@router.post("/runtime/{session_id}/{generation}/tools")
+async def runtime_tool(
+    session_id: UUID,
+    generation: int,
+    body: QaToolCall,
+    db: DbSession,
+    services: CoreServices,
+    config: ApiConfig,
+    github: OptionalGithub,
+    x_qa_capability: Annotated[str, Header()],
+) -> Any:
+    """A container capability grants only this active turn's registered tool set."""
+    writes_proposal = body.name == "prepare_proposal"
+    row = await broker_session(
+        db, session_id, generation, x_qa_capability, lock=writes_proposal
+    )
+    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+    if principal is None:
+        raise HTTPException(403, "Conversation owner is inactive")
+    await runtime_allowed(db, row, principal)
+    await session_for(db, principal, session_id)
+    turn = await db.get(TaskQaTurn, body.turn_id)
+    _active_tool_turn(turn, session_id)
+    assert turn is not None
+    if not writes_proposal:
+        db.expunge(turn)
+    try:
+        if body.name in PROMPT_TOOLS:
+            from ge_api.services.task_qa_proposals import prompt_tool
+
+            result = await prompt_tool(
+                db,
+                services.storage,
+                principal,
+                github,
+                row,
+                turn,
+                body.name,
+                body.arguments,
+            )
+        else:
+            tools = QaTools(db, principal, row, turn, run_reads(services, config))
+            result = await tools.call(body.name, body.arguments)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+    if not writes_proposal:
+        # Reads hold no session lock during storage I/O; fence again before returning.
+        row = await broker_session(db, session_id, generation, x_qa_capability)
+        await runtime_allowed(db, row, principal)
+        current = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
+        _active_tool_turn(current, session_id)
+        assert current is not None
+        current.evidence = current.evidence + [
+            source for source in turn.evidence if source not in current.evidence
+        ]
+    return result
+
+
+def _active_tool_turn(turn: TaskQaTurn | None, session_id: UUID) -> None:
+    """Reject a tool result after Stop, completion or a foreign turn selection."""
+    if (
+        turn is None
+        or turn.session_id != session_id
+        or turn.status != "running"
+        or turn.interrupt_requested
+    ):
+        raise HTTPException(409, "Turn is no longer active")
+
+
+@router.get("/sessions/{session_id}/prompts")
+async def prompts(
+    session_id: UUID,
+    principal: Admin,
+    db: DbSession,
+    storage: Storage,
+    github: OptionalGithub,
+) -> list[dict[str, Any]]:
+    """List eligible prompt files for explicit selection by the user."""
+    from ge_api.services.task_qa_proposals import editable_prompts
+
+    row = await session_for(db, principal, session_id)
+    return await editable_prompts(db, storage, principal, github, row, row.context)
+
+
+@router.post("/sessions/{session_id}/proposals/{proposal_id}/approve")
+async def approve(
+    session_id: UUID,
+    proposal_id: UUID,
+    principal: Admin,
+    db: DbSession,
+    storage: Storage,
+    github: OptionalGithub,
+) -> dict[str, Any]:
+    """Approve exactly the displayed candidate, rejecting stale prompt bytes."""
+    from ge_api.services.task_qa_proposals import approve_proposal
+
+    row = await session_for(db, principal, session_id, lock=True)
+    proposal = await db.get(TaskQaProposal, proposal_id)
+    if proposal is None or proposal.session_id != session_id:
+        raise HTTPException(404, "Proposal not found")
+    await approve_proposal(db, storage, principal, github, row, proposal)
+    return _proposal(proposal)
+
+
+@router.post("/sessions/{session_id}/proposals/{proposal_id}/experiment")
+async def experiment(
+    session_id: UUID,
+    proposal_id: UUID,
+    principal: Admin,
+    db: DbSession,
+    services: CoreServices,
+    github: OptionalGithub,
+) -> dict[str, Any]:
+    """Freeze prompt revisions before the user configures and approves a comparison."""
+    from ge_api.services.task_qa_proposals import prepare_experiment
+
+    row = await session_for(db, principal, session_id, lock=True)
+    proposal = await db.get(TaskQaProposal, proposal_id)
+    if proposal is None or proposal.session_id != session_id:
+        raise HTTPException(404, "Proposal not found")
+    return await prepare_experiment(
+        db,
+        services.storage,
+        principal,
+        github,
+        row,
+        proposal,
+        services.settings.identity.api_key_prefix,
+    )
+
+
+@router.get("/sessions/{session_id}/task-runs")
+async def task_runs(
+    session_id: UUID, principal: Admin, db: DbSession, offset: int = Query(0, ge=0)
+) -> dict[str, Any]:
+    """Page through completed runs of the explicitly selected My Tasks."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.task_qa import TERMINAL_JOBS
+
+    row = await session_for(db, principal, session_id)
+    ids = [UUID(value) for value in row.context.get("task_ids", [])]
+    jobs = list(
+        await db.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.task_id.in_(ids), JobSubmission.status.in_(TERMINAL_JOBS)
+            )
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id)
+            .offset(offset)
+            .limit(51)
+        )
+    )
+    return {
+        "items": [
+            {
+                "job_id": str(job.job_id),
+                "task_id": str(job.task_id),
+                "status": job.status,
+                "created_at": job.submitted_at,
+            }
+            for job in jobs[:50]
+        ],
+        "next_offset": offset + 50 if len(jobs) > 50 else None,
+    }
+
+
+@router.get("/sessions/{session_id}/artifacts/{index}")
+async def artifact(
+    session_id: UUID,
+    index: int,
+    principal: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> StreamingResponse:
+    """Download an authorized masked native trace or Harbor ATIF conversion."""
+    row = await session_for(db, principal, session_id)
+    if index < 0 or index >= len(row.artifacts):
+        raise HTTPException(404, "Conversation artifact not found")
+    item = row.artifacts[index]
+    reader = storage.open_reader(item["digest"], expected_size=item["size_bytes"])
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """Stream retained bytes with bounded memory and close on disconnect."""
+        try:
+            while chunk := await asyncio.to_thread(reader.read, 65536):
+                yield chunk
+        finally:
+            reader.close()
+
+    suffix = "json" if item["format"] == "atif" else "jsonl"
+    return StreamingResponse(
+        chunks(),
+        media_type="application/json" if suffix == "json" else "application/x-ndjson",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="task-qa-{session_id}-{index}.{suffix}"'
+            ),
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/sessions/{session_id}/turns/{turn_id}/sources/{source_id}")
+async def read_cited_source(
+    session_id: UUID,
+    turn_id: UUID,
+    source_id: str,
+    principal: CurrentUser,
+    db: DbSession,
+    services: CoreServices,
+    config: ApiConfig,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Any:
+    """Read a cited file from its frozen turn source without opening a mutable draft."""
+    row = await session_for(db, principal, session_id)
+    turn = await db.get(TaskQaTurn, turn_id)
+    if turn is None or turn.session_id != row.session_id:
+        raise HTTPException(404, "Conversation source not found")
+    source = next(
+        (item for item in turn.evidence if item.get("source_id") == source_id), None
+    )
+    if source is None:
+        raise HTTPException(404, "Conversation source not found")
+    if source.get("namespace") == "prompt_snapshot":
+        if source["path"] not in turn.context.get("editable_paths", []):
+            raise HTTPException(404, "Conversation source not found")
+        try:
+            value = await read_manifest_file(
+                services.storage,
+                (
+                    LayerEntry(
+                        source["path"],
+                        source["digest"],
+                        source["size_bytes"],
+                        mode=0o644,
+                    ),
+                ),
+                source["path"],
+                subject="prompt snapshot",
+            )
+        except TaskTreeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return QaTools.text_window(scrub(value.content), {"offset": offset}, source)
+    db.expunge(turn)
+    result = await QaTools(db, principal, row, turn, run_reads(services, config)).call(
+        "task_file",
+        {
+            "task_id": source["task_id"],
+            "job_id": source["job_id"],
+            "path": source["path"],
+            "source": source["namespace"],
+            "offset": offset,
+        },
+    )
+    if result["source"]["source_id"] != source_id:
+        raise HTTPException(
+            409, "The cited source no longer matches its retained identity"
+        )
+    return result

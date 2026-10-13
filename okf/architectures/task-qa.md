@@ -1,0 +1,217 @@
+---
+type: architecture
+title: "Task QA conversations"
+description: "Private, selected-evidence chat and approved prompt comparisons."
+resource: "services/api/src/ge_api/routers/task_qa.py"
+status: draft
+tags: [architecture, task-qa, plugins]
+sources:
+  - "okf/architectures/prompt-workspaces.md"
+  - "okf/architectures/run-submission.md"
+depends_on: []
+covers:
+  - "images/plugin-run/Dockerfile"
+  - "infra/main-vm/env.example"
+  - "packages/ge-core/src/ge_core/conversation.py"
+  - "packages/ge-core/src/ge_core/conversation_tools.py"
+  - "packages/ge-core/src/ge_core/bundle.py"
+  - "packages/ge-core/src/ge_core/pinned_clis.py"
+  - "packages/ge-core/src/ge_core/pinned_clis.toml"
+  - "packages/ge-core/src/ge_core/plugin_exec.py"
+  - "packages/ge-core/src/ge_core/plugin_session.py"
+  - "packages/ge-core/src/ge_core/run_plugins.py"
+  - "packages/plugins/task-qa/README.md"
+  - "packages/plugins/task-qa/plugin.toml"
+  - "packages/plugins/task-qa/src/app/instruction.md"
+  - "packages/plugins/task-qa/src/config/fetch-rules.toml"
+  - "packages/plugins/task-qa/src/plugin/skills/task-qa/SKILL.md"
+  - "services/api/migrations/versions/20261013_task_qa.py"
+  - "services/api/src/ge_api/db/schema_revision.py"
+  - "services/api/src/ge_api/db/tables/__init__.py"
+  - "services/api/src/ge_api/db/tables/task_qa.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/main.py"
+  - "services/api/src/ge_api/routers/run_groups.py"
+  - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/src/ge_api/schemas.py"
+  - "services/api/src/ge_api/services/authoring.py"
+  - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa_proposals.py"
+  - "services/api/src/ge_api/services/task_qa_tools.py"
+  - "services/api/src/ge_api/services/trial_projection.py"
+  - "services/api/src/ge_api/task_qa_schemas.py"
+  - "services/api/src/ge_api/workspace_errors.py"
+  - "services/worker/src/ge_worker/main.py"
+  - "services/worker/src/ge_worker/settings.py"
+  - "services/worker/src/ge_worker/task_qa.py"
+  - "services/worker/src/ge_worker/workflows/dispatcher.py"
+  - "services/worker/src/ge_worker/workflows/task_qa.py"
+  - "web/src/app/(app)/task-qa/[sessionId]/turns/[turnId]/sources/[sourceId]/page.tsx"
+  - "web/src/app/(app)/task-qa/[sessionId]/turns/[turnId]/sources/[sourceId]/source-view.tsx"
+  - "web/package.json"
+  - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
+  - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
+  - "web/src/app/(app)/settings/plugins.tsx"
+  - "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
+  - "web/src/app/(app)/tasks/[id]/inspect/page.tsx"
+  - "web/src/app/(app)/tasks/[id]/inspect/task-inspector.tsx"
+  - "web/src/app/(app)/tasks/page.tsx"
+  - "web/src/app/(app)/tasks/selection-run.tsx"
+  - "web/src/components/task-qa.tsx"
+  - "web/src/components/task-qa/workspace.tsx"
+  - "web/src/components/task-qa/conversation.tsx"
+  - "web/src/components/task-qa/transcript.tsx"
+  - "web/src/components/task-qa/evidence-picker.tsx"
+  - "web/src/components/task-qa/experiment.tsx"
+  - "web/src/components/task-qa/types.ts"
+  - "web/src/data/client.ts"
+  - "web/src/data/dataset-client.ts"
+  - "web/src/data/plugin-settings-client.ts"
+  - "web/src/data/run-groups-client.ts"
+  - "web/src/data/task-qa-client.ts"
+---
+
+Task QA appears in My Tasks and private benchmark pages for admins. Settings →
+Plugins selects the Codex model, effort and credential; Off disables new turns
+and stops active runtimes. The settings form normalizes a saved Everyone launch
+value to Admins only for conversational plugins, matching the choice it submits.
+Public entry points and additional harnesses are deferred.
+The conversation itself is not an evaluation task or a run-analysis report.
+Repository-backed benchmarks use prompt workspaces; ordinary private collections
+use their tasks' drafts and do not require a GitHub connection.
+
+## Conversation and evidence
+
+The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
+Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
+messages; sequence numbers replay events without duplicating text. Stop interrupts
+the native turn and preserves the conversation. A closed SSE transport reconnects
+from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
+each turn. Changing the task, run, report or editable-file selection requires Apply.
+Tasks need not be runnable to be discussed. Opening QA loads benchmark member
+choices on any tab; unopened Runs and Prompts views keep their lazy loading.
+Blocked browser storage does not prevent creating or selecting a conversation;
+only restoring the last selected conversation requires local storage. Task-run
+pages support both directions and preserve checked runs across pages.
+
+Only the conversation owner may read or change it, including when the caller is
+another admin. The history picker returns only the owner's session IDs and titles;
+older pages remain reachable through Load older conversations. Opening a
+conversation rechecks all current and historical evidence scopes.
+SSE rechecks those scopes before every event batch and every 15 seconds while idle.
+An idle runtime poll checks the owner and credential; claiming or returning a turn
+also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
+saved reports freeze their manifest. Later retries cannot silently change a turn's
+evidence. Each selected execution also freezes its task manifest, draft revision
+and injected skill-overlay identity. Task file tools accept `job_id` and require it
+when selected arms differ. Injected skills use the separate `skill_overlay` source;
+a changed or missing binding refuses the read instead of falling back to published
+bytes. Explicit task selections without runs continue to read the published bundle.
+Missing artifacts and unavailable cost remain unknown. Scalar rewards
+retain their existing authority, separate from execution errors and rubric detail.
+
+The trial API and QA tools share `services/trial_projection.py` for authorized
+trial detail, including reward authority, redaction and grading-retry eligibility.
+QA and prompt-workspace routes share HTTP error translation in `workspace_errors.py`.
+Tools list files separately from reading them. Each read records its source IDs,
+path, digest and available step/session identity. Trial outcome pages record each
+trial URL and a digest of its returned projection. Task-file citations retain their
+job, revision, manifest and source namespace. Executed task-file citations open a
+read-only source view bound to the turn and exact file identity; advancing the draft
+does not change the displayed bytes. The view reauthorizes the owner and frozen
+source before each page. Prompt reads also retain exact bytes in shared CAS,
+including reads without a proposal. Their turn-bound source view preserves path,
+kind, digest, size and repository commit where available, and scrubs displayed text.
+Later approval or workspace edits cannot change those cited bytes. Published task citations open the read-only inspector at
+the file. Text reads are paginated, bounded to 32 MiB per artifact;
+ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
+large steps. There is no 20-report selection cap. The model receives selected IDs,
+then retrieves evidence through the broker rather than receiving all stored run data.
+
+## Runtime and storage
+
+`TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher
+claims queued sessions, creates a generation capability and launches the existing
+Cloud Run plugin job. The API stores only the capability hash. The trusted parent
+holds the broker capability; the sandboxed Codex process receives only its provider
+credential and registered evidence/proposal tools. Shell, browser and web search
+tools are disabled by the pinned session command. Evidence text remains untrusted
+model input.
+
+The image installs pinned Codex 0.159.2 and its separately checksummed code-mode
+host into `/opt/ge/conversation-clis`. One-shot plugins keep their existing runtime.
+The native App Server communicates over stdio, stays warm for ten idle minutes,
+and checkpoints each turn. A later generation resumes the same native thread.
+A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
+The worker polls revocation and execution status and deletes the generation secret
+on completion. Lost launch responses recover the saved execution handle. Each turn
+has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
+for the native interrupt before failing the stalled turn. Stop during startup
+invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release
+the session lock during storage I/O and check the lease and Stop state again
+before returning. Refreshed credentials are retained on idle and error exits.
+Command setup, restoration, streaming and checkpoint publication have named helpers;
+turn dispatch owns its watcher cancellation, failure recovery retains partial
+evidence, and the session loop owns final resource cleanup. Detached tool replies
+retrieve their exceptions and report only the exception type as a transport error;
+expected cancellation stays quiet. A native stdout
+disconnect raises through failure cleanup, which retains available traces and
+records the failed turn before the generation exits. Failed events retain scrubbed
+error details; history, exports and the transcript project the reason alongside
+any partial answer without changing usage or evidence records.
+
+Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
+checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
+copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
+conversion failure preserves the native checkpoint. Checkpoint masking, conversion,
+hashing and cleanup run off the event loop; cancellation drains the staging worker
+before deleting its files. Exports contain conversation,
+evidence, feedback, usage and artifact links; nothing automatically enters training.
+Chat token usage is recorded separately from evaluation spend.
+
+The schema retains whole selection snapshots, native usage/artifact records,
+events and proposal/comparison receipts as JSON documents. SQL never queries
+inside them. Ownership, status, lease generation, sequence and approval identity
+remain relational columns. The category-B guard names these exact document columns;
+the execution-host allowlist confines checkpoint materialization to the Cloud Run job.
+
+## Prompt changes and comparisons
+
+Only explicitly selected `instruction.md`, `steps/<step>/instruction.md` and skill
+Markdown/text files are editable. Templates, code, graders, rubrics and environment
+configuration are excluded. A proposal stores its original digest, replacement
+bytes and exact diff. Approval compares every base before writing the existing
+draft/workspace transaction. Proposal orchestration uses public workspace
+synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
+creation and repeated approvals cannot silently rewrite a manual edit.
+
+Configure comparison freezes exact draft revisions, skill overlays and task IDs.
+For My Tasks and ordinary collections, the task set comes from the proposing
+turn's saved scope, so later evidence changes cannot alter the comparison.
+The review shows all prompt differences in those arms, including existing workspace
+edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
+launcher accepts one target version for QA and submits committed and edited arms
+with the same model, effort, judge,
+repetitions and lane; the API verifies that equality and the frozen references.
+At least one selected task must be affected by the proposal. The proposal retains
+the comparison and run-group links. An approved edit is not evidence of improvement;
+inspect the completed evaluations before using the existing manual PR flow.
+
+## Deployment and validation
+
+Set `GE_WORKER_TASK_QA_API_URL` in `/etc/ge/control-plane.env` to the API address
+reachable from the Cloud Run job,
+with the same deployment and database as its control worker. Existing plugin-run
+project, job, service-account, CAS and Secret Manager configuration is required.
+No production runtime depends on a developer machine. Enabling Settings alone does
+not deploy the updated image or supply the worker's API URL.
+
+Focused API, worker, harness and UI tests cover duplicate events, ownership,
+revocation, stale approval, exact revisions, fixed judge settings, native interruption,
+checkpoint privacy and restoration of the panel. Local real-model acceptance uses
+an isolated test database and a local broker adapter; it does not prove Cloud Run
+network reachability or a deployed production image. See the plugin's acceptance
+record for the executed cases and their limits.

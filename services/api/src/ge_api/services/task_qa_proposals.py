@@ -1,0 +1,585 @@
+"""Explicitly selected prompt text, isolated candidates and atomic approval."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from difflib import unified_diff
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.services import prompt_workspaces as workspace
+from ge_api.services.authoring import (
+    MAX_FILE_BYTES,
+    create_or_resume_draft,
+    read_draft_file,
+    write_draft_file,
+)
+from ge_api.services.task_qa import (
+    append_event,
+    authorize_context,
+    digest,
+    record_evidence,
+)
+from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
+from ge_api.task_qa_schemas import QaPropose
+from ge_core.bundle import bundle_entries
+from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_core.github_app import GithubApp
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+PROMPT_SUFFIXES = (".md", ".txt")
+
+
+async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
+    """Only repository imports have GitHub prompt workspaces; collections use drafts."""
+    if row.benchmark_id is None:
+        return None
+    repository = await db.get(RepoBenchmark, row.benchmark_id)
+    return row.benchmark_id if repository is not None else None
+
+
+async def editable_prompts(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Expose executable instruction and skill prose, excluding templates and code."""
+    benchmark_id = await repository_benchmark(db, row)
+    items: list[dict[str, Any]] = []
+    if benchmark_id:
+        if github is None:
+            raise HTTPException(503, "GitHub repositories are not configured")
+        listing = await workspace.list_prompts(
+            db, storage, principal, benchmark_id, github
+        )
+        for skill in listing.skills:
+            for file in skill.files:
+                if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
+                    items.append(
+                        {"path": file.path, "kind": "skill", "commit": listing.commit}
+                    )
+        tasks = [(task.task_id, task.folder) for task in listing.tasks]
+    else:
+        tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
+    for task_id, folder in tasks:
+        entries = await read_visible_task_manifest(db, storage, principal, task_id)
+        for entry in entries:
+            if not entry.directory and workspace.is_instruction_path(entry.path):
+                items.append(
+                    {
+                        "path": f"{folder}/{entry.path}",
+                        "task_id": str(task_id),
+                        "relative_path": entry.path,
+                        "kind": "instruction",
+                        **({"commit": listing.commit} if benchmark_id else {}),
+                    }
+                )
+    return items
+
+
+async def prompt_bytes(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    item: dict[str, Any],
+) -> bytes:
+    """Read the workspace bytes whose digest an approval must still match."""
+    benchmark_id = await repository_benchmark(db, row)
+    if benchmark_id:
+        if github is None:
+            raise HTTPException(503, "GitHub repositories are not configured")
+        chunks = await workspace.read_prompt_file(
+            db, storage, principal, github, benchmark_id, item["path"]
+        )
+        data = b""
+        async for chunk in chunks:
+            data += chunk
+            if len(data) > MAX_FILE_BYTES:
+                raise HTTPException(413, "Prompt exceeds 2 MiB")
+        return data
+    task_id = UUID(item["task_id"])
+    draft = await create_or_resume_draft(db, storage, principal, task_id)
+    value = await read_draft_file(
+        db, storage, principal, draft.draft_id, item["relative_path"]
+    )
+    return value.content.encode()
+
+
+async def prompt_tool(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    turn: TaskQaTurn,
+    name: str,
+    args: dict[str, Any],
+) -> Any:
+    """Reading is scoped; a candidate remains separate until a user approves it."""
+    if name not in PROMPT_TOOLS:
+        raise HTTPException(422, "Unknown prompt tool")
+    benchmark_id = await repository_benchmark(db, row)
+    await authorize_context(db, principal, row.benchmark_id, turn.context)
+    available = await editable_prompts(
+        db, storage, principal, github, row, turn.context
+    )
+    allowed = {
+        item["path"]: item
+        for item in available
+        if item["path"] in turn.context.get("editable_paths", [])
+    }
+    if name == "prompts":
+        return list(allowed.values())
+    if name == "read_prompt":
+        item = allowed.get(args["path"])
+        if item is None:
+            raise HTTPException(422, "This prompt was not selected for editing")
+        data = await prompt_bytes(db, storage, principal, github, row, item)
+        retained = await storage.put_bytes(
+            data, content_type="text/plain; charset=utf-8"
+        )
+        source = {
+            **item,
+            "namespace": "prompt_snapshot",
+            "digest": retained.digest,
+            "size_bytes": retained.size_bytes,
+            "state": "prompt snapshot",
+            "benchmark_id": str(benchmark_id) if benchmark_id else None,
+        }
+        source_id = digest(json.dumps(source, sort_keys=True).encode()).removeprefix(
+            "sha256:"
+        )
+        source.update(
+            source_id=source_id,
+            url=f"/task-qa/{row.session_id}/turns/{turn.turn_id}/sources/{source_id}",
+        )
+        source = record_evidence(turn, source)
+        return {
+            **item,
+            "content": data.decode(),
+            "digest": digest(data),
+            "source": source,
+        }
+    request = QaPropose.model_validate(args)
+    existing = await db.scalar(
+        sa.select(TaskQaProposal).where(
+            TaskQaProposal.turn_id == turn.turn_id,
+            TaskQaProposal.request_id == request.request_id,
+        )
+    )
+    if existing is not None:
+        requested = [change.model_dump() for change in request.changes]
+        previous = [
+            {
+                key: value
+                for key, value in change.items()
+                if key in ("path", "base_digest", "content")
+            }
+            for change in existing.changes
+        ]
+        if requested != previous or request.rationale != existing.rationale:
+            raise HTTPException(
+                409, "Proposal request ID already names different changes"
+            )
+        return {"proposal_id": str(existing.proposal_id), "status": existing.status}
+    if len({change.path for change in request.changes}) != len(request.changes):
+        raise HTTPException(422, "Each proposed path must be unique")
+    changes = []
+    for change in request.changes:
+        item = allowed.get(change.path)
+        if item is None:
+            raise HTTPException(422, "This prompt was not selected for editing")
+        before = await prompt_bytes(db, storage, principal, github, row, item)
+        if digest(before) != change.base_digest:
+            raise HTTPException(409, "Prompt changed; read it again before proposing")
+        after = change.content.encode()
+        if before == after:
+            raise HTTPException(422, "A proposal must change the selected prompt")
+        if len(after) > MAX_FILE_BYTES:
+            raise HTTPException(413, "Prompt exceeds 2 MiB")
+        changes.append(
+            {
+                **change.model_dump(),
+                "target": item,
+                "before": before.decode(),
+                "digest": digest(after),
+                "diff": "".join(
+                    unified_diff(
+                        before.decode().splitlines(keepends=True),
+                        change.content.splitlines(keepends=True),
+                        fromfile=change.path,
+                        tofile=change.path,
+                    )
+                ),
+            }
+        )
+    proposal = TaskQaProposal(
+        session_id=row.session_id,
+        turn_id=turn.turn_id,
+        request_id=request.request_id,
+        rationale=request.rationale,
+        changes=changes,
+    )
+    db.add(proposal)
+    await db.flush()
+    await append_event(
+        db,
+        row,
+        "proposal",
+        {"proposal_id": str(proposal.proposal_id)},
+        turn_id=turn.turn_id,
+    )
+    return {
+        "proposal_id": str(proposal.proposal_id),
+        "status": "proposed",
+        "instruction": "The user must review and approve this candidate in the panel.",
+    }
+
+
+async def approve_proposal(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    proposal: TaskQaProposal,
+) -> None:
+    """Compare every base before applying all changes in the same transaction."""
+    benchmark_id = await repository_benchmark(db, row)
+    if proposal.status == "approved":
+        return
+    if proposal.status != "proposed":
+        raise HTTPException(409, "This proposal is no longer awaiting approval")
+    if benchmark_id is not None:
+        base = await workspace.load_base(db, principal, benchmark_id, writable=True)
+        await workspace.synchronize_workspace(db, storage, principal, base, create=True)
+    available = {
+        item["path"]: item
+        for item in await editable_prompts(
+            db, storage, principal, github, row, row.context
+        )
+    }
+    for change in proposal.changes:
+        item = available.get(change["path"])
+        if item != change["target"] or change["path"] not in row.context.get(
+            "editable_paths", []
+        ):
+            raise HTTPException(409, "Prompt selection or imported revision changed")
+        current = await prompt_bytes(db, storage, principal, github, row, item)
+        if digest(current) != change["base_digest"]:
+            raise HTTPException(
+                409, "Prompt changed since this proposal; request a fresh candidate"
+            )
+    receipts = []
+    for change in proposal.changes:
+        item = change["target"]
+        if benchmark_id:
+            if github is None:
+                raise HTTPException(503, "GitHub repositories are not configured")
+            saved = await workspace.save_prompt_file(
+                db,
+                storage,
+                principal,
+                github,
+                benchmark_id,
+                change["path"],
+                change["content"].encode(),
+            )
+            receipts.append(saved.model_dump(mode="json"))
+        else:
+            draft = await create_or_resume_draft(
+                db, storage, principal, UUID(item["task_id"])
+            )
+            draft_file = await read_draft_file(
+                db, storage, principal, draft.draft_id, item["relative_path"]
+            )
+            saved_draft = await write_draft_file(
+                db,
+                storage,
+                principal,
+                draft.draft_id,
+                item["relative_path"],
+                change["content"],
+                expected_revision=draft_file.revision_id,
+            )
+            receipts.append(
+                {
+                    "path": change["path"],
+                    "draft_id": str(saved_draft.draft_id),
+                    "revision_id": str(saved_draft.current_revision_id),
+                }
+            )
+    proposal.status, proposal.approved_by, proposal.approved_at = (
+        "approved",
+        principal.user_id,
+        datetime.now(UTC),
+    )
+    proposal.result = {"applied": receipts}
+    await append_event(
+        db,
+        row,
+        "approved",
+        {"proposal_id": str(proposal.proposal_id)},
+        turn_id=proposal.turn_id,
+    )
+
+
+async def comparison_diffs(
+    db: AsyncSession, storage: ObjectStorage, drafts: dict[str, Any]
+) -> list[dict[str, str]]:
+    """Expose every prompt delta in the frozen task arms, including prior edits."""
+    diffs = []
+    for task_id, reference in drafts.items():
+        task = await db.get_one(Task, UUID(task_id))
+        revision = await db.get_one(
+            DraftRevision, UUID(reference["expected_revision_id"])
+        )
+        assert task.archive_digest is not None
+        before = await bundle_entries(storage, task.archive_digest)
+        after = await bundle_entries(storage, revision.manifest_digest)
+        old = {entry.path: entry for entry in before}
+        new = {entry.path: entry for entry in after}
+        for path in sorted(old.keys() | new.keys()):
+            if old.get(path) == new.get(path) or not workspace.is_instruction_path(
+                path
+            ):
+                continue
+            previous = (
+                (await read_manifest_file(storage, before, path)).content
+                if path in old
+                else ""
+            )
+            current = (
+                (await read_manifest_file(storage, after, path)).content
+                if path in new
+                else ""
+            )
+            diffs.append(
+                {
+                    "path": f"{task_id}/{path}",
+                    "diff": "".join(
+                        unified_diff(
+                            previous.splitlines(keepends=True),
+                            current.splitlines(keepends=True),
+                            fromfile=f"committed/{path}",
+                            tofile=f"edited/{path}",
+                        )
+                    ),
+                }
+            )
+    return diffs
+
+
+async def prepare_experiment(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    proposal: TaskQaProposal,
+    key_prefix: str,
+) -> dict[str, Any]:
+    """Freeze executable prompt arms for the existing reviewed comparison launcher."""
+    turn = await db.get(TaskQaTurn, proposal.turn_id)
+    if (
+        row.owner_id != principal.user_id
+        or proposal.session_id != row.session_id
+        or turn is None
+        or turn.session_id != row.session_id
+    ):
+        raise HTTPException(404, "Proposal turn not found in this conversation")
+    context = await authorize_context(db, principal, row.benchmark_id, turn.context)
+    benchmark_id = await repository_benchmark(db, row)
+    if proposal.status != "approved":
+        raise HTTPException(
+            409, "Approve a benchmark prompt proposal before configuring its comparison"
+        )
+    if proposal.experiment:
+        return proposal.experiment
+    for change in proposal.changes:
+        current = await prompt_bytes(
+            db, storage, principal, github, row, change["target"]
+        )
+        if digest(current) != change["digest"]:
+            raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
+    if benchmark_id is None:
+        drafts = {}
+        for task_id in context.get("task_ids", []):
+            draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
+            revision, other_changes = await workspace.inspect_task_draft(
+                db, storage, UUID(task_id), draft.draft_id
+            )
+            if any(not workspace.is_instruction_path(path) for path in other_changes):
+                raise HTTPException(
+                    409,
+                    "This draft also changes code or grading; use a prompt-only draft",
+                )
+            drafts[task_id] = {
+                "draft_id": str(draft.draft_id),
+                "expected_revision_id": str(revision),
+            }
+        proposal.experiment = {
+            "prompt_diffs": await comparison_diffs(db, storage, drafts),
+            "task_ids": list(drafts),
+            "affected_task_ids": sorted(
+                {change["target"]["task_id"] for change in proposal.changes}
+            ),
+            "task_drafts": drafts,
+            "committed_overlay_id": None,
+            "edited_overlay_id": None,
+            "commit": "immutable tasks",
+        }
+        return proposal.experiment
+    if github is None:
+        raise HTTPException(503, "GitHub repositories are not configured")
+    listing = await workspace.list_prompts(db, storage, principal, benchmark_id, github)
+    if (
+        any(
+            file.edited and not file.path.endswith(PROMPT_SUFFIXES)
+            for skill in listing.skills
+            for file in skill.files
+        )
+        or listing.unlisted
+    ):
+        raise HTTPException(
+            409,
+            "Remove unrelated skill or unlisted edits before this prompt comparison",
+        )
+    drafts = {}
+    for task in listing.tasks:
+        if any(not workspace.is_instruction_path(path) for path in task.other_changes):
+            raise HTTPException(
+                409,
+                "This draft also changes code or grading; use a prompt-only draft",
+            )
+        if task.draft_id and task.revision_id:
+            drafts[str(task.task_id)] = {
+                "draft_id": str(task.draft_id),
+                "expected_revision_id": str(task.revision_id),
+            }
+    overlays = await workspace.build_overlays(
+        db, storage, principal, github, benchmark_id, key_prefix=key_prefix
+    )
+    diffs = await comparison_diffs(db, storage, drafts)
+    base = await workspace.load_base(db, principal, benchmark_id)
+    repo = await workspace.open_repo(db, base, github)
+    entries = {entry.path: entry for entry in repo.tree}
+    for skill in listing.skills:
+        for file in skill.files:
+            if not file.edited:
+                continue
+            previous = b""
+            async for chunk in github.blob(
+                repo.token, base.source.full_name, entries[file.path].sha
+            ):
+                previous += chunk
+                if len(previous) > MAX_FILE_BYTES:
+                    raise HTTPException(413, "Prompt exceeds 2 MiB")
+            current = await prompt_bytes(
+                db, storage, principal, github, row, {"path": file.path}
+            )
+            diffs.append(
+                {
+                    "path": file.path,
+                    "diff": "".join(
+                        unified_diff(
+                            previous.decode().splitlines(keepends=True),
+                            current.decode().splitlines(keepends=True),
+                            fromfile=f"committed/{file.path}",
+                            tofile=f"edited/{file.path}",
+                        )
+                    ),
+                }
+            )
+    proposal.experiment = {
+        "prompt_diffs": diffs,
+        "task_ids": [str(task.task_id) for task in listing.tasks],
+        "affected_task_ids": [str(task.task_id) for task in listing.tasks]
+        if any(change["target"]["kind"] == "skill" for change in proposal.changes)
+        else sorted({change["target"]["task_id"] for change in proposal.changes}),
+        "task_drafts": drafts,
+        "committed_overlay_id": str(overlays.committed_overlay_id)
+        if overlays.committed_overlay_id
+        else None,
+        "edited_overlay_id": str(overlays.edited_overlay_id)
+        if overlays.edited_overlay_id
+        else None,
+        "commit": listing.commit,
+    }
+    return proposal.experiment
+
+
+async def validate_experiment(
+    db: AsyncSession, principal: Principal, proposal_id: UUID, body: Any
+) -> TaskQaProposal:
+    """A QA comparison changes only frozen prompt arms, with all other settings
+    equal."""
+    from ge_api.services.task_qa import session_for
+
+    proposal = await db.get(TaskQaProposal, proposal_id, with_for_update=True)
+    if proposal is None:
+        raise HTTPException(404, "Proposal not found")
+    row = await session_for(db, principal, proposal.session_id)
+    if (
+        not principal.is_admin
+        or proposal.status != "approved"
+        or not proposal.experiment
+    ):
+        raise HTTPException(409, "Prepare the approved proposal's experiment first")
+    spec = proposal.experiment
+    if (
+        (row.benchmark_id is not None and body.custom_benchmark_id != row.benchmark_id)
+        or body.custom_benchmark_id is None
+        or len(body.runs) != 2
+    ):
+        raise HTTPException(
+            422, "A Task QA experiment has two arms in its private benchmark"
+        )
+    if body.selection.mode != "subset" or not set(
+        map(str, body.selection.task_ids)
+    ).issubset(set(spec["task_ids"])):
+        raise HTTPException(422, "Choose tasks from the frozen experiment")
+    before, after = [run.model_dump(mode="json") for run in body.runs]
+    if not set(map(str, body.selection.task_ids)).intersection(
+        spec["affected_task_ids"]
+    ):
+        raise HTTPException(422, "Select at least one task changed by this proposal")
+    expected_drafts = {
+        key: value
+        for key, value in spec["task_drafts"].items()
+        if key in set(map(str, body.selection.task_ids))
+    }
+    for arm, overlay, drafts in (
+        (before, spec["committed_overlay_id"], {}),
+        (after, spec["edited_overlay_id"], expected_drafts),
+    ):
+        if arm.pop("skill_overlay_id") != overlay or arm.pop("task_drafts") != drafts:
+            raise HTTPException(
+                409, "The comparison no longer matches the frozen prompt revisions"
+            )
+    if before != after:
+        raise HTTPException(
+            422,
+            "Keep model, judge, effort, sampling and lane fixed between prompt arms",
+        )
+    approved = spec.get("approved_request")
+    request = body.model_dump(mode="json")
+    if approved and approved != request:
+        raise HTTPException(
+            409, "This proposal already has a different approved experiment"
+        )
+    proposal.experiment = {**spec, "approved_request": request}
+    return proposal

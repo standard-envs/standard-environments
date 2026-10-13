@@ -67,6 +67,7 @@ from ge_api.routers import (
     skill2env,
     skill_overlays,
     task_deletion,
+    task_qa,
     tasks,
     trials,
     uploads,
@@ -408,6 +409,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/rounds/")
         or path.startswith("/round-analyses/")
         # A run-group or jobs analysis is its runs' submitter's alone (ge-analyze).
+        or path.startswith("/task-qa/")
         or path == "/analyses"
         or path.startswith("/analyses/")
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
@@ -580,6 +582,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(repo_sources.router)
     app.include_router(prompt_workspaces.router)
     app.include_router(rounds.router)
+    app.include_router(task_qa.router)
     app.include_router(analyses.router)
     app.include_router(analyses.legacy_router)
     app.include_router(run_purge.router)

@@ -27,6 +27,7 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/routers/prompt_workspaces.py"
+  - "services/api/src/ge_api/workspace_errors.py"
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
   - "services/api/src/ge_api/db/tables/prompt_workspaces.py"
   - "services/api/migrations/versions/20261011_prompt_workspaces.py"
@@ -179,3 +180,19 @@ the last push wrote (`pr_paths`) that is no longer edited goes back to its conte
 new branch and pull. The workspace keeps the pull's number, link, branch and base commit
 (`pr_*` columns). A 403 or 404 on a write answers 409 "the GitHub App or your account
 cannot write to …", and nothing points at the objects already written.
+
+## Task QA and step instructions
+
+[Task QA](task-qa.md) can propose selected prompt edits for admin review. Instruction
+read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
+well as the root instruction. Resetting one path preserves the other step edits.
+Rebasing onto a newer import carries edits only to instruction paths still present;
+removed step instructions are dropped instead of blocking workspace synchronization.
+Approved QA comparisons freeze the exact draft revisions and show every prompt
+delta in the arms; code, grading and unlisted changes refuse that comparison.
+Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
+and sanitized 502 transport errors; neither router imports the other.
+
+Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
+operations for import rebasing and revision/change inspection. Workspace routes
+use those same operations; synchronization and file comparison remain in one place.

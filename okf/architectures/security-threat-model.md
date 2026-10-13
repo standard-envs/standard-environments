@@ -787,3 +787,13 @@ provider bootstrap, contract and signed replacement authority before launch.
 The ordinary Batch image and explicit conversion-image overrides keep their own
 publication authorities. Source-built private task execution requires an exact
 runtime receipt; it grants no publication or sharing approval.
+
+## Task QA broker scope
+
+Task QA uses the existing credential-bearing plugin sandbox described by TM-30.
+It is admin-only in this release. The trusted parent alone holds the generation
+capability; model tools can read selected evidence and prepare prompt proposals.
+Current and historical scopes are reauthorized, and approval compares exact base
+digests before writing. Checkpoints exclude auth files and symlinks and mask known
+credential material. These controls do not make provider credentials harmless
+inside an egress-enabled agent process. See [Task QA](task-qa.md).

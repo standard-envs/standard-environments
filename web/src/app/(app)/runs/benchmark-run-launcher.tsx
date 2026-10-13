@@ -117,6 +117,7 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
 
 /** The two prompt arms a benchmark's Prompts workspace launches side by side. */
 export interface PromptArms {
+  readonly qaProposalId?: string;
   /** Overlay of the repository's committed skills: the "Committed prompts" arm; null
    *  when the repository declares no skills. */
   readonly committedOverlayId: string | null;
@@ -338,6 +339,9 @@ function BenchmarkRunLauncherIntent({
       : null;
   const refusal =
     overCap ??
+    (promptArms?.qaProposalId && comparedVersions > 1
+      ? "Task QA comparisons require exactly one target version. Remove extra versions to launch the committed and edited arms."
+      : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
@@ -666,6 +670,7 @@ function BenchmarkRunLauncherIntent({
                 selection,
                 idempotencyKey: key,
                 runs: requests,
+                qaProposalId: promptArms?.qaProposalId,
               })
             ).groups
           : [

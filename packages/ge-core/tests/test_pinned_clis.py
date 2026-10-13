@@ -454,3 +454,51 @@ def test_a_model_or_effort_that_could_carry_a_flag_is_refused(model, effort):
     assert codex is not None and codex.run is not None
     with pytest.raises(ValueError, match="not a plain"):
         codex.run.argv_for(prompt="Analyze.", model=model, effort=effort)
+
+
+def test_companion_archive_is_verified_installed_and_repaired(tmp_path: Path) -> None:
+    """Separately released tool hosts retain their pinned names beside the CLI."""
+    archives = {
+        "fakecli": _tarball("fakecli-bin", b"cli"),
+        "tool-host": _tarball("host-bin", b"host"),
+    }
+    path = _rows_file(tmp_path, {"fakecli": archives["fakecli"]})
+    with path.open("a") as out:
+        out.write(
+            f"\n[cli.artifacts.{TARGET}.companions.tool-host]\n"
+            'url = "https://example.invalid/tool-host.tar.gz"\n'
+            f'digest = "sha256:{hashlib.sha256(archives["tool-host"]).hexdigest()}"\n'
+            'member = "host-bin"\n'
+        )
+    rows = load_rows(path)
+    dest, cache = tmp_path / "bin", tmp_path / "cache"
+    calls = []
+    for corrupt in (False, True):
+        if corrupt:
+            (dest / "tool-host").write_bytes(b"wrong")
+        install(rows, dest, cache=cache, target=TARGET, fetch=_fetcher(archives, calls))
+        assert (dest / "tool-host").read_bytes() == b"host"
+    assert len(calls) == 2
+
+
+def test_verify_rejects_a_corrupt_companion(tmp_path: Path) -> None:
+    """Offline verification covers the host binary as well as its parent CLI."""
+    from dataclasses import replace
+
+    archives = {"fakecli": _tarball("fakecli-bin", b"cli"), "tool-host": b"corrupt"}
+    row = load_rows(_rows_file(tmp_path, {"fakecli": archives["fakecli"]}))[0]
+    host = pinned_clis.Artifact(
+        url="https://example.invalid/tool-host.tar.gz",
+        digest="sha256:" + "0" * 64,
+        member="host",
+    )
+    row = replace(
+        row,
+        artifacts={
+            TARGET: replace(row.artifacts[TARGET], companions={"tool-host": host})
+        },
+    )
+    with pytest.raises(DigestMismatch, match="tool-host"):
+        pinned_clis.verify(
+            [row], cache=tmp_path / "cache", fetch=_fetcher(archives, [])
+        )

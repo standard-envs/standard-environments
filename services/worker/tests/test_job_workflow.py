@@ -300,6 +300,12 @@ class FakeDispatch:
         self.passes.append("plugins")
         return 0
 
+    @activity.defn(name="dispatch_task_qa")
+    async def task_qa(self) -> int:
+        """Record the conversational plugin reconciliation pass."""
+        self.passes.append("task-qa")
+        return 0
+
 
 async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> None:
     fake = FakeDispatch()
@@ -314,6 +320,7 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
                 fake.deliver_cancellations,
                 fake.admit,
                 fake.plugin_runs,
+                fake.task_qa,
             ],
         ):
             handle = await env.client.start_workflow(
@@ -326,7 +333,7 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
             await handle.signal(JobDispatcherWorkflow.wake)
             await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    each = ["start", "cancel", "admit", "plugins"]
+    each = ["start", "cancel", "admit", "plugins", "task-qa"]
     assert len(fake.passes) >= 3 * len(each)
     assert all(
         fake.passes[i : i + len(each)] == each
@@ -364,6 +371,7 @@ async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None
         fake.deliver_cancellations,
         fake.admit,
         fake.plugin_runs,
+        fake.task_qa,
     ]
     async with await WorkflowEnvironment.start_local() as env:
         queue = f"dispatch-upgrade-{uuid4()}"
@@ -391,11 +399,12 @@ async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None
             max_cached_workflows=0,
         ):
             for _ in range(100):
-                if "plugins" in fake.passes:
+                if "task-qa" in fake.passes:
                     break
                 await asyncio.sleep(0.1)
             await env.client.get_workflow_handle(workflow_id).terminate()
     assert "plugins" in fake.passes
+    assert "task-qa" in fake.passes
 
 
 async def test_a_recorded_history_still_replays() -> None:

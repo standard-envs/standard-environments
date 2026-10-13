@@ -16,12 +16,22 @@ url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-x86
 digest = "sha256:26586b0d246d41a799b0ef8ee1add370f0fb0721b3709340f28db612381616ea"
 member = "codex-x86_64-unknown-linux-musl"
 
+[cli.artifacts.linux-x86_64.companions.codex-code-mode-host]
+url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz"
+digest = "sha256:fb6b0c4a7b24ed0728d1208ebc0061383da60debc6d61cf63e02c48ac7f7630f"
+member = "codex-code-mode-host-x86_64-unknown-linux-musl"
+
 # How codex runs an in-app plugin once (`ge_core.plugin_exec`): the skill lands in
 # `.agents/skills`, JSON events carry token usage, an API key goes in OPENAI_API_KEY.
 # Review note: codex runs unsandboxed with the run's own credential by design. The container
 # is one Cloud Run execution per run holding only that credential, as Harbor runs codex, and
 # the principal accepted its network reach for plugins (plan 2026-10-11, scope).
 [cli.run]
+session_argv = [
+  "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "multi_agent",
+  "--disable", "apps", "--disable", "browser_use", "--disable", "computer_use",
+  "--disable", "image_generation", "-c", "web_search=\"disabled\"", "app-server",
+]
 skills_dir = ".agents/skills"
 argv = [
   "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",

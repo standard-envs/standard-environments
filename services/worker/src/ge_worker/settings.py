@@ -113,6 +113,7 @@ class WorkerSettings(BaseSettings):
     #: The Cloud Run job in-app plugins run in (`infra/control-plane`); with no project
     #: set, launched plugin runs fail at once saying so.
     plugin_run_project: str | None = None
+    task_qa_api_url: str = ""
     plugin_run_region: str = "us-east1"
     plugin_run_job: str = "ge-plugin-run"
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.

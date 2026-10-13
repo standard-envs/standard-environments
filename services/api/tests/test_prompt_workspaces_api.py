@@ -1197,3 +1197,101 @@ def test_an_append_is_sized_in_encoded_bytes() -> None:
     text, reason = _edited_text(edit, current)
     assert text == current
     assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
+
+
+async def test_step_instruction_uses_the_executed_draft_and_reverts_independently(
+    client, session, users, repo
+) -> None:
+    """Step text reaches the draft bundle; reverting the root preserves step edits."""
+    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    step.parent.mkdir(parents=True)
+    step.write_text("Read this step carefully.\n")
+    repo.install()
+    benchmark_id, _ = await _linked(client, repo)
+    root = "evals/tasks/alpha/instruction.md"
+    path = "evals/tasks/alpha/steps/review/instruction.md"
+    assert (
+        await _get(client, benchmark_id, path)
+    ).text == "Read this step carefully.\n"
+    saved = await _put(
+        client, benchmark_id, path, b"Output findings.json for this step.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    draft_id = saved.json()["draft_id"]
+    from_draft = await client.get(
+        f"/drafts/{draft_id}/files/steps/review/instruction.md", headers=as_user(OWNER)
+    )
+    assert from_draft.json()["content"] == "Output findings.json for this step.\n"
+    await _put(client, benchmark_id, root, b"Temporary root prompt.\n")
+    await _discard(client, benchmark_id, root)
+    listed = (await _listing(client, benchmark_id)).json()
+    alpha = next(
+        task for task in listed["tasks"] if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["edited"] is True
+    assert "steps/review/instruction.md" in alpha["other_changes"]
+    assert (await _discard(client, benchmark_id, path)).status_code == 204
+    assert (
+        await _get(client, benchmark_id, path)
+    ).text == "Read this step carefully.\n"
+    assert not next(
+        task
+        for task in (await _listing(client, benchmark_id)).json()["tasks"]
+        if task["folder"] == "evals/tasks/alpha"
+    )["edited"]
+
+
+async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
+    client, session, users, repo
+) -> None:
+    """A removed step cannot block rebasing the surviving instruction edits."""
+    folder = repo.folders["evals/tasks/alpha"]
+    removed = folder / "steps/removed/instruction.md"
+    kept = folder / "steps/kept/instruction.md"
+    for path in (removed, kept):
+        path.parent.mkdir(parents=True)
+        path.write_text("Original step.\n")
+    repo.install()
+    benchmark_id, source_id = await _linked(client, repo)
+    for path in (
+        "instruction.md",
+        "steps/removed/instruction.md",
+        "steps/kept/instruction.md",
+    ):
+        saved = await _put(
+            client,
+            benchmark_id,
+            f"evals/tasks/alpha/{path}",
+            f"Edited {path}.\n".encode(),
+        )
+        assert saved.status_code == 200, saved.text
+    old_draft = saved.json()["draft_id"]
+    removed.unlink()
+    kept.write_text("Upstream kept step.\n")
+    repo.install(committed(repo, manifest=PROMPTS_MANIFEST))
+    assert (await _import(client, source_id)).status_code == 202
+    listed = await _listing(client, benchmark_id)
+    assert listed.status_code == 200, listed.text
+    alpha = next(
+        task for task in listed.json()["tasks"] if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["draft_id"] != old_draft
+    for path in ("instruction.md", "steps/kept/instruction.md"):
+        assert (
+            await _get(client, benchmark_id, f"evals/tasks/alpha/{path}")
+        ).text == f"Edited {path}.\n"
+    missing = await client.get(
+        f"/drafts/{alpha['draft_id']}/files/steps/removed/instruction.md",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404, missing.text
+    again = await _listing(client, benchmark_id)
+    assert again.status_code == 200
+    assert (
+        next(
+            task
+            for task in again.json()["tasks"]
+            if task["folder"] == "evals/tasks/alpha"
+        )["draft_id"]
+        == alpha["draft_id"]
+    )

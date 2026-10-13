@@ -26,9 +26,47 @@ join the trial back to its task.
 
 from __future__ import annotations
 
-from ge_api.db.tables import Trial
-from ge_api.schemas import AttemptFailureRead, TrialRead
+import logging
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    Task,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.schemas import (
+    AttemptFailureRead,
+    TrialCriterionResultRead,
+    TrialDetail,
+    TrialRead,
+    TrialRewardRead,
+)
 from ge_api.services.evaluation_config import retained_reasoning_effort
+from ge_api.services.jobs import (
+    GRADING_ACTIVE_REPLACEMENT,
+    JobSubmissionRefused,
+    grading_evidence_refusal,
+    grading_replacement_is_active,
+    grading_replacement_order,
+    grading_source_judge,
+    judge_selectors_for_jobs,
+    regrade_root_trial,
+)
+from ge_api.services.regrade import (
+    RegradeEligibilityUnavailable,
+    stored_task_regrade_reasons,
+    task_regrade_refusal_reason,
+)
+from ge_api.services.runs import pick_reward
+from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -36,6 +74,8 @@ from ge_core.harbor.attempt_outcome import (
     SCORE_REASON_KEY,
 )
 from ge_core.ports.identity import Principal
+
+logger = logging.getLogger(__name__)
 
 #: Set to null in the public view. Named once, here, so the list and detail
 #: routes cannot drift apart on what "redacted" means.
@@ -90,3 +130,133 @@ def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
             read.attempt_failure = AttemptFailureRead.model_validate(failure)
         except ValueError:
             read.attempt_failure = None
+
+
+async def visible_trial(
+    session: AsyncSession, principal: Principal, trial_id: UUID
+) -> Trial:
+    """Use the list visibility predicate, hiding missing and unauthorized IDs alike."""
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == trial_id, trial_visible_to(principal))
+    )
+    if trial is None:
+        raise HTTPException(status_code=404, detail=f"no trial {trial_id}")
+    return trial
+
+
+async def load_trial_detail(
+    session: AsyncSession, principal: Principal, services: Services, trial_id: UUID
+) -> TrialDetail:
+    """Load authorized scores, criteria, retry eligibility and retained metadata."""
+    trial = await visible_trial(session, principal, trial_id)
+    rewards = await session.scalars(
+        sa.select(TrialReward)
+        .where(TrialReward.trial_id == trial_id)
+        .order_by(TrialReward.dimension)
+    )
+    detail = TrialDetail.model_validate(trial_read(trial, principal))
+    detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
+    criterion_results = await session.scalars(
+        sa.select(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id == trial_id)
+        .order_by(
+            TrialCriterionResult.dimension,
+            TrialCriterionResult.criterion_id,
+        )
+    )
+    detail.criterion_results = [
+        TrialCriterionResultRead.model_validate(row) for row in criterion_results
+    ]
+    # Detail and list summaries use the same reward selection policy.
+    detail.reward_dimension, detail.reward = pick_reward(
+        (reward.dimension, reward.value) for reward in detail.rewards
+    )
+    detail.judge = (
+        (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)
+        if trial.job_id is not None
+        else None
+    )
+    source_job = (
+        await session.get(JobSubmission, trial.job_id)
+        if trial.job_id is not None
+        else None
+    )
+    detail.can_analyze = (
+        not detail.redacted
+        and trial.finished_at is not None
+        and source_job is not None
+        and source_job.output_dir is not None
+        and source_job.purged_at is None
+    )
+    if trial.submitted_by == principal.user_id:
+        # A replacement trial regrades the attempt at its lineage root, so
+        # its eligibility and replacement history are the root's.
+        try:
+            root = await regrade_root_trial(session, trial)
+        except JobSubmissionRefused as exc:
+            root = trial
+            detail.grading_retry_reason = str(exc)
+        root_job = (
+            source_job
+            if root is trial
+            else (
+                await session.get(JobSubmission, root.job_id)
+                if root.job_id is not None
+                else None
+            )
+        )
+        # Evidence and eligibility are the root's; the grading settings a
+        # regrade keeps are this trial's own job (Codex PR 397 r2).
+        detail.grading_source_judge = await grading_source_judge(session, source_job)
+        retry_job = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == root.trial_id)
+            .order_by(*grading_replacement_order())
+            .limit(1)
+        )
+        if retry_job is not None:
+            detail.grading_retry_job_id = retry_job.job_id
+            detail.grading_retry_job_status = str(retry_job.status)
+            if grading_replacement_is_active(retry_job):
+                detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
+        if detail.grading_retry_reason is None:
+            # Any retained trial is regradable (principal, 2026-09-15); what
+            # went wrong last time is on `attempt_failure`, not a gate here.
+            if root.harbor_payload.get("agent_result") is None:
+                detail.grading_retry_reason = "agent execution did not complete"
+            elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
+                detail.grading_retry_reason = refusal
+            else:
+                task = (
+                    await session.scalar(
+                        sa.select(Task).where(
+                            Task.task_id == root.task_id, visible_to(principal)
+                        )
+                    )
+                    if root.task_id is not None
+                    else None
+                )
+                if task is None or root.task_digest != task.digest:
+                    detail.grading_retry_reason = "task evidence is unavailable"
+                else:
+                    try:
+                        reasons = await stored_task_regrade_reasons(
+                            task, storage=services.storage
+                        )
+                    except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
+                        logger.warning(
+                            "grading retry eligibility unavailable for trial %s",
+                            trial.trial_id,
+                            exc_info=True,
+                        )
+                        detail.grading_retry_reason = (
+                            "grading retry eligibility is temporarily unavailable"
+                        )
+                    else:
+                        detail.grading_retry_reason = task_regrade_refusal_reason(
+                            reasons
+                        )
+                        detail.grading_retryable = detail.grading_retry_reason is None
+    if not detail.redacted and (source_job is None or source_job.purged_at is None):
+        detail.harbor_payload = trial.harbor_payload
+    return detail

@@ -1,0 +1,462 @@
+"""Evidence tools scoped to immutable conversation turns, with retained citations."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import asdict, dataclass
+from typing import Any
+from urllib.parse import quote
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Analysis, JobSubmission, Trial
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.plugin_inputs import RunReads
+from ge_api.services.analyses import (
+    may_read_analysis_file,
+    read_analysis_file,
+    read_analysis_tree,
+)
+from ge_api.services.task_qa import (
+    authorize_context,
+    digest,
+    record_evidence,
+    selected_context,
+    task_sources,
+)
+from ge_api.services.task_tree import (
+    TaskFileNotFound,
+    TaskFileTooLarge,
+    TaskFileUnsupported,
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+    read_manifest,
+    read_manifest_file,
+)
+from ge_api.services.trial_artifacts import (
+    list_run_files,
+    open_run_file_download,
+    resolve_trial_artifacts,
+)
+from ge_api.services.trial_projection import load_trial_detail
+from ge_core.conversation_tools import EVIDENCE_TOOLS
+from ge_core.ports.identity import Principal
+
+MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
+PAGE_SIZE = 100
+
+
+@dataclass
+class QaTools:
+    """A short-lived tool dispatcher using the turn owner's existing read services."""
+
+    db: AsyncSession
+    principal: Principal
+    conversation: TaskQaSession
+    turn: TaskQaTurn
+    reads: RunReads
+
+    async def job_ids(self) -> list[UUID]:
+        """Only the explicit run selection supplies historical executions."""
+        return sorted(
+            {UUID(value) for value in self.turn.context.get("job_ids", [])}
+            | {
+                UUID(value)
+                for values in self.turn.context.get("jobs_by_group", {}).values()
+                for value in values
+            }
+        )
+
+    async def task_ids(self) -> set[UUID]:
+        """Selected tasks plus the immutable task versions executed by selected runs."""
+        explicit = {UUID(value) for value in self.turn.context.get("task_ids", [])}
+        jobs = await self.job_ids()
+        return explicit | set(
+            await self.db.scalars(
+                sa.select(JobSubmission.task_id).where(
+                    JobSubmission.job_id.in_(jobs), JobSubmission.task_id.is_not(None)
+                )
+            )
+        )
+
+    async def cite(self, source: dict[str, Any]) -> dict[str, Any]:
+        """Record each exact source read once, separate from available inventory."""
+        return record_evidence(self.turn, source)
+
+    async def call(self, name: str, args: dict[str, Any]) -> Any:
+        """Authorize again and dispatch only the registered evidence operations."""
+        await authorize_context(
+            self.db, self.principal, self.conversation.benchmark_id, self.turn.context
+        )
+        if name not in EVIDENCE_TOOLS:
+            raise HTTPException(422, f"Unknown evidence tool: {name}")
+        handler = getattr(self, name)
+        try:
+            return jsonable_encoder(await handler(args))
+        except (TaskTreeNotFound, TaskFileNotFound) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except TaskFileUnsupported as exc:
+            raise HTTPException(415, str(exc)) from exc
+        except TaskFileTooLarge as exc:
+            raise HTTPException(413, str(exc)) from exc
+        except TaskTreeUnavailable as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    async def context(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The active scope is the user's selection, never inferred global access."""
+        return {
+            "context_revision": self.turn.context_revision,
+            **selected_context(self.turn.context),
+            "available_task_ids": sorted(map(str, await self.task_ids())),
+            "task_sources": await task_sources(
+                self.db, self.principal, self.turn.context
+            ),
+        }
+
+    async def run(self, args: dict[str, Any]) -> Any:
+        """Return the existing run projection, including recorded configuration."""
+        group = str(UUID(args["group_id"]))
+        if group not in self.turn.context.get("group_ids", []):
+            raise HTTPException(404, "Run is outside this turn's selection")
+        result = self.turn.context["group_snapshots"][group]
+        return {
+            "run": result,
+            "source": await self.cite(
+                {
+                    "group_id": group,
+                    "url": (
+                        f"/benchmarks/custom/{result['custom_benchmark_id']}"
+                        f"?view=runs&group={group}"
+                    ),
+                }
+            ),
+        }
+
+    async def trials(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Page through recorded outcomes without interpreting missing
+        scores as zero."""
+        offset = max(0, int(args.get("offset", 0)))
+        ids = list(
+            await self.db.scalars(
+                sa.select(Trial.trial_id)
+                .where(Trial.job_id.in_(await self.job_ids()))
+                .order_by(Trial.trial_id)
+                .offset(offset)
+                .limit(PAGE_SIZE + 1)
+            )
+        )
+        rows = [
+            await load_trial_detail(
+                self.db, self.principal, self.reads.services, trial_id
+            )
+            for trial_id in ids[:PAGE_SIZE]
+        ]
+        return {
+            "items": rows,
+            "sources": [
+                await self.cite(
+                    {
+                        "trial_id": str(row.trial_id),
+                        "job_id": str(row.job_id) if row.job_id else None,
+                        "task_id": str(row.task_id) if row.task_id else None,
+                        "digest": digest(
+                            json.dumps(
+                                row.model_dump(mode="json"), sort_keys=True
+                            ).encode()
+                        ),
+                        "url": f"/trials/{row.trial_id}",
+                    }
+                )
+                for row in rows
+            ],
+            "next_offset": offset + PAGE_SIZE if len(ids) > PAGE_SIZE else None,
+        }
+
+    async def task_files(self, args: dict[str, Any]) -> Any:
+        """List task files so multi-step prompts and rubrics remain discoverable."""
+        source = await self._task_source(args)
+        entries = await read_manifest(
+            self.reads.services.storage, source["manifest_digest"]
+        )
+        offset = max(0, int(args.get("offset", 0)))
+        return {
+            "items": [asdict(entry) for entry in entries[offset : offset + PAGE_SIZE]],
+            "task_source": source,
+            "next_offset": offset + PAGE_SIZE
+            if len(entries) > offset + PAGE_SIZE
+            else None,
+        }
+
+    async def _task_source(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Choose an authorized manifest, refusing ambiguous comparison arms."""
+        task_id = str(UUID(args["task_id"]))
+        job_id = str(UUID(args["job_id"])) if args.get("job_id") else None
+        sources = [
+            source
+            for source in await task_sources(self.db, self.principal, self.turn.context)
+            if source["task_id"] == task_id
+            and (job_id is None or source["job_id"] == job_id)
+        ]
+        if not sources:
+            raise HTTPException(404, "Task execution is outside this turn's selection")
+        if (
+            len(
+                {
+                    (
+                        source["manifest_digest"],
+                        source["revision_id"],
+                        json.dumps(source.get("skill_overlay"), sort_keys=True),
+                        source.get("skill_overlay_unavailable"),
+                    )
+                    for source in sources
+                }
+            )
+            > 1
+        ):
+            raise HTTPException(
+                422, "Selected executions use different task sources; supply job_id"
+            )
+        source = {**sources[0], "namespace": args.get("source", "task")}
+        if source["namespace"] not in {"task", "skill_overlay"}:
+            raise HTTPException(422, "source must be task or skill_overlay")
+        overlay = source.get("skill_overlay")
+        if source["namespace"] == "skill_overlay":
+            if not overlay or source.get("skill_overlay_unavailable"):
+                raise HTTPException(
+                    404, "The executed skill overlay cannot be resolved exactly"
+                )
+            source.update(
+                task_manifest_digest=source["manifest_digest"],
+                manifest_digest=overlay["manifest_digest"],
+                overlay_id=overlay["overlay_id"],
+            )
+        elif overlay or source.get("skill_overlay_unavailable"):
+            parts = args.get("path", "").split("/")
+            if "skills" in parts or "SKILL.md" in parts:
+                raise HTTPException(
+                    422,
+                    "This execution injects skills; use source=skill_overlay "
+                    "and its listed paths",
+                )
+        if source["manifest_digest"] is None:
+            raise HTTPException(404, "The selected task manifest is unavailable")
+        return source
+
+    async def task_file(self, args: dict[str, Any]) -> Any:
+        """Read a task file with its immutable digest and an explicit text window."""
+        task_id = UUID(args["task_id"])
+        identity = await self._task_source(args)
+        entries = await read_manifest(
+            self.reads.services.storage, identity["manifest_digest"]
+        )
+        value = await read_manifest_file(
+            self.reads.services.storage, entries, args["path"]
+        )
+        source = {
+            **identity,
+            "task_id": str(task_id),
+            "path": value.path,
+            "digest": value.digest,
+        }
+        source_id = digest(json.dumps(source, sort_keys=True).encode()).removeprefix(
+            "sha256:"
+        )
+        source.update(
+            source_id=source_id,
+            url=(
+                f"/task-qa/{self.conversation.session_id}/turns/{self.turn.turn_id}/sources/{source_id}"
+                if identity["job_id"] or identity["draft_id"]
+                else f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}"
+            ),
+        )
+        source = await self.cite(source)
+        return self.text_window(value.content, args, source)
+
+    async def _analysis(self, args: dict[str, Any]) -> Analysis:
+        """Resolve only an explicitly attached report at its frozen manifest."""
+        analysis_id = str(UUID(args["analysis_id"]))
+        if analysis_id not in self.turn.context.get("analysis_ids", []):
+            raise HTTPException(404, "Analysis is outside this turn's selection")
+        row = await self.db.get(Analysis, UUID(analysis_id))
+        if row is None or row.manifest_digest != self.turn.context[
+            "analysis_manifests"
+        ].get(analysis_id):
+            raise HTTPException(409, "Analysis evidence changed")
+        return row
+
+    async def analysis_files(self, args: dict[str, Any]) -> Any:
+        """List report artifacts separately from their underlying trial files."""
+        row = await self._analysis(args)
+        entries = await read_analysis_tree(self.reads.services.storage, row)
+        return [
+            asdict(entry)
+            for entry in entries
+            if may_read_analysis_file(row, self.principal, entry.path)
+        ]
+
+    async def analysis_file(self, args: dict[str, Any]) -> Any:
+        """Read the exact report artifact and retain its content identity."""
+        row = await self._analysis(args)
+        if not may_read_analysis_file(row, self.principal, args["path"]):
+            raise HTTPException(404, "Analysis file is unavailable")
+        value = await read_analysis_file(self.reads.services.storage, row, args["path"])
+        source = await self.cite(
+            {
+                "analysis_id": str(row.analysis_id),
+                "manifest_digest": row.manifest_digest,
+                "path": value.path,
+                "digest": value.digest,
+                "url": f"/benchmarks/analyses/{row.analysis_id}",
+            }
+        )
+        return self.text_window(value.content, args, source)
+
+    async def _trial(self, args: dict[str, Any]) -> Any:
+        """Authorize retained artifacts independently of their indexed score rows."""
+        trial_id = UUID(args["trial_id"])
+        trial = await self.db.get(Trial, trial_id)
+        if trial is None or trial.job_id not in await self.job_ids():
+            raise HTTPException(404, "Trial is outside this turn's selection")
+        resolved = await resolve_trial_artifacts(
+            self.db,
+            self.principal,
+            trial_id,
+            storage=self.reads.artifact_storage,
+            original_storage=self.reads.original_storage,
+            lane_output_storage=self.reads.lane_outputs,
+        )
+        if resolved is None:
+            raise HTTPException(404, "This trial's retained artifacts are unavailable")
+        return resolved
+
+    async def trial_files(self, args: dict[str, Any]) -> Any:
+        """Directory pagination includes step and child trajectories without
+        guessing."""
+        resolved = await self._trial(args)
+        return await asyncio.to_thread(list_run_files, resolved, args.get("directory"))
+
+    async def trial_file(self, args: dict[str, Any]) -> Any:
+        """Read bounded evidence, hashing the exact served bytes before
+        selecting steps."""
+        resolved = await self._trial(args)
+        raw = await asyncio.to_thread(_download, resolved, args["path"])
+        source = {
+            "trial_id": str(args["trial_id"]),
+            "path": args["path"],
+            "digest": digest(raw),
+            "bytes": len(raw),
+            "url": f"/trials/{args['trial_id']}?file={quote(args['path'], safe='')}",
+        }
+        if "trajectory" in args["path"] and args["path"].endswith(".json"):
+            try:
+                trajectory = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                return {
+                    "source": await self.cite(source),
+                    "unavailable": "Malformed trajectory JSON; try other artifacts.",
+                }
+            if not isinstance(trajectory, dict) or not isinstance(
+                trajectory.get("steps"), list
+            ):
+                return {
+                    "source": await self.cite(source),
+                    "unavailable": "This is not an ATIF trajectory with a steps array.",
+                }
+            steps = trajectory["steps"]
+            if any(not isinstance(step, dict) for step in steps):
+                return {
+                    "source": await self.cite(source),
+                    "unavailable": "Malformed trajectory steps; try other artifacts.",
+                }
+            source["session_id"] = trajectory.get("session_id")
+            if "step_index" in args:
+                index = int(args["step_index"])
+                if index < 0 or index >= len(steps):
+                    raise HTTPException(422, "Invalid trajectory step index")
+                source["step_ids"] = [steps[index].get("step_id")]
+                return self.text_window(
+                    json.dumps(steps[index]),
+                    {"offset": args.get("text_offset", 0)},
+                    await self.cite(source),
+                )
+            offset = max(0, int(args.get("offset", 0)))
+            selected: list[dict[str, Any]] = []
+            size = 0
+            for index, step in enumerate(steps[offset : offset + 20], offset):
+                text = json.dumps(step)
+                if size + len(text) > 48000:
+                    if not selected:
+                        selected.append(
+                            {
+                                "step_id": step.get("step_id"),
+                                "preview": text[:24000],
+                                "truncated": True,
+                                "read_full_with": {
+                                    "step_index": index,
+                                    "text_offset": 0,
+                                },
+                            }
+                        )
+                    break
+                selected.append(step)
+                size += len(text)
+            end = offset + len(selected)
+            source["step_ids"] = [step.get("step_id") for step in selected]
+            return {
+                "source": await self.cite(source),
+                "agent": trajectory.get("agent"),
+                "final_metrics": trajectory.get("final_metrics"),
+                "steps": selected,
+                "next_offset": end if len(steps) > end else None,
+            }
+        try:
+            return self.text_window(raw.decode("utf-8"), args, await self.cite(source))
+        except UnicodeDecodeError:
+            return {
+                "source": await self.cite(source),
+                "unavailable": "Binary artifact; use its original download.",
+            }
+
+    @staticmethod
+    def text_window(
+        content: str, args: dict[str, Any], source: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A text window explicitly reports remaining content and search positions."""
+        offset = max(0, int(args.get("offset", 0)))
+        query = args.get("search")
+        if query:
+            found = content.casefold().find(str(query).casefold(), offset)
+            if found < 0:
+                return {"source": source, "matches": [], "content": ""}
+            offset = max(0, found - 1000)
+        end = offset + 24000
+        return {
+            "source": source,
+            "content": content[offset:end],
+            "offset": offset,
+            "next_offset": end if end < len(content) else None,
+        }
+
+
+def _download(resolved: Any, path: str) -> bytes:
+    """Bound one evidence read while preserving the original artifact in storage."""
+    download = open_run_file_download(resolved, path)
+    if download is None:
+        raise HTTPException(404, "Artifact is unavailable")
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in download.chunks:
+        chunk = chunk.encode() if isinstance(chunk, str) else chunk
+        size += len(chunk)
+        if size > MAX_EVIDENCE_BYTES:
+            raise HTTPException(
+                413,
+                "Artifact exceeds the 32 MiB read limit; it remains retained",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)

@@ -1,0 +1,670 @@
+"""Durable Task QA conversation state and source authorization."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
+from ge_api.db.tables import (
+    Analysis,
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    PluginSettings,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupJob,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    Task,
+    UserCredential,
+)
+from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession, TaskQaTurn
+from ge_api.services.analyses import analysis_facts
+from ge_api.services.authoring import AuthoringNotFound, get_draft
+from ge_api.services.credentials import credential_health
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.plugin_runs import load, parties_active
+from ge_api.services.run_groups import can_read_run_group, read_run_group
+from ge_api.services.runs import skill_overlay_read
+from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.visibility import visible_to
+from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY, skill_reference_digests
+from ge_core.conversation import CONVERSATION_HARNESSES
+from ge_core.models.credential import RUNNABLE_HEALTH
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub, scrub_structure
+
+PLUGIN = "task-qa"
+ACTIVE_TURNS = ("queued", "running")
+TERMINAL_JOBS = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+def digest(data: bytes) -> str:
+    """An exact content identity, shared by citations and edit preconditions."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def record_evidence(turn: TaskQaTurn, source: dict[str, Any]) -> dict[str, Any]:
+    """Record exact reads separately from files merely listed as available."""
+    source = {**source, "basis": "retrieved"}
+    if source not in turn.evidence:
+        turn.evidence = [*turn.evidence, source]
+    return source
+
+
+def selected_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Send selected IDs to the model; frozen run bodies stay behind the read tools."""
+    return {name: context.get(name, []) for name in QaContext.model_fields}
+
+
+def _published_source(task: Task) -> dict[str, Any]:
+    """The published task identity, without an execution or injected skill overlay."""
+    return {
+        "task_id": str(task.task_id),
+        "job_id": None,
+        "group_id": None,
+        "manifest_digest": task.archive_digest,
+        "task_digest": task.digest,
+        "draft_id": None,
+        "revision_id": None,
+        "skill_overlay": None,
+        "skill_overlay_unavailable": False,
+    }
+
+
+def _checked_sources(
+    context: dict[str, Any], sources: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Refuse any source identity change after the conversation froze its evidence."""
+    if context.get("task_sources") is not None and context["task_sources"] != sources:
+        raise HTTPException(
+            409, "Task evidence no longer matches its saved source identity"
+        )
+    return sources
+
+
+async def _job_skill_overlay(
+    db: AsyncSession, principal: Principal, job: JobSubmission
+) -> tuple[dict[str, Any] | None, bool]:
+    """Authorize the frozen injected manifest; flag legacy unbound skills explicitly."""
+    config = job.harbor_job_config or {}
+    recorded = skill_overlay_read(config)
+    referenced = skill_reference_digests(config)
+    if recorded is None:
+        return None, bool(referenced or config.get(SKILL_OVERLAY_CONFIG_KEY))
+    try:
+        overlay = await load_skill_overlay(db, principal, recorded.overlay_id)
+    except SkillOverlayNotFound as exc:
+        raise HTTPException(404, "The executed skill overlay is unavailable") from exc
+    if (
+        overlay.manifest_digest != recorded.manifest_digest
+        or list(overlay.folders) != recorded.folders
+    ):
+        raise HTTPException(409, "The executed skill overlay identity changed")
+    return {
+        "overlay_id": str(overlay.overlay_id),
+        "manifest_digest": overlay.manifest_digest,
+        "folders": list(overlay.folders),
+    }, any(value != overlay.manifest_digest for value in referenced)
+
+
+async def task_sources(
+    db: AsyncSession, principal: Principal, context: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Resolve and reauthorize each selected execution's immutable task manifest."""
+    job_ids = {UUID(value) for value in context.get("job_ids", [])} | {
+        UUID(value)
+        for values in context.get("jobs_by_group", {}).values()
+        for value in values
+    }
+    if not job_ids:
+        ids = {UUID(value) for value in context.get("task_ids", [])}
+        selected_tasks = list(
+            await db.scalars(
+                sa.select(Task).where(Task.task_id.in_(ids), visible_to(principal))
+            )
+        )
+        if {task.task_id for task in selected_tasks} != ids:
+            raise HTTPException(404, "A selected task is unavailable")
+        return _checked_sources(
+            context,
+            [
+                _published_source(task)
+                for task in sorted(selected_tasks, key=lambda row: str(row.task_id))
+            ],
+        )
+    jobs = list(
+        await db.scalars(
+            sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+        )
+    )
+    if {job.job_id for job in jobs} != job_ids:
+        raise HTTPException(404, "A selected execution is unavailable")
+    ids = {UUID(value) for value in context.get("task_ids", [])} | {
+        job.task_id for job in jobs if job.task_id is not None
+    }
+    tasks = {
+        task.task_id: task
+        for task in await db.scalars(
+            sa.select(Task).where(Task.task_id.in_(ids), visible_to(principal))
+        )
+    }
+    if set(tasks) != ids:
+        raise HTTPException(404, "A selected task is unavailable")
+    membership_rows = await db.execute(
+        sa.union(
+            sa.select(RunGroupJob.job_id, RunGroupJob.group_id).where(
+                RunGroupJob.job_id.in_(job_ids)
+            ),
+            sa.select(
+                RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id
+            ).where(RunGroupAttemptExecution.job_id.in_(job_ids)),
+        )
+    )
+    memberships = {job_id: group_id for job_id, group_id in membership_rows}
+    groups = set(memberships.values())
+    slots = {
+        (row.group_id, row.task_id): row
+        for row in await db.scalars(
+            sa.select(RunGroupTask).where(RunGroupTask.group_id.in_(groups))
+        )
+    }
+    overrides = {
+        (row.group_id, row.task_id): row
+        for row in await db.scalars(
+            sa.select(RunGroupTaskRevision).where(
+                RunGroupTaskRevision.group_id.in_(groups)
+            )
+        )
+    }
+    bindings = {
+        row.job_id: row
+        for row in await db.scalars(
+            sa.select(DraftRevisionRun).where(DraftRevisionRun.job_id.in_(job_ids))
+        )
+    }
+    revision_ids = {row.revision_id for row in overrides.values()} | {
+        row.revision_id for row in bindings.values()
+    }
+    revisions = {
+        row.revision_id: row
+        for row in await db.scalars(
+            sa.select(DraftRevision).where(DraftRevision.revision_id.in_(revision_ids))
+        )
+    }
+    sources: list[dict[str, Any]] = []
+    authorized_drafts: set[UUID] = set()
+    overlay_cache: dict[str, tuple[dict[str, Any] | None, bool]] = {}
+    for job in sorted(jobs, key=lambda row: str(row.job_id)):
+        if job.task_id is None:
+            raise HTTPException(404, "The selected execution has no task identity")
+        task = tasks[job.task_id]
+        group_id = memberships.get(job.job_id)
+        slot = slots.get((group_id, task.task_id)) if group_id is not None else None
+        override = (
+            overrides.get((group_id, task.task_id)) if group_id is not None else None
+        )
+        binding = bindings.get(job.job_id)
+        source = {
+            **_published_source(task),
+            "task_id": str(task.task_id),
+            "job_id": str(job.job_id),
+            "group_id": str(group_id) if group_id else None,
+            "manifest_digest": slot.archive_digest if slot else task.archive_digest,
+            "task_digest": slot.task_digest if slot else task.digest,
+            "draft_id": None,
+            "revision_id": None,
+        }
+        revision_id = (
+            override.revision_id
+            if override
+            else binding.revision_id
+            if binding
+            else None
+        )
+        if revision_id is not None:
+            revision = revisions.get(revision_id)
+            if revision is None:
+                raise HTTPException(404, "The executed draft revision is unavailable")
+            if (
+                binding
+                and (
+                    binding.revision_id != revision_id
+                    or binding.digest != revision.harbor_digest
+                )
+            ) or (
+                override
+                and (
+                    override.manifest_digest != revision.manifest_digest
+                    or override.revision_digest != revision.harbor_digest
+                    or override.draft_id != revision.draft_id
+                )
+            ):
+                raise HTTPException(409, "The executed draft identity changed")
+            if revision.draft_id not in authorized_drafts:
+                try:
+                    await get_draft(db, principal, revision.draft_id)
+                except AuthoringNotFound as exc:
+                    raise HTTPException(
+                        404, "The executed draft is unavailable"
+                    ) from exc
+                authorized_drafts.add(revision.draft_id)
+            source.update(
+                manifest_digest=revision.manifest_digest,
+                task_digest=revision.harbor_digest,
+                revision_id=str(revision_id),
+                draft_id=str(revision.draft_id),
+            )
+        config = job.harbor_job_config or {}
+        overlay_key = json.dumps(
+            {
+                "record": config.get(SKILL_OVERLAY_CONFIG_KEY),
+                "references": skill_reference_digests(config),
+            },
+            sort_keys=True,
+        )
+        if overlay_key not in overlay_cache:
+            overlay_cache[overlay_key] = await _job_skill_overlay(db, principal, job)
+        source["skill_overlay"], source["skill_overlay_unavailable"] = overlay_cache[
+            overlay_key
+        ]
+        sources.append(source)
+    executed = {source["task_id"] for source in sources}
+    sources.extend(
+        _published_source(task)
+        for task in sorted(tasks.values(), key=lambda row: str(row.task_id))
+        if str(task.task_id) not in executed
+    )
+    return _checked_sources(context, sources)
+
+
+async def authorize_context(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID | None,
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve selected sources and freeze report identities without widening scope."""
+    if benchmark_id is not None:
+        try:
+            await load_owned(db, principal, benchmark_id)
+        except CustomBenchmarkNotFound as exc:
+            raise HTTPException(404, "Private benchmark not found") from exc
+    task_ids = [UUID(value) for value in context.get("task_ids", [])]
+    if task_ids:
+        found = set(
+            await db.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id.in_(task_ids), visible_to(principal)
+                )
+            )
+        )
+        if found != set(task_ids):
+            raise HTTPException(404, "A selected task is unavailable")
+    group_ids = [UUID(value) for value in context.get("group_ids", [])]
+    jobs_by_group = {}
+    group_snapshots = {}
+    for group_id in group_ids:
+        group = await db.get(RunGroup, group_id)
+        if not can_read_run_group(group, principal) or (
+            benchmark_id is not None and group.custom_benchmark_id != benchmark_id
+        ):
+            raise HTTPException(404, "A selected run is unavailable in this workspace")
+        selected = sa.union(
+            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group_id),
+            sa.select(RunGroupAttemptExecution.job_id).where(
+                RunGroupAttemptExecution.group_id == group_id
+            ),
+        )
+        job_ids = set(await db.scalars(selected))
+        frozen = context.get("jobs_by_group", {}).get(str(group_id))
+        if frozen is not None:
+            frozen_ids = {UUID(value) for value in frozen}
+            if not frozen_ids.issubset(job_ids):
+                raise HTTPException(404, "A selected execution is no longer available")
+            job_ids = frozen_ids
+        jobs = list(
+            await db.scalars(
+                sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+        )
+        jobs_by_group[str(group_id)] = sorted(map(str, job_ids))
+        snapshot = context.get("group_snapshots", {}).get(str(group_id))
+        group_snapshots[str(group_id)] = snapshot or (
+            await read_run_group(db, group_id, principal)
+        ).model_dump(mode="json")
+        if not jobs or any(job.status not in TERMINAL_JOBS for job in jobs):
+            raise HTTPException(
+                409, "Select completed runs; failed and cancelled runs are supported"
+            )
+        if benchmark_id is None and any(job.task_id not in task_ids for job in jobs):
+            raise HTTPException(
+                422, "The selected run contains tasks outside this conversation"
+            )
+    direct_jobs = [UUID(value) for value in context.get("job_ids", [])]
+    if direct_jobs:
+        jobs = list(
+            await db.scalars(
+                sa.select(JobSubmission).where(JobSubmission.job_id.in_(direct_jobs))
+            )
+        )
+        if len(jobs) != len(direct_jobs) or any(
+            job.task_id not in task_ids
+            or (not principal.is_admin and job.submitted_by != principal.user_id)
+            for job in jobs
+        ):
+            raise HTTPException(404, "A selected task run is unavailable")
+        if any(job.status not in TERMINAL_JOBS for job in jobs):
+            raise HTTPException(409, "Select completed task runs")
+    analysis_ids = [UUID(value) for value in context.get("analysis_ids", [])]
+    manifests = {}
+    for analysis_id in analysis_ids:
+        analysis = await db.get(Analysis, analysis_id)
+        if analysis is None or analysis.status != AnalysisStatus.READY:
+            raise HTTPException(404, "A selected analysis is unavailable")
+        facts = await analysis_facts(db, [analysis], principal)
+        if analysis_id not in facts.readable or analysis.group_id not in group_ids:
+            raise HTTPException(
+                404, "Select the completed run underlying this analysis first"
+            )
+        old = context.get("analysis_manifests", {}).get(str(analysis_id))
+        if old is not None and old != analysis.manifest_digest:
+            raise HTTPException(
+                409, "The selected report no longer matches its saved evidence"
+            )
+        manifests[str(analysis_id)] = analysis.manifest_digest
+    return {
+        **context,
+        "analysis_manifests": manifests,
+        "jobs_by_group": jobs_by_group,
+        "group_snapshots": group_snapshots,
+        "task_sources": await task_sources(
+            db, principal, {**context, "jobs_by_group": jobs_by_group}
+        ),
+    }
+
+
+async def runtime_allowed(
+    db: AsyncSession, row: TaskQaSession, principal: Principal
+) -> None:
+    """Revocation stops queued and resumed work without changing its frozen model."""
+    settings = await db.get(PluginSettings, PLUGIN)
+    credential = (
+        await db.get(UserCredential, row.credential_id) if row.credential_id else None
+    )
+    if (
+        not principal.is_admin
+        or settings is None
+        or settings.launch == PluginLaunch.OFF
+    ):
+        raise HTTPException(403, "Task QA is disabled or restricted to admins")
+    if (
+        credential is None
+        or settings.credential_id != row.credential_id
+        or credential_health(credential) not in RUNNABLE_HEALTH
+    ):
+        raise HTTPException(409, "The Task QA credential is no longer available")
+    if not await parties_active(db, row.owner_id, credential.user_id):
+        raise HTTPException(
+            403, "The conversation owner or credential owner is inactive"
+        )
+
+
+async def session_for(
+    db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
+) -> TaskQaSession:
+    """Check conversation ownership and all retained source scopes before reading."""
+    row = await db.get(TaskQaSession, session_id, with_for_update=lock)
+    if row is None or row.owner_id != principal.user_id:
+        raise HTTPException(404, "Task QA conversation not found")
+    await authorize_context(db, principal, row.benchmark_id, row.context)
+    checked = {json.dumps(row.context, sort_keys=True)}
+    for context in await db.scalars(
+        sa.select(TaskQaTurn.context).where(TaskQaTurn.session_id == session_id)
+    ):
+        key = json.dumps(context, sort_keys=True)
+        if key not in checked:
+            await authorize_context(db, principal, row.benchmark_id, context)
+            checked.add(key)
+    return row
+
+
+async def append_event(
+    db: AsyncSession,
+    row: TaskQaSession,
+    kind: str,
+    payload: dict[str, Any],
+    *,
+    turn_id: UUID | None = None,
+    event_id: UUID | None = None,
+) -> TaskQaEvent:
+    """Append under the session row lock; retries reuse the producer's event ID."""
+    event_id = event_id or uuid4()
+    existing = await db.scalar(
+        sa.select(TaskQaEvent).where(
+            TaskQaEvent.session_id == row.session_id, TaskQaEvent.event_id == event_id
+        )
+    )
+    if existing is not None:
+        return existing
+    event = TaskQaEvent(
+        session_id=row.session_id,
+        sequence=row.next_sequence,
+        event_id=event_id,
+        turn_id=turn_id,
+        kind=kind,
+        payload=payload,
+    )
+    row.next_sequence += 1
+    row.updated_at = datetime.now(UTC)
+    db.add(event)
+    await db.flush()
+    return event
+
+
+async def create_session(
+    db: AsyncSession, principal: Principal, request: QaCreate
+) -> TaskQaSession:
+    """Freeze the admin's plugin pick when starting a private conversation."""
+    settings = await db.get(PluginSettings, PLUGIN)
+    if (
+        settings is None
+        or not settings.model
+        or not settings.credential_id
+        or settings.agent not in CONVERSATION_HARNESSES
+    ):
+        raise HTTPException(
+            409, "Configure a supported Task QA harness in Settings → Plugins first"
+        )
+    found = load(PLUGIN)
+    row = TaskQaSession(
+        owner_id=principal.user_id,
+        benchmark_id=request.benchmark_id,
+        title=request.title,
+        context=await authorize_context(
+            db, principal, request.benchmark_id, request.context.model_dump(mode="json")
+        ),
+        plugin_version=found.version,
+        skill_text=found.skill_entry.read_text(),
+        agent=settings.agent,
+        model=settings.picked_model or settings.model,
+        effort=settings.agent_options.get("reasoning_effort"),
+        credential_id=settings.credential_id,
+    )
+    await runtime_allowed(db, row, principal)
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def submit_message(
+    db: AsyncSession, principal: Principal, row: TaskQaSession, request: QaMessage
+) -> TaskQaTurn:
+    """Queue exactly one turn, preserving the evidence revision the sender saw."""
+    existing = await db.scalar(
+        sa.select(TaskQaTurn).where(
+            TaskQaTurn.session_id == row.session_id,
+            TaskQaTurn.request_id == request.request_id,
+        )
+    )
+    if existing is not None:
+        if (
+            existing.message != request.message
+            or existing.context_revision != request.context_revision
+        ):
+            raise HTTPException(
+                409, "This message ID was already used for different content"
+            )
+        return existing
+    await runtime_allowed(db, row, principal)
+    if row.context_revision != request.context_revision:
+        raise HTTPException(409, "Evidence selection changed; review it before sending")
+    if await db.scalar(
+        sa.select(TaskQaTurn.turn_id).where(
+            TaskQaTurn.session_id == row.session_id, TaskQaTurn.status.in_(ACTIVE_TURNS)
+        )
+    ):
+        raise HTTPException(409, "Wait for the current turn or stop it before sending")
+    context = await authorize_context(db, principal, row.benchmark_id, row.context)
+    if not context.get("task_ids") and not context.get("group_ids"):
+        raise HTTPException(422, "Select tasks or completed runs before asking Task QA")
+    if not await db.scalar(
+        sa.select(TaskQaTurn.turn_id)
+        .where(TaskQaTurn.session_id == row.session_id)
+        .limit(1)
+    ):
+        row.title = request.message.strip()[:100]
+    turn = TaskQaTurn(
+        session_id=row.session_id,
+        request_id=request.request_id,
+        message=request.message,
+        context=context,
+        context_revision=row.context_revision,
+    )
+    db.add(turn)
+    await db.flush()
+    if row.status not in ("starting", "running"):
+        row.status, row.error = "queued", None
+    await append_event(
+        db,
+        row,
+        "user",
+        {"message": request.message, "context_revision": row.context_revision},
+        turn_id=turn.turn_id,
+    )
+    return turn
+
+
+async def broker_session(
+    db: AsyncSession,
+    session_id: UUID,
+    generation: int,
+    token: str,
+    *,
+    lock: bool = True,
+) -> TaskQaSession:
+    """A short-lived capability is valid only for the current runtime generation."""
+    row = await db.get(
+        TaskQaSession, session_id, with_for_update=lock, populate_existing=True
+    )
+    actual = hashlib.sha256(token.encode()).hexdigest()
+    if (
+        row is None
+        or not row.token_hash
+        or not hmac.compare_digest(row.token_hash, actual)
+        or row.generation != generation
+        or row.status not in ("starting", "running")
+    ):
+        raise HTTPException(401, "Runtime lease expired")
+    if lock:
+        row.heartbeat_at = datetime.now(UTC)
+    return row
+
+
+def terminal_error(payload: dict[str, Any]) -> str | None:
+    """Project provider error objects as safe text for live and restored turns."""
+    error = payload.get("error")
+    if error is None:
+        return None
+    safe = scrub_structure(error, scrub)
+    return (safe if isinstance(safe, str) else json.dumps(safe, sort_keys=True)) or None
+
+
+async def failed_turn_errors(
+    db: AsyncSession, session_id: UUID
+) -> dict[UUID, str | None]:
+    """Read terminal reasons from their existing durable events in one history query."""
+    events = await db.scalars(
+        sa.select(TaskQaEvent)
+        .where(
+            TaskQaEvent.session_id == session_id,
+            TaskQaEvent.kind == "failed",
+            TaskQaEvent.turn_id.is_not(None),
+        )
+        .order_by(TaskQaEvent.sequence)
+    )
+    return {
+        event.turn_id: terminal_error(event.payload)
+        for event in events
+        if event.turn_id is not None
+    }
+
+
+async def accept_runtime_event(
+    db: AsyncSession, row: TaskQaSession, event: QaRuntimeEvent
+) -> None:
+    """Apply each runtime event once, rejecting turns outside the active session."""
+    if await db.scalar(
+        sa.select(TaskQaEvent.sequence).where(
+            TaskQaEvent.session_id == row.session_id,
+            TaskQaEvent.event_id == event.event_id,
+        )
+    ):
+        return
+    turn = await db.get(TaskQaTurn, event.turn_id) if event.turn_id else None
+    if event.turn_id and (
+        turn is None or turn.session_id != row.session_id or turn.status != "running"
+    ):
+        raise HTTPException(409, "This turn is no longer running")
+    if event.kind == "text" and turn is not None:
+        turn.answer += str(event.payload.get("text", ""))
+    elif event.kind in ("completed", "failed", "interrupted") and turn is not None:
+        turn.status = event.kind
+        if event.kind == "failed":
+            event.payload = {**event.payload, "error": terminal_error(event.payload)}
+        if event.payload.get("usage"):
+            turn.usage = event.payload["usage"]
+    elif event.kind == "checkpoint":
+        row.thread_id = event.payload["thread_id"]
+        row.checkpoint_digest = event.payload["digest"]
+        row.artifacts = event.payload.get("artifacts", [])
+        row.token_totals = event.payload.get("token_totals", {})
+    elif event.kind == "idle":
+        pending = await db.scalar(
+            sa.select(TaskQaTurn.turn_id).where(
+                TaskQaTurn.session_id == row.session_id,
+                TaskQaTurn.status.in_(ACTIVE_TURNS),
+            )
+        )
+        row.status = "queued" if pending else "idle"
+        row.token_hash = None
+    await append_event(
+        db,
+        row,
+        event.kind,
+        event.payload,
+        turn_id=event.turn_id,
+        event_id=event.event_id,
+    )

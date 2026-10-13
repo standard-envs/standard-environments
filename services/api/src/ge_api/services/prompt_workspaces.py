@@ -81,7 +81,7 @@ from ge_api.services.repo_sources import (
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_core.bundle import SKILL_FILE, bundle_entries
+from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
     GithubBranchExists,
@@ -321,7 +321,7 @@ async def _workspace(
     return workspace
 
 
-async def _synced(
+async def synchronize_workspace(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -357,15 +357,39 @@ async def _rebase_draft(
     if task_id == row.task_id:
         return
     with _authoring_refusals():
-        text = await instruction_text(
-            session, storage, principal, workspace, row.path, row.task_id
-        )
+        old_task = await session.get_one(Task, row.task_id)
+        assert old_task.archive_digest is not None
+        changes = {}
+        for entry in await bundle_entries(storage, old_task.archive_digest):
+            if not entry.directory and is_instruction_path(entry.path):
+                text = await instruction_text(
+                    session,
+                    storage,
+                    principal,
+                    workspace,
+                    row.path,
+                    row.task_id,
+                    entry.path,
+                )
+                if text != await _base_text(storage, old_task, entry.path):
+                    changes[entry.path] = text
+        folder = row.path
         await session.delete(row)
         await session.flush()
         if task_id is not None:
-            await _set_instruction(
-                session, storage, principal, workspace, row.path, task_id, text
-            )
+            new_task = await session.get_one(Task, task_id)
+            assert new_task.archive_digest is not None
+            present = {
+                entry.path
+                for entry in await bundle_entries(storage, new_task.archive_digest)
+                if not entry.directory
+            }
+            for path, text in changes.items():
+                if path not in present:
+                    continue
+                await _set_instruction(
+                    session, storage, principal, workspace, folder, task_id, path, text
+                )
 
 
 async def _draft_rows(
@@ -445,7 +469,7 @@ async def _task_rows(session: AsyncSession, base: WorkspaceBase):
     ).all()
 
 
-async def _draft_state(
+async def inspect_task_draft(
     session: AsyncSession, storage: ObjectStorage, task_id: UUID, draft_id: UUID
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision, and the files besides the instruction where its
@@ -457,6 +481,8 @@ async def _draft_state(
     assert revision is not None
     before = {e.path: e for e in await bundle_entries(storage, task.archive_digest)}
     after = {e.path: e for e in await bundle_entries(storage, revision.manifest_digest)}
+    # other_changes remains the public non-root file list; step prompts stay here.
+    # QA applies is_instruction_path rather than changing that existing contract.
     changed = sorted(
         path
         for path in before.keys() | after.keys()
@@ -478,7 +504,7 @@ async def list_prompts(
     by skill folder and by task, each marked when the workspace edited it."""
     base = await load_base(session, principal, benchmark_id)
     repo = await open_repo(session, base, github)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = {row.path: row for row in await _draft_rows(session, workspace)}
     skills = [
@@ -527,7 +553,7 @@ async def _task_read(
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
     revision_id, other_changes = (
-        await _draft_state(session, storage, task_id, row.draft_id)
+        await inspect_task_draft(session, storage, task_id, row.draft_id)
         if row is not None
         else (None, [])
     )
@@ -545,23 +571,26 @@ async def _task_read(
 
 async def _instruction_folder(
     session: AsyncSession, base: WorkspaceBase, path: str
-) -> tuple[str, UUID] | None:
+) -> tuple[str, UUID, str] | None:
     """The folder and task id when *path* is an imported task's instruction file."""
     folder, _, name = path.rpartition("/")
     if name != INSTRUCTION_FILE:
         return None
     for found, task_id, _, _ in await _task_rows(session, base):
-        if found == folder:
-            return folder, task_id
+        relative = path.removeprefix(found + "/")
+        if path.startswith(found + "/") and is_instruction_path(relative):
+            return found, task_id, relative
     return None
 
 
-async def _base_text(storage: ObjectStorage, task: Task) -> str:
+async def _base_text(
+    storage: ObjectStorage, task: Task, path: str = INSTRUCTION_FILE
+) -> str:
     """A task version's committed instruction."""
     if task.archive_digest is None:
         raise WorkspaceRefused(f"task {task.task_id} has no stored bundle")
     with _authoring_refusals():
-        return await read_bundle_text(storage, task.archive_digest, INSTRUCTION_FILE)
+        return await read_bundle_text(storage, task.archive_digest, path)
 
 
 async def instruction_text(
@@ -571,6 +600,7 @@ async def instruction_text(
     workspace: PromptWorkspace | None,
     folder: str,
     task_id: UUID,
+    path: str = INSTRUCTION_FILE,
 ) -> str:
     """The task's instruction as the workspace has it: the draft's, else committed."""
     row = None
@@ -579,10 +609,10 @@ async def instruction_text(
     if row is not None:
         with _authoring_refusals():
             file = await read_draft_file(
-                session, storage, principal, row.draft_id, INSTRUCTION_FILE
+                session, storage, principal, row.draft_id, path
             )
         return file.content
-    return await _base_text(storage, await session.get_one(Task, task_id))
+    return await _base_text(storage, await session.get_one(Task, task_id), path)
 
 
 async def _set_instruction(
@@ -592,29 +622,39 @@ async def _set_instruction(
     workspace: PromptWorkspace,
     folder: str,
     task_id: UUID,
+    path: str,
     text: str,
 ) -> PromptWorkspaceDraft | None:
     """Make *text* the instruction of the task in *folder*: through its draft, which
     is made or resumed, and recorded as edited unless *text* is the committed one."""
-    base_text = await _base_text(storage, await session.get_one(Task, task_id))
+    base_text = await _base_text(storage, await session.get_one(Task, task_id), path)
     row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is None and text == base_text:
         return None
     draft = await create_or_resume_draft(session, storage, principal, task_id)
-    current = await read_draft_file(
-        session, storage, principal, draft.draft_id, INSTRUCTION_FILE
-    )
+    current = await read_draft_file(session, storage, principal, draft.draft_id, path)
     if current.content != text:
         await write_draft_file(
             session,
             storage,
             principal,
             draft.draft_id,
-            INSTRUCTION_FILE,
+            path,
             text,
             expected_revision=current.revision_id,
         )
-    if text == base_text:
+    revision_id, other_changes = await inspect_task_draft(
+        session, storage, task_id, draft.draft_id
+    )
+    root_text = await read_draft_file(
+        session, storage, principal, draft.draft_id, INSTRUCTION_FILE
+    )
+    unchanged = (
+        root_text.content
+        == await _base_text(storage, await session.get_one(Task, task_id))
+        and not other_changes
+    )
+    if unchanged:
         if row is not None:
             await session.delete(row)
             await session.flush()
@@ -657,7 +697,9 @@ async def save_prompt_file(
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise WorkspaceInvalid(f"{path} is not UTF-8 text") from exc
-        workspace = await _synced(session, storage, principal, base, create=True)
+        workspace = await synchronize_workspace(
+            session, storage, principal, base, create=True
+        )
         assert workspace is not None
         with _authoring_refusals():
             row = await _set_instruction(
@@ -674,7 +716,9 @@ async def save_prompt_file(
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
     unchanged = _blob_sha(data) == entry.sha
-    workspace = await _synced(session, storage, principal, base, create=not unchanged)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=not unchanged
+    )
     if unchanged:
         await _forget_file(session, workspace, path)
         return PromptEditRead(path=path, edited=False, size=len(data))
@@ -721,17 +765,17 @@ async def discard_prompt_file(
     """Return *path* to its committed content: an instruction's draft is written back
     to the committed text, and any other file's edit is dropped."""
     base = await load_base(session, principal, benchmark_id, writable=True)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     task = await _instruction_folder(session, base, path)
     if task is None:
         await _forget_file(session, workspace, path)
         return
     if workspace is not None:
-        folder, task_id = task
-        text = await _base_text(storage, await session.get_one(Task, task_id))
+        folder, task_id, path = task
+        text = await _base_text(storage, await session.get_one(Task, task_id), path)
         with _authoring_refusals():
             await _set_instruction(
-                session, storage, principal, workspace, folder, task_id, text
+                session, storage, principal, workspace, folder, task_id, path, text
             )
 
 
@@ -765,14 +809,14 @@ async def read_prompt_file(
     base = await load_base(session, principal, benchmark_id)
     task = await _instruction_folder(session, base, path)
     if task is not None:
-        workspace = await _synced(session, storage, principal, base)
+        workspace = await synchronize_workspace(session, storage, principal, base)
         text = await instruction_text(session, storage, principal, workspace, *task)
         return _once(text.encode())
     repo = await open_repo(session, base, github)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
         return _stored(storage, edit.digest, edit.size_bytes)
@@ -907,7 +951,9 @@ async def build_overlays(
     if not folders:
         return PromptOverlaysRead()
     _refuse_links(repo.tree, list(folders))
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     in_skills = {e.path for files in folders.values() for e in files}
     edits = {
@@ -995,7 +1041,14 @@ async def _edit_one(
     else:
         with _authoring_refusals():
             row = await _set_instruction(
-                session, storage, principal, workspace, folder, task_id, text
+                session,
+                storage,
+                principal,
+                workspace,
+                folder,
+                task_id,
+                INSTRUCTION_FILE,
+                text,
             )
     return InstructionOutcome(
         task_id=task_id,
@@ -1022,7 +1075,9 @@ async def edit_instructions(
     unknown = [str(t) for t in dict.fromkeys(edit.task_ids) if t not in members]
     if unknown:
         raise WorkspaceInvalid("not tasks of this benchmark: " + ", ".join(unknown))
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     async with session.begin_nested():
         items = [
@@ -1098,7 +1153,9 @@ async def set_picks(
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
     chosen = _checked_picks(repo.tree, picks)
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     workspace.picked_skills = list(chosen.skills)
     workspace.picked_files = list(chosen.files)
@@ -1185,21 +1242,30 @@ async def push_pull_request(
     the user token for *code* is revoked before this returns (okf prompt-workspaces)."""
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = await _draft_rows(session, workspace)
     if workspace is None or not (edits or drafts):
         raise WorkspaceRefused("edit a prompt before opening a pull request")
     full_name, default = base.source.full_name, base.source.default_branch
     imported = {entry.path: entry.sha for entry in repo.tree}
-    texts = {
-        f"{row.path}/{INSTRUCTION_FILE}": (
-            await instruction_text(
-                session, storage, principal, workspace, row.path, row.task_id
-            )
-        ).encode()
-        for row in drafts
-    }
+    texts: dict[str, bytes] = {}
+    for row in drafts:
+        task = await session.get_one(Task, row.task_id)
+        assert task.archive_digest is not None
+        for bundle_entry in await bundle_entries(storage, task.archive_digest):
+            if not bundle_entry.directory and is_instruction_path(bundle_entry.path):
+                prompt_text = await instruction_text(
+                    session,
+                    storage,
+                    principal,
+                    workspace,
+                    row.path,
+                    row.task_id,
+                    bundle_entry.path,
+                )
+                if prompt_text != await _base_text(storage, task, bundle_entry.path):
+                    texts[f"{row.path}/{bundle_entry.path}"] = prompt_text.encode()
     paths = sorted(edits) + list(texts)
     content = {path: _blob_id(data) for path, data in texts.items()}
     for path, edit in edits.items():

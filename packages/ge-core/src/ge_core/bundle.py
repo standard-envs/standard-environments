@@ -570,3 +570,14 @@ def evict_bundles(
 def _rmtree(path: Path) -> None:
 
     shutil.rmtree(path, ignore_errors=True)
+
+
+def is_instruction_path(path: str) -> bool:
+    """Only top-level and single-step instructions are executable prompt paths."""
+    parts = path.split("/")
+    return path == "instruction.md" or (
+        len(parts) == 3
+        and parts[0] == "steps"
+        and parts[1] not in ("", ".", "..")
+        and parts[2] == "instruction.md"
+    )

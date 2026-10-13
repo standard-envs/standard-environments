@@ -3408,7 +3408,7 @@ async def test_trial_detail_survives_unavailable_regrade_eligibility(
         storage=UnavailableStorage(),
     )
     warning = Mock()
-    monkeypatch.setattr("ge_api.routers.trials.logger.warning", warning)
+    monkeypatch.setattr("ge_api.services.trial_projection.logger.warning", warning)
 
     detail = await client.get(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")

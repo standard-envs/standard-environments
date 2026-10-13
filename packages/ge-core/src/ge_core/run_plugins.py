@@ -138,6 +138,7 @@ class PluginManifest(_Strict):
     title: str = Field(min_length=1)
     version: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1)
+    conversational: bool = False
     targets: tuple[TargetKind, ...] = Field(min_length=1)
     agent_timeout_sec: int = Field(gt=0)
     skill: SkillSpec

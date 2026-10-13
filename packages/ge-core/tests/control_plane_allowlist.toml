@@ -542,3 +542,9 @@ function = "prepare_trial_analysis"
 names = ["tempfile", "put_dir_layered"]
 host = "SCRATCH"
 reason = "remote analysis publishes a bounded scrubbed wrapper from TemporaryDirectory under bundle_root and removes staging before return or error; local analysis publishes from its execution host"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugin_session.py"
+names = ["tempfile", "materialise_dir", "put_dir_layered"]
+host = "EH"
+reason = "conversational plugin HOME, native checkpoints and restore trees live only in the ge-plugin-run Cloud Run execution; the API and control worker never call run_session"

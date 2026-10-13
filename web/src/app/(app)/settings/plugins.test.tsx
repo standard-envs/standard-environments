@@ -62,6 +62,34 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
 });
 
+it.each([
+  { conversational: true, launch: "everyone", expected: "admins" },
+  { conversational: true, launch: "off", expected: "off" },
+  { conversational: false, launch: "everyone", expected: "everyone" },
+  { conversational: false, launch: "off", expected: "off" },
+] as const)("saves the displayed launch policy for conversational=$conversational with saved $launch", async ({ conversational, launch, expected }) => {
+  const user = userEvent.setup();
+  const settings: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: conversational ? "task-qa" : "run-analysis",
+    conversational,
+    launch,
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([settings]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue({ ...settings, launch: expected });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByLabelText("who can launch it")).toHaveValue(expected);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledWith(settings.plugin, expect.objectContaining({ launch: expected }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+});
+
 it("saves Off even when the saved pick is no longer runnable", async () => {
   const user = userEvent.setup();
   const broken: pluginsApi.PluginSettings = {

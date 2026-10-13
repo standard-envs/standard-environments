@@ -924,6 +924,7 @@ function selectionBody(selection: SubmitRunGroupInput["selection"]) {
 }
 
 export interface SubmitComparisonInput {
+  readonly qaProposalId?: string;
   readonly source: BenchmarkSource;
   readonly selection: SubmitRunGroupInput["selection"];
   readonly idempotencyKey: string;
@@ -952,6 +953,7 @@ export async function submitComparison(
       selection: selectionBody(input.selection),
       idempotency_key: input.idempotencyKey,
       runs: input.runs.map(runBody),
+      ...(input.qaProposalId ? { qa_proposal_id: input.qaProposalId } : {}),
     }),
   });
   const payload: unknown = await response.json().catch(() => null);

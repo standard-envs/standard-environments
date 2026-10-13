@@ -56,6 +56,7 @@ from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
     derive_bundle,
+    is_instruction_path,
     open_bundle,
     parse_view,
 )
@@ -342,9 +343,11 @@ def _canonical_path(raw: str) -> str:
 
 
 def _editable_path(raw: str) -> str:
+    """Allow task authoring files and the instructions executed by each step."""
     path = _canonical_path(raw)
     if (
         path not in _EDITABLE_ROOTS
+        and not is_instruction_path(path)
         and PurePosixPath(path).parts[0] not in _EDITABLE_DIRS
     ):
         raise AuthoringValidationError(

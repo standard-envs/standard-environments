@@ -1,0 +1,102 @@
+"""Task QA public requests and the fenced container broker protocol."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class QaModel(BaseModel):
+    """Strict inputs prevent silent widening of an evidence or edit request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class QaContext(QaModel):
+    """The sources explicitly selected by the user, frozen on every turn."""
+
+    task_ids: list[UUID] = Field(default_factory=list)
+    group_ids: list[UUID] = Field(default_factory=list)
+    job_ids: list[UUID] = Field(default_factory=list)
+    analysis_ids: list[UUID] = Field(default_factory=list)
+    editable_paths: list[str] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def unique(self) -> QaContext:
+        """Deduplicate sources without changing their display order."""
+        for name in type(self).model_fields:
+            setattr(self, name, list(dict.fromkeys(getattr(self, name))))
+        return self
+
+
+class QaCreate(QaModel):
+    """Start a private conversation in a benchmark or selected My Tasks."""
+
+    benchmark_id: UUID | None = None
+    title: str = Field(default="Task QA", min_length=1, max_length=160)
+    context: QaContext = Field(default_factory=QaContext)
+
+
+class QaMessage(QaModel):
+    """A retry-safe message naming the evidence selection the user saw."""
+
+    request_id: UUID
+    message: str = Field(min_length=1, max_length=64000)
+    context_revision: int = Field(ge=1)
+
+
+class QaContextUpdate(QaModel):
+    """Compare-and-swap context changes cannot silently race another tab."""
+
+    expected_revision: int = Field(ge=1)
+    context: QaContext
+
+
+class QaFeedback(QaModel):
+    """Explicit feedback retained with an exportable conversation turn."""
+
+    value: Literal["positive", "negative"] | None
+
+
+class QaChange(QaModel):
+    """Proposed prompt bytes and the digest of the version they replace."""
+
+    path: str = Field(min_length=1, max_length=1024)
+    base_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    content: str = Field(max_length=2 * 1024 * 1024)
+
+
+class QaPropose(QaModel):
+    """An isolated candidate; preparing it never writes to the prompt workspace."""
+
+    request_id: UUID
+    rationale: str = Field(min_length=1, max_length=16000)
+    changes: list[QaChange] = Field(min_length=1, max_length=200)
+
+
+class QaRuntimeEvent(QaModel):
+    """A deduplicated event from the current container generation."""
+
+    event_id: UUID
+    turn_id: UUID | None = None
+    kind: Literal[
+        "text",
+        "activity",
+        "completed",
+        "failed",
+        "interrupted",
+        "checkpoint",
+        "idle",
+        "usage",
+    ]
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class QaToolCall(QaModel):
+    """Tools execute only in the currently running turn's evidence scope."""
+
+    turn_id: UUID
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)

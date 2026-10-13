@@ -1,0 +1,168 @@
+# Task QA acceptance
+
+Run the deterministic suite from the repository root with an isolated
+`GE_API_TEST_DATABASE_URL`, then exercise the live cases below with the configured
+Codex credential. Never use production rows as test fixtures.
+
+```sh
+uv run pytest services/api/tests/test_task_qa_api.py services/api/tests/test_task_qa_tools.py packages/ge-core/tests/test_conversation.py services/worker/tests/test_task_qa_activities.py -q
+cd web && pnpm exec vitest run src/components/task-qa.test.tsx
+```
+
+| Case | Required evidence |
+| --- | --- |
+| No selected runs | Explain task instructions; explicitly leave measured quality and cost unknown. |
+| Multi-step task | Identify real `steps/<step>/instruction.md` files and retain their exact paths. |
+| Nested ATIF | Preserve child session and step IDs; paginate large steps without claiming the preview is complete. |
+| Malformed trace | Say unavailable, retain its digest, and do not infer an outcome from missing data. |
+| Scope and revocation | Refuse unselected evidence and deleted historical sources after resume. |
+| Prompt proposal | Prepare only selected prose, show an exact diff, and leave draft bytes unchanged until approval. |
+| Stale approval | Refuse the entire proposal and preserve the intervening manual edit. |
+| Prompt experiment | Freeze revision IDs, show all arm differences, and reject changed judge/model settings. |
+| Reconnect and idle | Restore messages without replaying the user request; resume the same native thread after idle shutdown. |
+| Stop | Interrupt the turn while preserving its answer and a usable conversation. |
+
+## Local live record, 2026-10-13
+
+The private Code Review task `code-review-team/vo-t01` was copied read-only into an
+isolated local database and CAS. Codex `gpt-6-luna`, medium effort, inspected the
+configuration, real step instructions and orchestrator skill. It left scores and
+cost unknown because no run evidence was selected. A subsequent generation resumed
+the native conversation and prepared a tests-reviewer prompt diff. Browser approval
+saved that exact diff. Refresh restored the conversation, proposal and exports. Stop interrupted a
+subsequent live turn and returned the panel to ready.
+The idle test used 15 seconds; the production default remains ten minutes.
+
+A separate one-step acceptance fixture asked for `ORIGINAL` in `answer.txt`.
+The model proposed replacing that word with `EDITED`; approval through the QA API
+created draft revision `1e3a7d73-3981-4649-9c93-e1edd5f7c500`. Materializing the
+frozen CAS revision and comparing it with the original showed exactly one changed
+file: `steps/answer/instruction.md`.
+
+Both bundles ran in Harbor Docker with Codex `gpt-6-luna`, medium effort, one
+repetition each and the same deterministic verifier. The committed arm wrote
+`ORIGINAL` and scored 0; the edited arm wrote `EDITED` and scored 1. Both completed
+without trial errors. This checks that approved step text reaches execution; it
+is not a claim of Code Review benchmark improvement.
+
+The acceptance runtime used a local broker adapter. The two Harbor commands ran
+locally against the approved bundles, outside Temporal run-group dispatch. Hosted
+Cloud Run networking, deployment and end-to-end hosted comparison dispatch remain
+unverified by this record. Browser and model traces remain local private evidence;
+this repository does not contain credentials or copied Code Review source material.
+
+
+Review regressions were checked against the pre-fix commit: 13 selected cases
+failed before the fixes and passed afterward. They cover stream masking, native
+turn deadlines, credential rotation on exit, tool refusals, companion digests,
+queued Stop, chat titles and execution-configuration privacy. Additional database
+tests exercise frozen run/report scope, atomic repository skill approval, retained
+comparison overlays, concurrent Stop, dispatcher recovery and worker cleanup.
+
+
+The full affected Python sweep completed with 15,367 passed, seven failed and five
+skipped. The seven cases then passed in a 41-test focused run after updating the
+new plugin's integration contracts and correcting two test fixtures that also
+failed on unchanged main. The connection-count case passed unchanged in isolation.
+Only tests and documentation changed before the initial push; the full Python
+suite was not repeated. The complete web suite passed: 177 files, 3,056 tests.
+
+
+GitHub review follow-ups restrict conversations to their owner, reduce idle evidence
+authorization work, share the trial-detail service and split the chat UI into focused
+modules. The affected API suites passed 546 tests; the focused chat UI/client tests
+passed six. Three ownership/polling regressions failed against the earlier code and
+passed after the changes. Real artifact tests cover selected reads, unselected trial
+refusal and private-principal refusal, including scrubbed content and provenance.
+
+
+Further review coverage verifies exact task manifests for direct draft runs and
+committed/edited group arms, refusal of ambiguous or removed source bindings, and
+separate injected skill reads. Trial projections retain source URLs and digests.
+The combined QA API, runtime and packaging checks passed 72 cases, including
+missing-file refusals and ordinary step paths that share an injected skill name. Benchmark deep-link and chat tests passed
+83 cases; deployment-template checks passed 29. The benchmark picker loads members
+when QA opens from Runs or Prompts, and the worker API URL belongs to the worker's
+control-plane environment section.
+
+
+Integration with main at `84f1941ee` passed 344 API/worker cases and 121 web cases,
+including the shared trial projection, retained artifacts, worker lease handling,
+draft cleanup, benchmark entry points and task inspector. API/worker mypy checked
+293 sources; TypeScript, Ruff, OpenAPI, single-head schema and OKF impact checks
+passed. Blocked-storage regressions reproduce the pre-fix creation error and
+uncaught selection exception; all eight chat/client tests pass after the guard.
+
+
+The final lifecycle review passed 78 API cases and 13 native conversation/session
+cases. Shared workspace errors preserve status codes and scrub upstream details
+without importing sibling routers. A fake-server subprocess exits mid-turn;
+the tests verify prompt failure, retained partial trace and session cleanup. Removing
+the transport-close exception makes both cases time out. Runtime setup, checkpoint
+restore/publication, interruption and turn streaming now have focused helpers.
+Mypy checked 264 sources; scoped Ruff and OKF impact checks passed.
+
+After these changes, the local native runtime resumed the private Code Review
+conversation, read its selected `task.toml`, and answered that it defines eight
+steps with the exact task-inspector source link. The browser returned to ready.
+
+
+A later review checked restored failure reasons, history beyond fifty sessions,
+immutable draft citations, and comparison configuration. Eight API and four UI
+regressions failed before their fixes; the combined affected evidence API checks
+then passed 45 cases and the four UI suites passed 100. The existing QA API suite
+also passed in the 25-case terminal/proposal run. TypeScript and mypy (263 API
+sources) passed. Source-view tests advance a draft after execution and verify
+the citation still returns the prior revision in direct and run-group cases,
+while another principal and unknown sources receive 404.
+
+The native runtime performed another real task-file read after the changes.
+The retained source opened in the browser's new read-only view with matching
+manifest and file digests. This remains local acceptance, not hosted deployment.
+
+
+Detached tool-reply coverage reproduces an unhandled BrokenPipeError when the
+transport closes before the reply. Its completion callback now observes the
+exception and reports only its type; cancellation stays quiet. All 15 native
+conversation/session cases pass, including after extracting the remaining turn
+dispatch and failure-recovery blocks with checkpoint and masking order preserved.
+
+
+The workspace service-boundary cleanup passed 75 prompt-workspace, QA and
+terminal/proposal API cases. Both services now use the same public synchronization
+and draft-inspection operations, with no duplicate implementation.
+
+
+The staged-image test loads Task QA from the actual image staging root and renders
+its instruction using the staged skill. Four staged corruptions (conversation flag,
+missing skill, changed skill bytes and missing instruction) each fail the test;
+the restored image-builder suite passes 26 cases. This tests staging, not Docker.
+
+A pinned Codex 0.159.2 request capture used a fake credential and local inference
+endpoint with the production session arguments. Its advertised tools contained no
+shell, execution, browser or web-search tool. No inference or external credential
+request was performed. The shell-exfiltration review finding did not apply to this
+command; the read-only sandbox is an additional boundary.
+
+
+Checkpoint responsiveness and cancellation regressions both fail on the synchronous
+implementation and pass after moving staging off the event loop. All 17 native
+conversation/session cases pass. A removed-step import regression fails before
+filtering rebased edits to surviving paths; all 51 workspace API cases then pass,
+preserving the root and remaining step edits on the new draft.
+
+The plugin-settings regression reproduces Admins only being displayed while Everyone
+was submitted. Conversational settings now normalize that saved value; all seven
+settings UI tests pass, with TypeScript and scoped ESLint clean.
+
+
+Startup Stop coverage reproduces the idle session and Cloud Run launch races before
+the fix. The affected QA API and worker suites pass 22 and 11 cases afterward.
+A 51-run UI case selects across pages, returns to the first page, deselects an
+earlier run and verifies the final evidence selection; all eight chat tests pass.
+
+Prompt snapshots cover draft root/step instructions and repository instructions/skills.
+Restoring the former mutable-link implementation fails all four cases; the fix
+passes all four and the combined API suites pass 67. The source-view UI test passes.
+These cases retain cited bytes across edits, approvals and later selection changes,
+check owner/turn/source authorization, and preserve scrubbed display.

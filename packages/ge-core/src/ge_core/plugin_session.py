@@ -1,0 +1,657 @@
+"""Trusted conversation broker around an isolated, warm Codex App Server."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import shutil
+import tempfile
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core.cli_listing import listing_row, rotated_signin
+from ge_core.conversation import CONVERSATION_HARNESSES, ConversationHarness
+from ge_core.conversation_tools import TOOL_SPEC, TOOLS
+from ge_core.pinned_clis import PinnedCli, child_env, make_home, pinned_cli, plain_file
+from ge_core.plugin_exec import (
+    SANDBOX,
+    SANDBOX_PATH,
+    WORK_DIR,
+    CredentialKind,
+    _clear_cut,
+    _converter,
+    _mask_stream,
+    _masked,
+    credential_material,
+    sandboxed,
+)
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import plugin, plugins_root
+
+SESSION_ORDER_ENV = "GE_PLUGIN_SESSION_ORDER"
+
+
+class SessionOrder(BaseModel):
+    """A worker-issued generation order; secrets travel only through Secret Manager."""
+
+    model_config = ConfigDict(extra="forbid")
+    session_id: UUID
+    generation: int = Field(ge=1)
+    api_url: str
+    cli: str = "codex"
+    model: str
+    effort: str | None = None
+    skill_text: str = ""
+    plugin_version: str
+    credential: CredentialKind
+    secret_version: str
+    cas_bucket: str
+    cas_project: str
+    checkpoint_digest: str | None = None
+    thread_id: str | None = None
+    token_totals: dict[str, int] = Field(default_factory=dict)
+    idle_seconds: int = Field(default=600, ge=1, le=1800)
+
+
+class Broker:
+    """Retry transport failures with stable event IDs and bounded request timeouts."""
+
+    def __init__(self, order: SessionOrder, token: str) -> None:
+        """Keep the capability solely in the trusted parent process."""
+        self.client = httpx.AsyncClient(
+            base_url=f"{order.api_url.rstrip('/')}/task-qa/runtime/{order.session_id}/{order.generation}/",
+            headers={"X-QA-Capability": token},
+            timeout=120,
+        )
+
+    async def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        """Only ambiguous transport and server failures are retried."""
+        for attempt in range(4):
+            try:
+                response = await self.client.post(path, json=body or {})
+                if response.status_code < 500:
+                    response.raise_for_status()
+                    return response.json()
+                response.raise_for_status()
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code < 500
+                ):
+                    raise
+                if attempt == 3:
+                    raise
+                await asyncio.sleep(2**attempt)
+        raise RuntimeError("Broker retry exhausted")
+
+    async def tool(self, body: dict[str, Any]) -> Any:
+        """Return actionable tool refusals without retrying invalid model arguments."""
+        try:
+            return await self.post("tools", body)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                raise
+            try:
+                detail = exc.response.json().get("detail", "Evidence request refused")
+            except (ValueError, AttributeError):
+                detail = "Evidence request refused"
+            return {"error": detail, "status": exc.response.status_code}
+
+    async def event(
+        self, kind: str, payload: dict[str, Any], turn_id: str | None = None
+    ) -> None:
+        """An event's identity survives response loss and retry."""
+        await self.post(
+            "events",
+            {
+                "event_id": str(uuid4()),
+                "turn_id": turn_id,
+                "kind": kind,
+                "payload": payload,
+            },
+        )
+
+
+def file_digest(path: Path) -> str:
+    """Hash an artifact without loading the whole trace into memory."""
+    with path.open("rb") as stream:
+        return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _stage_checkpoint(
+    kept: Path,
+    home: Path,
+    scratch: Path,
+    cli: str,
+    model: str,
+    material: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Mask, convert and hash retained files entirely on the filesystem worker."""
+    row = pinned_cli(cli)
+    assert row is not None and row.run is not None
+    kept.mkdir(mode=0o700)
+    artifacts: list[dict[str, Any]] = []
+    convert = _converter(row.run, model, scratch)
+    for pattern in row.run.traces:
+        for source in home.glob(pattern):
+            if not plain_file(home, source):
+                continue
+            relative = source.relative_to(home)
+            target = kept / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                source.open(encoding="utf-8", errors="replace") as source_file,
+                target.open("w") as target_file,
+            ):
+                _mask_stream(source_file, target_file, material)
+            artifacts.append(
+                {
+                    "path": str(relative),
+                    "digest": file_digest(target),
+                    "format": "native",
+                    "size_bytes": target.stat().st_size,
+                }
+            )
+            if convert:
+                info = target.stat()
+                try:
+                    atif = convert(target, (info.st_dev, info.st_ino))
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "ATIF conversion failed; retaining native checkpoint"
+                    )
+                    atif = None
+                if atif:
+                    try:
+                        retained_atif = kept / (str(relative) + ".atif.json")
+                        shutil.copyfile(atif, retained_atif)
+                        artifacts.append(
+                            {
+                                "path": str(relative) + ".atif.json",
+                                "digest": file_digest(retained_atif),
+                                "format": "atif",
+                                "size_bytes": retained_atif.stat().st_size,
+                            }
+                        )
+                    finally:
+                        shutil.rmtree(atif.parent)
+    return artifacts
+
+
+async def checkpoint(
+    storage: ObjectStorage,
+    home: Path,
+    scratch: Path,
+    cli: str,
+    model: str,
+    material: tuple[str, ...],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Retain masked rollouts without blocking interrupt or lease callbacks."""
+    kept = scratch / f"checkpoint-{uuid4()}"
+    staging = asyncio.create_task(
+        asyncio.to_thread(_stage_checkpoint, kept, home, scratch, cli, model, material)
+    )
+    try:
+        artifacts = await asyncio.shield(staging)
+        for artifact in artifacts:
+            stored = await storage.put_file(
+                kept / artifact["path"], expected_digest=artifact["digest"]
+            )
+            artifact["digest"] = stored.digest
+        saved = await storage.put_dir_layered(kept)
+        return saved.digest, artifacts
+    finally:
+        # A cancelled thread keeps running; finish it before removing home or files.
+        while not staging.done():
+            try:
+                await asyncio.shield(staging)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        # Retrieve failures even when cancellation interrupted the initial shield.
+        if not staging.cancelled():
+            staging.exception()
+        await asyncio.to_thread(shutil.rmtree, kept)
+
+
+def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
+    """Keep a trailing token-sized window and never split a known secret value."""
+    candidate = len(buffer) - max(1024, max(map(len, material), default=0)) - 1
+    if candidate < 0:
+        return "", buffer
+    cut = _clear_cut(buffer, candidate, material)
+    if cut > candidate:
+        return "", buffer
+    return _masked(buffer[: cut + 1], material), buffer[cut + 1 :]
+
+
+async def watched_turn(
+    harness: ConversationHarness,
+    message: str,
+    effort: str | None,
+    watcher: asyncio.Task[None],
+    *,
+    timeout: float,
+    interrupt_grace: float = 10,
+) -> AsyncIterator[dict[str, Any]]:
+    """Bound stalled turns and observe cancellation failures even without new events."""
+    iterator = harness.turn(message, effort=effort)
+    next_event = asyncio.ensure_future(anext(iterator))
+    deadline = time.monotonic() + timeout
+    watching = True
+    try:
+        while True:
+            pending = {next_event, watcher} if watching else {next_event}
+            done, _ = await asyncio.wait(
+                pending,
+                timeout=max(0, deadline - time.monotonic()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                raise TimeoutError("Conversation turn exceeded its time limit")
+            if watching and watcher in done:
+                watcher.result()
+                watching = False
+                deadline = min(deadline, time.monotonic() + interrupt_grace)
+            if next_event in done:
+                try:
+                    event = next_event.result()
+                except StopAsyncIteration:
+                    return
+                yield event
+                next_event = asyncio.ensure_future(anext(iterator))
+    finally:
+        next_event.cancel()
+        await asyncio.gather(next_event, return_exceptions=True)
+
+
+def _session_command(
+    order: SessionOrder,
+    credential: str,
+    row: PinnedCli,
+    home: Path,
+    binary: Path,
+    launcher: Path,
+) -> list[str]:
+    """Build the isolated command, exposing API keys only through its private home."""
+    assert row.run is not None
+    env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+    # session_argv disables shell, unified_exec, browser and web search tools.
+    # Read-only is defense in depth; no model-directed shell can read this key.
+    command = [str(binary), *row.run.session_argv]
+    if order.credential is CredentialKind.API_KEY:
+        if not row.run.api_key_env:
+            raise ValueError("This harness does not accept API keys")
+        key = home / ".plugin-api-key"
+        key.write_text(credential)
+        key.chmod(0o600)
+        command = [
+            "/bin/sh",
+            "-c",
+            'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"',
+            row.run.api_key_env,
+            *command,
+        ]
+    return sandboxed(command, home=home, env=env, launcher=launcher)
+
+
+async def _restore_checkpoint(
+    storage: ObjectStorage,
+    checkpoint_digest: str | None,
+    home: Path,
+    scratch: Path,
+    traces: tuple[str, ...],
+) -> None:
+    """Restore only native trace patterns allowed by the pinned harness registry."""
+    if checkpoint_digest:
+        restored = scratch / "restore"
+        await storage.materialise_dir(checkpoint_digest, restored)
+        for pattern in traces:
+            for source in restored.glob(pattern):
+                if plain_file(restored.resolve(), source.absolute()):
+                    target = home / source.relative_to(restored)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+
+
+async def _watch_interrupt(harness: ConversationHarness, broker: Broker) -> None:
+    """Poll the durable cancellation signal while the native turn is active."""
+    while True:
+        await asyncio.sleep(2)
+        state = await broker.post("next")
+        if state["command"] == "interrupt":
+            await asyncio.wait_for(harness.interrupt(), timeout=10)
+            return
+
+
+async def _stream_turn(
+    harness: ConversationHarness,
+    broker: Broker,
+    next_turn: dict[str, Any],
+    watcher: asyncio.Task[None],
+    material: tuple[str, ...],
+    *,
+    effort: str | None,
+    timeout: float,
+    refresh_material: Callable[[], tuple[str, ...]],
+) -> dict[str, Any]:
+    """Stream scrubbed turn events and return its terminal event for checkpointing."""
+    turn_id = str(next_turn["turn_id"])
+    buffer = ""
+    terminal: dict[str, Any] = {
+        "kind": "failed",
+        "payload": {"error": "Harness ended without completion"},
+    }
+    message = (
+        f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n"
+        f"{next_turn['message']}"
+    )
+    async for event in watched_turn(
+        harness,
+        message,
+        effort,
+        watcher,
+        timeout=timeout,
+    ):
+        material = refresh_material()
+        if event["kind"] == "text":
+            buffer += event["payload"]["text"]
+            prefix, buffer = masked_prefix(buffer, material)
+            if prefix:
+                await broker.event("text", {"text": prefix}, turn_id)
+        elif event["kind"] in ("completed", "failed", "interrupted"):
+            terminal = event
+        else:
+            await broker.event(event["kind"], event["payload"], turn_id)
+    if buffer:
+        await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+    return terminal
+
+
+async def _publish_checkpoint(
+    storage: ObjectStorage,
+    home: Path,
+    scratch: Path,
+    order: SessionOrder,
+    harness: ConversationHarness,
+    broker: Broker,
+    material: tuple[str, ...],
+    *,
+    thread_id: str | None,
+) -> None:
+    """Retain artifacts before publishing the native thread and cumulative usage."""
+    saved, artifacts = await checkpoint(
+        storage, home, scratch, order.cli, order.model, material
+    )
+    if thread_id:
+        await broker.event(
+            "checkpoint",
+            {
+                "thread_id": thread_id,
+                "digest": saved,
+                "artifacts": artifacts,
+                "token_totals": harness.usage,
+            },
+        )
+
+
+async def _run_turn(
+    harness: ConversationHarness,
+    broker: Broker,
+    next_turn: dict[str, Any],
+    *,
+    effort: str | None,
+    timeout: float,
+    material: Callable[[], tuple[str, ...]],
+    refresh_material: Callable[[], tuple[str, ...]],
+    publish_rotation: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[], Awaitable[None]],
+) -> None:
+    """Retain each turn before publishing its terminal event, then stop its watcher."""
+    watcher = asyncio.create_task(_watch_interrupt(harness, broker))
+    try:
+        terminal = await _stream_turn(
+            harness,
+            broker,
+            next_turn,
+            watcher,
+            material(),
+            effort=effort,
+            timeout=timeout,
+            refresh_material=refresh_material,
+        )
+        await publish_rotation()
+        await save_checkpoint()
+        await broker.event(
+            terminal["kind"],
+            json.loads(_masked(json.dumps(terminal["payload"]), material())),
+            str(next_turn["turn_id"]),
+        )
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def _recover_session(
+    harness: ConversationHarness,
+    broker: Broker,
+    current: str | None,
+    publish_rotation: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[str | None], Awaitable[None]],
+) -> None:
+    """Retain partial evidence and mark the turn failed without hiding its exception."""
+    await harness.close()
+    await publish_rotation()
+    try:
+        await save_checkpoint(harness.thread_id)
+        if current:
+            await broker.event(
+                "failed",
+                {"error": "Runtime stopped; retained evidence is available."},
+                current,
+            )
+        await broker.event("idle", {})
+    except Exception:
+        pass
+
+
+async def run_session(
+    order: SessionOrder,
+    *,
+    secret: str,
+    storage: ObjectStorage,
+    work: Path,
+    binary: Path,
+    launcher: Path = SANDBOX,
+    on_rotation: Callable[[str], Awaitable[None]] | None = None,
+) -> None:
+    """Run turns until idle, checkpointing before exposing each completed answer."""
+    envelope = json.loads(secret)
+    credential = envelope["credential"]
+    material = (
+        *credential_material(
+            credential, signin=order.credential is CredentialKind.SIGNIN
+        ),
+        envelope["capability"],
+    )
+    row = pinned_cli(order.cli)
+    root = plugins_root()
+    if row is None or row.run is None or root is None:
+        raise ValueError("Conversation harness is not installed")
+    found = plugin("task-qa", root)
+    if not order.skill_text and found.version != order.plugin_version:
+        raise ValueError("Task QA plugin changed; start a new conversation")
+    home = make_home(
+        work, row, credential if order.credential is CredentialKind.SIGNIN else None
+    )
+    scratch = Path(tempfile.mkdtemp(prefix="qa-", dir=work.resolve()))
+    broker = Broker(order, envelope["capability"])
+    current: str | None = None
+    seen: set[str] = set()
+
+    listing = listing_row(order.cli)
+    rotation: str | None = None
+    published_rotation: str | None = None
+
+    def refresh_material() -> tuple[str, ...]:
+        """Mask tokens the CLI refreshes as well as the credential it started with."""
+        nonlocal material, rotation
+        if order.credential is CredentialKind.SIGNIN and listing is not None:
+            updated = rotated_signin(listing, home, credential)
+            if updated and updated != rotation:
+                rotation = updated
+                material = (*material, *credential_material(updated, signin=True))
+        return material
+
+    async def publish_rotation() -> None:
+        """Retain refreshed sign-in on every exit without hiding a runtime failure."""
+        nonlocal published_rotation
+        refresh_material()
+        if rotation and rotation != published_rotation and on_rotation is not None:
+            try:
+                await on_rotation(rotation)
+                published_rotation = rotation
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Conversation sign-in refresh could not be retained (%s)",
+                    type(exc).__name__,
+                )
+
+    async def tool(name: str, args: dict[str, Any]) -> Any:
+        """Only the GE dynamic tool can cross the trusted broker boundary."""
+        if name != "ge" or args.get("operation") not in TOOLS or current is None:
+            raise ValueError("Unknown Task QA tool")
+        return await broker.tool(
+            {
+                "turn_id": current,
+                "name": args["operation"],
+                "arguments": args.get("arguments", {}),
+            },
+        )
+
+    harness = CONVERSATION_HARNESSES[order.cli](
+        _session_command(order, credential, row, home, binary, launcher),
+        tool,
+        cwd=str(home),
+    )
+
+    async def save_checkpoint(thread_id: str | None) -> None:
+        """Checkpoint this session with the credential material retained so far."""
+        await _publish_checkpoint(
+            storage,
+            home,
+            scratch,
+            order,
+            harness,
+            broker,
+            material,
+            thread_id=thread_id,
+        )
+
+    try:
+        await _restore_checkpoint(
+            storage, order.checkpoint_digest, home, scratch, row.run.traces
+        )
+        thread = await harness.open(
+            thread_id=order.thread_id,
+            model=order.model,
+            instructions=order.skill_text or found.skill_entry.read_text(),
+            tools=TOOL_SPEC,
+        )
+        harness.usage = dict(order.token_totals)
+        idle_since, started = time.monotonic(), time.monotonic()
+        while time.monotonic() - started < 6600:
+            next_turn = await broker.post("next")
+            if next_turn["command"] == "idle":
+                if time.monotonic() - idle_since >= order.idle_seconds:
+                    break
+                await asyncio.sleep(2)
+                continue
+            current = str(next_turn["turn_id"])
+            if current in seen:
+                raise RuntimeError("Broker replayed a completed turn")
+            seen.add(current)
+            if next_turn["command"] == "interrupt":
+                await broker.event("interrupted", {}, current)
+                current = None
+                continue
+
+            await _run_turn(
+                harness,
+                broker,
+                next_turn,
+                effort=order.effort,
+                timeout=min(
+                    found.manifest.agent_timeout_sec,
+                    6600 - (time.monotonic() - started),
+                ),
+                material=lambda: material,
+                refresh_material=refresh_material,
+                publish_rotation=publish_rotation,
+                save_checkpoint=lambda: save_checkpoint(thread),
+            )
+            current = None
+            idle_since = time.monotonic()
+        await publish_rotation()
+        await broker.event("idle", {})
+    except Exception:
+        await _recover_session(
+            harness, broker, current, publish_rotation, save_checkpoint
+        )
+        raise
+    finally:
+        await harness.close()
+        await publish_rotation()
+        await broker.client.aclose()
+        shutil.rmtree(home)
+        shutil.rmtree(scratch)
+
+
+def main() -> int:
+    """The existing plugin image dispatches session orders to this entrypoint."""
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.gcp_batch.client import read_secret_version
+
+    order = SessionOrder.model_validate_json(os.environ.pop(SESSION_ORDER_ENV))
+    binary = Path("/opt/ge/conversation-clis") / order.cli
+    if not binary.is_file():
+        raise ValueError("The conversation CLI is missing")
+    envelope = json.loads(read_secret_version(order.secret_version))
+
+    async def rotated(credential: str) -> None:
+        """Retain a CLI refresh in the generation secret for the worker to publish."""
+        from google.cloud import secretmanager
+
+        client = secretmanager.SecretManagerServiceClient()
+        try:
+            await asyncio.to_thread(
+                client.add_secret_version,
+                parent=order.secret_version.rsplit("/versions/", 1)[0],
+                payload=secretmanager.SecretPayload(
+                    data=json.dumps({**envelope, "credential": credential}).encode()
+                ),
+            )
+        finally:
+            client.transport.close()
+
+    asyncio.run(
+        run_session(
+            order,
+            secret=json.dumps(envelope),
+            on_rotation=rotated,
+            storage=GcsStorage(order.cas_bucket, project=order.cas_project),
+            work=WORK_DIR,
+            binary=binary,
+        )
+    )
+    return 0

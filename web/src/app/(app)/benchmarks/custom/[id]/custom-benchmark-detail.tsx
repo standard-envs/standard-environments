@@ -1,5 +1,7 @@
 "use client";
 
+import { TaskQa } from "@/components/task-qa";
+
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -103,8 +105,9 @@ function CustomBenchmarkDetailView({
   const keptByRepository = (useRepoSources().data ?? []).some(
     (item) => item.benchmark_id === benchmarkId,
   );
-  // The Runs view never shows members, so they are read only once Tasks opens.
-  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
+  const [qaOpened, setQaOpened] = useState(false);
+  // Member pages are needed only when Tasks or the Task QA evidence picker opens.
+  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   const working = useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
@@ -187,6 +190,11 @@ function CustomBenchmarkDetailView({
 
   return (
     <div className="h-full overflow-y-auto">
+      <TaskQa
+        benchmarkId={benchmarkId}
+        availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+        onOpen={() => setQaOpened(true)}
+      />
       <WorkspaceHeader
         eyebrow={
           <Link href="/tasks" className="hover:text-text">

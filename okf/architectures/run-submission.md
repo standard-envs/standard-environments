@@ -1936,6 +1936,13 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
+Its layered checkpoint includes both and is rooted by the digest-constrained
+`task_qa_sessions.checkpoint_digest`; only native files are restored into a new
+runtime. Transcript, evidence and proposal metadata remain in Postgres. Approved
+prompt comparisons use the existing run-group submission and lane storage paths.
+See [Task QA](task-qa.md) for the separate conversation runtime.
+
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
 Analysis-only projections continue to exclude agent evidence.

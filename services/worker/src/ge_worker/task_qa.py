@@ -1,0 +1,308 @@
+"""Durable Cloud Run leases for private conversational plugins."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import secrets
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+
+from ge_api.db.tables import UserCredential
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services.credentials import refresh_subscription_credential_if_due
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.task_qa import ACTIVE_TURNS, append_event, runtime_allowed
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.models.credential import CredentialKind
+from ge_core.plugin_exec import CredentialKind as RuntimeCredential
+from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_worker.plugin_runs import PluginRunDeps, Seen
+
+logger = logging.getLogger(__name__)
+
+
+class TaskQaActivities:
+    """One fenced generation per warm container, using the existing plugin job."""
+
+    def __init__(
+        self,
+        deps: PluginRunDeps | None,
+        client: Client,
+        queue: str,
+        deployment: str,
+        api_url: str,
+        sessions: Any,
+    ) -> None:
+        """Reuse plugin infrastructure while keeping conversation leases separate."""
+        self.deps, self.client, self.queue = deps, client, queue
+        self.deployment, self.api_url = deployment, api_url
+        self.sessions = sessions
+
+    @activity.defn(name="dispatch_task_qa")
+    async def dispatch(self) -> int:
+        """Reconcile queued and unlaunched leases into idempotent workflows."""
+        async with self.sessions() as db, db.begin():
+            rows = list(
+                await db.scalars(
+                    sa.select(TaskQaSession)
+                    .where(
+                        TaskQaSession.deployment == self.deployment,
+                        sa.or_(
+                            TaskQaSession.status == "queued",
+                            sa.and_(
+                                TaskQaSession.status == "starting",
+                                TaskQaSession.execution.is_(None),
+                            ),
+                        ),
+                    )
+                    .with_for_update(skip_locked=True)
+                    .limit(100)
+                )
+            )
+            pending = []
+            for row in rows:
+                if self.deps is None or not self.api_url:
+                    await self._fail(
+                        db,
+                        row,
+                        "Configure the plugin job and GE_WORKER_TASK_QA_API_URL",
+                    )
+                    continue
+                if row.status == "queued":
+                    row.generation += 1
+                    row.status, row.execution = "starting", None
+                pending.append((str(row.session_id), row.generation))
+        for session_id, generation in pending:
+            activity.heartbeat()
+            await self.client.start_workflow(
+                "TaskQaWorkflow",
+                args=[session_id, generation],
+                id=f"task-qa/{session_id}/{generation}",
+                task_queue=self.queue,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        return len(pending)
+
+    @activity.defn(name="task_qa_launch")
+    async def launch(self, session_id: str, generation: int) -> str:
+        """Launch once; the generation capability fences any orphaned execution."""
+        assert self.deps is not None
+        deps = self.deps
+        token = secrets.token_urlsafe(48)
+        async with deps.sessions() as db, db.begin():
+            row = await db.get(TaskQaSession, UUID(session_id), with_for_update=True)
+            if (
+                row is None
+                or row.generation != generation
+                or row.status != "starting"
+                or row.deployment != self.deployment
+            ):
+                return ""
+            principal = await DatabasePrincipalRepository.read_principal(
+                db, row.owner_id
+            )
+            if principal is None:
+                raise ValueError("Conversation owner is inactive")
+            await runtime_allowed(db, row, principal)
+            credential = await db.get_one(UserCredential, row.credential_id)
+            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+                await refresh_subscription_credential_if_due(
+                    db,
+                    deps.store,
+                    credential_id=credential.credential_id,
+                    user_id=credential.user_id,
+                    within=timedelta(hours=1),
+                )
+            secret_ref = credential.secret_ref
+            row.token_hash = hashlib.sha256(token.encode()).hexdigest()
+            order = SessionOrder(
+                session_id=UUID(session_id),
+                generation=generation,
+                api_url=self.api_url,
+                model=row.model,
+                effort=row.effort,
+                cli=row.agent,
+                plugin_version=row.plugin_version,
+                skill_text=row.skill_text,
+                checkpoint_digest=row.checkpoint_digest,
+                thread_id=row.thread_id,
+                token_totals=row.token_totals,
+                credential=RuntimeCredential.SIGNIN
+                if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+                else RuntimeCredential.API_KEY,
+                cas_bucket=deps.cas_bucket,
+                cas_project=deps.cas_project,
+                secret_version="pending",
+            )
+        secret = await deps.store.get(secret_ref)
+        version = await deps.secrets.ensure_secret(
+            f"ge-task-qa-{session_id}-{generation}",
+            json.dumps(
+                {"credential": secret, "capability": token, "source_ref": secret_ref}
+            ).encode(),
+            accessor=deps.job_account,
+            labels={"ge-task-qa": session_id},
+            allow_version_add=True,
+        )
+        order.secret_version = version
+        execution = await deps.jobs.run(
+            {SESSION_ORDER_ENV: order.model_dump_json()}, timeout_seconds=7200
+        )
+        try:
+            async with deps.sessions() as db, db.begin():
+                row = await db.get_one(
+                    TaskQaSession, UUID(session_id), with_for_update=True
+                )
+                if row.generation != generation or row.status not in (
+                    "starting",
+                    "running",
+                ):
+                    await deps.jobs.cancel(execution)
+                    return ""
+                row.execution = execution
+        except BaseException:
+            await deps.jobs.cancel(execution)
+            raise
+        return execution
+
+    @activity.defn(name="task_qa_poll")
+    async def poll(self, session_id: str, generation: int, execution: str) -> Seen:
+        """Cancel revoked leases and let the container checkpoint on idle exit."""
+        assert self.deps is not None
+        stop = False
+        async with self.deps.sessions() as db:
+            row = await db.get(TaskQaSession, UUID(session_id))
+            if (
+                row is None
+                or row.generation != generation
+                or row.status not in ("starting", "running")
+            ):
+                stop = True
+            else:
+                principal = await DatabasePrincipalRepository.read_principal(
+                    db, row.owner_id
+                )
+                try:
+                    if principal is None:
+                        raise HTTPException(403, "Conversation owner is inactive")
+                    await runtime_allowed(db, row, principal)
+                except HTTPException:
+                    stop = True
+        if stop:
+            await self.deps.jobs.cancel(execution)
+        view = await self.deps.jobs.get(execution)
+        return Seen(
+            state=view.state if view else ExecutionState.FAILED,
+            message=view.message if view else "Conversation runtime is gone",
+        )
+
+    @staticmethod
+    async def _fail(db: Any, row: TaskQaSession, message: str) -> None:
+        """End outstanding turns explicitly; a later user message can resume."""
+        row.status, row.error, row.token_hash = "failed", message, None
+        turns = await db.scalars(
+            sa.select(TaskQaTurn).where(
+                TaskQaTurn.session_id == row.session_id,
+                TaskQaTurn.status.in_(ACTIVE_TURNS),
+            )
+        )
+        for turn in turns:
+            turn.status = "failed"
+            await append_event(
+                db, row, "failed", {"error": message}, turn_id=turn.turn_id
+            )
+
+    async def publish_rotation(self, session_id: str, generation: int) -> None:
+        """Publish only a verified CLI refresh while its source credential
+        still exists."""
+        from ge_api.services.credentials import publish_rotated_sign_in
+        from ge_core.cli_listing import listing_row, rotation_of
+
+        assert self.deps is not None
+        base = (
+            f"projects/{self.deps.secret_project}/secrets/"
+            f"ge-task-qa-{session_id}-{generation}/versions/"
+        )
+        handed = json.loads(await self.deps.secrets.read_secret_version(base + "1"))
+        current = json.loads(
+            await self.deps.secrets.read_secret_version(base + "latest")
+        )
+        if current["credential"] == handed["credential"]:
+            return
+        async with self.deps.sessions() as db, db.begin():
+            row = await db.get(TaskQaSession, UUID(session_id))
+            credential = (
+                await db.get(UserCredential, row.credential_id)
+                if row and row.credential_id
+                else None
+            )
+            listing = listing_row(row.agent) if row else None
+            if credential is None or listing is None:
+                return
+            blob = rotation_of(listing, handed["credential"], current["credential"])
+            if blob:
+                await publish_rotated_sign_in(
+                    db,
+                    self.deps.store,
+                    credential_id=credential.credential_id,
+                    user_id=credential.user_id,
+                    source_ref=handed["source_ref"],
+                    blob=blob,
+                )
+
+    @activity.defn(name="task_qa_finish")
+    async def finish(
+        self, session_id: str, generation: int, execution: str, error: str
+    ) -> None:
+        """Fence the finished process and remove only its generation's secret."""
+        assert self.deps is not None
+        async with self.deps.sessions() as db:
+            row = await db.get(TaskQaSession, UUID(session_id))
+            if row is not None:
+                if row.deployment != self.deployment:
+                    return
+                if row.generation == generation:
+                    execution = execution or row.execution or ""
+        if execution and error:
+            await self.deps.jobs.cancel(execution)
+        try:
+            try:
+                await self.publish_rotation(session_id, generation)
+            except Exception as exc:
+                logger.warning(
+                    "Task QA %s: credential refresh not retained (%s)",
+                    session_id,
+                    type(exc).__name__,
+                )
+            async with self.deps.sessions() as db, db.begin():
+                row = await db.get(
+                    TaskQaSession, UUID(session_id), with_for_update=True
+                )
+                if (
+                    row is not None
+                    and row.deployment == self.deployment
+                    and row.generation == generation
+                    and row.status in ("starting", "running")
+                ):
+                    await self._fail(
+                        db,
+                        row,
+                        error or "Runtime stopped before saving its final checkpoint",
+                    )
+        finally:
+            await self.deps.secrets.delete_secret(
+                f"ge-task-qa-{session_id}-{generation}"
+            )
+
+    def all(self) -> list[Any]:
+        """Activities registered on the control worker."""
+        return [self.dispatch, self.launch, self.poll, self.finish]

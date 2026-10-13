@@ -1,0 +1,27 @@
+name = "task-qa"
+title = "Task QA"
+version = "0.1.0"
+description = "Discuss selected task and run evidence, review prompt improvements, and test approved changes."
+conversational = true
+targets = ["run_group", "jobs"]
+agent_timeout_sec = 3600
+
+[skill]
+name = "task-qa"
+entry = "src/plugin/skills/task-qa/SKILL.md"
+
+[inputs]
+folder = "inputs"
+omit_suffixes_from = "src/config/fetch-rules.toml"
+
+[report]
+folder = "conversation"
+files = ["SUMMARY.md"]
+dirs = []
+
+[instruction]
+template = "src/app/instruction.md"
+
+[instruction.target]
+run_group = "{id}"
+jobs = "{id}"
