@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -14,6 +19,8 @@ from ge_worker import main as worker_main
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
+    WorkerFailFast,
+    WorkerRestartRequired,
     assert_database_schema_current,
 )
 
@@ -88,8 +95,10 @@ async def test_startup_refuses_when_the_schema_revision_cannot_be_read() -> None
 
 
 def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> None:
+    """Non-schema faults still stop instead of entering automatic recovery."""
+
     async def refuse() -> None:
-        raise DatabaseSchemaMismatch(("136a1b2c3d4e",))
+        raise WorkerFailFast("control lease lost")
 
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr(worker_main.logger, "disabled", False)
@@ -102,10 +111,121 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
 
     assert stopped.value.code == 1
     messages = [record.getMessage() for record in caplog.records]
-    assert messages == [
-        "worker refused to poll: database schema mismatch: "
-        f"code={ALEMBIC_HEAD} database=136a1b2c3d4e"
-    ]
+    assert messages == ["worker refused to poll: control lease lost"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        DatabaseSchemaMismatch(("136a1b2c3d4e",)),
+        DatabaseSchemaUnreadable(RuntimeError("offline")),
+        WorkerRestartRequired("stale connection schema"),
+    ],
+)
+def test_schema_fault_restarts_the_interpreter_after_backoff(
+    monkeypatch, fault
+) -> None:
+    """A schema refusal reloads code with the original launch arguments."""
+    sleeps: list[float] = []
+    executions: list[tuple[str, list[str]]] = []
+
+    async def refuse() -> None:
+        """Stand in for startup or an activity that drained before raising."""
+        raise fault
+
+    def restarted(executable: str, argv: list[str]) -> None:
+        """Record process replacement without replacing the test runner."""
+        executions.append((executable, argv))
+
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setattr(worker_main, "run", refuse)
+    monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "ge_worker.main"])
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    monkeypatch.setattr(os, "execv", restarted)
+
+    for _ in range(6):
+        worker_main.main()
+
+    assert sleeps == [5, 10, 20, 30, 30, 30]
+    assert (
+        executions == [(sys.executable, [sys.executable, "-m", "ge_worker.main"])] * 6
+    )
+
+
+def test_schema_backoff_can_be_interrupted_without_restart(monkeypatch) -> None:
+    """An operator can stop a waiting local worker with Ctrl-C."""
+
+    async def refuse() -> None:
+        """Refuse all polling while the schema is behind."""
+        raise DatabaseSchemaMismatch(("old",))
+
+    def interrupt(_delay: float) -> None:
+        """Deliver the default SIGINT behavior during backoff."""
+        raise KeyboardInterrupt
+
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setattr(worker_main, "run", refuse)
+    monkeypatch.setattr("time.sleep", interrupt)
+    monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
+    worker_main.main()
+
+
+def test_sigterm_during_schema_backoff_stops_and_restores_handler(monkeypatch):
+    """PID 1 needs an explicit handler to honor SIGTERM during its wait."""
+    previous = signal.getsignal(signal.SIGTERM)
+
+    async def refuse() -> None:
+        """Keep the worker behind the schema gate."""
+        raise DatabaseSchemaMismatch(("old",))
+
+    def terminate(_delay: float) -> None:
+        """Deliver SIGTERM only once an explicit handler makes it safe here."""
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler), "PID 1 drops the default SIGTERM action"
+        handler(signal.SIGTERM, None)
+
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setattr(worker_main, "run", refuse)
+    monkeypatch.setattr("time.sleep", terminate)
+    monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
+    worker_main.main()
+    assert signal.getsignal(signal.SIGTERM) == previous
+
+
+def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
+    tmp_path: Path,
+) -> None:
+    """Real exec preserves the PID and reloads startup after each refusal."""
+    probe = tmp_path / "restart_probe.py"
+    events = tmp_path / "events.txt"
+    probe.write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from ge_worker import main as worker\n"
+        "from ge_worker.schema_gate import DatabaseSchemaMismatch\n"
+        "attempt = int(os.environ.get('GE_WORKER_SCHEMA_RESTART_ATTEMPT', '0'))\n"
+        "with Path(sys.argv[1]).open('a') as stream:\n"
+        "    stream.write(f'{os.getpid()} {attempt}\\n')\n"
+        "async def run():\n"
+        "    if attempt < 2:\n"
+        "        raise DatabaseSchemaMismatch(('old',))\n"
+        "worker.run = run\n"
+        "worker.time.sleep = lambda delay: None\n"
+        "worker.main()\n"
+    )
+    env = dict(os.environ)
+    env.pop("GE_WORKER_SCHEMA_RESTART_ATTEMPT", None)
+    completed = subprocess.run(
+        [sys.executable, str(probe), str(events)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+    rows = [line.split() for line in events.read_text().splitlines()]
+    assert [attempt for _pid, attempt in rows] == ["0", "1", "2"]
+    assert len({pid for pid, _attempt in rows}) == 1
 
 
 async def test_a_worker_serving_a_batch_lane_builds_its_wheels_before_claiming(
