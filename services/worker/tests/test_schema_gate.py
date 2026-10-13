@@ -126,10 +126,10 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
         ControlLeaseHeld("local-djb", "pid 4242 on host-a"),
     ],
 )
-def test_schema_fault_restarts_the_interpreter_after_backoff(
+def test_restartable_fault_restarts_the_interpreter_after_backoff(
     monkeypatch, fault
 ) -> None:
-    """A schema refusal reloads code with the original launch arguments."""
+    """A schema or control-lease fault reloads code with the original launch arguments."""
     sleeps: list[float] = []
     executions: list[tuple[str, list[str]]] = []
 
