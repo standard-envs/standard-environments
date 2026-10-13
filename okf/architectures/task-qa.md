@@ -122,6 +122,12 @@ conversion failure preserves the native checkpoint. Exports contain conversation
 evidence, feedback, usage and artifact links; nothing automatically enters training.
 Chat token usage is recorded separately from evaluation spend.
 
+The schema retains whole selection snapshots, native usage/artifact records,
+events and proposal/comparison receipts as JSON documents. SQL never queries
+inside them. Ownership, status, lease generation, sequence and approval identity
+remain relational columns. The category-B guard names these exact document columns;
+the execution-host allowlist confines checkpoint materialization to the Cloud Run job.
+
 ## Prompt changes and comparisons
 
 Only explicitly selected `instruction.md`, `steps/<step>/instruction.md` and skill

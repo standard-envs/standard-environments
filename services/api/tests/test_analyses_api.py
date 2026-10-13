@@ -837,7 +837,11 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
         "read_analysis_file",
         AsyncMock(
             return_value=SimpleNamespace(
-                content='{"schema":1,"extractor_version":1,"executions":[]}'
+                content=(
+                    '{"schema":1,"extractor_version":1,"executions":[]}'
+                    if reader == "metrics"
+                    else '{"suggestions":[]}'
+                )
             )
         ),
     )

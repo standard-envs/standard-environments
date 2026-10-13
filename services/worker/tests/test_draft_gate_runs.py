@@ -2177,17 +2177,9 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                     ),
                     {"user_id": user_id},
                 )
+                # Use the production deletion opt-in without changing shared schema.
                 await cleanup.execute(
-                    sa.text(
-                        "ALTER TABLE task_drafts DROP CONSTRAINT "
-                        "fk_task_drafts_current_revision_same_draft"
-                    )
-                )
-                await cleanup.execute(
-                    sa.text(
-                        "ALTER TABLE draft_revisions DISABLE TRIGGER "
-                        "trg_draft_revisions_append_only"
-                    )
+                    sa.text("SELECT set_config('ge.draft_delete', 'on', true)")
                 )
                 await cleanup.execute(
                     sa.text("DELETE FROM draft_revisions WHERE draft_id = :draft_id"),
@@ -2196,21 +2188,6 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                 await cleanup.execute(
                     sa.text("DELETE FROM task_drafts WHERE draft_id = :draft_id"),
                     {"draft_id": draft_id},
-                )
-                await cleanup.execute(
-                    sa.text(
-                        "ALTER TABLE draft_revisions ENABLE TRIGGER "
-                        "trg_draft_revisions_append_only"
-                    )
-                )
-                await cleanup.execute(
-                    sa.text(
-                        "ALTER TABLE task_drafts ADD CONSTRAINT "
-                        "fk_task_drafts_current_revision_same_draft "
-                        "FOREIGN KEY (draft_id, current_revision_id) "
-                        "REFERENCES draft_revisions(draft_id, revision_id) "
-                        "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
-                    )
                 )
                 await cleanup.execute(
                     sa.text("DELETE FROM orgs WHERE name = :user_id"),

@@ -154,3 +154,9 @@
   kind: reread
   status: pass
   method: "Re-read Task QA architecture against the broker, turn watcher, SSE client, proposal approval and CLI registry; updated timeout, reconnect, rotation and read-lock behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa"
+  at: "2026-10-13T16:42:42Z"
+  kind: reread
+  status: pass
+  method: "Checked the Task QA table document fields and all SQL reads against the category-B guard; verified native checkpoint disk operations execute only in the plugin job, and recorded both contracts in the architecture note."

@@ -363,11 +363,15 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
     script._stage_app(tmp_path)
 
     plugins = tmp_path / "app" / "packages" / "plugins"
-    assert sorted(path.name for path in plugins.iterdir()) == ["run-analysis"]
-    assert sorted(path.name for path in (plugins / "run-analysis").iterdir()) == [
-        "plugin.toml",
-        "src",
+    assert sorted(path.name for path in plugins.iterdir()) == [
+        "run-analysis",
+        "task-qa",
     ]
+    for packaged in plugins.iterdir():
+        assert sorted(path.name for path in packaged.iterdir()) == [
+            "plugin.toml",
+            "src",
+        ]
 
 
 def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_release(

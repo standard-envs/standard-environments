@@ -58,3 +58,11 @@ turn deadlines, credential rotation on exit, tool refusals, companion digests,
 queued Stop, chat titles and execution-configuration privacy. Additional database
 tests exercise frozen run/report scope, atomic repository skill approval, retained
 comparison overlays, concurrent Stop, dispatcher recovery and worker cleanup.
+
+
+The full affected Python sweep completed with 15,367 passed, seven failed and five
+skipped. The seven cases then passed in a 41-test focused run after updating the
+new plugin's integration contracts and correcting two test fixtures that also
+failed on unchanged main. The connection-count case passed unchanged in isolation.
+Only tests and documentation changed after that sweep; the full Python suite was
+not repeated. The complete web suite passed: 177 files, 3,056 tests.
