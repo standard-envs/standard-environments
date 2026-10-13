@@ -807,14 +807,15 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
         json.dumps({"agent": {"name": "codex", "version": "0.156.1"}}),
         encoding="utf-8",
     )
-    parse = results._trajectory_agent
+    parse = results._atif_document
     calls: list[Path] = []
 
-    def counted(trial_dir: Path):
-        calls.append(trial_dir)
-        return parse(trial_dir)
+    def counted(agent_path: Path):
+        """Count retained trajectory parses without changing evidence."""
+        calls.append(agent_path)
+        return parse(agent_path)
 
-    monkeypatch.setattr(results, "_trajectory_agent", counted)
+    monkeypatch.setattr(results, "_atif_document", counted)
 
     candidate = _terminal_candidate(tmp_path)
 
