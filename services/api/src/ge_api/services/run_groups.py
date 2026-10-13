@@ -2157,7 +2157,11 @@ def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
     by_agent: dict[UUID, float | None] = {}
     for row in jobs:
         source = row.source_agent_job_id or row.job_id
-        if source not in by_agent or by_agent[source] is None:
+        if (
+            source not in by_agent
+            or by_agent[source] is None
+            or (by_agent[source] == 0 and row.cost_usd is not None and row.cost_usd > 0)
+        ):
             by_agent[source] = row.cost_usd
     if not by_agent or any(cost is None for cost in by_agent.values()):
         return None

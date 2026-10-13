@@ -302,11 +302,14 @@ def test_grader_only_retries_do_not_duplicate_agent_cost():
     assert _cost_usd(_agent_metric_jobs(rows)) == 0.75
 
 
+@pytest.mark.parametrize("original_cost,retry_cost", [(0.7, None), (0, 0.7)])
 @pytest.mark.parametrize("original_first", [False, True])
 def test_group_usage_and_recorded_money_have_independent_receipt_precedence(
     original_first,
+    original_cost,
+    retry_cost,
 ):
-    """A metadata-only regrade and original cost survive either receipt order."""
+    """Positive receipts and retained usage survive either grading-retry order."""
     from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
 
     group, task, source, alias = (uuid4() for _ in range(4))
@@ -314,12 +317,14 @@ def test_group_usage_and_recorded_money_have_independent_receipt_precedence(
         [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
     )
     summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
-    original = RetainedJobProjection(group, task, source, 0.7, None, None, None)
+    original = RetainedJobProjection(
+        group, task, source, original_cost, None, None, None
+    )
     retry = RetainedJobProjection(
         group,
         task,
         alias,
-        None,
+        retry_cost,
         None,
         None,
         None,
