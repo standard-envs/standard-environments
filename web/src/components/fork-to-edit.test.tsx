@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import * as authoringApi from "@/data/authoring-client";
 import * as forkApi from "@/data/custom-benchmarks-client";
+import { forkedCopy } from "@/data/test-support";
 
 import { ForkToEditButton } from "./fork-to-edit";
 
@@ -25,11 +26,8 @@ function providers({ children }: { children: ReactNode }) {
 }
 
 /** A fork of `taskId` whose copy is named after it. */
-function forked(taskId: string) {
-  return {
-    forks: [{ id: `copy-of-${taskId}` } as forkApi.ForkResult["forks"][number]],
-    benchmark: null,
-  };
+function forked(taskId: string): forkApi.ForkResult {
+  return { forks: [forkedCopy(`copy-of-${taskId}`)], benchmark: null };
 }
 
 it("forks the new task, not the old one's copy, after its task changes", async () => {
