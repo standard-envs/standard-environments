@@ -36,10 +36,10 @@ export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics
 }
 
 /** Show a known token subtotal with coverage when a complete total is absent. */
-export function retainedTokenLabel(total: number | null, metrics: RetainedMetrics | null | undefined, kind: "prompt" | "completion"): string {
+export function retainedTokenLabel(total: number | null, metrics: RetainedMetrics | null | undefined, kind: "prompt" | "completion" | "cached"): string {
   if (total !== null) return total.toLocaleString();
-  const known = kind === "prompt" ? metrics?.known_prompt_tokens : metrics?.known_completion_tokens;
-  const covered = kind === "prompt" ? metrics?.prompt_tokens_covered_trajectories : metrics?.completion_tokens_covered_trajectories;
+  const known = kind === "cached" ? metrics?.known_cached_tokens : kind === "prompt" ? metrics?.known_prompt_tokens : metrics?.known_completion_tokens;
+  const covered = kind === "cached" ? metrics?.cached_tokens_covered_trajectories : kind === "prompt" ? metrics?.prompt_tokens_covered_trajectories : metrics?.completion_tokens_covered_trajectories;
   return known == null ? "—" : `${known.toLocaleString()} · partial (${covered}/${metrics?.total_trajectories} trajectories${metrics?.missing_trajectory_inventory ? " + unreported usage" : ""})`;
 }
 

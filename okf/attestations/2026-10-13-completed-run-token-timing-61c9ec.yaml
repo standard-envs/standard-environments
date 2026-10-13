@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read completed-run metrics and timing paragraphs against CompletedRunsTable and its tests; verified 93 affected web tests, TypeScript and ESLint. Other console sections were not reverified."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/completed-run-token-timing"
+  at: "2026-10-13T12:59:31Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run metrics and timing paragraphs against CompletedRunsTable, retainedTokenLabel and their tests; verified 103 affected web tests, TypeScript, ESLint and the actual benchmark in the browser. Other console sections were not reverified."

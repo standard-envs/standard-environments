@@ -62,3 +62,9 @@ it("retains cached-token subtotals and coverage", () => {
   expect(absent.known_cached_tokens).toBeNull();
   expect(absent.cached_tokens_covered_trajectories).toBe(0);
 });
+
+/** Cache coverage is independent of completion coverage, including recorded zero. */
+it("formats cached-token coverage independently", () => {
+  const metrics = { ...partial, known_cached_tokens: 0, cached_tokens_covered_trajectories: 3, known_completion_tokens: 50, completion_tokens_covered_trajectories: 8 };
+  expect(retainedTokenLabel(null, metrics, "cached")).toBe("0 · partial (3/8 trajectories)");
+});

@@ -1,4 +1,4 @@
-import { retainedCostLabel, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import type {
@@ -136,7 +136,8 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   return `${days ? `${days}d ` : ""}${hours % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
 }
 
-/** A count is complete only when every expected trajectory supplied that category. */
+/** A count is complete only when every expected trajectory supplied that category.
+ * Recorded aggregate costs can be known independently of token inventory. */
 function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
   return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
     && !metrics.missing_trajectory_inventory;
@@ -151,16 +152,16 @@ function RunTokens({ metrics }: { metrics?: RetainedMetrics | null }) {
   const complete = completeTokens(metrics.prompt_tokens_covered_trajectories, metrics)
     && completeTokens(metrics.completion_tokens_covered_trajectories, metrics);
   const counts = [
-    ["Input", input, metrics.prompt_tokens_covered_trajectories],
-    ["Output", output, metrics.completion_tokens_covered_trajectories],
-    ["Cached input", metrics.known_cached_tokens, metrics.cached_tokens_covered_trajectories],
+    ["Input", "prompt", input, metrics.prompt_tokens_covered_trajectories],
+    ["Output", "completion", output, metrics.completion_tokens_covered_trajectories],
+    ["Cached input", "cached", metrics.known_cached_tokens, metrics.cached_tokens_covered_trajectories],
   ] as const;
   return (
     <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
       <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${complete ? "" : " · partial"}`}</summary>
-      {counts.map(([label, value, covered]) => (
+      {counts.map(([label, kind, value, covered]) => (
         <div key={label} className="text-muted">
-          {label}: {value === null ? "—" : `${value.toLocaleString("en-US")}${completeTokens(covered, metrics) ? "" : ` · partial (${covered}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`}`}
+          {label}: {retainedTokenLabel(completeTokens(covered, metrics) ? value : null, metrics, kind)}
         </div>
       ))}
     </details>
