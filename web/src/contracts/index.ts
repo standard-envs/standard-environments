@@ -1,4 +1,3 @@
-import type { RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * Domain vocabulary — Harbor's names, not parallel ones (SPEC D11).
  *
@@ -7,6 +6,25 @@ import type { RetainedMetrics } from "@/lib/retained-metrics";
  * modules) are allowed to share. Modules may import types from here; they
  * may never import the data layer itself. See src/modules/README.md.
  */
+
+/** Retained agent usage with separate recorded cost, estimates and coverage. */
+export interface RetainedMetrics {
+  readonly total_trajectories: number;
+  readonly observed_trajectories: number;
+  readonly missing_trajectory_inventory?: boolean;
+  readonly known_prompt_tokens: number | null;
+  readonly prompt_tokens_covered_trajectories: number;
+  readonly known_cached_tokens: number | null;
+  readonly cached_tokens_covered_trajectories: number;
+  readonly known_completion_tokens: number | null;
+  readonly completion_tokens_covered_trajectories: number;
+  readonly known_cost_usd: number | null;
+  readonly cost_usd_covered_trajectories: number;
+  readonly recorded_cost_scope?: "job" | null;
+  readonly estimated_cost_usd: number | null;
+  readonly estimated_trajectories: number;
+  readonly pricing_basis: string | null;
+}
 
 /* ── Identity (SPEC §6.2, D2) ─────────────────────────────────────────── */
 

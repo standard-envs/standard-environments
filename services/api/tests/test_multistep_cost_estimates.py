@@ -1,5 +1,6 @@
 """Frozen prices supply a separate estimate without inventing missing usage."""
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -284,6 +285,37 @@ def test_harness_estimated_cost_is_separate_from_measured_cost():
     assert summary["estimated_cost_usd"] == 0.13
     assert summary["estimated_trajectories"] == 1
     assert "Harness" in summary["pricing_basis"]
+
+
+@pytest.mark.parametrize("path", ["trajectory", "combined", "priced"])
+async def test_estimated_cost_sum_overflow_preserves_json_and_unknown_coverage(path):
+    """Finite cost inputs cannot produce non-JSON totals or fictitious coverage."""
+    metrics = {
+        "estimated_cost_usd": 1e308,
+        "total_prompt_tokens": 11,
+        "total_completion_tokens": 2,
+    }
+    measurements = [metrics, metrics, {"total_cost_usd": 0.5}]
+    if path == "combined":
+        result = combine_summaries(
+            [summarize_trajectories([{}], [value]) for value in measurements]
+        )
+    else:
+        result = summarize_trajectories([{}, {}, {}], measurements)
+        if path == "priced":
+            result["trajectories"] = [{"metrics": value} for value in measurements]
+            result = await estimate_retained_cost(
+                _Session(None), uuid4(), "codex", "unpriced-model", result
+            )
+    assert result is not None
+    assert result["estimated_cost_usd"] is None
+    assert result["estimated_trajectories"] == 0
+    assert result["known_cost_usd"] == 0.5
+    assert result["cost_usd_covered_trajectories"] == 1
+    assert result["known_prompt_tokens"] == 22
+    assert result["prompt_tokens_covered_trajectories"] == 2
+    assert result["known_completion_tokens"] == 4
+    json.dumps(result, allow_nan=False)
 
 
 def test_mixed_inventory_keeps_measured_siblings_without_complete_coverage():

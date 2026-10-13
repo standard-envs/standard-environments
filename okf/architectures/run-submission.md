@@ -1493,6 +1493,8 @@ Rendering never turns missing cost into zero. Groups without a completed Job sum
 aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
 and deduplicate source-agent receipts. Individual and summed token counts must fit
 the database's signed 64-bit range; malformed legacy counts remain partial.
+Recorded and estimated cost aggregates must remain finite; an overflowing total is
+unknown with zero coverage while valid tokens and independent receipt evidence survive.
 The test database rebuild guard excludes only autovacuum workers from its occupied
 connection count; every other backend, including an unknown type, still blocks it.
 Ordinary DROP retains PostgreSQL's own connection safety.

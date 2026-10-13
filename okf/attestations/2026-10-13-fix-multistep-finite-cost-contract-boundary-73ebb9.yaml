@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T13:22:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read only retained cost and count bounds paragraphs against summarize_trajectories, combine_summaries, estimate_retained_cost and the three public overflow regressions; no other submission sections or production migration state re-verified."
+  details: "Three baseline assertions fail for nonfinite estimates or incorrect coverage; fixed32cost tests and9schema tests pass. Overflow leaves the affected currency aggregate unknown and coverage zero while independent0.5recorded receipt and valid token coverage survive. Ruff,mypy2,tsc,ESLint pass. Contracts now own the retained type; schema output is typed against it and both affected TypeScript modules emit byte-identical runtime JavaScript. No fresh full suite is claimed."

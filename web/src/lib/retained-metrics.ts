@@ -1,6 +1,9 @@
 import { z } from "zod";
+import type { RetainedMetrics } from "@/contracts";
 
-export const retainedMetricsSchema = z.object({
+export type { RetainedMetrics } from "@/contracts";
+
+export const retainedMetricsSchema: z.ZodType<RetainedMetrics> = z.object({
   total_trajectories: z.number().int().nonnegative(),
   observed_trajectories: z.number().int().nonnegative(),
   missing_trajectory_inventory: z.boolean().optional(),
@@ -17,8 +20,6 @@ export const retainedMetricsSchema = z.object({
   estimated_trajectories: z.number().int().default(0),
   pricing_basis: z.string().nullable().default(null),
 });
-
-export type RetainedMetrics = z.infer<typeof retainedMetricsSchema>;
 
 /** Label estimates and known subtotals with their original trajectory coverage. */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded"): string {

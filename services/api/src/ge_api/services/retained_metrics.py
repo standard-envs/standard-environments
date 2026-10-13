@@ -247,8 +247,10 @@ async def estimate_retained_cost(
         else:
             used_frozen = True
     if estimated:
-        result["estimated_cost_usd"] = float(sum(costs))
-        result["estimated_trajectories"] = len(costs)
+        result["estimated_cost_usd"] = metric_number(float(sum(costs)))
+        result["estimated_trajectories"] = (
+            len(costs) if result["estimated_cost_usd"] is not None else 0
+        )
         observed_text = ", ".join(sorted(observed)) or "not recorded"
         basis = (
             f"Frozen catalog token rates (observed {observed_text})"

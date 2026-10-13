@@ -179,8 +179,11 @@ def summarize_trajectories(
             else metric_number(m.get("estimated_cost_usd"))
             for m in values
         ]
-        summary["estimated_cost_usd"] = sum(v for v in costs if v is not None)
-        summary["estimated_trajectories"] = sum(v is not None for v in costs)
+        known_costs = [value for value in costs if value is not None]
+        summary["estimated_cost_usd"] = metric_sum(known_costs)
+        summary["estimated_trajectories"] = (
+            len(known_costs) if summary["estimated_cost_usd"] is not None else 0
+        )
         summary["pricing_basis"] = (
             "Harness token price estimate "
             "(litellm_estimate; price observation not recorded)"
@@ -317,8 +320,12 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
             for s in summaries
         ]
         combined["estimated_trajectories"] = (
-            metric_sum([value for value in counts if value is not None], count=True)
-            or 0
+            (
+                metric_sum([value for value in counts if value is not None], count=True)
+                or 0
+            )
+            if combined["estimated_cost_usd"] is not None
+            else 0
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None
