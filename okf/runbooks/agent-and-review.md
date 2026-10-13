@@ -121,4 +121,4 @@ The gate selects `contracts-*` targets by their inputs: knowledge and temp-folde
 - [ ] `make lint-web` and `make test-web` for web changes.
 
 Shell scripts, workflow YAML and JavaScript outside `web/` have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. Mapped tooling retains its reader tests and affected contracts, while unmapped code retains the full gate.
-Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree.
+Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree. The pushed tree still needs its own Makefile: shared contracts supplement successful local checks rather than replace a missing build file.

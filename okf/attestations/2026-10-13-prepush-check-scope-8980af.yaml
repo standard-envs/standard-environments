@@ -38,3 +38,17 @@
   status: pass
   method: "Read Makefile lint-py/type-py/lint-web inputs, selector mapping and fallback, and both gate-selection passages; unrelated note sections were not re-read. Direct fallback regression fails before anchored rule recognition."
   details: "Document existing static-language exclusions and reader coverage; comments no longer masquerade as scoped contract targets."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T12:25:22Z"
+  kind: reread
+  status: pass
+  method: "Compared base and current execute_gate using real make in empty isolated directories: both reject a missing Makefile before shared contracts; read the older-tree integration fixture and the clarified fallback paragraphs, not the rest of the notes."
+  details: "Clarify existing local-Makefile prerequisite; no change to gate behavior."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T12:25:22Z"
+  kind: reread
+  status: pass
+  method: "Compared base and current execute_gate using real make in empty isolated directories: both reject a missing Makefile before shared contracts; read the older-tree integration fixture and the clarified fallback paragraphs, not the rest of the notes."
+  details: "Clarify existing local-Makefile prerequisite; no change to gate behavior."

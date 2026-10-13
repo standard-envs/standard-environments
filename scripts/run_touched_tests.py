@@ -525,6 +525,9 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
         _run_shared_contracts()
         return
     targets, label = production_gate(paths)
+    # Local make must succeed before shared contracts supplement it, as on main.
+    # This fallback supports older Makefiles, not trees missing their build file;
+    # substituting the hook tree's Makefile would expand that existing contract.
     local_makefile = Path("Makefile")
     makefile_text = local_makefile.read_text() if local_makefile.is_file() else None
     if makefile_text is not None and any(
