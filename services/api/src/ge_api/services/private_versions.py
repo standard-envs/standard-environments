@@ -111,7 +111,7 @@ async def save_private_version(
     base: Task | None = None
     fork_parent: Task | None = None
     if forked_from_digest is not None:
-        # A fork draft locks its parent, then the identity, as its resume and approval do.
+        # A fork draft locks its parent, then the identity, as resume and approval do.
         fork_parent = await session.scalar(
             sa.select(Task)
             .where(Task.digest == forked_from_digest)

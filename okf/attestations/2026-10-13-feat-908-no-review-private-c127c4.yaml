@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:29:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves section against private_versions.save_private_version and _changed_files and review.mint_task_from_revision at this branch's head; test_a_new_task_draft_saves_as_its_first_private_version and test_only_an_owned_private_task_saves_without_review fail on origin/main and pass, and test_a_fork_draft_saves_as_a_private_fork_of_its_parent passes. The rest of the note was not re-read."
+  details: "#908: the Private saves section says new-task and fork drafts save as version 1 with no review, a fork draft keeps its lineage and stays a fork draft, a new task's files are all scanned, and a shared or collaborative base is edited through a fork."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:29:44Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench paragraph against DraftWorkbench (savesPrivately, reviewed, PUBLIC_VISIBILITIES) in workbench.tsx; the workbench tests for shared, collaborative and someone else's bases and for a fork draft fail on origin/main's workbench and pass. The rest of the note was not re-read."
+  details: "#908: the workbench paragraph says new-task and fork drafts show Save version, a shared, collaborative or someone else's base shows a disabled Fork to edit, and only a public base keeps Submit."

@@ -189,7 +189,7 @@ async def test_only_an_owned_private_task_saves_without_review(
 async def test_a_new_task_draft_saves_as_its_first_private_version(
     session, client, users
 ) -> None:
-    """A draft with no base task mints version 1, private and the author's, unreviewed."""
+    """A draft with no base task mints version 1, private and unreviewed."""
     created = await client.post(
         "/drafts",
         json={"org": OWNER, "name": "brand-new", "description": ""},
