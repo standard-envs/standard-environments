@@ -6,6 +6,8 @@ export const retainedMetricsSchema = z.object({
   missing_trajectory_inventory: z.boolean().optional(),
   known_prompt_tokens: z.number().nullable().default(null),
   prompt_tokens_covered_trajectories: z.number().int().default(0),
+  known_cached_tokens: z.number().nullable().default(null),
+  cached_tokens_covered_trajectories: z.number().int().default(0),
   known_completion_tokens: z.number().nullable().default(null),
   completion_tokens_covered_trajectories: z.number().int().default(0),
   known_cost_usd: z.number().nullable().default(null),

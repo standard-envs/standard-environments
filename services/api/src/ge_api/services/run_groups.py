@@ -79,7 +79,11 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import retained_metrics_read
-from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
+from ge_api.services.runs import (
+    retained_trial_cost_totals,
+    retained_trial_summaries,
+    skill_overlay_read,
+)
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -1961,6 +1965,10 @@ async def _run_group_reads(
     retained_costs = await retained_trial_cost_totals(
         session, [row.job_id for row in retained_job_rows if row.cost_usd is None]
     )
+    trial_summaries = await retained_trial_summaries(
+        session,
+        [row.job_id for row in retained_job_rows if row.retained_metrics is None],
+    )
     for row in retained_job_rows:
         retained = RetainedJobProjection(
             group_id=row.group_id,
@@ -1972,7 +1980,7 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
-            retained_metrics=row.retained_metrics,
+            retained_metrics=row.retained_metrics or trial_summaries.get(row.job_id),
             source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)

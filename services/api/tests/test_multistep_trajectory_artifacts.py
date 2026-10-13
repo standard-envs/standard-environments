@@ -1,7 +1,7 @@
 """Every retained step is discoverable and combined playback keeps its provenance."""
 
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 import pytest
@@ -153,3 +153,110 @@ def test_catalog_enumerates_agent_steps_once(tmp_path, monkeypatch):
     monkeypatch.setattr(trial_artifacts, "_agent_trajectory_entries", counted)
     assert list_artifacts(resolved)
     assert calls == 1
+
+
+async def test_stored_steps_override_incomplete_live_snapshot(tmp_path):
+    """Finished stored playback includes steps absent from the live publisher."""
+    root = tmp_path / "source"
+    _trial(root)
+    live = root / "trial/.ge-live"
+    live.mkdir()
+    (live / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "stream_ref": "retained-stream",
+                "trajectory": {"steps": [], "session_id": "incomplete-live"},
+            }
+        )
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    layer = await storage.put_dir_layered(root)
+    entries = decode_layer_manifest(await read_layer_manifest(storage, layer.digest))
+    resolved = ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial"),
+        PurePosixPath("."),
+        "codex",
+        StoredTree(storage, {entry.path: entry for entry in entries}),
+    )
+    combined = read_sealed_trajectory(resolved, stream_ref="retained-stream")
+    assert len(combined["steps"]) == 2
+    assert combined["final_metrics"]["total_prompt_tokens"] == 20
+
+
+def test_local_artifact_step_inventory_stops_before_materializing_all_entries(
+    tmp_path, monkeypatch
+):
+    """Local enumeration stops at overflow before reading the entire directory."""
+    from ge_api.services import trial_artifacts
+
+    steps = tmp_path / "trial/steps"
+    steps.mkdir(parents=True)
+    for index in range(1002):
+        (steps / str(index)).mkdir()
+    original = trial_artifacts.os.scandir
+    consumed = 0
+
+    class CountedScan:
+        """A real directory stream with an over-enumeration sentinel."""
+
+        def __enter__(self):
+            """Open the production directory stream."""
+            self.scan = original(steps)
+            return self
+
+        def __iter__(self):
+            """Fail if discovery consumes beyond the overflow entry."""
+            nonlocal consumed
+            for entry in self.scan:
+                consumed += 1
+                assert consumed <= 1001, "unbounded artifact inventory consumed"
+                yield entry
+
+        def __exit__(self, *args):
+            """Close the underlying directory descriptor."""
+            self.scan.close()
+
+    def counted(path):
+        """Supply the guarded scan only to the requested directory."""
+        assert Path(path) == steps
+        return CountedScan()
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", counted)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert trial_artifacts._agent_trajectory_entries(resolved) == []
+    assert consumed == 1001
+
+
+def test_stored_artifact_step_inventory_stops_at_overflow(tmp_path):
+    """Stored discovery rejects overflow before building every retained name."""
+    from ge_api.services import trial_artifacts
+    from ge_core.layer_manifest import tree_entries
+
+    root = tmp_path / "source"
+    for index in range(1002):
+        (root / "trial/steps" / str(index)).mkdir(parents=True)
+    consumed = 0
+
+    class CountedEntries(dict):
+        """Retain real manifest entries while observing reader consumption."""
+
+        def __iter__(self):
+            """Fail if discovery traverses beyond its overflow boundary."""
+            nonlocal consumed
+            for path in super().__iter__():
+                if path.startswith("trial/steps/"):
+                    consumed += 1
+                    assert consumed <= 1001, "unbounded stored inventory consumed"
+                yield path
+
+    entries = CountedEntries({entry.path: entry for entry in tree_entries(root)})
+    resolved = ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial"),
+        PurePosixPath("."),
+        "codex",
+        StoredTree(LocalFileStorage(tmp_path / "cas"), entries),
+    )
+    assert trial_artifacts._agent_trajectory_entries(resolved) == []
+    assert consumed == 1001

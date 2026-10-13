@@ -324,3 +324,246 @@ def test_harness_estimate_copy_requires_every_trajectory_cost():
     assert harness_estimate_total(summary) == pytest.approx(0.33)
     summary["missing_trajectory_inventory"] = True
     assert harness_estimate_total(summary) is None
+
+
+@pytest.mark.parametrize(
+    "alias", ["cache_write_input_tokens", "cache_creation_input_tokens"]
+)
+async def test_per_call_cache_writes_use_dynamic_price_without_alias_double_count(
+    alias,
+):
+    """Per-call cache creation uses write rates even without sealed totals."""
+    from ge_core.harbor.trajectory_metrics import trajectory_metrics
+
+    document = {
+        "steps": [
+            {
+                "source": "agent",
+                "metrics": {
+                    "prompt_tokens": 100,
+                    "cached_tokens": 20,
+                    "completion_tokens": 10,
+                    "extra": {alias: 30, "cache_creation_input_tokens": 30},
+                },
+            }
+        ]
+    }
+    metrics = trajectory_metrics(document)
+    assert metrics.get("extra", {}).get("total_cache_write_input_tokens") == 30
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=Decimal("0.0005"),
+        cache_creation_input_token_cost=Decimal("0.002"),
+        catalog_observed_at=None,
+    )
+    summary = summarize_trajectories([document], [metrics])
+    summary["trajectories"] = [{"model_name": route.model, "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "codex", route.model, summary
+    )
+    assert result["estimated_cost_usd"] == pytest.approx(0.15)
+
+
+async def test_partial_call_cache_writes_do_not_assume_missing_write_usage_zero():
+    """An incomplete write count cannot yield a complete advertised estimate."""
+    from ge_core.harbor.trajectory_metrics import trajectory_metrics
+
+    metrics = trajectory_metrics(
+        {
+            "steps": [
+                {
+                    "source": "agent",
+                    "metrics": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 10,
+                        "extra": {"cache_write_input_tokens": 30},
+                    },
+                },
+                {
+                    "source": "agent",
+                    "metrics": {"prompt_tokens": 100, "completion_tokens": 10},
+                },
+            ]
+        }
+    )
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=None,
+        cache_creation_input_token_cost=Decimal("0.002"),
+        catalog_observed_at=None,
+    )
+    summary = summarize_trajectories([{}], [metrics])
+    summary["trajectories"] = [{"model_name": route.model, "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "codex", route.model, summary
+    )
+    assert result["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize("explicit_prefix", [False, True])
+async def test_current_catalog_uses_recorded_provider_for_unprefixed_model(
+    explicit_prefix,
+):
+    """A route prefix wins; otherwise recorded provider supplies catalog scope."""
+    from datetime import UTC, datetime
+
+    from ge_core.ports.model_gateway import ModelPrice
+
+    requested = []
+
+    class Catalogs:
+        """Two known providers prove route evidence selects the catalog."""
+
+        providers = {
+            key: SimpleNamespace(id=key, harbor_model_prefix=key)
+            for key in ("openrouter", "vendor")
+        }
+
+        async def catalog(self, provider, *, freshness):
+            """Capture provider choice while returning one exact canonical model."""
+            requested.append(provider)
+            return SimpleNamespace(
+                models=[
+                    SimpleNamespace(
+                        harbor_model_name="openrouter/vendor/model",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal("0.001"),
+                            output_usd_per_token=Decimal("0.003"),
+                            observed_at=datetime(2026, 10, 13, tzinfo=UTC),
+                        ),
+                    )
+                ],
+                endpoint="catalog",
+                freshness=freshness,
+            )
+
+    summary = _summary()
+    summary["trajectories"][1]["model_name"] = (
+        "openrouter/vendor/model" if explicit_prefix else "vendor/model"
+    )
+    summary["trajectories"][1]["model_provider"] = (
+        "vendor" if explicit_prefix else "openrouter"
+    )
+    result = await estimate_retained_cost(
+        _Session(None), uuid4(), "codex", "vendor/model", summary, catalogs=Catalogs()
+    )
+    assert requested == ["openrouter"]
+    assert result["estimated_cost_usd"] == pytest.approx(0.63)
+
+
+@pytest.mark.parametrize("value", [10**100, (1 << 63), "garbage", "2.5"])
+async def test_stored_retained_count_cannot_overflow_round_sql(session, value):
+    """Untrusted JSONB counts remain partial instead of failing SQL pages."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from ge_api.services.retained_metrics import (
+        retained_metric_columns,
+        retained_metrics_from_row,
+    )
+
+    summary = {
+        "total_trajectories": 1,
+        "observed_trajectories": 1,
+        "known_prompt_tokens": value,
+        "prompt_tokens_covered_trajectories": 1,
+    }
+    eligible = sa.select(
+        sa.literal(summary, JSONB).label("retained_metrics"),
+        sa.literal(None, sa.Float).label("cost_usd"),
+    ).subquery()
+    row = (
+        (await session.execute(sa.select(*retained_metric_columns(eligible))))
+        .mappings()
+        .one()
+    )
+    result = retained_metrics_from_row(row)
+    assert result.known_prompt_tokens is None
+    assert result.prompt_tokens_covered_trajectories == 0
+    assert result.total_trajectories == 1
+
+
+async def test_summed_retained_count_cannot_overflow_round_sql(session):
+    """Individually valid counters cannot overflow their SQL aggregate."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from ge_api.services.retained_metrics import (
+        retained_metric_columns,
+        retained_metrics_from_row,
+    )
+
+    def row(value):
+        """Select the minimal round aggregation inputs for one retained trial."""
+        return sa.select(
+            sa.literal(
+                {
+                    "total_trajectories": 1,
+                    "observed_trajectories": 1,
+                    "known_prompt_tokens": value,
+                    "prompt_tokens_covered_trajectories": 1,
+                },
+                JSONB,
+            ).label("retained_metrics"),
+            sa.literal(None, sa.Float).label("cost_usd"),
+        )
+
+    eligible = sa.union_all(row((1 << 63) - 1), row(1)).subquery()
+    result = retained_metrics_from_row(
+        (await session.execute(sa.select(*retained_metric_columns(eligible))))
+        .mappings()
+        .one()
+    )
+    assert result.known_prompt_tokens is None
+    assert result.prompt_tokens_covered_trajectories == 0
+    assert result.total_trajectories == 2
+
+
+@pytest.mark.parametrize("values", [[10**100], [(1 << 63) - 1, 1]])
+def test_retained_token_counts_reject_individual_and_summed_overflow(values):
+    """The collector cannot persist a count the database cannot represent."""
+    from ge_core.harbor.trajectory_metrics import trajectory_metrics
+
+    metrics = trajectory_metrics(
+        {
+            "steps": [
+                {"source": "agent", "metrics": {"prompt_tokens": value}}
+                for value in values
+            ]
+        }
+    )
+    assert "total_prompt_tokens" not in metrics
+    summary = summarize_trajectories(
+        [{}] * len(values), [{"total_prompt_tokens": value} for value in values]
+    )
+    assert summary["known_prompt_tokens"] is None
+    assert summary["prompt_tokens_covered_trajectories"] == 0
+
+
+@pytest.mark.parametrize("value", ["malformed", 10**100])
+def test_legacy_retained_count_keeps_money_without_invalid_token_coverage(value):
+    """Legacy JSONB count corruption cannot erase a separate recorded currency value."""
+    combined = combine_summaries(
+        [
+            {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": value,
+                "prompt_tokens_covered_trajectories": 1,
+                "known_cost_usd": 0.5,
+                "cost_usd_covered_trajectories": 1,
+            }
+        ]
+    )
+    assert combined["known_prompt_tokens"] is None
+    assert combined["prompt_tokens_covered_trajectories"] == 0
+    assert combined["known_cost_usd"] == 0.5
+    assert combined["cost_usd_covered_trajectories"] == 1

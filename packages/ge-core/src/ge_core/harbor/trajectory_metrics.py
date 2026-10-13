@@ -7,6 +7,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+MAX_METRIC_COUNT = (1 << 63) - 1
 RETAINED_METRICS_KEY = "_ge_retained_metrics"
 ESTIMATED_COST_SOURCES = frozenset({"litellm_estimate"})
 METRIC_FIELDS = (
@@ -25,12 +26,19 @@ def metric_number(value: object, *, count: bool = False) -> int | float | None:
         if (
             not math.isfinite(value)
             or value < 0
-            or (count and not isinstance(value, int))
+            or (count and (not isinstance(value, int) or value > MAX_METRIC_COUNT))
         ):
             return None
     except OverflowError:
         return None
     return value
+
+
+def metric_sum(
+    values: Sequence[int | float], *, count: bool = False
+) -> int | float | None:
+    """Reject aggregate overflow under the same bounds as individual measurements."""
+    return metric_number(sum(values), count=count) if values else None
 
 
 def cost_is_estimated(metrics: Mapping[str, Any]) -> bool:
@@ -64,6 +72,7 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
             continue
         if metric_number(metrics.get(total), count=field != "cost_usd") is not None:
             continue
+        metrics.pop(total, None)
         values = [
             metric_number(
                 (step.get("metrics") or {}).get(field), count=field != "cost_usd"
@@ -73,7 +82,59 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
             for step in calls
         ]
         if values and all(value is not None for value in values):
-            metrics[total] = sum(value for value in values if value is not None)
+            combined = metric_sum(
+                [value for value in values if value is not None],
+                count=field != "cost_usd",
+            )
+            if combined is not None:
+                metrics[total] = combined
+    extra = (
+        dict(metrics.get("extra") or {})
+        if isinstance(metrics.get("extra"), Mapping)
+        else {}
+    )
+    write_keys = ("total_cache_write_input_tokens", "total_cache_creation_input_tokens")
+    sealed_write = next((extra[key] for key in write_keys if key in extra), None)
+    if metric_number(sealed_write, count=True) is None:
+        writes = []
+        for call in calls:
+            call_metrics = call.get("metrics")
+            call_extra = (
+                call_metrics.get("extra") if isinstance(call_metrics, Mapping) else None
+            )
+            writes.append(
+                next(
+                    (
+                        call_extra[key]
+                        for key in (
+                            "cache_write_input_tokens",
+                            "cache_creation_input_tokens",
+                        )
+                        if key in call_extra
+                    ),
+                    None,
+                )
+                if isinstance(call_extra, Mapping)
+                else None
+            )
+        if any(value is not None for value in writes) or any(
+            key in extra for key in write_keys
+        ):
+            known = [metric_number(value, count=True) for value in writes]
+            total_write = metric_sum(
+                [value for value in known if value is not None], count=True
+            )
+            if (
+                known
+                and all(value is not None for value in known)
+                and total_write is not None
+            ):
+                extra["total_cache_write_input_tokens"] = total_write
+                extra.pop("cache_write_input_tokens_incomplete", None)
+            else:
+                extra["cache_write_input_tokens_incomplete"] = True
+    if extra:
+        metrics["extra"] = extra
     return metrics
 
 
@@ -107,8 +168,10 @@ def summarize_trajectories(
             metric_number(m.get(total), count=field != "cost_usd") for m in values
         ]
         known = [value for value in measured if value is not None]
-        summary[f"known_{field}"] = sum(known) if known else None
-        summary[f"{field}_covered_trajectories"] = len(known)
+        summary[f"known_{field}"] = metric_sum(known, count=field != "cost_usd")
+        summary[f"{field}_covered_trajectories"] = (
+            len(known) if summary[f"known_{field}"] is not None else 0
+        )
     if any(metric_number(m.get("estimated_cost_usd")) is not None for m in values):
         costs = [
             metric_number(m.get("total_cost_usd"))
@@ -198,29 +261,64 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
         "observed_trajectories",
         "estimated_trajectories",
     ):
-        combined[field] = sum(int(s.get(field, 0)) for s in summaries)
-    for _, field in METRIC_FIELDS:
-        combined[f"{field}_covered_trajectories"] = sum(
-            int(s.get(f"{field}_covered_trajectories", 0)) for s in summaries
+        counts = [metric_number(s.get(field, 0), count=True) for s in summaries]
+        combined[field] = (
+            metric_sum([value for value in counts if value is not None], count=True)
+            or 0
         )
+        if field == "total_trajectories" and (
+            any(value is None for value in counts) or not combined[field]
+        ):
+            combined["missing_trajectory_inventory"] = True
+    for _, field in METRIC_FIELDS:
+        covered = [
+            value
+            for s in summaries
+            if (
+                value := metric_number(
+                    s.get(f"{field}_covered_trajectories", 0), count=True
+                )
+            )
+            is not None
+            and metric_number(s.get(f"known_{field}"), count=field != "cost_usd")
+            is not None
+        ]
+        combined[f"{field}_covered_trajectories"] = metric_sum(covered, count=True) or 0
     for field in (
         "estimated_cost_usd",
         *(f"known_{field}" for _, field in METRIC_FIELDS),
     ):
-        known = [s[field] for s in summaries if s.get(field) is not None]
-        combined[field] = sum(known) if known else None
-    if any(s.get("estimated_cost_usd") is not None for s in summaries):
-        combined["estimated_cost_usd"] = sum(
-            s.get("estimated_cost_usd")
-            if s.get("estimated_cost_usd") is not None
-            else (s.get("known_cost_usd") or 0)
+        known = [
+            value
             for s in summaries
+            if (value := metric_number(s.get(field), count=not field.endswith("usd")))
+            is not None
+        ]
+        combined[field] = metric_sum(known, count=not field.endswith("usd"))
+        if combined[field] is None and field.startswith("known_"):
+            combined[f"{field.removeprefix('known_')}_covered_trajectories"] = 0
+    if any(metric_number(s.get("estimated_cost_usd")) is not None for s in summaries):
+        costs = [
+            estimated
+            if (estimated := metric_number(s.get("estimated_cost_usd"))) is not None
+            else metric_number(s.get("known_cost_usd"))
+            for s in summaries
+        ]
+        combined["estimated_cost_usd"] = metric_sum(
+            [value for value in costs if value is not None]
         )
-        combined["estimated_trajectories"] = sum(
-            s.get("estimated_trajectories", 0)
-            if s.get("estimated_cost_usd") is not None
-            else s.get("cost_usd_covered_trajectories", 0)
+        counts = [
+            metric_number(
+                s.get("estimated_trajectories", 0)
+                if metric_number(s.get("estimated_cost_usd")) is not None
+                else s.get("cost_usd_covered_trajectories", 0),
+                count=True,
+            )
             for s in summaries
+        ]
+        combined["estimated_trajectories"] = (
+            metric_sum([value for value in counts if value is not None], count=True)
+            or 0
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None

@@ -236,8 +236,8 @@ def migrate_test_database(url: sa.URL) -> None:
 
 
 def _rebuild(url: sa.URL) -> None:
-    """Drop and recreate a `ge_test` database nobody else is connected to; one in use
-    is another run's, so it is refused with what to do instead."""
+    """Refuse occupied test databases; ordinary DROP handles autovacuum workers.
+    Every other backend still counts as a user of the database."""
     name = url.database
     if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
         raise ValueError("only a ge_test database is ever rebuilt")
@@ -248,7 +248,8 @@ def _rebuild(url: sa.URL) -> None:
             others = connection.scalar(
                 sa.text(
                     "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
+                    "WHERE datname = :name AND pid <> pg_backend_pid() "
+                    "AND backend_type IS DISTINCT FROM 'autovacuum worker'"
                 ),
                 {"name": name},
             )

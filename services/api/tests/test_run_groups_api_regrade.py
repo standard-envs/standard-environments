@@ -634,3 +634,38 @@ async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
     assert retained.get("missing_trajectory_inventory", False) is unknown_sibling
     assert retried.cost_usd is None
     assert original.cost_usd == 0.7
+
+
+@pytest.mark.parametrize("missing_receipt", [False, True])
+async def test_group_retains_trial_evidence_without_job_summary(
+    client, session, users, tmp_path, stored_bundle, missing_receipt
+):
+    """A partial imported Job keeps its Trial evidence and unknown siblings."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key=f"partial-job-summary-{missing_receipt}",
+        archive=stored_bundle,
+    )
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    summary = summarize_trajectories([{}, None], [{"total_prompt_tokens": 30}, {}])
+    trial.harbor_payload = {**trial.harbor_payload, "_ge_retained_metrics": summary}
+    await session.flush()
+    job = await session.get(Job, jobs[0].job_id)
+    job.harbor_payload = {}
+    job.n_total_trials = 2 if missing_receipt else 1
+    job.cost_usd = 0.7
+    await session.flush()
+    response = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert response.status_code == 200, response.text
+    retained = response.json()["retained_metrics"]
+    assert retained is not None
+    assert retained["known_prompt_tokens"] == 30
+    assert retained["prompt_tokens_covered_trajectories"] == 1
+    assert retained["total_trajectories"] == 2
+    assert retained["known_cost_usd"] == 0.7
+    assert retained["recorded_cost_scope"] == "job"
+    assert retained["missing_trajectory_inventory"] is missing_receipt

@@ -1428,6 +1428,9 @@ The session-file and byte budgets span all trials; exhaustion preserves each tri
 ATIF metrics and explicit effort.
 Ingest streams each trajectory and Codex session once for metrics, effort and agent
 identity; session limits also bound cost and token parsing across the job.
+`retained_agent_metadata` owns these bounded readers; `retained_job_metrics` owns
+post-trial aggregate reconciliation. Manifest session paths stream before the cap,
+without a whole-tree glob or sort.
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
@@ -1468,11 +1471,15 @@ freshness and observation time; the retained projection keeps the rate snapshot.
 The estimator preserves recorded costs and cache rates and matches canonical model
 identity. Catalog reads, including failures, are reused only within one job or import
 transaction and only for the same anonymous or platform provider source.
-A list or page read never requests a provider catalog.
+A list or page read never requests a provider catalog. An explicit OpenRouter route
+prefix selects its catalog; otherwise retained model-provider evidence supplies the
+catalog for an unprefixed vendor/model identity.
 Harbor ATIF costs explicitly tagged `litellm_estimate` stay estimates, including
 the copy Harbor writes into its context; they never become measured spend.
 Untagged ATIF dollar values remain recorded evidence, not a provider-billing guarantee.
 Cache creation/write counters use their harness-provided extra key and frozen cache rate.
+Per-call write aliases aggregate once only with complete coverage; an incomplete
+write count leaves its estimate absent rather than assuming zero.
 Missing usage or pricing reduces coverage. Context pricing tiers and non-token
 fees are excluded and stated in the pricing basis; an estimate is never written
 as measured cost or billed spend. Run, trial, private/public round and run-group
@@ -1482,7 +1489,13 @@ artifact re-ingestion or a scoped retained-metrics backfill to gain this project
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.
-Rendering never turns missing cost into zero.
+Rendering never turns missing cost into zero. Groups without a completed Job summary
+aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
+and deduplicate source-agent receipts. Individual and summed token counts must fit
+the database's signed 64-bit range; malformed legacy counts remain partial.
+The test database rebuild guard excludes only autovacuum workers from its occupied
+connection count; every other backend, including an unknown type, still blocks it.
+Ordinary DROP retains PostgreSQL's own connection safety.
 Local and manifest-backed trials enumerate at most 1,025 immediate step entries
 before sorting; more than 1,024 leaves retained metadata unknown, including a root
 summary that cannot establish the oversized inventory’s completeness.

@@ -5,6 +5,7 @@ import json
 import pytest
 
 from ge_api.services import results
+from ge_api.services import retained_agent_metadata as retained_readers
 
 
 def _write(path, payload):
@@ -321,7 +322,7 @@ def test_codex_session_budget_keeps_observed_effort_and_later_atif(
     session = tmp_path / "steps/first/agent/sessions/run.jsonl"
     session.parent.mkdir(parents=True)
     session.write_text(" " * 257)
-    monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 256)
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 256)
     assert results.collect_reasoning_efforts(tmp_path) == ("high", "medium")
 
 
@@ -364,13 +365,13 @@ def test_aggregate_trajectory_budget_prevents_any_payload_parse(tmp_path, monkey
                 "final_metrics": {"total_cost_usd": 0.5},
             },
         )
-    monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 160)
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 160)
 
     def unexpected_parse(_agent):
         """Fail if an over-budget trial starts allocating parsed payloads."""
         raise AssertionError("over-budget payload parsed")
 
-    monkeypatch.setattr(results, "_atif_document", unexpected_parse)
+    monkeypatch.setattr(retained_readers, "_atif_document", unexpected_parse)
     assert results.collect_atif_final_metrics(tmp_path) is None
     assert results.collect_reasoning_efforts(tmp_path) == ()
 
@@ -385,7 +386,9 @@ def test_session_file_count_is_bounded_before_opening(tmp_path, monkeypatch):
     )
     for number in range(3):
         _write(tmp_path / f"agent/sessions/{number}.jsonl", {})
-    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    monkeypatch.setattr(
+        retained_readers, "_MAX_RETAINED_SESSION_FILES", 2, raising=False
+    )
     original_open = Path.open
 
     def guarded_open(path, *args, **kwargs):
@@ -409,7 +412,9 @@ def test_session_file_count_budget_is_shared_across_steps(tmp_path, monkeypatch)
                 tmp_path / "steps" / name / f"agent/sessions/{number}.jsonl",
                 {"type": "turn_context", "payload": {"effort": effort}},
             )
-    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    monkeypatch.setattr(
+        retained_readers, "_MAX_RETAINED_SESSION_FILES", 2, raising=False
+    )
     assert results.collect_reasoning_efforts(tmp_path) == ("high",)
 
 
@@ -423,7 +428,7 @@ def test_usage_session_file_count_is_bounded_before_stat(tmp_path, monkeypatch):
     )
     for number in range(3):
         _write(tmp_path / f"agent/sessions/{number}.jsonl", {})
-    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2)
+    monkeypatch.setattr(retained_readers, "_MAX_RETAINED_SESSION_FILES", 2)
     original_stat = Path.stat
 
     def guarded_stat(path, *args, **kwargs):
@@ -461,7 +466,7 @@ def test_usage_session_file_count_budget_is_shared_across_steps(tmp_path, monkey
                     },
                 },
             )
-    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2)
+    monkeypatch.setattr(retained_readers, "_MAX_RETAINED_SESSION_FILES", 2)
     summary = results.collect_retained_agent_metrics(tmp_path)
     assert summary["known_prompt_tokens"] == 10
     assert summary["prompt_tokens_covered_trajectories"] == 1
@@ -491,14 +496,14 @@ def test_ingestion_metadata_reads_each_trajectory_once(tmp_path, monkeypatch):
             },
         )
     reads = []
-    original = results._atif_document
+    original = retained_readers._atif_document
 
     def read_once(agent):
         """Record actual trajectory reads while preserving the parser behavior."""
         reads.append(agent)
         return original(agent)
 
-    monkeypatch.setattr(results, "_atif_document", read_once)
+    monkeypatch.setattr(retained_readers, "_atif_document", read_once)
     [candidate] = results._read_trial_results(tmp_path).candidates
     assert candidate.evidence.atif_final_metrics == {"total_cost_usd": 1.0}
     assert candidate.evidence.reasoning_efforts == ("high", "low")
@@ -513,7 +518,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
     from pathlib import Path
 
     monkeypatch.setattr(
-        results, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
+        retained_readers, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
     )
     for number in range(3):
         trial = tmp_path / f"trial-{number}"
@@ -543,7 +548,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
         )
     if limit == "bytes":
         session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
-        monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 2 * session_bytes)
+        monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 2 * session_bytes)
     opened = []
     original = Path.open
 
@@ -670,3 +675,34 @@ def test_manifest_step_inventory_stops_before_materializing_all_entries(tmp_path
     tree.entries = counted_entries()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert consumed == 1025
+
+
+def test_manifest_session_budget_does_not_materialize_glob(tmp_path, monkeypatch):
+    """Manifest session discovery preserves ATIF evidence without sorting all files."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestPath, ManifestTree
+
+    payload = {
+        "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
+        "final_metrics": {"total_cost_usd": 0.5},
+    }
+    _write(tmp_path / "agent/trajectory.json", payload)
+    for index in range(1025):
+        _write(
+            tmp_path / "agent/sessions" / f"{index}.jsonl",
+            {"type": "turn_context", "payload": {"effort": "low"}},
+        )
+    tree = ManifestTree(
+        tuple(tree_entries(tmp_path)),
+        {"agent/trajectory.json": json.dumps(payload).encode()},
+    )
+
+    def refuse_unbounded_glob(*args, **kwargs):
+        """A manifest glob materializes all descendants before yielding matches."""
+        raise AssertionError("unbounded manifest glob used")
+
+    monkeypatch.setattr(ManifestPath, "glob", refuse_unbounded_glob)
+    assert results.collect_retained_agent_metadata(tree.root) == (
+        {"total_cost_usd": 0.5},
+        ("high",),
+    )

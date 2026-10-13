@@ -49,12 +49,9 @@ import hmac
 import json
 import logging
 import math
-import os
-import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -82,7 +79,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
-    PUBLIC_REASONING_EFFORTS,
     RETAINED_REASONING_EFFORTS_KEY,
     evaluation_config,
     judge_credential_exposed_to_agent,
@@ -94,6 +90,81 @@ from ge_api.services.evaluation_config_lineage import (
     route_frozen_compaction,
     route_model_parameters,
     source_agent_quantization,
+)
+from ge_api.services.retained_agent_metadata import (
+    _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _MAX_RETAINED_SESSION_FILES as _MAX_RETAINED_SESSION_FILES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _MAX_RETAINED_STEP_ENTRIES as _MAX_RETAINED_STEP_ENTRIES,
+)
+from ge_api.services.retained_agent_metadata import (
+    _agent_directories as _agent_directories,
+)
+from ge_api.services.retained_agent_metadata import (
+    _atif_document as _atif_document,
+)
+from ge_api.services.retained_agent_metadata import (
+    _atif_documents as _atif_documents,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_agent_metadata as _collect_agent_metadata,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_reasoning_efforts as _collect_reasoning_efforts,
+)
+from ge_api.services.retained_agent_metadata import (
+    _collect_retained_agent_evidence as _collect_retained_agent_evidence,
+)
+from ge_api.services.retained_agent_metadata import (
+    _consistent_trajectory_agent as _consistent_trajectory_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    _reported_agent as _reported_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    _resolved_model_name as _resolved_model_name,
+)
+from ge_api.services.retained_agent_metadata import (
+    _RetainedSessionBudget as _RetainedSessionBudget,
+)
+from ge_api.services.retained_agent_metadata import (
+    _session_metrics as _session_metrics,
+)
+from ge_api.services.retained_agent_metadata import (
+    _step_entries as _step_entries,
+)
+from ge_api.services.retained_agent_metadata import (
+    _trajectory_agent as _trajectory_agent,
+)
+from ge_api.services.retained_agent_metadata import (
+    atif_count as atif_count,
+)
+from ge_api.services.retained_agent_metadata import (
+    atif_number as atif_number,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_atif_final_metrics as collect_atif_final_metrics,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_reasoning_efforts as collect_reasoning_efforts,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_retained_agent_metadata as collect_retained_agent_metadata,
+)
+from ge_api.services.retained_agent_metadata import (
+    collect_retained_agent_metrics as collect_retained_agent_metrics,
+)
+from ge_api.services.retained_job_metrics import (
+    _harbor_cost_evidence as _harbor_cost_evidence,
+)
+from ge_api.services.retained_job_metrics import (
+    _token_cost_totals as _token_cost_totals,
+)
+from ge_api.services.retained_job_metrics import (
+    project_retained_job_metrics,
 )
 from ge_api.services.retained_metrics import estimate_retained_cost
 from ge_api.services.run_outputs import StoredTree
@@ -162,13 +233,9 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
-    combine_summaries,
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
-    summarize_trajectories,
-    trajectory_metrics,
-    with_recorded_job_cost,
 )
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
@@ -193,9 +260,6 @@ from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
-_MAX_ATIF_BYTES = 64 * 1024 * 1024
-_MAX_RETAINED_SESSION_FILES = 1024
-_MAX_RETAINED_STEP_ENTRIES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -306,14 +370,6 @@ def _reads_verifier_files(
         evidence.reason in UNPROVEN_EVIDENCE_REASONS
         and trial.get("verifier_environment_mode") == "shared"
     )
-
-
-@dataclass(slots=True)
-class _RetainedSessionBudget:
-    """Session-object reads remaining across one ingestion's metadata projection."""
-
-    remaining_files: int
-    remaining_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,9 +573,7 @@ def _read_trial_results(
             trial_ids=trial_ids,
         )
     candidates: list[_TrialCandidate] = []
-    session_budget = _RetainedSessionBudget(
-        _MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES
-    )
+    session_budget = _RetainedSessionBudget.create()
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
         digest = _read_lock_digest(result_path.parent / "lock.json")
@@ -754,332 +808,11 @@ def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None
     return trial_dir, None
 
 
-def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
-    """Stream immediate step entries without glob's unbounded sorting."""
-    steps = trial_dir / "steps"
-    if isinstance(steps, ManifestPath):
-        prefix = steps.as_posix().lstrip("/") + "/"
-        for entry in steps.tree.entries:
-            if entry.path.startswith(prefix):
-                name = entry.path[len(prefix) :]
-                if name and "/" not in name:
-                    yield steps / name
-        return
-    assert isinstance(steps, Path)
-    try:
-        with os.scandir(steps) as entries:
-            for disk_entry in entries:
-                yield steps / disk_entry.name
-    except (FileNotFoundError, NotADirectoryError):
-        return
-
-
-def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
-    """Bound expected step agents before choosing a single root fallback."""
-    entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
-    if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
-        return []
-    steps = [path for path in sorted(entries) if path.is_dir()]
-    if steps:
-        return [step / "agent" for step in steps]
-    root = trial_dir / "agent"
-    return [root] if root.is_dir() else []
-
-
-def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
-    """Read one bounded retained trajectory without trusting its shape."""
-    path = agent_dir / "trajectory.json"
-    try:
-        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
-            return None
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None
-    return document if isinstance(document, Mapping) else None
-
-
-def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
-    """Bound all retained step trajectories before parsing any of their payloads."""
-    remaining = _MAX_ATIF_BYTES
-    for agent in agents:
-        path = agent / "trajectory.json"
-        try:
-            if path.is_file():
-                remaining -= path.stat().st_size
-        except OSError:
-            continue
-        if remaining < 0:
-            yield from (None for _agent in agents)
-            return
-    for agent in agents:
-        yield _atif_document(agent)
-
-
-def _session_metrics(
-    agent_dir: TaskPath,
-    paths: list[TaskPath] | None = None,
-    *,
-    session_budget: _RetainedSessionBudget | None = None,
-    efforts: set[str] | None = None,
-) -> dict[str, Any]:
-    """Read cumulative usage and explicit effort within the shared budget."""
-    budget = (
-        session_budget
-        if session_budget is not None
-        else _RetainedSessionBudget(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
-    )
-    if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
-        return {}
-    if paths is None:
-        paths = list(
-            islice(agent_dir.glob("sessions/**/*.jsonl"), budget.remaining_files + 1)
-        )
-    if len(paths) > budget.remaining_files:
-        budget.remaining_files = 0
-        return {}
-    budget.remaining_files -= len(paths)
-    sessions: dict[str, dict[str, Any]] = {}
-    invalid_usage = False
-    for path in sorted(paths):
-        latest = None
-        session_id = path.name
-        try:
-            size = path.stat().st_size
-            if size > budget.remaining_bytes:
-                budget.remaining_bytes = 0
-                invalid_usage = True
-                break
-            budget.remaining_bytes -= size
-            with path.open(encoding="utf-8") as session:
-                for line in session:
-                    try:
-                        event = json.loads(line)
-                    except (json.JSONDecodeError, RecursionError):
-                        invalid_usage = True
-                        continue
-                    payload = (
-                        event.get("payload") if isinstance(event, Mapping) else None
-                    )
-                    if not isinstance(payload, Mapping):
-                        continue
-                    if event.get("type") == "session_meta" and isinstance(
-                        payload.get("id"), str
-                    ):
-                        session_id = payload["id"]
-                    if efforts is not None and event.get("type") == "turn_context":
-                        value = payload.get("effort")
-                        if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
-                            efforts.add(value)
-                    info = (
-                        payload.get("info")
-                        if payload.get("type") == "token_count"
-                        else None
-                    )
-                    usage = (
-                        info.get("total_token_usage")
-                        if isinstance(info, Mapping)
-                        else None
-                    )
-                    if isinstance(usage, Mapping):
-                        latest = dict(usage)
-        except (OSError, UnicodeDecodeError):
-            invalid_usage = True
-            continue
-        if latest is not None:
-            previous = sessions.get(session_id)
-            if previous is None or (atif_count(latest, "input_tokens") or 0) >= (
-                atif_count(previous, "input_tokens") or 0
-            ):
-                sessions[session_id] = latest
-    if invalid_usage:
-        return {}
-    totals = list(sessions.values())
-    result: dict[str, Any] = {}
-    for output, source in (
-        ("total_prompt_tokens", "input_tokens"),
-        ("total_cached_tokens", "cached_input_tokens"),
-        ("total_completion_tokens", "output_tokens"),
-    ):
-        values = [atif_count(usage, source) for usage in totals]
-        if values and all(value is not None for value in values):
-            result[output] = sum(value for value in values if value is not None)
-    writes = [atif_count(usage, "cache_write_input_tokens") for usage in totals]
-    if writes and all(value is not None for value in writes):
-        result["extra"] = {
-            "total_cache_write_input_tokens": sum(
-                value for value in writes if value is not None
-            )
-        }
-    return result
-
-
-def _collect_agent_metadata(
-    agents: list[TaskPath],
-    documents: Iterable[Mapping[str, Any] | None],
-    *,
-    session_budget: _RetainedSessionBudget | None = None,
-) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
-    """Stream bounded files into usage, effort and agent projections."""
-    budget = (
-        session_budget
-        if session_budget is not None
-        else _RetainedSessionBudget(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
-    )
-    efforts: set[str] = set()
-    projections: list[Mapping[str, Any] | None] = []
-    metrics: list[dict[str, Any]] = []
-    for path, document in zip(agents, documents, strict=True):
-        measured = trajectory_metrics(document)
-        agent = document.get("agent") if document is not None else None
-        projections.append({"agent": agent} if document is not None else None)
-        if isinstance(agent, Mapping):
-            extra = agent.get("extra")
-            effort = (
-                extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
-            )
-            if isinstance(effort, str) and effort in PUBLIC_REASONING_EFFORTS:
-                efforts.add(effort)
-            if agent.get("name") == "codex":
-                usage = _session_metrics(path, session_budget=budget, efforts=efforts)
-                for field, value in usage.items():
-                    if field == "extra":
-                        measured["extra"] = {
-                            **value,
-                            **(
-                                measured["extra"]
-                                if isinstance(measured.get("extra"), Mapping)
-                                else {}
-                            ),
-                        }
-                    elif atif_count(measured, field) is None:
-                        measured[field] = value
-        metrics.append(measured)
-    if not agents:
-        return None, (), None
-    summary = summarize_trajectories(projections, metrics)
-    summary["trajectories"] = [
-        {
-            "name": path.parent.name,
-            "model_name": agent.get("model_name")
-            if isinstance(agent := (projection or {}).get("agent"), Mapping)
-            else None,
-            "metrics": measured,
-        }
-        for path, projection, measured in zip(agents, projections, metrics, strict=True)
-    ]
-    return (
-        summary,
-        tuple(sorted(efforts)),
-        _consistent_trajectory_agent(
-            [(projection or {}).get("agent") for projection in projections]
-        ),
-    )
-
-
-def _collect_retained_agent_evidence(
-    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
-) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
-    """Enumerate each expected agent once for ingestion's retained projections."""
-    agents = _agent_directories(trial_dir)
-    return _collect_agent_metadata(
-        agents, _atif_documents(agents), session_budget=session_budget
-    )
-
-
-def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
-    """Collect all expected trajectories with honest per-field coverage."""
-    return _collect_retained_agent_evidence(trial_dir)[0]
-
-
-def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
-    """Sum a metric only when every expected agent trajectory supplies it."""
-    summary = collect_retained_agent_metrics(trial_dir)
-    return complete_metrics(summary) or None if summary else None
-
-
-def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
-    """Read explicit ATIF effort or Codex turn-context effort, never a default."""
-    return _collect_retained_agent_evidence(trial_dir)[1]
-
-
-def collect_retained_agent_metadata(
-    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
-) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
-    """Read each bounded trajectory once for ingestion's metrics and effort."""
-    summary, efforts, _agent = _collect_retained_agent_evidence(
-        trial_dir, session_budget=session_budget
-    )
-    return (complete_metrics(summary) or None if summary else None), efforts
-
-
-def _collect_reasoning_efforts(
-    agents: list[TaskPath],
-    documents: Iterable[Mapping[str, Any] | None],
-    *,
-    session_budget: _RetainedSessionBudget | None = None,
-) -> tuple[str, ...]:
-    """Read explicit effort from parsed trajectories and bounded Codex sessions."""
-    return _collect_agent_metadata(agents, documents, session_budget=session_budget)[1]
-
-
-#: A model id as CLIs print them; bounded so a hostile trajectory cannot
-#: persist megabytes through this column (Codex, PR 262).
-_RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
-
-
 def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | None:
     """Drop a sidecar value the run-credential scrubber would alter (Codex, PR 262)."""
     if value is None or scrub(value) != value:
         return None
     return value
-
-
-def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
-    """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
-    agents = [
-        (document or {}).get("agent")
-        for document in _atif_documents(_agent_directories(trial_dir))
-    ]
-    return _consistent_trajectory_agent(agents)
-
-
-def _consistent_trajectory_agent(agents: list[Any]) -> Mapping[str, Any] | None:
-    """Return agent identity only when every expected trajectory agrees."""
-    if not agents or not all(isinstance(agent, Mapping) for agent in agents):
-        return None
-    first = cast(Mapping[str, Any], agents[0])
-    return (
-        first
-        if all(
-            all(
-                cast(Mapping[str, Any], agent).get(field) == first.get(field)
-                for field in ("name", "version", "model_name")
-            )
-            for agent in agents
-        )
-        else None
-    )
-
-
-def _reported_agent(agent: Mapping[str, Any] | None) -> tuple[str, str] | None:
-    """The trajectory's ``(agent.name, agent.version)``; ingest binds the name."""
-    if agent is None:
-        return None
-    name, version = agent.get("name"), agent.get("version")
-    if not isinstance(name, str) or not isinstance(version, str) or len(version) > 64:
-        return None
-    return name, version
-
-
-def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
-    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
-    model it actually ran, distinct from the requested alias in `ModelInfo`."""
-    if agent is None:
-        return None
-    name = agent.get("model_name")
-    if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
-        return None
-    return name if shape_scrub(name) == name else None
 
 
 def _read_lock_digest(lock_path: TaskPath) -> str | None:
@@ -1616,184 +1349,22 @@ async def ingest_job_result(
         n_rewards += rewards
         n_costs += int(costed)
 
-    if (
-        n_trials == values["n_total_trials"]
-        and n_trials
-        and not n_unreadable
-        and not quarantined
-    ):
-        retained_trials = (
-            await session.execute(
-                sa.select(
-                    Trial.harbor_payload[RETAINED_METRICS_KEY],
-                    Trial.n_input_tokens,
-                    Trial.n_cache_tokens,
-                    Trial.n_output_tokens,
-                    Trial.cost_usd,
-                ).where(Trial.job_id == job_id)
-            )
-        ).all()
-        retained_rows = [row[0] for row in retained_trials]
-        if len(retained_rows) == n_trials and all(
-            isinstance(row, Mapping) for row in retained_rows
-        ):
-            summary = combine_summaries(retained_rows)
-            if summary is not None:
-                recorded_cost = atif_number(
-                    {
-                        "cost": await session.scalar(
-                            sa.select(Job.cost_usd).where(Job.job_id == job_id)
-                        )
-                    },
-                    "cost",
-                )
-                copied_estimates = [
-                    harness_estimate_total(candidate.evidence.retained_metrics)
-                    if candidate.evidence.retained_metrics is not None
-                    else None
-                    for candidate in trial_candidates
-                    if isinstance(candidate.result, dict)
-                ]
-                copied_costs = [
-                    _token_cost_totals(
-                        dict(candidate.evidence.agent_record)
-                        if candidate.evidence.agent_record is not None
-                        else candidate.result
-                    )[3]
-                    for candidate in trial_candidates
-                    if isinstance(candidate.result, dict)
-                ]
-                copied_estimate = (
-                    reported_cost is not None
-                    and recorded_cost is not None
-                    and len(copied_costs) == n_trials
-                    and not any(
-                        candidate.evidence.agent_record is not None
-                        for candidate in trial_candidates
-                    )
-                    and any(
-                        estimate is not None
-                        and cost is not None
-                        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
-                        for estimate, cost in zip(
-                            copied_estimates, copied_costs, strict=True
-                        )
-                    )
-                    and all(value is not None for value in copied_costs)
-                    and math.isclose(
-                        reported_cost,
-                        sum(value for value in copied_costs if value is not None),
-                        rel_tol=1e-12,
-                        abs_tol=1e-12,
-                    )
-                )
-                placeholder_contexts = [
-                    _harbor_cost_evidence(
-                        candidate.result, candidate.evidence.retained_metrics
-                    )[1]
-                    for candidate in trial_candidates
-                    if isinstance(candidate.result, dict)
-                ]
-                copied_partial = (
-                    reported_cost is not None
-                    and len(copied_costs) == n_trials
-                    and not any(
-                        candidate.evidence.agent_record is not None
-                        for candidate in trial_candidates
-                    )
-                    and any(placeholder_contexts)
-                    and all(value is not None for value in copied_costs)
-                    and math.isclose(
-                        reported_cost,
-                        sum(value for value in copied_costs if value is not None),
-                        rel_tol=1e-12,
-                        abs_tol=1e-12,
-                    )
-                )
-                previous_partial_copy = (
-                    previous_cost is not None
-                    and previous_reported_cost is not None
-                    and not previous_gateway_cost
-                    and len(harbor_replay_costs) == n_trials
-                    and all(value is not None for value in harbor_replay_costs.values())
-                    and any(
-                        value[1]
-                        for value in harbor_replay_costs.values()
-                        if value is not None
-                    )
-                    and math.isclose(
-                        previous_cost,
-                        previous_reported_cost,
-                        rel_tol=1e-12,
-                        abs_tol=1e-12,
-                    )
-                    and math.isclose(
-                        previous_cost,
-                        sum(
-                            value[0]
-                            for value in harbor_replay_costs.values()
-                            if value is not None
-                        ),
-                        rel_tol=1e-12,
-                        abs_tol=1e-12,
-                    )
-                )
-                if copied_partial or (previous_partial_copy and not reported_cost):
-                    recorded_cost = (
-                        previous_cost
-                        if previous_cost is not None
-                        and previous_cost > 0
-                        and not previous_partial_copy
-                        else None
-                    )
-                if copied_estimate and reported_cost is not None:
-                    recorded_cost = (
-                        previous_cost
-                        if previous_cost is not None
-                        and previous_cost > 0
-                        and not math.isclose(
-                            previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12
-                        )
-                        else None
-                    )
-                gateway_cost = (
-                    atif_number({"cost": gateway_usage.spend_usd}, "cost")
-                    if gateway_usage is not None
-                    else None
-                )
-                if (
-                    (recorded_cost is None or recorded_cost == 0)
-                    and gateway_cost is not None
-                    and gateway_cost > 0
-                    and not any(
-                        candidate.evidence.agent_record is not None
-                        for candidate in trial_candidates
-                    )
-                ):
-                    recorded_cost = gateway_cost
-                if recorded_cost is not None and recorded_cost > 0:
-                    summary = with_recorded_job_cost(summary, recorded_cost)
-                    assert summary is not None
-                aggregate_values: dict[str, Any] = {
-                    "harbor_payload": {**payload, RETAINED_METRICS_KEY: summary}
-                }
-                for index, harbor_field in enumerate(
-                    ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"),
-                    start=1,
-                ):
-                    measurements = [row[index] for row in retained_trials]
-                    aggregate_values[harbor_field] = (
-                        sum(measurements)
-                        if all(value is not None for value in measurements)
-                        else None
-                    )
-                if summary.get("recorded_cost_scope") == "job":
-                    aggregate_values["cost_usd"] = recorded_cost
-                await session.execute(
-                    sa.update(Job)
-                    .where(Job.job_id == job_id)
-                    .values(**aggregate_values)
-                )
+    await project_retained_job_metrics(
+        session,
+        job_id,
+        n_trials=n_trials,
+        expected_trials=values["n_total_trials"],
+        n_unreadable=n_unreadable,
+        quarantined=quarantined,
+        payload=payload,
+        trial_candidates=trial_candidates,
+        reported_cost=reported_cost,
+        previous_cost=previous_cost,
+        previous_reported_cost=previous_reported_cost,
+        previous_gateway_cost=previous_gateway_cost,
+        gateway_usage=gateway_usage,
+        harbor_replay_costs=harbor_replay_costs,
+    )
     await session.flush()
     return IngestSummary(
         job_id=job_id,
@@ -2612,6 +2183,7 @@ async def ingest_trial_result(
             retained,
             catalogs=_model_catalogs,
             catalog_cache=_catalog_cache,
+            provider=model_info.get("provider"),
         )
 
     values: dict[str, Any] = {
@@ -3107,95 +2679,6 @@ async def _intern_model(
     return await session.scalar(statement)
 
 
-def _token_cost_totals(
-    trial_result: dict[str, Any],
-) -> tuple[int | None, int | None, int | None, float | None]:
-    """Sum Harbor's per-agent contexts only when every expected step reports the field.
-    Input includes cache; missing measurements never become measured zero."""
-    steps = trial_result.get("step_results")
-    if isinstance(steps, list) and steps:
-        contexts = [
-            step.get("agent_result") if isinstance(step, Mapping) else None
-            for step in steps
-        ]
-    else:
-        contexts = [trial_result.get("agent_result")]
-    totals = []
-    for field in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"):
-        read = atif_number if field == "cost_usd" else atif_count
-        values = [
-            read(context, field) if isinstance(context, Mapping) else None
-            for context in contexts
-        ]
-        totals.append(
-            sum(value for value in values if value is not None)
-            if all(value is not None for value in values)
-            else None
-        )
-    return (
-        _int_or_none(totals[0]),
-        _int_or_none(totals[1]),
-        _int_or_none(totals[2]),
-        totals[3],
-    )
-
-
-def _harbor_cost_evidence(
-    record: Mapping[str, Any], retained: Mapping[str, Any] | None
-) -> tuple[float | None, bool]:
-    """Read Harbor cost and identify zeros without retained currency evidence."""
-    steps = record.get("step_results")
-    contexts = (
-        [
-            step.get("agent_result") if isinstance(step, Mapping) else None
-            for step in steps
-        ]
-        if isinstance(steps, list) and steps
-        else [record.get("agent_result")]
-    )
-    costs = [
-        atif_number(context, "cost_usd") if isinstance(context, Mapping) else None
-        for context in contexts
-    ]
-    if any(value is None for value in costs):
-        return None, False
-    total = atif_number(
-        {"cost": sum(value for value in costs if value is not None)}, "cost"
-    )
-    if retained is None:
-        return total, False
-    expected = retained.get("total_trajectories", 0)
-    if (
-        expected <= 0
-        or len(contexts) != expected
-        or retained.get("cost_usd_covered_trajectories", 0) >= expected
-    ):
-        return total, False
-    zeros = sum(value == 0 for value in costs)
-    confirmed_zeros = sum(
-        atif_number(trajectory.get("metrics", {}), "total_cost_usd") == 0
-        for trajectory in retained.get("trajectories", [])
-        if isinstance(trajectory, Mapping)
-        and isinstance(trajectory.get("metrics"), Mapping)
-    )
-    return total, zeros > confirmed_zeros
-
-
-def atif_number(metrics: Mapping[str, Any], field: str) -> float | None:
-    value = metrics.get(field)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) and number >= 0 else None
-
-
-def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
-    value = metrics.get(field)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None
-    return value
-
-
 def _per_trial_gateway_usage(
     usage: GatewayUsage | None, n_trials: int
 ) -> GatewayUsage | None:
@@ -3276,10 +2759,6 @@ def _merge_atif_metrics(
         cost,
         source,
     )
-
-
-def _int_or_none(value: float | None) -> int | None:
-    return None if value is None else int(value)
 
 
 def _uuid(value: Any) -> UUID | None:

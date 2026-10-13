@@ -986,6 +986,40 @@ async def retained_trial_cost_totals(
     return {job_id: float(cost) for job_id, cost in rows.all()}
 
 
+async def retained_trial_summaries(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, dict[str, Any]]:
+    """Read retained Trial coverage when a Job summary was never completed."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id, Trial.harbor_payload[RETAINED_METRICS_KEY], Job.n_total_trials
+        )
+        .outerjoin(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(job_ids))
+    )
+    summaries: dict[UUID, list[Mapping[str, Any]]] = {}
+    expected: dict[UUID, int | None] = {}
+    for job_id, summary, count in rows:
+        if job_id is None:
+            continue
+        summaries.setdefault(job_id, []).append(
+            summary
+            if isinstance(summary, Mapping)
+            else {"missing_trajectory_inventory": True}
+        )
+        expected[job_id] = count
+    for job_id, values in summaries.items():
+        if len(values) != expected[job_id]:
+            values.append({"missing_trajectory_inventory": True})
+    return {
+        job_id: result
+        for job_id, values in summaries.items()
+        if (result := combine_summaries(values)) is not None
+    }
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> tuple[

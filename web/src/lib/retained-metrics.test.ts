@@ -51,3 +51,14 @@ it("keeps recorded aggregate money ahead of incomplete inventory", () => {
   expect(retainedRunCostsLabel([{ costUsd: 0.7, retainedMetrics: recorded }])).toBe("$0.70 recorded");
   expect(retainedRunCostsLabel([{ costUsd: 0.7, retainedMetrics: recorded }, { costUsd: null }])).toBe("$0.70 recorded · partial (1/2 runs)");
 });
+
+
+/** Shared parsing preserves partial cached-token evidence from every API surface. */
+it("retains cached-token subtotals and coverage", () => {
+  const metrics = retainedMetricsSchema.parse({ total_trajectories: 3, observed_trajectories: 2, known_cached_tokens: 120, cached_tokens_covered_trajectories: 2 });
+  expect(metrics.known_cached_tokens).toBe(120);
+  expect(metrics.cached_tokens_covered_trajectories).toBe(2);
+  const absent = retainedMetricsSchema.parse({ total_trajectories: 1, observed_trajectories: 0 });
+  expect(absent.known_cached_tokens).toBeNull();
+  expect(absent.cached_tokens_covered_trajectories).toBe(0);
+});

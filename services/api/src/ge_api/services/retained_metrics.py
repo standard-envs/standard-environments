@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.harbor.trajectory_metrics import MAX_METRIC_COUNT, metric_number
 from ge_core.ports.model_gateway import FreshnessRequirement, ModelCatalog
 
 if TYPE_CHECKING:
@@ -35,6 +35,8 @@ async def estimate_retained_cost(
     summary: Mapping[str, Any] | None,
     catalogs: ModelCatalogService | None = None,
     catalog_cache: dict[str, ModelCatalog | None] | None = None,
+    *,
+    provider: str | None = None,
 ) -> dict[str, Any] | None:
     """Keep measurements, then frozen rates, then current advertised rates."""
     if summary is None:
@@ -86,7 +88,10 @@ async def estimate_retained_cost(
                 prices[canonical_model(name) or name] = price
     if catalogs is not None:
         requested = {
-            trajectory.get("model_name") or model
+            (
+                trajectory.get("model_name") or model,
+                trajectory.get("model_provider") or provider,
+            )
             for trajectory in result.get("trajectories", [])
             if metric_number(
                 trajectory.get("metrics", {}).get("total_prompt_tokens"), count=True
@@ -99,7 +104,14 @@ async def estimate_retained_cost(
             and metric_number(trajectory.get("metrics", {}).get("total_cost_usd"))
             is None
         }
-        for name in sorted(value for value in requested if isinstance(value, str)):
+        for name, recorded_provider in sorted(
+            (
+                (name, recorded_provider)
+                for name, recorded_provider in requested
+                if isinstance(name, str)
+            ),
+            key=lambda value: (value[0], value[1] or ""),
+        ):
             selected = canonical_model(name) or name
             if selected in prices:
                 continue
@@ -109,8 +121,16 @@ async def estimate_retained_cost(
                 for provider in catalogs.providers.values()
                 if provider.id == prefix or provider.harbor_model_prefix == prefix
             ]
-            direct = [provider for provider in providers if provider.id == prefix]
+            direct = [entry for entry in providers if entry.id == prefix]
             providers = direct or providers
+            if canonical_model(name) == name and isinstance(recorded_provider, str):
+                recorded = [
+                    entry
+                    for entry in catalogs.providers.values()
+                    if entry.id == recorded_provider
+                    or entry.harbor_model_prefix == recorded_provider
+                ]
+                providers = recorded or providers
             if len(providers) != 1:
                 continue
             provider_id = providers[0].id
@@ -188,6 +208,10 @@ async def estimate_retained_cost(
         input_rate, output_rate, cache_rate, write_rate = rates
         cache = metric_number(metrics.get("total_cached_tokens"), count=True) or 0
         extra = metrics.get("extra")
+        if isinstance(extra, Mapping) and extra.get(
+            "cache_write_input_tokens_incomplete"
+        ):
+            continue
         write = (
             metric_number(
                 extra.get("total_cache_write_input_tokens")
@@ -251,6 +275,20 @@ async def estimate_retained_cost(
     return result
 
 
+def _retained_count(expression: Any) -> Any:
+    """Validate stored count text before any numeric cast can overflow or fail."""
+    numeric = sa.case(
+        (expression.op("~")(r"^[0-9]{1,19}$"), sa.cast(expression, sa.Numeric()))
+    )
+    return sa.case((numeric <= MAX_METRIC_COUNT, numeric))
+
+
+def _count_sum(expression: Any) -> Any:
+    """Keep PostgreSQL's arbitrary-precision sum inside the persisted count range."""
+    total = sa.func.sum(expression)
+    return sa.case((total <= MAX_METRIC_COUNT, sa.cast(total, sa.BigInteger)))
+
+
 def retained_metric_columns(eligible: Any) -> list[Any]:
     """Aggregate coverage from the agent trials supplying the round totals."""
     fields = (
@@ -284,22 +322,20 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         "estimated_trajectories": sa.case(
             (
                 has_estimate,
-                sa.func.sum(
+                _count_sum(
                     sa.case(
                         (
                             estimates.is_not(None),
-                            sa.cast(
+                            _retained_count(
                                 eligible.c.retained_metrics[
                                     "estimated_trajectories"
-                                ].astext,
-                                sa.BigInteger,
+                                ].astext
                             ),
                         ),
-                        else_=sa.cast(
+                        else_=_retained_count(
                             eligible.c.retained_metrics[
                                 "cost_usd_covered_trajectories"
-                            ].astext,
-                            sa.BigInteger,
+                            ].astext
                         ),
                     )
                 ),
@@ -307,17 +343,36 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         ),
     }
     numeric_type: sa.types.TypeEngine[Any] = sa.Float()
-    count_type: sa.types.TypeEngine[Any] = sa.BigInteger()
+    counts = {
+        field: _retained_count(eligible.c.retained_metrics[field].astext)
+        for field in fields
+        if not field.endswith("usd")
+    }
+    for field in ("prompt_tokens", "cached_tokens", "completion_tokens"):
+        coverage = f"{field}_covered_trajectories"
+        counts[coverage] = sa.case(
+            (counts[f"known_{field}"].is_not(None), counts[coverage])
+        )
+    for field in ("prompt_tokens", "cached_tokens", "completion_tokens"):
+        coverage = f"{field}_covered_trajectories"
+        expressions[coverage] = sa.case(
+            (
+                sa.func.sum(counts[f"known_{field}"]) <= MAX_METRIC_COUNT,
+                _count_sum(counts[coverage]),
+            ),
+            else_=0,
+        )
     return [
         *[
             (
                 expressions[field]
                 if field in expressions
-                else sa.func.sum(
-                    sa.cast(
-                        eligible.c.retained_metrics[field].astext,
-                        numeric_type if field.endswith("usd") else count_type,
+                else (
+                    sa.func.sum(
+                        sa.cast(eligible.c.retained_metrics[field].astext, numeric_type)
                     )
+                    if field.endswith("usd")
+                    else _count_sum(counts[field])
                 )
             ).label(f"retained_{field}")
             for field in fields
@@ -334,8 +389,10 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
             )
         ).label("retained_recorded_cost_scope"),
         (
-            sa.func.count(eligible.c.retained_metrics["total_trajectories"].astext)
-            < sa.func.count()
+            sa.or_(
+                sa.func.count(counts["total_trajectories"]) < sa.func.count(),
+                sa.func.sum(counts["total_trajectories"]) > MAX_METRIC_COUNT,
+            )
         ).label("retained_missing_trajectory_inventory"),
     ]
 

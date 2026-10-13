@@ -1,0 +1,305 @@
+"""Reconcile retained Job currency and coverage after Trial ingestion."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Job, Trial
+from ge_api.services.retained_agent_metadata import atif_count, atif_number
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    combine_summaries,
+    harness_estimate_total,
+    metric_sum,
+    with_recorded_job_cost,
+)
+from ge_core.ports.gateway_route import GatewayUsage
+
+if TYPE_CHECKING:
+    from ge_api.services.results import _TrialCandidate
+
+
+def _token_cost_totals(
+    trial_result: dict[str, Any],
+) -> tuple[int | None, int | None, int | None, float | None]:
+    """Sum Harbor's per-agent contexts only when every expected step reports the field.
+    Input includes cache; missing measurements never become measured zero."""
+    steps = trial_result.get("step_results")
+    if isinstance(steps, list) and steps:
+        contexts = [
+            step.get("agent_result") if isinstance(step, Mapping) else None
+            for step in steps
+        ]
+    else:
+        contexts = [trial_result.get("agent_result")]
+    totals = []
+    for field in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"):
+        read = atif_number if field == "cost_usd" else atif_count
+        values = [
+            read(context, field) if isinstance(context, Mapping) else None
+            for context in contexts
+        ]
+        totals.append(
+            metric_sum(
+                [value for value in values if value is not None],
+                count=field != "cost_usd",
+            )
+            if all(value is not None for value in values)
+            else None
+        )
+    return (
+        _int_or_none(totals[0]),
+        _int_or_none(totals[1]),
+        _int_or_none(totals[2]),
+        totals[3],
+    )
+
+
+def _harbor_cost_evidence(
+    record: Mapping[str, Any], retained: Mapping[str, Any] | None
+) -> tuple[float | None, bool]:
+    """Read Harbor cost and identify zeros without retained currency evidence."""
+    steps = record.get("step_results")
+    contexts = (
+        [
+            step.get("agent_result") if isinstance(step, Mapping) else None
+            for step in steps
+        ]
+        if isinstance(steps, list) and steps
+        else [record.get("agent_result")]
+    )
+    costs = [
+        atif_number(context, "cost_usd") if isinstance(context, Mapping) else None
+        for context in contexts
+    ]
+    if any(value is None for value in costs):
+        return None, False
+    total = atif_number(
+        {"cost": sum(value for value in costs if value is not None)}, "cost"
+    )
+    if retained is None:
+        return total, False
+    expected = retained.get("total_trajectories", 0)
+    if (
+        expected <= 0
+        or len(contexts) != expected
+        or retained.get("cost_usd_covered_trajectories", 0) >= expected
+    ):
+        return total, False
+    zeros = sum(value == 0 for value in costs)
+    confirmed_zeros = sum(
+        atif_number(trajectory.get("metrics", {}), "total_cost_usd") == 0
+        for trajectory in retained.get("trajectories", [])
+        if isinstance(trajectory, Mapping)
+        and isinstance(trajectory.get("metrics"), Mapping)
+    )
+    return total, zeros > confirmed_zeros
+
+
+def _int_or_none(value: float | None) -> int | None:
+    """Preserve an absent integer total while converting a present measurement."""
+    return None if value is None else int(value)
+
+
+async def project_retained_job_metrics(
+    session: AsyncSession,
+    job_id: UUID,
+    *,
+    n_trials: int,
+    expected_trials: int,
+    n_unreadable: int,
+    quarantined: Sequence[Any],
+    payload: dict[str, Any],
+    trial_candidates: Sequence[_TrialCandidate],
+    reported_cost: float | None,
+    previous_cost: float | None,
+    previous_reported_cost: float | None,
+    previous_gateway_cost: float | None,
+    gateway_usage: GatewayUsage | None,
+    harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
+) -> None:
+    """Reconcile retained Job projections while preserving recorded currency."""
+    if (
+        n_trials == expected_trials
+        and n_trials
+        and not n_unreadable
+        and not quarantined
+    ):
+        retained_trials = (
+            await session.execute(
+                sa.select(
+                    Trial.harbor_payload[RETAINED_METRICS_KEY],
+                    Trial.n_input_tokens,
+                    Trial.n_cache_tokens,
+                    Trial.n_output_tokens,
+                    Trial.cost_usd,
+                ).where(Trial.job_id == job_id)
+            )
+        ).all()
+        retained_rows = [row[0] for row in retained_trials]
+        if len(retained_rows) == n_trials and all(
+            isinstance(row, Mapping) for row in retained_rows
+        ):
+            summary = combine_summaries(retained_rows)
+            if summary is not None:
+                recorded_cost = atif_number(
+                    {
+                        "cost": await session.scalar(
+                            sa.select(Job.cost_usd).where(Job.job_id == job_id)
+                        )
+                    },
+                    "cost",
+                )
+                copied_estimates = [
+                    harness_estimate_total(candidate.evidence.retained_metrics)
+                    if candidate.evidence.retained_metrics is not None
+                    else None
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_costs = [
+                    _token_cost_totals(
+                        dict(candidate.evidence.agent_record)
+                        if candidate.evidence.agent_record is not None
+                        else candidate.result
+                    )[3]
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_estimate = (
+                    reported_cost is not None
+                    and recorded_cost is not None
+                    and len(copied_costs) == n_trials
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                    and any(
+                        estimate is not None
+                        and cost is not None
+                        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
+                        for estimate, cost in zip(
+                            copied_estimates, copied_costs, strict=True
+                        )
+                    )
+                    and all(value is not None for value in copied_costs)
+                    and math.isclose(
+                        reported_cost,
+                        sum(value for value in copied_costs if value is not None),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                placeholder_contexts = [
+                    _harbor_cost_evidence(
+                        candidate.result, candidate.evidence.retained_metrics
+                    )[1]
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_partial = (
+                    reported_cost is not None
+                    and len(copied_costs) == n_trials
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                    and any(placeholder_contexts)
+                    and all(value is not None for value in copied_costs)
+                    and math.isclose(
+                        reported_cost,
+                        sum(value for value in copied_costs if value is not None),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                previous_partial_copy = (
+                    previous_cost is not None
+                    and previous_reported_cost is not None
+                    and not previous_gateway_cost
+                    and len(harbor_replay_costs) == n_trials
+                    and all(value is not None for value in harbor_replay_costs.values())
+                    and any(
+                        value[1]
+                        for value in harbor_replay_costs.values()
+                        if value is not None
+                    )
+                    and math.isclose(
+                        previous_cost,
+                        previous_reported_cost,
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                    and math.isclose(
+                        previous_cost,
+                        sum(
+                            value[0]
+                            for value in harbor_replay_costs.values()
+                            if value is not None
+                        ),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                if copied_partial or (previous_partial_copy and not reported_cost):
+                    recorded_cost = (
+                        previous_cost
+                        if previous_cost is not None
+                        and previous_cost > 0
+                        and not previous_partial_copy
+                        else None
+                    )
+                if copied_estimate and reported_cost is not None:
+                    recorded_cost = (
+                        previous_cost
+                        if previous_cost is not None
+                        and previous_cost > 0
+                        and not math.isclose(
+                            previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12
+                        )
+                        else None
+                    )
+                gateway_cost = (
+                    atif_number({"cost": gateway_usage.spend_usd}, "cost")
+                    if gateway_usage is not None
+                    else None
+                )
+                if (
+                    (recorded_cost is None or recorded_cost == 0)
+                    and gateway_cost is not None
+                    and gateway_cost > 0
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                ):
+                    recorded_cost = gateway_cost
+                if recorded_cost is not None and recorded_cost > 0:
+                    summary = with_recorded_job_cost(summary, recorded_cost)
+                    assert summary is not None
+                aggregate_values: dict[str, Any] = {
+                    "harbor_payload": {**payload, RETAINED_METRICS_KEY: summary}
+                }
+                for index, harbor_field in enumerate(
+                    ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"),
+                    start=1,
+                ):
+                    measurements = [row[index] for row in retained_trials]
+                    aggregate_values[harbor_field] = (
+                        metric_sum(measurements, count=harbor_field != "cost_usd")
+                        if all(value is not None for value in measurements)
+                        else None
+                    )
+                if summary.get("recorded_cost_scope") == "job":
+                    aggregate_values["cost_usd"] = recorded_cost
+                await session.execute(
+                    sa.update(Job)
+                    .where(Job.job_id == job_id)
+                    .values(**aggregate_values)
+                )

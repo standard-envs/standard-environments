@@ -641,20 +641,21 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     names: set[str] = set()
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/steps/"
-        names = {
-            path[len(prefix) :].split("/")[0]
-            for path in resolved.tree.entries
-            if path.startswith(prefix)
-        }
+        for path in resolved.tree.entries:
+            if path.startswith(prefix):
+                names.add(path[len(prefix) :].split("/")[0])
+                if len(names) > 1_000:
+                    return []
     else:
-        with suppress(OSError):
-            names = {
-                path.name
-                for path in (Path(resolved.trial_dir) / "steps").iterdir()
-                if path.is_dir() and not path.is_symlink()
-            }
-    if len(names) > 1_000:
-        return []
+        with (
+            suppress(OSError),
+            os.scandir(Path(resolved.trial_dir) / "steps") as entries,
+        ):
+            for index, entry in enumerate(entries):
+                if index >= 1_000:
+                    return []
+                if entry.is_dir(follow_symlinks=False):
+                    names.add(entry.name)
     directories = (
         [f"steps/{name}/agent" for name in sorted(names)] if names else ["agent"]
     )
@@ -697,22 +698,11 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             )
         )
     directories = {"verifier"}
-    if resolved.tree is not None:
-        prefix = f"{resolved.trial_dir.as_posix()}/steps/"
-        for path in resolved.tree.entries:
-            if path.startswith(prefix):
-                parts = path[len(prefix) :].split("/")
-                if len(parts) == 3 and parts[1] == "verifier":
-                    directories.add(f"steps/{parts[0]}/verifier")
-    else:
-        steps = Path(resolved.trial_dir) / "steps"
-        try:
-            if steps.is_dir() and not steps.is_symlink():
-                for step in steps.iterdir():
-                    if step.is_dir() and not step.is_symlink():
-                        directories.add(f"steps/{step.name}/verifier")
-        except OSError:
-            pass
+    directories.update(
+        "/".join((*entry.segments[:-1], "verifier"))
+        for entry in trajectories
+        if entry.segments != ("agent",)
+    )
     entries.extend(
         _Entry(
             name=f"{directory}/{row.filename}",
@@ -1354,7 +1344,12 @@ def read_sealed_trajectory(
         and resolved.tree is None
     ):
         return read_trajectory_source(Path(resolved.trial_dir))
-    raw = read_live_control(resolved, "trajectory.json") if stream_ref else None
+    root_only = len(entries) == 1 and entries[0].segments == ("agent",)
+    raw = (
+        read_live_control(resolved, "trajectory.json")
+        if stream_ref and root_only
+        else None
+    )
     if raw is not None and stream_ref is not None:
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:

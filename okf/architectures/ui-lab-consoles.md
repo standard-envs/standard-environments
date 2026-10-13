@@ -120,7 +120,10 @@ source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
 When root and step trajectories coexist, `agent/root-trajectory.json` exposes the
 original root alongside the combined playback. Each artifact catalog enumerates
-agent trajectories once per request.
+agent trajectories once per request. Local and stored step inventories stop before
+allocating or sorting an oversized set; overflow stays unknown. Finished step
+playback takes precedence over an incomplete `.ge-live` root snapshot.
+The shared client contract preserves cached-token subtotals and their coverage.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain
 execution usage without restoring their grades. Currency from complete recorded

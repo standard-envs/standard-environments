@@ -14,6 +14,7 @@ import sqlalchemy as sa
 import ge_api.db.tables as db_tables
 from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
 from ge_api.services import results
+from ge_api.services import retained_agent_metadata as retained_readers
 from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
@@ -807,7 +808,7 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
         json.dumps({"agent": {"name": "codex", "version": "0.156.1"}}),
         encoding="utf-8",
     )
-    parse = results._atif_document
+    parse = retained_readers._atif_document
     calls: list[Path] = []
 
     def counted(agent_path: Path):
@@ -815,7 +816,7 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
         calls.append(agent_path)
         return parse(agent_path)
 
-    monkeypatch.setattr(results, "_atif_document", counted)
+    monkeypatch.setattr(retained_readers, "_atif_document", counted)
 
     candidate = _terminal_candidate(tmp_path)
 

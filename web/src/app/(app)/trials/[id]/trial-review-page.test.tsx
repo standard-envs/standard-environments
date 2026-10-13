@@ -71,7 +71,7 @@ it("shows a retained partial cost without asserting a subscription", async () =>
     retainedMetrics: { total_trajectories: 8, observed_trajectories: 8,
       estimated_cost_usd: 0.5, estimated_trajectories: 6,
       known_prompt_tokens: null, prompt_tokens_covered_trajectories: 0,
-      known_completion_tokens: null, completion_tokens_covered_trajectories: 0,
+      known_cached_tokens: null, cached_tokens_covered_trajectories: 0, known_completion_tokens: null, completion_tokens_covered_trajectories: 0,
       known_cost_usd: null, cost_usd_covered_trajectories: 0, pricing_basis: "Frozen catalog token rates" },
   });
   expect((await screen.findAllByText("$0.5000 estimated · partial (6/8 trajectories)")).length).toBeGreaterThan(0);
