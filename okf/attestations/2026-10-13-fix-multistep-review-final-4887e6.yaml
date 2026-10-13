@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-review"
+  at: "2026-10-13T14:22:34Z"
+  kind: reread
+  status: pass
+  method: "Read retained usage/pricing, round aggregation and usage-label paragraphs against changed functions; other sections were not re-verified."
+  details: "Focused pricing88 tests, retry7, label11 and replay/ported-reader11 pass. Artifact regressions and existing download scrubbing passed as recorded separately. Static checks pass on touched sources. No fresh full suite, schema change or deployment claim."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/multistep-review"
+  at: "2026-10-13T14:22:34Z"
+  kind: reread
+  status: pass
+  method: "Read retained usage/pricing, round aggregation and usage-label paragraphs against changed functions; other sections were not re-verified."
+  details: "Focused pricing88 tests, retry7, label11 and replay/ported-reader11 pass. Artifact regressions and existing download scrubbing passed as recorded separately. Static checks pass on touched sources. No fresh full suite, schema change or deployment claim."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-review"
+  at: "2026-10-13T14:22:34Z"
+  kind: reread
+  status: pass
+  method: "Read retained usage/pricing, round aggregation and usage-label paragraphs against changed functions; other sections were not re-verified."
+  details: "Focused pricing88 tests, retry7, label11 and replay/ported-reader11 pass. Artifact regressions and existing download scrubbing passed as recorded separately. Static checks pass on touched sources. No fresh full suite, schema change or deployment claim."

@@ -1486,6 +1486,14 @@ as measured cost or billed spend. Run, trial, private/public round and run-group
 projections carry the same usage coverage and separate estimate. Grader-only
 retries count the original agent execution once. Historical rows require retained
 artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
+Matching protected receipts can add a missing retained-usage projection during replay.
+This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
+conflicting receipts do not gain usage. Persisted trajectory metadata contains only
+supported bounded metrics and model identity. Malformed optional identity stays unknown.
+Provider registry prefixes match frozen rates for native CLI model names. Unknown
+cache usage prevents pricing when a separate cache rate could change the charge;
+a rejected token estimate preserves an available harness estimate. SQL aggregates
+validate numeric bounds before casting and retain other known metrics on overflow.
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.

@@ -133,9 +133,27 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
                 extra.pop("cache_write_input_tokens_incomplete", None)
             else:
                 extra["cache_write_input_tokens_incomplete"] = True
-    if extra:
-        metrics["extra"] = extra
-    return metrics
+    projected: dict[str, Any] = {
+        total: value
+        for total, field in METRIC_FIELDS
+        if (value := metric_number(metrics.get(total), count=field != "cost_usd"))
+        is not None
+    }
+    estimated = metric_number(metrics.get("estimated_cost_usd"))
+    if estimated is not None:
+        projected["estimated_cost_usd"] = estimated
+    retained_extra: dict[str, Any] = {
+        key: value
+        for key in write_keys
+        if (value := metric_number(extra.get(key), count=True)) is not None
+    }
+    if extra.get("cache_write_input_tokens_incomplete") is True:
+        retained_extra["cache_write_input_tokens_incomplete"] = True
+    if cost_is_estimated({"extra": extra}):
+        retained_extra["cost_source"] = extra["cost_source"]
+    if retained_extra:
+        projected["extra"] = retained_extra
+    return projected
 
 
 def summarize_trajectories(

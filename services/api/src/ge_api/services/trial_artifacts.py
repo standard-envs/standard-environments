@@ -45,7 +45,7 @@ import re
 import stat
 import tarfile
 import zlib
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1176,8 +1176,12 @@ def read_artifact(
         document = read_sealed_trajectory(resolved)
         if document is None:
             return None
-        text = scrub(json.dumps(document, ensure_ascii=False))
-        size = len(text.encode("utf-8"))
+        tail = b""
+        size = 0
+        for chunk in _scrubbed_json_chunks(document):
+            encoded = chunk.encode("utf-8")
+            size += len(encoded)
+            tail = (tail + encoded)[-MAX_ARTIFACT_BYTES:]
         if max_bytes is not None and size > max_bytes:
             return None
         return TrialArtifactContent(
@@ -1187,7 +1191,7 @@ def read_artifact(
             size_bytes=size,
             modified_at=None,
             truncated=size > MAX_ARTIFACT_BYTES,
-            text=text if size <= MAX_ARTIFACT_BYTES else text[-MAX_ARTIFACT_BYTES:],
+            text=tail.decode("utf-8", errors="ignore"),
         )
     entry = _servable_entry(resolved, name)
     if entry is None:
@@ -1375,7 +1379,74 @@ def read_sealed_trajectory(
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     if len(documents) == 1 and entries[0].segments == ("agent",):
         return documents[0][1]
-    return combine_trajectories(documents)
+    if not _combined_growth_fits(documents, MAX_AUTHORITATIVE_BYTES - remaining):
+        return None
+    combined = combine_trajectories(documents)
+    if combined is not None and _bounded_json_size(combined) is None:
+        return None
+    return combined
+
+
+def _bounded_json_size(value: Any) -> int | None:
+    """Count encoded JSON bytes without allocating the complete serialization."""
+    size = 0
+    try:
+        for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(value):
+            size += len(chunk.encode("utf-8"))
+            if size > MAX_AUTHORITATIVE_BYTES:
+                return None
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        return None
+    return size
+
+
+def _combined_growth_fits(
+    documents: list[tuple[str, dict[str, Any] | None]], source_bytes: int
+) -> bool:
+    """Budget repeated source labels and call IDs before playback duplicates them."""
+    remaining = MAX_AUTHORITATIVE_BYTES - source_bytes
+    for name, document in documents:
+        if document is None:
+            continue
+        name_size = _bounded_json_size(name)
+        if name_size is None:
+            return False
+        steps = document.get("steps")
+        for step in steps if isinstance(steps, list) else []:
+            if not isinstance(step, Mapping):
+                continue
+            original_id_size = _bounded_json_size(step.get("step_id"))
+            if original_id_size is None:
+                return False
+            remaining -= name_size + original_id_size + 128
+            observation = step.get("observation")
+            encoded_observation = isinstance(observation, str)
+            if isinstance(observation, str):
+                try:
+                    observation = json.loads(observation)
+                except (ValueError, RecursionError):
+                    observation = None
+            fields = (
+                (step.get("tool_calls"), "tool_call_id", 1),
+                (step.get("observation"), "source_call_id", 1),
+                (
+                    observation.get("results")
+                    if isinstance(observation, Mapping)
+                    else None,
+                    "source_call_id",
+                    2 if encoded_observation else 1,
+                ),
+            )
+            for entries, key, copies in fields:
+                candidates = entries if isinstance(entries, list) else (entries,)
+                for entry in candidates:
+                    if isinstance(entry, Mapping) and entry.get(key):
+                        remaining -= copies * (name_size + 2)
+                        if remaining < 0:
+                            return False
+            if remaining < 0:
+                return False
+    return True
 
 
 def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
@@ -1511,7 +1582,7 @@ def open_artifact_download(
             kind="agent-trajectory",
             media_type="application/json",
             filename=download_filename(resolved.trial_id, name),
-            chunks=iter((scrub(json.dumps(document, ensure_ascii=False)),)),
+            chunks=_scrubbed_json_chunks(document),
         )
     entry = _servable_entry(resolved, name)
     if entry is None:
@@ -2229,10 +2300,32 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
     """
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    buffer = ""
-    try:
+
+    def decoded() -> Iterator[str]:
+        """Decode file chunks without splitting a UTF-8 sequence."""
         for chunk in opened.chunks():
-            buffer += decoder.decode(chunk)
+            yield decoder.decode(chunk)
+        yield decoder.decode(b"", final=True)
+
+    try:
+        yield from _scrubbed_text_chunks(decoded())
+    finally:
+        opened.close()
+
+
+def _scrubbed_json_chunks(document: dict[str, Any]) -> Iterator[str]:
+    """Serialize bounded playback incrementally through the file-download scrubber."""
+    yield from _scrubbed_text_chunks(
+        json.JSONEncoder(ensure_ascii=False).iterencode(document)
+    )
+
+
+def _scrubbed_text_chunks(chunks: Iterable[str]) -> Iterator[str]:
+    """Keep the existing secret-safe windows bounded even for large JSON strings."""
+    buffer = ""
+    for chunk in chunks:
+        for offset in range(0, len(chunk), _DOWNLOAD_READ_BYTES):
+            buffer += chunk[offset : offset + _DOWNLOAD_READ_BYTES]
             if len(buffer) < _FLUSH_CHARS:
                 continue
             cut = _safe_cut(buffer)
@@ -2242,11 +2335,8 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
                 cut = len(buffer)
             yield scrub(buffer[:cut])
             buffer = buffer[cut:]
-        buffer += decoder.decode(b"", final=True)
-        if buffer:
-            yield scrub(buffer)
-    finally:
-        opened.close()
+    if buffer:
+        yield scrub(buffer)
 
 
 def _safe_cut(buffer: str) -> int | None:

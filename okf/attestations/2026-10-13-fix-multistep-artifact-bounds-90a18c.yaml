@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-artifact-bounds"
+  at: "2026-10-13T14:04:54Z"
+  kind: reread
+  status: pass
+  method: "Read retained-playback paragraphs against combined download and preview code; other console sections were not re-verified."
+  details: "Combined source-name expansion is budgeted before rewriting; encoded output is capped at64MiB, downloads scrub incremental windows and previews cap UTF8 bytes. Five new regressions pass;181existing/new artifact cases passed before correcting one stored fixture root, whose focused rerun passes. Ruff and scoped mypy pass. No full suite rerun."

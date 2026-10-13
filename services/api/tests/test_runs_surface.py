@@ -883,20 +883,23 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["evaluation_configuration_unresolved_count"] == 1
 
 
+@pytest.mark.parametrize(
+    "harness,effort", [("codex", "high"), ("claude-code", "ultracode")]
+)
 async def test_run_uses_recorded_trajectory_effort_instead_of_launch_default(
-    client, corpus
+    client, corpus, harness, effort
 ):
     """Persisted trajectory facts are shown even without a comparable configuration."""
     trial = corpus["succeeded_trial"]
     trial.evaluation_config = None
     trial.evaluation_config_digest = None
     trial.harbor_payload = {
-        "agent_info": {"name": "codex"},
+        "agent_info": {"name": harness},
         "config": {"agent": {"kwargs": {}}},
-        "_ge_reasoning_efforts": ["high"],
+        "_ge_reasoning_efforts": [effort],
     }
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
-    assert row["reasoning_efforts"] == ["high"]
+    assert row["reasoning_efforts"] == [effort]
 
 
 async def test_the_row_names_its_task(client, corpus) -> None:

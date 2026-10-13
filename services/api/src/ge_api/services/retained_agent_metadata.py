@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, cast
 
-from ge_api.services.evaluation_config import PUBLIC_REASONING_EFFORTS
+from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -57,12 +57,8 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
     """Stream immediate step entries without glob's unbounded sorting."""
     steps = trial_dir / "steps"
     if isinstance(steps, ManifestPath):
-        prefix = steps.as_posix().lstrip("/") + "/"
-        for entry in steps.tree.entries:
-            if entry.path.startswith(prefix):
-                name = entry.path[len(prefix) :]
-                if name and "/" not in name:
-                    yield steps / name
+        if steps.is_dir():
+            yield from steps.iterdir_unordered()
         return
     assert isinstance(steps, Path)
     try:
@@ -86,14 +82,22 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
 
 
 def _retained_session_paths(agent_dir: TaskPath) -> Iterator[TaskPath]:
-    """Stream retained manifest session names before applying the file budget."""
-    if isinstance(agent_dir, ManifestPath):
-        prefix = (agent_dir / "sessions").as_posix().lstrip("/") + "/"
-        for entry in agent_dir.tree.entries:
-            if entry.path.startswith(prefix) and entry.path.endswith(".jsonl"):
-                yield agent_dir.tree.root / entry.path
+    """Traverse only indexed session children, yielding before collecting matches."""
+    if not isinstance(agent_dir, ManifestPath):
+        yield from agent_dir.glob("sessions/**/*.jsonl")
         return
-    yield from agent_dir.glob("sessions/**/*.jsonl")
+    sessions = agent_dir / "sessions"
+    if not sessions.is_dir():
+        return
+    pending = [sessions.iterdir_unordered()]
+    while pending:
+        child = next(pending[-1], None)
+        if child is None:
+            pending.pop()
+        elif child.is_dir():
+            pending.append(child.iterdir_unordered())
+        elif child.name.endswith(".jsonl"):
+            yield child
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
@@ -178,8 +182,11 @@ def _session_metrics(
                         session_id = payload["id"]
                     if efforts is not None and event.get("type") == "turn_context":
                         value = payload.get("effort")
-                        if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
-                            efforts.add(value)
+                        accepted = explicit_reasoning_effort(
+                            harness="codex", value=value
+                        )
+                        if accepted is not None:
+                            efforts.add(accepted)
                     info = (
                         payload.get("info")
                         if payload.get("type") == "token_count"
@@ -243,14 +250,34 @@ def _collect_agent_metadata(
     for path, document in zip(agents, documents, strict=True):
         measured = trajectory_metrics(document)
         agent = document.get("agent") if document is not None else None
-        projections.append({"agent": agent} if document is not None else None)
+        identity = (
+            {
+                **{
+                    field: agent[field]
+                    for field, maximum in (
+                        ("name", 200),
+                        ("version", 64),
+                        ("provider", 200),
+                    )
+                    if isinstance(agent.get(field), str)
+                    and 0 < len(agent[field]) <= maximum
+                },
+                "model_name": _resolved_model_name(agent),
+            }
+            if isinstance(agent, Mapping)
+            else None
+        )
+        projections.append({"agent": identity} if document is not None else None)
         if isinstance(agent, Mapping):
             extra = agent.get("extra")
             effort = (
                 extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
             )
-            if isinstance(effort, str) and effort in PUBLIC_REASONING_EFFORTS:
-                efforts.add(effort)
+            accepted = explicit_reasoning_effort(
+                harness=agent.get("name"), value=effort
+            )
+            if accepted is not None:
+                efforts.add(accepted)
             if agent.get("name") == "codex":
                 usage = _session_metrics(path, session_budget=budget, efforts=efforts)
                 for field, value in usage.items():

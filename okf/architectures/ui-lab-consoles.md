@@ -115,7 +115,9 @@ Retained run, trial, transcript and trajectory views label token subtotals and c
 estimates with their trajectory coverage. The API retains the pricing basis,
 including frozen or current advertised catalog rates; missing cost never renders
 as zero. Both task inspectors preserve these labels, and the hero inspector's
-known-cost summary marks missing runs as partial. Retained playback names each
+known-cost summary marks missing runs as partial. A job cost is used only when
+its recorded scope or retained coverage establishes authority; a placeholder zero
+cannot replace a known partial estimate. Retained playback names each
 source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
 Trajectory timestamp extrema use reductions, so retained files with many timed
@@ -125,6 +127,11 @@ original root alongside the combined playback. Each artifact catalog enumerates
 agent trajectories once per request. Local and stored step inventories stop before
 allocating or sorting an oversized set; overflow stays unknown. Finished step
 playback takes precedence over an incomplete `.ge-live` root snapshot.
+Combined playback budgets repeated source labels and call IDs before allocating
+rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
+combined aliases are unavailable; individual step artifacts remain downloadable.
+Downloads serialize and scrub bounded windows, and preview tails keep at most
+4 MiB of UTF-8 bytes on both local and stored-artifact lanes.
 The shared client contract preserves cached-token subtotals and their coverage.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain

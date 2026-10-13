@@ -283,3 +283,120 @@ def test_stored_artifact_step_inventory_stops_at_overflow(tmp_path):
     )
     assert trial_artifacts._agent_trajectory_entries(resolved) == []
     assert consumed == 1001
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_combined_preview_tail_is_bounded_in_utf8_bytes(
+    tmp_path, monkeypatch, stored
+):
+    """Multibyte messages obey the same byte cap as ordinary artifact previews."""
+    from ge_api.services import trial_artifacts
+
+    root = tmp_path / "source"
+    _trial(root)
+    for path in (root / "trial/steps").glob("*/agent/trajectory.json"):
+        document = json.loads(path.read_text())
+        document["steps"][0]["message"] = "🐬" * 200
+        path.write_text(json.dumps(document, ensure_ascii=False))
+    resolved = ResolvedTrialArtifacts(uuid4(), root / "trial", root, "codex")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        resolved = ResolvedTrialArtifacts(
+            uuid4(),
+            PurePosixPath("trial"),
+            PurePosixPath("."),
+            "codex",
+            StoredTree(storage, {entry.path: entry for entry in entries}),
+        )
+    monkeypatch.setattr(trial_artifacts, "MAX_ARTIFACT_BYTES", 1001)
+    preview = read_artifact(resolved, "agent/trajectory.json")
+    assert preview is not None and preview.truncated
+    download = open_artifact_download(resolved, "agent/trajectory.json")
+    assert download is not None
+    encoded = "".join(download.chunks).encode("utf-8")
+    assert preview.size_bytes == len(encoded)
+    assert len(preview.text.encode("utf-8")) <= 1001
+    assert preview.text == encoded[-1001:].decode("utf-8", errors="ignore")
+
+
+def test_combined_expansion_is_refused_before_rewriting(tmp_path, monkeypatch):
+    """Small source files cannot multiply long names into an oversized allocation."""
+    from ge_api.services import trial_artifacts
+
+    name = "x" * 200
+    path = tmp_path / "trial/steps" / name / "agent/trajectory.json"
+    path.parent.mkdir(parents=True)
+    document = {"steps": [{"step_id": 1, "tool_calls": [{"tool_call_id": "a"}] * 50}]}
+    path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    monkeypatch.setattr(
+        trial_artifacts, "MAX_AUTHORITATIVE_BYTES", path.stat().st_size + 2000
+    )
+
+    def refuse_combination(*args, **kwargs):
+        """The growth guard must run before allocating rewritten references."""
+        raise AssertionError("oversized combination allocated")
+
+    monkeypatch.setattr(trial_artifacts, "combine_trajectories", refuse_combination)
+    assert read_sealed_trajectory(resolved) is None
+    assert open_artifact_download(resolved, "agent/trajectory.json") is None
+    assert (
+        open_artifact_download(resolved, f"steps/{name}/agent/trajectory.json")
+        is not None
+    )
+
+
+def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
+    """Download construction never eagerly serializes and scrubs the whole trace."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    for path in (tmp_path / "trial/steps").glob("*/agent/trajectory.json"):
+        document = json.loads(path.read_text())
+        document["steps"][0]["message"] = "visible " * 500
+        path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    calls = []
+
+    def observe_scrub(text):
+        """Record window sizes without changing the JSON fixture."""
+        calls.append(len(text))
+        return text
+
+    monkeypatch.setattr(trial_artifacts, "scrub", observe_scrub)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
+    download = open_artifact_download(resolved, "agent/trajectory.json")
+    assert download is not None
+    assert calls == []
+    parsed = json.loads("".join(download.chunks))
+    assert len(parsed["steps"]) == 2
+    assert len(calls) > 1
+    assert max(calls) <= 320
+
+
+def test_combined_encoded_observation_obeys_final_byte_budget(tmp_path, monkeypatch):
+    """Nested JSON escaping cannot exceed the final combined-document byte limit."""
+    from ge_api.services import trial_artifacts
+
+    path = tmp_path / "trial/steps/first/agent/trajectory.json"
+    path.parent.mkdir(parents=True)
+    observation = json.dumps(
+        {"results": [{"source_call_id": "a", "content": "🐬" * 400}]},
+        ensure_ascii=False,
+    )
+    path.write_text(
+        json.dumps(
+            {"steps": [{"step_id": 1, "observation": observation}]}, ensure_ascii=False
+        )
+    )
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    monkeypatch.setattr(
+        trial_artifacts, "MAX_AUTHORITATIVE_BYTES", path.stat().st_size * 2
+    )
+    assert read_sealed_trajectory(resolved) is None

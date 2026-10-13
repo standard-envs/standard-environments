@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import sys
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -18,17 +20,100 @@ from ge_core.harbor.trajectory_metrics import (
     combine_summaries,
     metric_number,
 )
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import FreshnessRequirement, ModelCatalog
 
 if TYPE_CHECKING:
     from ge_api.schemas import RetainedMetricsRead
 
 
-def canonical_model(value: str | None) -> str | None:
-    """Remove a routing prefix while preserving the provider's full model identity."""
-    if value is None:
+def _provider_prefix(provider: str | None) -> str | None:
+    """Resolve a provider ID or credential name to one registry model prefix."""
+    if not isinstance(provider, str):
         return None
-    return value.removeprefix("openrouter/")
+    direct = MODEL_PROVIDERS.get(provider)
+    if direct is not None:
+        return direct.harbor_model_prefix
+    prefixes = {
+        entry.harbor_model_prefix
+        for entry in MODEL_PROVIDERS.values()
+        if entry.credential_provider.value == provider
+        or entry.harbor_model_prefix == provider
+    }
+    return next(iter(prefixes)) if len(prefixes) == 1 else None
+
+
+def canonical_model(value: object, provider: str | None = None) -> str | None:
+    """Keep routed identities exact and scope bare names by the provider registry."""
+    if not isinstance(value, str) or not value or len(value) > 211:
+        return None
+    name = value.removeprefix("openrouter/")
+    prefix = _provider_prefix(provider)
+    if "/" not in name and prefix is not None:
+        return f"{prefix}/{name}"
+    return name
+
+
+def _pricing_identity(
+    trajectory: Mapping[str, Any], model: str | None, provider: str | None
+) -> tuple[str | None, str | None]:
+    """Ignore malformed optional identity and retain explicit provider evidence."""
+    name = trajectory.get("model_name")
+    name = (
+        name
+        if canonical_model(name) is not None
+        else model
+        if canonical_model(model) is not None
+        else None
+    )
+    observed = trajectory.get("model_provider")
+    selected = observed if isinstance(observed, str) else provider
+    selected = selected if isinstance(selected, str) and len(selected) <= 200 else None
+    return name, selected
+
+
+def _token_cost(
+    metrics: Mapping[str, Any], rates: tuple[Any, Any, Any, Any] | None
+) -> Decimal | None:
+    """Price known token attribution, leaving rejected inputs for harness fallback."""
+    prompt = metric_number(metrics.get("total_prompt_tokens"), count=True)
+    completion = metric_number(metrics.get("total_completion_tokens"), count=True)
+    if rates is None or prompt is None or completion is None:
+        return None
+    input_rate, output_rate, cache_rate, write_rate = rates
+    input_rate, output_rate = Decimal(str(input_rate)), Decimal(str(output_rate))
+    cache = metric_number(metrics.get("total_cached_tokens"), count=True)
+    if (
+        cache is None
+        and cache_rate is not None
+        and Decimal(str(cache_rate)) != input_rate
+    ):
+        return None
+    cache = cache or 0
+    extra = metrics.get("extra")
+    if isinstance(extra, Mapping) and extra.get("cache_write_input_tokens_incomplete"):
+        return None
+    write = (
+        metric_number(
+            extra.get("total_cache_write_input_tokens")
+            if "total_cache_write_input_tokens" in extra
+            else extra.get("total_cache_creation_input_tokens"),
+            count=True,
+        )
+        if isinstance(extra, Mapping)
+        else None
+    ) or 0
+    if cache + write > prompt:
+        return None
+    amount = (
+        Decimal(prompt - cache - write) * input_rate
+        + Decimal(cache)
+        * (Decimal(str(cache_rate)) if cache_rate is not None else input_rate)
+        + Decimal(write)
+        * (Decimal(str(write_rate)) if write_rate is not None else input_rate)
+        + Decimal(completion) * output_rate
+    )
+    return amount if amount.is_finite() and amount >= 0 else None
 
 
 async def estimate_retained_cost(
@@ -62,6 +147,14 @@ async def estimate_retained_cost(
         )
     )
     route = await session.get(JobGatewayRoute, job_id)
+    if not isinstance(provider, str):
+        provider = None
+    if provider is None:
+        route_provider = getattr(route, "provider", None)
+        provider = str(route_provider) if route_provider is not None else None
+    if provider is None and isinstance(model, str):
+        prefix = model.partition("/")[0]
+        provider = prefix if _provider_prefix(prefix) is not None else None
     prices: dict[str, tuple[Any, Any, Any, Any]] = {}
     current_sources: dict[str, dict[str, Any]] = {}
     observed = {target.price_observed_at.isoformat() for target in targets}
@@ -89,13 +182,10 @@ async def estimate_retained_cost(
         )
         for name in (route.model, route.deployment_alias, route.upstream_model):
             if name is not None:
-                prices[canonical_model(name) or name] = price
+                prices[canonical_model(name, provider) or name] = price
     if catalogs is not None:
         requested = {
-            (
-                trajectory.get("model_name") or model,
-                trajectory.get("model_provider") or provider,
-            )
+            _pricing_identity(trajectory, model, provider)
             for trajectory in result.get("trajectories", [])
             if metric_number(
                 trajectory.get("metrics", {}).get("total_prompt_tokens"), count=True
@@ -116,7 +206,7 @@ async def estimate_retained_cost(
             ),
             key=lambda value: (value[0], value[1] or ""),
         ):
-            selected = canonical_model(name) or name
+            selected = canonical_model(name, recorded_provider) or name
             if selected in prices:
                 continue
             prefix = name.partition("/")[0]
@@ -156,7 +246,7 @@ async def estimate_retained_cost(
                 entry
                 for entry in catalog.models
                 if entry.price is not None
-                and canonical_model(entry.harbor_model_name) == selected
+                and canonical_model(entry.harbor_model_name, provider_id) == selected
             ]
             if len(matching) != 1:
                 continue
@@ -197,48 +287,17 @@ async def estimate_retained_cost(
         if measured is not None:
             costs.append(Decimal(str(measured)))
             continue
-        selected_key = canonical_model(trajectory.get("model_name") or model)
+        name, recorded_provider = _pricing_identity(trajectory, model, provider)
+        selected_key = canonical_model(name, recorded_provider)
         # A different recorded model cannot borrow the trial model's frozen rate.
         # test_unknown_model_pricing_cannot_borrow_another_models_rate pins this.
         rates = prices.get(selected_key or "")
-        prompt = metric_number(metrics.get("total_prompt_tokens"), count=True)
-        completion = metric_number(metrics.get("total_completion_tokens"), count=True)
-        if rates is None or prompt is None or completion is None:
+        amount = _token_cost(metrics, rates)
+        if amount is None:
             harness_estimate = metric_number(metrics.get("estimated_cost_usd"))
             if harness_estimate is not None:
                 costs.append(Decimal(str(harness_estimate)))
                 estimated = used_harness = True
-            continue
-        input_rate, output_rate, cache_rate, write_rate = rates
-        cache = metric_number(metrics.get("total_cached_tokens"), count=True) or 0
-        extra = metrics.get("extra")
-        if isinstance(extra, Mapping) and extra.get(
-            "cache_write_input_tokens_incomplete"
-        ):
-            continue
-        write = (
-            metric_number(
-                extra.get("total_cache_write_input_tokens")
-                if "total_cache_write_input_tokens" in extra
-                else extra.get("total_cache_creation_input_tokens"),
-                count=True,
-            )
-            if isinstance(extra, Mapping)
-            else None
-        )
-        write = write or 0
-        if cache + write > prompt:
-            continue
-        input_rate, output_rate = Decimal(str(input_rate)), Decimal(str(output_rate))
-        amount = (
-            Decimal(prompt - cache - write) * input_rate
-            + Decimal(cache)
-            * (Decimal(str(cache_rate)) if cache_rate is not None else input_rate)
-            + Decimal(write)
-            * (Decimal(str(write_rate)) if write_rate is not None else input_rate)
-            + Decimal(completion) * output_rate
-        )
-        if not amount.is_finite() or amount < 0:
             continue
         costs.append(amount)
         estimated = True
@@ -310,6 +369,36 @@ def _count_sum(expression: Any) -> Any:
     return sa.case((total <= MAX_METRIC_COUNT, sa.cast(total, sa.BigInteger)))
 
 
+def _retained_cost(expression: Any) -> Any:
+    """Validate bounded decimal text before numeric aggregation and float casts."""
+    numeric = sa.case(
+        (
+            sa.and_(
+                sa.func.length(expression) <= 640,
+                expression.op("~")(r"^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]{1,3})?$"),
+            ),
+            sa.cast(expression, sa.Numeric()),
+        )
+    )
+    return sa.case(
+        (
+            sa.and_(
+                numeric <= Decimal(str(sys.float_info.max)),
+                sa.or_(numeric == 0, numeric >= Decimal(str(math.ulp(0.0)))),
+            ),
+            numeric,
+        )
+    )
+
+
+def _cost_sum(expression: Any) -> Any:
+    """Sum decimal currency before rejecting totals outside the float range."""
+    total = sa.func.sum(expression)
+    return sa.case(
+        (total <= Decimal(str(sys.float_info.max)), sa.cast(total, sa.Float))
+    )
+
+
 def retained_metric_columns(eligible: Any) -> list[Any]:
     """Aggregate coverage from the agent trials supplying the round totals."""
     fields = (
@@ -326,23 +415,22 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         "known_cost_usd",
         "cost_usd_covered_trajectories",
     )
-    estimates = sa.cast(
-        eligible.c.retained_metrics["estimated_cost_usd"].astext, sa.Float
-    )
-    known_cost = sa.cast(eligible.c.retained_metrics["known_cost_usd"].astext, sa.Float)
+    estimates = _retained_cost(eligible.c.retained_metrics["estimated_cost_usd"].astext)
+    known_cost = _retained_cost(eligible.c.retained_metrics["known_cost_usd"].astext)
+    fallback_cost = _retained_cost(sa.cast(eligible.c.cost_usd, sa.Text))
     has_estimate = sa.func.count().filter(estimates.is_not(None)) > 0
+    estimated_total = _cost_sum(sa.func.coalesce(estimates, known_cost, fallback_cost))
+    known_total = _cost_sum(known_cost)
     expressions = {
         "estimated_cost_usd": sa.case(
             (
                 has_estimate,
-                sa.func.sum(
-                    sa.func.coalesce(estimates, known_cost, eligible.c.cost_usd)
-                ),
+                estimated_total,
             )
         ),
         "estimated_trajectories": sa.case(
             (
-                has_estimate,
+                sa.and_(has_estimate, estimated_total.is_not(None)),
                 _count_sum(
                     sa.case(
                         (
@@ -360,10 +448,29 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
                         ),
                     )
                 ),
-            )
+            ),
+            else_=0,
+        ),
+        "known_cost_usd": known_total,
+        "cost_usd_covered_trajectories": sa.case(
+            (
+                known_total.is_not(None),
+                _count_sum(
+                    sa.case(
+                        (
+                            known_cost.is_not(None),
+                            _retained_count(
+                                eligible.c.retained_metrics[
+                                    "cost_usd_covered_trajectories"
+                                ].astext
+                            ),
+                        )
+                    )
+                ),
+            ),
+            else_=0,
         ),
     }
-    numeric_type: sa.types.TypeEngine[Any] = sa.Float()
     counts = {
         field: _retained_count(eligible.c.retained_metrics[field].astext)
         for field in fields
@@ -388,13 +495,7 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
             (
                 expressions[field]
                 if field in expressions
-                else (
-                    sa.func.sum(
-                        sa.cast(eligible.c.retained_metrics[field].astext, numeric_type)
-                    )
-                    if field.endswith("usd")
-                    else _count_sum(counts[field])
-                )
+                else _count_sum(counts[field])
             ).label(f"retained_{field}")
             for field in fields
         ],
@@ -412,6 +513,15 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         (
             sa.or_(
                 sa.func.count(counts["total_trajectories"]) < sa.func.count(),
+                sa.func.coalesce(
+                    sa.func.bool_or(
+                        eligible.c.retained_metrics[
+                            "missing_trajectory_inventory"
+                        ].astext
+                        == "true"
+                    ),
+                    False,
+                ),
                 sa.func.sum(counts["total_trajectories"]) > MAX_METRIC_COUNT,
             )
         ).label("retained_missing_trajectory_inventory"),
