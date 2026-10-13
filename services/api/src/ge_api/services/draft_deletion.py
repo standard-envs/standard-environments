@@ -179,27 +179,22 @@ def _cleared(draft_id: UUID) -> dict[str, sa.ColumnElement[bool] | None]:
 
 async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDraft:
     """The owned draft, refused while in review, while a published version is not
-    private or held by someone else, or while a published run also ran other tasks."""
+    private or held by someone else, or while a published run also ran other tasks;
+    an accepted submission goes with a private draft, as a closed one does."""
     draft = await _owned(session, owner_id, draft_id)
     revisions, published = _revisions(draft_id), _published(draft_id)
-    sealed = set(
-        await session.scalars(
-            sa.select(Submission.state).where(
+    in_review = await session.scalar(
+        sa.select(
+            sa.exists().where(
                 sa.or_(
                     Submission.draft_revision_id.in_(revisions),
                     Submission.task_id.in_(published),
                 ),
-                Submission.state.in_(SEALED_STATES),
+                Submission.state.in_(SEALED_STATES - {ReviewState.ACCEPTED}),
             )
         )
     )
-    # Accepted is final, so its refusal names no step the owner could take.
-    if ReviewState.ACCEPTED in sealed:
-        raise DraftDeletionRefused(
-            f"draft {draft.org}/{draft.name} has an accepted submission; "
-            "an accepted submission keeps its draft as the record"
-        )
-    if sealed:
+    if in_review:
         raise DraftDeletionRefused(
             f"draft {draft.org}/{draft.name} has a submission in review; "
             "withdraw it or wait for the review first"

@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     GateHistoryTrial,
     Job,
     JobSubmission,
+    Review,
     Submission,
     Task,
     TaskDraft,
@@ -35,7 +36,7 @@ from ge_api.services import draft_deletion, owned_run_deletion
 from ge_api.services.task_deletion import remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
-from ge_core.models.review import ReviewState
+from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -194,26 +195,41 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     )
 
 
-async def test_an_accepted_submission_keeps_its_draft_and_says_so(
+async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
     client, session, users, bundle_storage
 ) -> None:
-    """Review (Gitar): accepted is final, so the refusal names no wait or withdrawal."""
+    """An accepted submission whose version stayed private goes with its draft, its
+    reviews and that version; only a non-private version holds the draft."""
     _, revision = await _draft(session, bundle_storage)
-    session.add(
-        Submission(
-            draft_revision_id=revision.revision_id,
-            contributor_id=OWNER,
-            state=ReviewState.ACCEPTED,
-            assigned_reviewer_id=users["reviewer"],
-        )
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
     )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
     await session.commit()
 
-    refused = await _preview(client, revision.draft_id)
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
 
-    assert refused.status_code == 409
-    assert "accepted" in refused.json()["detail"]
-    assert "wait" not in refused.json()["detail"]
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(
+        session, Submission, Submission.submission_id == submission.submission_id
+    )
+    assert await _gone(session, Review, Review.review_id == review.review_id)
+    assert await _gone(session, Task, Task.task_id == published.task_id)
+    assert await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
 
 
 async def test_a_private_version_published_from_the_draft_goes_with_it(

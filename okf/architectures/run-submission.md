@@ -1169,7 +1169,8 @@ With no run left, one transaction removes, children first:
 11. its revisions.
 
 **Refusals** (409):
-- a submission in review (submitted, in review, changes requested or accepted);
+- a submission in review (submitted, in review or changes requested); an accepted or
+  closed submission goes with a private draft, its reviews by cascade;
 - a published version that is not private;
 - a published version some other reference still holds (`_blockers` with the tables
   this delete clears, plus `_others`);

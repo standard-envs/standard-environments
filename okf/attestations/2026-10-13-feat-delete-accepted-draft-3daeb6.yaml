@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-delete-accepted-draft"
+  at: "2026-10-13T13:33:36Z"
+  kind: reread
+  status: pass
+  method: "Accepted drafts (2026-10-13): read the draft delete Refusals list against draft_deletion._admit (open states only: SEALED_STATES minus ACCEPTED) and _remove (all submissions of the draft's revisions and published versions, reviews by cascade); test_draft_delete_api.py's 20 tests pass, including the accepted-private case and the shared-version refusal. The rest of the note was not re-read."
+  details: "An accepted submission no longer holds a private draft: it goes with the draft and its reviews; open submissions and non-private versions still refuse."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-delete-accepted-draft"
+  at: "2026-10-13T13:33:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md's draft delete Refusals list no longer names accepted submissions; run deletion and its worker paths are unchanged. Searched this note's body for accepted, submission and draft delete: none of its sentences describe draft delete refusals. Not re-read otherwise."
+  details: "Attestation only: an accepted submission no longer holds a private draft's delete; no claim in this note changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-delete-accepted-draft"
+  at: "2026-10-13T13:33:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md's draft delete Refusals list no longer names accepted submissions; run deletion and its worker paths are unchanged. Searched this note's body for accepted, submission and draft delete: none of its sentences describe draft delete refusals. Not re-read otherwise."
+  details: "Attestation only: an accepted submission no longer holds a private draft's delete; no claim in this note changes."
