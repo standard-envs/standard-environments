@@ -358,9 +358,9 @@ async def _remove(
         GateHistoryRung.history_id.in_(histories)
     )
     for statement in (
-        # Review note (PR 892): a closed (rejected or withdrawn) submission goes with its
-        # draft and its reviews by cascade, as the plan's Q2 settled; only an open one
-        # refuses the delete, in `_admit`.
+        # Review note (PR 892): a closed (rejected or withdrawn) submission goes with
+        # its draft and its reviews by cascade, as the plan's Q2 settled; only an open
+        # one refuses the delete, in `_admit`.
         sa.delete(Submission).where(
             sa.or_(
                 Submission.draft_revision_id.in_(revisions),
