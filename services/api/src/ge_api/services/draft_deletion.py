@@ -203,8 +203,11 @@ async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDr
             f"draft {draft.org}/{draft.name} has a submission in review; "
             "withdraw it or wait for the review first"
         )
+    # Read fresh: a visibility change committed since the first read must refuse.
     for task in await session.scalars(
-        sa.select(Task).where(Task.task_id.in_(published))
+        sa.select(Task)
+        .where(Task.task_id.in_(published))
+        .execution_options(populate_existing=True)
     ):
         label = f"{task.org}/{task.name} v{task.version}"
         if task.visibility not in DELETABLE:
@@ -305,6 +308,15 @@ async def delete_draft(
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
+    published = list(
+        await session.scalars(
+            sa.select(Task).where(Task.task_id.in_(_published(draft_id)))
+        )
+    )
+    # Version locks before the draft row, the order a version save takes them in.
+    await lock_versions(
+        session, [(task.org, task.name, task.task_id) for task in published]
+    )
     try:
         draft = await _admit(session, owner_id, draft_id)
     except DraftDeletionNotFound:
@@ -312,22 +324,13 @@ async def delete_draft(
         # A draft another confirm deleted meanwhile is gone, not kept.
         gone = await session.get(TaskDraft, draft_id) is None
         return DraftDeletionResult(deleted, failed, 0, "deleted" if gone else "kept")
+    # Counted under the locks, so a run or gate launched before them keeps the draft.
     remaining = len(await _open_jobs(session, draft_id)) + await _live_gates(
         session, draft_id
     )
     if remaining:
         await session.commit()
         return DraftDeletionResult(deleted, failed, remaining, "kept")
-    published = list(
-        await session.scalars(
-            sa.select(Task).where(Task.task_id.in_(_published(draft_id)))
-        )
-    )
-    await lock_versions(
-        session, [(task.org, task.name, task.task_id) for task in published]
-    )
-    # Checked again under the locks, so nothing lands between this check and the commit.
-    draft = await _admit(session, owner_id, draft_id)
     try:
         await _remove(session, draft, published)
         await session.commit()

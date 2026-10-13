@@ -31,7 +31,8 @@ from ge_api.db.tables import (
     Trial,
     ValidityGateRun,
 )
-from ge_api.services import owned_run_deletion
+from ge_api.services import draft_deletion, owned_run_deletion
+from ge_api.services.task_deletion import remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
@@ -507,3 +508,160 @@ async def test_revisions_still_refuse_an_update(session, users, bundle_storage) 
             .values(sequence=9)
         )
     await session.rollback()
+
+
+async def _published_private(session, revision: DraftRevision) -> Task:
+    """A private version published from *revision*, owned by the draft's owner."""
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    await session.commit()
+    return published
+
+
+def _before_the_locks(monkeypatch, land) -> None:
+    """Runs *land* just before the confirm takes its version locks, standing in for
+    another request that commits in that window."""
+    lock = draft_deletion.lock_versions
+
+    async def landing_first(session, versions):
+        """Apply the concurrent change, then lock as the confirm does."""
+        await land(session)
+        await lock(session, versions)
+
+    monkeypatch.setattr(draft_deletion, "lock_versions", landing_first)
+
+
+async def test_a_run_launched_before_the_locks_keeps_the_draft(
+    client, session, users, bundle_storage, monkeypatch
+) -> None:
+    """Review (Codex): remaining work is counted under the locks, not before them."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await _published_private(session, revision)
+    preview = await _preview(client, revision.draft_id)
+
+    async def launch(session) -> None:
+        """A run of the published version, committed by another request."""
+        session.add(
+            JobSubmission(
+                kind="harbor_run",
+                submitted_by=OWNER,
+                status=RunStatus.RUNNING,
+                task_id=published.task_id,
+                harbor_job_config={},
+            )
+        )
+        await session.flush()
+
+    _before_the_locks(monkeypatch, launch)
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert (confirm.json()["outcome"], confirm.json()["remaining"]) == ("kept", 1)
+
+
+async def test_a_version_shared_before_the_locks_refuses(
+    client, session, users, bundle_storage, monkeypatch
+) -> None:
+    """Review (Codex): the check under the locks reads visibility fresh, not cached."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await _published_private(session, revision)
+    preview = await _preview(client, revision.draft_id)
+
+    async def share(session) -> None:
+        """The owner shares the version from another tab."""
+        # Not synchronized, so the cached row stays stale as another commit leaves it.
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == published.task_id)
+            .values(visibility=TaskVisibility.SHARED)
+            .execution_options(synchronize_session=False)
+        )
+
+    _before_the_locks(monkeypatch, share)
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 409
+    assert "only a private version is deleted" in confirm.json()["detail"]
+
+
+async def test_deleting_middle_versions_keeps_the_surviving_chain(
+    client, session, users, bundle_storage
+) -> None:
+    """Review (Codex): v2 and v3 go, so v1 must point at v4, in either order."""
+    _, revision = await _draft(session, bundle_storage)
+    later = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=revision.draft_id,
+        parent_revision_id=revision.revision_id,
+        sequence=revision.sequence + 1,
+        manifest_digest="sha256:" + uuid4().hex * 2,
+        harbor_digest="sha256:" + uuid4().hex * 2,
+        created_by=OWNER,
+    )
+    session.add(later)
+    await session.flush()
+    name = f"chain-{uuid4().hex[:8]}"
+
+    def version(number: int, source: DraftRevision | None) -> Task:
+        """Version *number* of one task, published from *source* when it is set."""
+        return Task(
+            org=OWNER,
+            name=name,
+            version=number,
+            digest=source.harbor_digest if source else "sha256:" + uuid4().hex * 2,
+            archive_digest=(
+                source.manifest_digest if source else "sha256:" + uuid4().hex * 2
+            ),
+            source_draft_revision_id=source.revision_id if source else None,
+            contributor_id=OWNER,
+            title="chain",
+            domain="office",
+            visibility=TaskVisibility.PRIVATE,
+        )
+
+    v1, v4 = version(1, None), version(4, None)
+    v3, v2 = version(3, later), version(2, revision)
+    for row in (v1, v4, v3, v2):
+        session.add(row)
+        await session.flush()
+    v1.superseded_by_task_id, v2.superseded_by_task_id = v2.task_id, v3.task_id
+    v3.superseded_by_task_id = v4.task_id
+    await session.commit()
+    v1_id, v4_id = v1.task_id, v4.task_id
+
+    # The newer one first, which once rewired v1 to the deleted v3 from v2's cache.
+    await remove_version(session, v3)
+    await remove_version(session, v2)
+    await session.flush()
+
+    session.expire_all()
+    assert (
+        await session.scalar(
+            sa.select(Task.superseded_by_task_id).where(Task.task_id == v1_id)
+        )
+        == v4_id
+    )
+
+
+async def test_a_published_version_someone_else_ran_holds_the_draft(
+    client, session, users, bundle_storage
+) -> None:
+    """Review: another person's run of a private published version refuses it."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await _published_private(session, revision)
+    session.add(
+        JobSubmission(
+            kind="harbor_run",
+            submitted_by=STRANGER,
+            status=RunStatus.SUCCEEDED,
+            task_id=published.task_id,
+            harbor_job_config={},
+        )
+    )
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "still used by" in refused.json()["detail"]
+    assert not await _gone(session, Task, Task.task_id == published.task_id)

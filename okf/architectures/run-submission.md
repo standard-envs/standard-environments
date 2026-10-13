@@ -1187,7 +1187,7 @@ With no run left, one transaction removes, children first:
   except inside a transaction that ran `set_config('ge.draft_delete', 'on', true)`,
   which only `draft_deletion._remove` does.
 
-The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py`.
+The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py`.
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 

@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Attestation only (draft delete, 2026-10-12): authoring.py reads the sealed review states from ge_core's SEALED_STATES instead of an inline list (same four states). Searched the body for submitted, in review, review state and editable; no claim names them. Not re-read otherwise."
   details: "Attestation only: authoring.py's sealed-state list moves to ge_core; no claim here changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-delete-draft"
+  at: "2026-10-13T00:42:34Z"
+  kind: reread
+  status: pass
+  method: "Draft delete review round 3 (2026-10-12): re-read the 'Deleting a draft' section against delete_draft (lock_versions, then _admit with populate_existing, then the remaining count) and test_draft_delete_api.py's 20 tests. The rest of the note was not re-read."
+  details: "Draft delete locks versions before the draft row and counts live work under the locks."

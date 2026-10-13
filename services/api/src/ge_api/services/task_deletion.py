@@ -348,6 +348,9 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
     # The predecessor now points past this version, so one version stays current.
+    # Review note (PR 892): the session synchronizes this update into cached rows, so
+    # removing several versions newest-first still reads each successor as rewired
+    # (test_deleting_middle_versions_keeps_the_surviving_chain).
     await session.execute(
         sa.update(Task)
         .where(Task.superseded_by_task_id == task_id)
