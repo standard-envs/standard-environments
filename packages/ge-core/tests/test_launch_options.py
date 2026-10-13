@@ -249,3 +249,19 @@ def test_a_dangerously_named_option_is_never_user_facing() -> None:
     names = {option.name for option in user_facing_launch_options("codex")}
 
     assert "dangerously_bypass_hook_trust" not in names
+
+
+def test_a_plain_options_model_field_is_user_facing() -> None:
+    """Harbor 0.24 fields an adapter reads itself (pi `max_turns`) are offered too."""
+    options = {o.name: o for o in user_facing_launch_options("pi")}
+
+    assert options["max_turns"].kind == "int"
+    assert options["max_turns"].source == "agent_option"
+
+
+def test_a_kwarg_the_compaction_row_fills_stays_platform_owned() -> None:
+    """terminus-2's summarization threshold is set by its compaction row, not users."""
+    names = {o.name for o in user_facing_launch_options("terminus-2")}
+
+    assert "max_turns" in names
+    assert "proactive_summarization_threshold" not in names

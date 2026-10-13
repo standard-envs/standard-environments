@@ -492,7 +492,7 @@ export interface LaunchOption {
   readonly kind: "str" | "int" | "bool" | "enum";
   readonly choices: readonly string[];
   readonly default?: LaunchOptionValue;
-  readonly source: "cli_flag" | "env_var";
+  readonly source: "cli_flag" | "env_var" | "agent_option";
   /** Set when the choices come from the picked catalog model (`efforts`). */
   readonly catalogField?: string;
   /** A tiered model runs only with a value (agy's base takes `--effort`). */

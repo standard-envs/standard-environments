@@ -401,7 +401,7 @@ const launchOptionWireSchema = z.object({
   kind: z.enum(["str", "int", "bool", "enum"]),
   choices: z.array(z.string()).default([]),
   default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
-  source: z.enum(["cli_flag", "env_var"]),
+  source: z.enum(["cli_flag", "env_var", "agent_option"]),
   catalog_field: z.string().nullable().optional(),
   gateway_providers: z.array(z.string()).default([]),
   required: z.boolean().optional(),

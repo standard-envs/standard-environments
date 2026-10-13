@@ -49,7 +49,8 @@ class LaunchOption:
     kind: LaunchOptionKind
     choices: tuple[str, ...] = ()
     default: Scalar | None = None
-    source: Literal["cli_flag", "env_var"] = "cli_flag"
+    #: `agent_option`: an `options_model` field the adapter reads itself.
+    source: Literal["cli_flag", "env_var", "agent_option"] = "cli_flag"
     #: Set when the provider row binds the option to a catalog field (`efforts`).
     catalog_field: str | None = None
     #: The row runs a tiered model only with a value (agy's base takes `--effort`).
@@ -141,8 +142,8 @@ def _scalar(value: Any) -> Scalar | None:
 
 
 def _option_from_field(name: str, field: Any) -> LaunchOption | None:
-    """A launch option for one ``Cli``/``Env``-annotated options-model field, or
-    ``None`` for a field that is not a scalar or carries neither annotation."""
+    """A launch option for one scalar options-model field (flag, env or one the
+    adapter reads itself), or ``None`` for a field that is not a scalar."""
     from harbor.agents.options import cli_annotation, env_annotation
 
     if cli_annotation(field) is not None:
@@ -150,7 +151,7 @@ def _option_from_field(name: str, field: Any) -> LaunchOption | None:
     elif env_annotation(field) is not None:
         source = "env_var"
     else:
-        return None
+        source = "agent_option"
     annotation = field.annotation
     if get_origin(annotation) in (Union, types.UnionType):
         members = [a for a in get_args(annotation) if a is not type(None)]
@@ -243,8 +244,17 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
 def user_facing_launch_options(
     harness: str, policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY
 ) -> tuple[LaunchOption, ...]:
-    """The options a caller may set: declared by the agent and admitted by policy."""
-    return tuple(o for o in launch_options_for(harness) if policy.admits(o))
+    """The options a caller may set: declared, admitted by policy, and not a kwarg
+    the agent's compaction setting fills (that one stays platform-owned)."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    owned = set(row.compaction.kwargs) if row and row.compaction else set()
+    return tuple(
+        o
+        for o in launch_options_for(harness)
+        if policy.admits(o) and o.name not in owned
+    )
 
 
 def spelled_scalar(value: Any) -> Any:

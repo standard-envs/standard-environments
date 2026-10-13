@@ -3164,7 +3164,7 @@ class LaunchOptionRead(BaseModel):
     kind: Literal["str", "int", "bool", "enum"]
     choices: list[str] = Field(default_factory=list)
     default: LaunchOptionValue | None = None
-    source: Literal["cli_flag", "env_var"]
+    source: Literal["cli_flag", "env_var", "agent_option"]
     #: Set when the choices come from the picked catalog model (`efforts`).
     catalog_field: str | None = None
     #: A tiered model runs only with a value; the catalog names no default for it.

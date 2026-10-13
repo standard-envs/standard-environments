@@ -367,15 +367,22 @@ GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `bbc54537`
 (fork branch `patched/v0.24.0`). What moved:
 
 - Agents declare their kwargs on an `options_model` (a pydantic model that forbids
-  extra keys) instead of `__init__` parameters. `launch_options` reads its fields
-  next to `CLI_FLAGS` / `ENV_VARS`, and harness-release digests and hermes'
-  `agent_settings` are looked up there. Built-in agents now refuse an unknown kwarg,
-  and Harbor no longer defaults reasoning effort to `high`. Newly user-facing at
-  0.24: claude-code `thinking_display`, goose `context_limit`, `max_tokens` and
-  `reasoning_effort`, hermes `max_turns`, pi `thinking` up to `max`, and the new
-  agents' step caps and effort. `LAUNCH_OPTION_POLICY` denies the `dangerously_`
-  prefix, so codex's new `dangerously_bypass_hook_trust` (hooks run without trust)
-  stays hidden as it was at 0.22.
+  extra keys) instead of `__init__` parameters. `launch_options` offers every scalar
+  field of it, next to `CLI_FLAGS` / `ENV_VARS`: fields compiled to a flag or env var,
+  and plain fields the adapter reads itself (source `agent_option`, principal's call
+  on 2026-10-13, Q12). A new option in a later Harbor is offered with no edit. Harness-
+  release digests and hermes' `agent_settings` are looked up there too. Built-in
+  agents now refuse an unknown kwarg, and Harbor no longer defaults reasoning effort
+  to `high`.
+- Newly user-facing at 0.24: 74 plain fields across 25 agents (pi and terminus-2
+  `max_turns`, effort on code-puppy, cursor-cli, gemini-cli, fx and terminus-2,
+  `disable_web_search` on seven agents, agy's `deny_web_fetch` / `deny_web_search`,
+  computer-1's window and safety settings, and others), plus claude-code
+  `thinking_display`, goose `context_limit`, `max_tokens` and `reasoning_effort`,
+  hermes `max_turns` and pi `thinking` up to `max`. Still hidden: the policy's denied
+  names, the `dangerously_` prefix (codex's new `dangerously_bypass_hook_trust` runs
+  hooks without trust), and any kwarg the agent's compaction row fills (terminus-2
+  `proactive_summarization_threshold`), which stays platform-owned.
 - claude-code's `reasoning_effort` no longer offers `ultracode` (upstream #3073):
   Claude Code never accepted it. Older runs recorded with it show no effort label.
 - Four new upstream agents have provider rows and live profiles: code-puppy

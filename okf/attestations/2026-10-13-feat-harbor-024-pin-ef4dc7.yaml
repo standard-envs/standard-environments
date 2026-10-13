@@ -82,3 +82,45 @@
   status: pass
   method: "Counted HARBOR_PINNED_NATIVE_AGENT_NAMES (45) and CUSTOM_AGENT_BINDINGS (12); test_roster_page_is_bounded_and_reports_the_unpaged_total asserts the sum."
   details: "Contract overview's roster total is 57 rows (45 native harnesses at 0.24 plus 12 direct policies)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:28Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against launch_options.py (_option_from_field, user_facing_launch_options), schemas.py, web client.ts and contracts/index.ts, and the 0.22-vs-0.24 option diff (74 added)."
+  details: "Launch options offer every scalar options_model field (source agent_option for plain fields), principal's Q12 call; compaction-row kwargs stay platform-owned; the roster contract names the new source value."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:28Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against launch_options.py (_option_from_field, user_facing_launch_options), schemas.py, web client.ts and contracts/index.ts, and the 0.22-vs-0.24 option diff (74 added)."
+  details: "Launch options offer every scalar options_model field (source agent_option for plain fields), principal's Q12 call; compaction-row kwargs stay platform-owned; the roster contract names the new source value."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
