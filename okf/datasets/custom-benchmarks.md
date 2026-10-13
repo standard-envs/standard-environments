@@ -310,8 +310,9 @@ A refused new-task save names its cause: a taken name, the org's refusal, or a
 It is also refused (422) when a
 file whose bytes differ from the base version's at that path holds what looks like a
 credential, by the upload credential check with no `allow` globs. Files inherited unchanged
-from the base, or for a fork draft from its parent, are not checked again; a new task's
-are all checked, which rests on the base having passed the check; a base indexed
+from the base, or for a fork draft from its parent, are not checked again, which rests on
+that version having passed the check; a new task inherits nothing, so all of its files are
+checked. A base indexed
 before the check existed, or by a path that runs none, carries its files as they were. The
 new version lands
 as `draft`: docker and gcpbatch run it with no review, while source-image builds,

@@ -6,7 +6,12 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import CustomBenchmarkTask, Task, TaskTaxonomyTerm
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    Submission,
+    Task,
+    TaskTaxonomyTerm,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -204,6 +209,12 @@ async def test_a_new_task_draft_saves_as_its_first_private_version(
     assert task.visibility is TaskVisibility.PRIVATE
     assert task.contributor_id == OWNER
     assert task.state is ReviewState.DRAFT
+    # Nothing on the review path: no submission was opened for the saved revision.
+    assert not await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Submission)
+        .where(Submission.draft_revision_id == task.source_draft_revision_id)
+    )
 
     # The draft now edits that task, so the next save is version 2.
     edited = await _write(client, created.json(), "instruction.md", "v2\n")

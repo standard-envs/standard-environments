@@ -68,3 +68,10 @@
   status: pass
   method: "Read the workbench sentence against ownDraft in workbench.tsx; the workbench test for someone else's draft fails before the change and passes after. The rest of the note was not re-read."
   details: "#920 review: Save version is disabled on another user's draft."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:26:31Z"
+  kind: reread
+  status: pass
+  method: "Read the credential-check sentence against private_versions._changed_files (base None inherits nothing, so every entry is checked); test_a_new_task_save_checks_every_file_it_holds covers it. The rest of the note was not re-read."
+  details: "#920 review: the note says a new task inherits nothing, so all its files are checked."
