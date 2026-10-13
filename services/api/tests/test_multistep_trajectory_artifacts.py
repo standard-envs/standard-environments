@@ -98,6 +98,29 @@ async def test_stored_step_artifacts_and_playback(tmp_path):
     _assert_playback(resolved)
 
 
+def test_combined_playback_preserves_serialized_observation_call_scope(tmp_path):
+    """Serialized results retain their encoding and match trajectory-scoped calls."""
+    _trial(tmp_path)
+    for name in ("first", "second"):
+        path = tmp_path / "trial/steps" / name / "agent/trajectory.json"
+        document = json.loads(path.read_text())
+        document["steps"][0]["observation"] = json.dumps(
+            document["steps"][0]["observation"]
+        )
+        path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    combined = read_sealed_trajectory(resolved)
+    assert combined is not None
+    for step, name in zip(combined["steps"], ("first", "second"), strict=True):
+        observation = step["observation"]
+        assert isinstance(observation, str)
+        result = json.loads(observation)["results"][0]
+        expected = f"steps/{name}:call-1"
+        assert result["source_call_id"] == expected
+        assert step["tool_calls"][0]["tool_call_id"] == expected
+        assert result["content"] == "ok"
+
+
 @pytest.mark.parametrize("stored", [False, True])
 async def test_mixed_inventory_keeps_original_root_artifact(tmp_path, stored):
     """Raw root evidence remains accessible beside synthetic step playback."""

@@ -118,6 +118,8 @@ as zero. Both task inspectors preserve these labels, and the hero inspector's
 known-cost summary marks missing runs as partial. Retained playback names each
 source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
+Trajectory timestamp extrema use reductions, so retained files with many timed
+steps remain renderable without exceeding JavaScript's function argument limit.
 When root and step trajectories coexist, `agent/root-trajectory.json` exposes the
 original root alongside the combined playback. Each artifact catalog enumerates
 agent trajectories once per request. Local and stored step inventories stop before

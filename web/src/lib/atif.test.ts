@@ -317,6 +317,18 @@ describe("timing and stalls", () => {
     expect(run.shape.stallThresholdMs).toBeNull();
     expect(run.shape.stallSteps).toEqual([]);
   });
+
+  it("derives large trajectories without passing every timestamp as an argument", () => {
+    const steps = Array.from({ length: 150_000 }, (_, i) => step({
+      step_id: i + 1,
+      timestamp: i === 149_999 ? "2026-10-12T12:00:00Z" : "2026-10-12T12:00:01Z",
+    }));
+    const run = deriveRun(trajectoryOf(steps));
+    expect(run.summary.stepCount).toBe(150_000);
+    expect(run.steps[0].elapsedMs).toBe(1_000);
+    expect(run.steps.at(-1)?.elapsedMs).toBe(0);
+    expect(run.summary.wallMs).toBe(1_000);
+  });
 });
 
 describe("completeness", () => {
