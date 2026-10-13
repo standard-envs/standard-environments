@@ -200,14 +200,21 @@ def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
 
 def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> str:
     """Prefer authoritative failures, then valid grades; missing grades remain ungraded."""
-    if trial is None or trial.get("attempt_outcome") == "failed" or trial.get("attempt_failure"):
+    if (
+        trial is None
+        or trial.get("attempt_outcome") == "failed"
+        or trial.get("attempt_failure")
+        or trial.get("exception_type")
+    ):
         return "failed"
+    # Ingestion clears the API exception for admitted graded/zero timeouts.
+    # A retained raw Harbor exception is not this projected field.
     rewards = trial.get("rewards") or []
     if any(reward.get("status") == "errored" for reward in rewards):
         return "failed"
     if any(reward.get("status") == "scored" and reward.get("value") is not None for reward in rewards):
         return "scored"
-    return "failed" if trial.get("exception_type") or job_status == "failed" else "ungraded"
+    return "failed" if job_status == "failed" else "ungraded"
 
 
 def job_executions(

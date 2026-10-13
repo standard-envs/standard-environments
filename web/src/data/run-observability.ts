@@ -82,7 +82,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
       const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
-      const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || trial.rewards.some((r) => r.status === "errored") || (!scored && (job.status === "failed" || Boolean(trial.exception_type)));
+      const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
       /** Read only explicit scored reward dimensions. */
       const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;

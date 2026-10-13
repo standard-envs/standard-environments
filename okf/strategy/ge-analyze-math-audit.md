@@ -49,3 +49,7 @@ API, separating execution lane from observed Harbor environment. Saved and index
 projections share field-difference tests; nested map ordering does not create a
 new cohort, while array order remains significant. The recorded cost and token
 arithmetic above is unchanged; these checks do not establish provider billing.
+
+Outcome parity uses the API's effective exception field: admitted timeout grades
+have that field cleared by ingestion. An uncleared exception excludes the execution
+from scored means while retaining its recorded reward and resource measurements.

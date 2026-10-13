@@ -689,6 +689,25 @@ def test_a_draft_run_in_a_job_selection_is_left_out_and_named():
     json.loads((Path(__file__).parent / "fixtures" / "execution_outcomes.json").read_text()),
     ids=lambda case: case["name"],
 )
-def test_indexed_outcome_contract(case):
+def test_indexed_outcome_contract(case, tmp_path):
     """Share execution classification cases with the indexed browser projection."""
     assert ra_fetch.outcome_of(case["trial"], case["job_status"]) == case["outcome"]
+
+    import ra_metrics
+
+    class Api:
+        """Return the API-projected outcome fixture."""
+
+        def json(self, path):
+            """Serve the selected retained trial."""
+            return {"trial_id": path.rsplit("/", 1)[-1], **case["trial"]}
+
+    entry = ra_fetch.job_executions(
+        Api(), {"job_id": "j", "task_id": "t", "status": case["job_status"], "trial_ids": [TRIAL_PASSED_ONCE]}, None
+    )[0]
+    folder = tmp_path / "raw/missing"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "AgentTimeoutError"}}))
+    saved = ra_metrics.execution(tmp_path, entry)
+    assert saved["outcome"] == case["outcome"]
+    assert saved["reward"] == case["trial"].get("reward")

@@ -4,3 +4,15 @@
   kind: reread
   status: pass
   method: "Read the arithmetic audit and configuration consumers; verified frozen-field cohort changes do not alter recorded resource values."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T02:02:03Z"
+  kind: reread
+  status: pass
+  method: "Read results ingestion effective_exception_type, timeout backfill, trial projection and outcome fixtures; confirmed graded timeouts clear the API field and raw artifacts preserve their original exceptions."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T02:02:03Z"
+  kind: reread
+  status: pass
+  method: "Read results ingestion effective_exception_type, timeout backfill, trial projection and outcome fixtures; confirmed graded timeouts clear the API field and raw artifacts preserve their original exceptions."

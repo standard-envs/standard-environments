@@ -396,3 +396,10 @@ while array order is retained. This projection is not the complete internal
 run-group fingerprint: unexposed context windows, compaction and credential or
 infrastructure identity are not inferred. The shared frozen-configuration fixture
 checks each exposed field on both projections, plus order-only equivalence.
+
+Execution status follows the projected trial exception, not raw Harbor exception
+metadata. Ingestion clears that field for admitted graded timeouts, including
+zero grades; an uncleared API exception means failed even if a reward is retained.
+Both projections keep the reward visible without counting that failed execution
+in scored aggregates. Shared cases cover admitted timeouts, legacy exceptions and
+raw retained artifacts that do not override the projected outcome.

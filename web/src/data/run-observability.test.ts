@@ -17,7 +17,7 @@ it("retains a graded timeout and distinguishes missing telemetry from measured z
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
     trial_ids: [TRIAL], status: "succeeded",
   } : {
-    trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: "AgentTimeoutError",
+    trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
     started_at: "2026-10-12T12:00:00Z", finished_at: "2026-10-12T12:01:00Z", cost_usd: null,
     n_input_tokens: 0, n_output_tokens: 0, reward: 0.5, attempt_outcome: null,
     rewards: [{ dimension: "reward", value: 0.5, status: "scored", error: null }],
@@ -168,6 +168,7 @@ it.each(outcomeCases)("shares the extractor outcome: $name", async (example) => 
     started_at: null, finished_at: null, cost_usd: null, ...example.trial }), { status: 200 })));
   const report = await fetchRunObservability("group", new AbortController().signal);
   expect(report.executions[0].outcome).toBe(example.outcome);
+  expect(report.executions[0].reward).toBe("reward" in example.trial ? example.trial.reward : null);
 });
 
 it("preserves retained configuration fields with trial-over-job-over-target precedence", async () => {

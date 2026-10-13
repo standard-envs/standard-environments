@@ -1,8 +1,8 @@
 [
   {
-    "name": "graded-timeout",
+    "name": "projected-graded-timeout",
     "trial": {
-      "exception_type": "AgentTimeoutError",
+      "exception_type": null,
       "reward": 0.5,
       "rewards": [
         {
@@ -144,5 +144,56 @@
     },
     "job_status": "failed",
     "outcome": "scored"
+  },
+  {
+    "name": "projected-zero-timeout",
+    "trial": {
+      "exception_type": null,
+      "reward": 0,
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "scored"
+  },
+  {
+    "name": "legacy-exception-with-grade",
+    "trial": {
+      "exception_type": "AgentExecutionError",
+      "reward": 0.5,
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "failed",
+    "outcome": "failed"
+  },
+  {
+    "name": "unrepaired-timeout-with-grade",
+    "trial": {
+      "exception_type": "AgentTimeoutError",
+      "reward": 0.5,
+      "rewards": [
+        {
+          "dimension": "reward",
+          "value": 0.5,
+          "status": "scored",
+          "error": null
+        }
+      ]
+    },
+    "job_status": "succeeded",
+    "outcome": "failed"
   }
 ]
