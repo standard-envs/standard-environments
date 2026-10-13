@@ -52,3 +52,10 @@
   status: pass
   method: "Compared base and current execute_gate using real make in empty isolated directories: both reject a missing Makefile before shared contracts; read the older-tree integration fixture and the clarified fallback paragraphs, not the rest of the notes."
   details: "Clarify existing local-Makefile prerequisite; no change to gate behavior."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T12:32:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the support-module reader selection sentence against _suites_naming and the new helpers.py/conftest.py regression; forcing support readers into runnable targets fails both cases. The remaining note was not re-read."
+  details: "Added regression coverage for existing owning-suite behavior; no production change."

@@ -177,3 +177,19 @@ def test_execute_gate_detects_real_contract_rules(
     monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
     gate.execute_gate(["okf/attestations/change.yaml"])
     assert commands == [["make", *expected]]
+
+
+@pytest.mark.parametrize("reader_name", ["helpers.py", "conftest.py"])
+def test_shared_file_reader_in_support_module_selects_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader_name: str
+) -> None:
+    """Support readers select their suite rather than a non-runnable helper file."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "services/worker/tests" / reader_name
+    reader.parent.mkdir(parents=True)
+    reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
+    assert gate.touched_surfaces(["scripts/build_image.py"]) == (
+        ["cli/tests/test_temp_folder_guard.py", "services/worker/tests"],
+        False,
+        [],
+    )
