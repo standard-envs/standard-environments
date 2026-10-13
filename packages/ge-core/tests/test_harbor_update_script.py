@@ -1125,3 +1125,69 @@ def test_a_pin_that_is_not_a_fork_commit_is_a_refusal_not_a_traceback(
 
     assert mod.main(["status"]) == 1
     assert "refused: harbor is pinned as harbor==0.24.0" in capsys.readouterr().err
+
+
+def test_a_rehearsal_asked_for_on_a_step_that_stops_is_still_recorded(
+    cli, world: World
+) -> None:
+    """`--no-push` must be saved before the step runs, since the step can stop."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork]) == 2
+
+    # Nothing was re-patched, so this step stops again before it finishes.
+    assert cli.main(["update", *fork, "--continue", "--no-push"]) != 0
+
+    assert cli.load_state(world.clone)["push"] is False
+
+
+def test_no_push_is_refused_once_the_refs_are_on_the_fork(cli, world: World) -> None:
+    """A pushed run can only go on to its pull request."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork]) == 2
+
+    def no_gh(**request: str) -> None:
+        """Stand in for a `gh pr create` that fails after the push."""
+        raise subprocess.CalledProcessError(1, ["gh", "pr", "create"])
+
+    cli.open_pull_request = lambda fork_url: no_gh
+    assert cli.main(["update", *fork, "--drop", "beta", "--reason", "x"]) == 1
+    assert cli.load_state(world.clone)["phase"] == "pushed"
+
+    assert cli.main(["update", *fork, "--continue", "--no-push"]) == 1
+
+    assert cli.load_state(world.clone)["phase"] == "pushed"
+
+
+def test_checkout_refuses_a_branch_that_is_ahead_of_the_fork(
+    world: World, tmp_path: Path
+) -> None:
+    """`merge --ff-only` succeeds on a branch already ahead; that is not the fork."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _git(checkout, "switch", "--quiet", "patched/v1.0.0")
+    _commit(checkout, "local only", z__txt="z\n")
+
+    with pytest.raises(mod.UpdateError, match="ahead"):
+        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+
+
+def test_an_open_pull_request_for_the_stack_is_not_opened_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run interrupted after `gh pr create` must be able to finish."""
+    mod = _load()
+    ran: list[list[str]] = []
+
+    def gh(command, *args, **kwargs):
+        """Answer `gh pr list` with an existing pull request; record everything."""
+        ran.append(list(command))
+        out = "https://github.com/o/r/pull/7\n" if "list" in command else ""
+        return subprocess.CompletedProcess(command, 0, stdout=out)
+
+    monkeypatch.setattr(subprocess, "run", gh)
+
+    mod.open_pull_request("https://github.com/o/r")(
+        base="patched/v1", head="sync/v1", title="t", body="b"
+    )
+
+    assert not any("create" in command for command in ran)

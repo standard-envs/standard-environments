@@ -580,7 +580,22 @@ def open_pull_request(fork_url: str) -> Callable[..., None]:
     repository = _GITHUB.sub("", fork_url).removesuffix(".git")
 
     def create(*, base: str, head: str, title: str, body: str) -> None:
-        """Open the pull request whose diff is exactly our patch stack."""
+        """Open the pull request whose diff is exactly our patch stack, unless a
+        run interrupted after opening it left one open already."""
+        listed = ["gh", "pr", "list", "--repo", repository, "--base", base]
+        listed += [
+            "--head",
+            head,
+            "--state",
+            "open",
+            "--json",
+            "url",
+            "--jq",
+            ".[].url",
+        ]
+        found = subprocess.run(listed, check=True, capture_output=True, text=True)
+        if found.stdout.strip():
+            return
         command = ["gh", "pr", "create", "--repo", repository, "--base", base]
         command += ["--head", head, "--title", title, "--body", body]
         subprocess.run(command, check=True)
@@ -727,6 +742,10 @@ def checkout(
     ):
         _out(path, "switch", "--quiet", branch)
         _out(path, "merge", "--quiet", "--ff-only", tracked)
+        if _out(path, "rev-parse", "HEAD") != _out(path, "rev-parse", tracked):
+            raise UpdateError(
+                f"{branch} is ahead of {tracked}; push or drop those commits"
+            )
     else:
         _out(path, "switch", "--quiet", "-c", branch, "--track", tracked)
     sync(path)
@@ -739,6 +758,16 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
     if args.abort:
         abort(fork)
         return 0
+    running = load_state(fork)
+    if running is not None and args.no_push:
+        if running["phase"] == "pushed":
+            raise UpdateError(
+                "the refs are already on the fork; run `update --continue` to "
+                "open the pull request"
+            )
+        # Saved before the step runs: the step itself can stop on a conflict.
+        running["push"] = False
+        _save(fork, running)
     if args.drop:
         if not args.reason:
             raise UpdateError("--drop needs --reason")
@@ -764,12 +793,7 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
             )
             return 0
         advance(fork)
-    state = _require_state(fork)
-    if args.no_push and state.get("push", True):
-        # A rehearsal asked for at any step binds every later step of the run.
-        state["push"] = False
-        _save(fork, state)
-    push = state.get("push", True)
+    push = _require_state(fork).get("push", True)
     state = finish(fork, push=push, gate=run_gate, open_pr=open_pull_request(fork_url))
     outcome = "pushed" if push else "ready, unpushed"
     print(f"sync/{state['name']} is {outcome}.")
