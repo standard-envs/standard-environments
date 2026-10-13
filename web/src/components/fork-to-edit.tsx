@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { openTaskDraft } from "@/data/authoring-client";
@@ -20,6 +20,7 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
   const mounted = useMountedRef();
   // A fork that succeeded is kept, so retrying a failed draft open forks no second copy.
   const copyId = useRef<string | null>(null);
+  const [forked, setForked] = useState(false);
   const fork = useMutation({
     mutationFn: async () => {
       if (copyId.current === null) {
@@ -27,6 +28,7 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
         const copy = forks[0];
         if (!copy) throw new Error("The fork returned no task");
         copyId.current = copy.id;
+        setForked(true);
       }
       return openTaskDraft(copyId.current);
     },
@@ -52,7 +54,8 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
       </Button>
       {fork.error ? (
         <span role="alert" className="text-xs text-err">
-          Fork failed: {fork.error.message}
+          {forked ? "Forked, but its draft did not open" : "Fork failed"}:{" "}
+          {fork.error.message}
         </span>
       ) : null}
     </>

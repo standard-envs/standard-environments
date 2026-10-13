@@ -453,7 +453,9 @@ describe("DraftWorkbench saving a private fork", () => {
 
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
     fireEvent.click(await screen.findByRole("button", { name: "Fork to edit" }));
-    expect(await screen.findByText(/Fork failed: draft unavailable/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Forked, but its draft did not open: draft unavailable/),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
 
     await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`));
