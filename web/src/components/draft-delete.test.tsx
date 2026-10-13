@@ -122,3 +122,23 @@ it("offers no menu to someone who cannot write", () => {
     `/tasks/drafts/${DRAFT.draftId}`,
   );
 });
+
+it.each([
+  ["a refused confirm", 409, "the draft changed; preview again"],
+  ["a draft deleted from another tab", 404, "no draft of yours to delete"],
+])("rereads the lists after %s, since its runs may already be gone", async (_, status, detail) => {
+  vi.spyOn(authoringApi, "previewDraftDeletion").mockResolvedValueOnce(preview());
+  vi.spyOn(authoringApi, "deleteDraft").mockRejectedValueOnce(
+    new authoringApi.AuthoringRequestError(detail, status),
+  );
+  const user = userEvent.setup();
+  const { reread } = renderCard();
+
+  await openDelete(user);
+  await user.click(await screen.findByRole("button", { name: "Delete draft" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  // Review: a confirm purges runs before it re-admits the draft, so even a refusal changed them.
+  expect(reread).toHaveBeenCalledWith({ queryKey: ["drafts"] });
+  expect(reread).toHaveBeenCalledWith({ queryKey: ["runs"] });
+});

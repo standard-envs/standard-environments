@@ -16,24 +16,7 @@ import { rereadAfterDelete } from "@/data/delete-reread";
 import { queryKeys } from "@/data/hooks";
 import { formatRelative } from "@/lib/utils";
 
-/** The message a failed call carries, or *fallback*. */
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-/** "1 run" or "N runs". */
-function runs(count: number): string {
-  return `${count} run${count === 1 ? "" : "s"}`;
-}
-
-/** What one round left behind, said so the next step is clear. */
-function remainingNote(asked: DraftDeletionPreview, remaining: number, failed: number): string {
-  const head = `${runs(remaining)} still to remove; the draft stays until then. `;
-  if (failed > 0) return `${head}${runs(failed)} failed to delete; Delete again to retry.`;
-  if (asked.later > 0) return `${head}Delete again now for the next batch.`;
-  if (asked.still_running > 0) return `${head}Delete again once they finish.`;
-  return `${head}Some are held back by another user's run, a share, an analysis or a public score.`;
-}
+import { errorText, remainingNote, runs } from "./delete-notes";
 
 /** Preview, confirm and follow-up note for deleting one draft with everything only it holds. */
 export function useDraftDeletion(draftId: string) {
@@ -72,7 +55,12 @@ export function useDraftDeletion(draftId: string) {
       } else {
         setNote(
           result.remaining > 0
-            ? remainingNote(asked, result.remaining, result.failed_job_ids.length)
+            ? remainingNote(
+                asked,
+                result.remaining,
+                result.failed_job_ids.length,
+                "the draft stays until then",
+              )
             : "The draft changed meanwhile and was kept; Delete again to preview it afresh.",
         );
       }
@@ -81,6 +69,8 @@ export function useDraftDeletion(draftId: string) {
       // The confirm spends its preview token, so a refused one needs a fresh preview.
       setPreview(null);
       setError(errorText(failure, "Delete failed"));
+      // Runs are purged before the draft is admitted again, so even a refusal changed them.
+      await rereadAfterDelete(queryClient);
     } finally {
       setBusy(false);
     }

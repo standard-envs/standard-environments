@@ -13,30 +13,12 @@ import {
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { rereadAfterDelete } from "@/data/delete-reread";
 
+import { errorText, remainingNote } from "./delete-notes";
+
 /** Whether the delete API takes this benchmark from this caller: their own private one,
     or any one for an admin, as `benchmark_deletion.can_delete` decides for the owner. */
 export function canDeleteBenchmark(benchmark: CustomBenchmark, isAdmin: boolean): boolean {
   return benchmark.visibility === "private" || isAdmin;
-}
-
-/** The message a failed call carries, or *fallback*. */
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-/** What one round left behind, said so the next step is clear. */
-function remainingNote(
-  asked: BenchmarkDeletionPreview,
-  remaining: number,
-  failed: number,
-): string {
-  /** "1 run" or "N runs". */
-  const runs = (count: number) => `${count} run${count === 1 ? "" : "s"}`;
-  const head = `${runs(remaining)} still to remove; the benchmark is archived until then. `;
-  if (failed > 0) return `${head}${runs(failed)} failed to delete; Delete again to retry.`;
-  if (asked.later > 0) return `${head}Delete again now for the next batch.`;
-  if (asked.still_running > 0) return `${head}Delete again once they finish.`;
-  return `${head}Some are held back by another user's run, a share, an analysis or a public score.`;
 }
 
 /** Preview, confirm and follow-up note for deleting one custom benchmark with its runs;
@@ -89,7 +71,12 @@ export function useBenchmarkDeletion(
       const left =
         result.outcome === "kept"
           ? "Its runs were deleted, but the benchmark changed meanwhile and was kept."
-          : remainingNote(asked, result.remaining, result.failed_job_ids.length);
+          : remainingNote(
+              asked,
+              result.remaining,
+              result.failed_job_ids.length,
+              "the benchmark is archived until then",
+            );
       setNote(left);
       await reread();
       // Only an archived benchmark can be deleted again; a kept one changed under the delete.
