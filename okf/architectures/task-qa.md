@@ -146,7 +146,10 @@ for the native interrupt before failing the stalled turn. Evidence reads release
 the session lock during storage I/O and check the lease and Stop state again
 before returning. Refreshed credentials are retained on idle and error exits.
 Command setup, restoration, streaming and checkpoint publication have named helpers;
-the session loop retains ownership of cancellation and cleanup. A native stdout
+turn dispatch owns its watcher cancellation, failure recovery retains partial
+evidence, and the session loop owns final resource cleanup. Detached tool replies
+retrieve their exceptions and report only the exception type as a transport error;
+expected cancellation stays quiet. A native stdout
 disconnect raises through failure cleanup, which retains available traces and
 records the failed turn before the generation exits. Failed events retain scrubbed
 error details; history, exports and the transcript project the reason alongside

@@ -284,3 +284,101 @@ async def test_native_stdout_disconnect_fails_active_turn_promptly(tmp_path):
         assert harness.turn_id is None
     finally:
         await harness.close()
+
+
+async def test_detached_tool_write_failure_is_observed_and_sanitized(
+    tmp_path, monkeypatch
+):
+    """A failed detached reply reports its type without leaking exception text."""
+    import gc
+    from types import SimpleNamespace
+
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    unhandled = []
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    failed = asyncio.Event()
+    reader = asyncio.StreamReader()
+
+    async def tool(name, arguments):
+        """Resolve the real tool task so its reply attempts the broken write."""
+        return {"evidence": "retained"}
+
+    async def broken_write(message):
+        """Model stdin closing after the evidence operation has completed."""
+        failed.set()
+        raise BrokenPipeError("private-provider-token-must-not-be-logged")
+
+    harness = CodexConversation([], tool, cwd=str(tmp_path))
+    harness.process = SimpleNamespace(stdout=reader)
+    monkeypatch.setattr(harness, "_write", broken_write)
+    reader.feed_data(
+        (
+            json.dumps(
+                {
+                    "id": 101,
+                    "method": "item/tool/call",
+                    "params": {"tool": "ge", "arguments": {}},
+                }
+            )
+            + "\n"
+        ).encode()
+    )
+    active = asyncio.create_task(harness._read())
+    try:
+        await asyncio.wait_for(failed.wait(), 1)
+        reader.feed_eof()
+        await active
+        await asyncio.sleep(0)
+        gc.collect()
+        await asyncio.sleep(0)
+        events = []
+        while not harness.events.empty():
+            events.append(harness.events.get_nowait())
+        assert unhandled == []
+        assert {
+            "method": "transport/error",
+            "params": {"message": "BrokenPipeError"},
+        } in events
+        assert "private-provider-token" not in json.dumps(events)
+        assert not harness.tool_tasks
+    finally:
+        active.cancel()
+        await asyncio.gather(active, *harness.tool_tasks, return_exceptions=True)
+        loop.set_exception_handler(previous_handler)
+
+
+async def test_cancelled_detached_tool_does_not_publish_transport_error(tmp_path):
+    """Shutdown cancellation remains quiet while each detached task is observed."""
+    from types import SimpleNamespace
+
+    started = asyncio.Event()
+    reader = asyncio.StreamReader()
+
+    async def tool(name, arguments):
+        """Keep the broker operation pending until runtime shutdown cancels it."""
+        started.set()
+        await asyncio.Future()
+
+    harness = CodexConversation([], tool, cwd=str(tmp_path))
+    harness.process = SimpleNamespace(stdout=reader, returncode=0)
+    reader.feed_data(
+        (
+            json.dumps(
+                {
+                    "id": 101,
+                    "method": "item/tool/call",
+                    "params": {"tool": "ge", "arguments": {}},
+                }
+            )
+            + "\n"
+        ).encode()
+    )
+    harness.reader = asyncio.create_task(harness._read())
+    await asyncio.wait_for(started.wait(), 1)
+    await harness.close()
+    events = []
+    while not harness.events.empty():
+        events.append(harness.events.get_nowait())
+    assert all(event["method"] != "transport/error" for event in events)
+    assert not harness.tool_tasks

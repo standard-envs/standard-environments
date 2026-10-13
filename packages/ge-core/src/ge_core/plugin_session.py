@@ -376,6 +376,66 @@ async def _publish_checkpoint(
         )
 
 
+async def _run_turn(
+    harness: ConversationHarness,
+    broker: Broker,
+    next_turn: dict[str, Any],
+    *,
+    effort: str | None,
+    timeout: float,
+    material: Callable[[], tuple[str, ...]],
+    refresh_material: Callable[[], tuple[str, ...]],
+    publish_rotation: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[], Awaitable[None]],
+) -> None:
+    """Retain each turn before publishing its terminal event, then stop its watcher."""
+    watcher = asyncio.create_task(_watch_interrupt(harness, broker))
+    try:
+        terminal = await _stream_turn(
+            harness,
+            broker,
+            next_turn,
+            watcher,
+            material(),
+            effort=effort,
+            timeout=timeout,
+            refresh_material=refresh_material,
+        )
+        await publish_rotation()
+        await save_checkpoint()
+        await broker.event(
+            terminal["kind"],
+            json.loads(_masked(json.dumps(terminal["payload"]), material())),
+            str(next_turn["turn_id"]),
+        )
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def _recover_session(
+    harness: ConversationHarness,
+    broker: Broker,
+    current: str | None,
+    publish_rotation: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[str | None], Awaitable[None]],
+) -> None:
+    """Retain partial evidence and mark the turn failed without hiding its exception."""
+    await harness.close()
+    await publish_rotation()
+    try:
+        await save_checkpoint(harness.thread_id)
+        if current:
+            await broker.event(
+                "failed",
+                {"error": "Runtime stopped; retained evidence is available."},
+                current,
+            )
+        await broker.event("idle", {})
+    except Exception:
+        pass
+
+
 async def run_session(
     order: SessionOrder,
     *,
@@ -455,6 +515,20 @@ async def run_session(
         tool,
         cwd=str(home),
     )
+
+    async def save_checkpoint(thread_id: str | None) -> None:
+        """Checkpoint this session with the credential material retained so far."""
+        await _publish_checkpoint(
+            storage,
+            home,
+            scratch,
+            order,
+            harness,
+            broker,
+            material,
+            thread_id=thread_id,
+        )
+
     try:
         await _restore_checkpoint(
             storage, order.checkpoint_digest, home, scratch, row.run.traces
@@ -483,67 +557,28 @@ async def run_session(
                 current = None
                 continue
 
-            watcher = asyncio.create_task(_watch_interrupt(harness, broker))
-            try:
-                terminal = await _stream_turn(
-                    harness,
-                    broker,
-                    next_turn,
-                    watcher,
-                    material,
-                    effort=order.effort,
-                    timeout=min(
-                        found.manifest.agent_timeout_sec,
-                        6600 - (time.monotonic() - started),
-                    ),
-                    refresh_material=refresh_material,
-                )
-                await publish_rotation()
-                await _publish_checkpoint(
-                    storage,
-                    home,
-                    scratch,
-                    order,
-                    harness,
-                    broker,
-                    material,
-                    thread_id=thread,
-                )
-                await broker.event(
-                    terminal["kind"],
-                    json.loads(_masked(json.dumps(terminal["payload"]), material)),
-                    current,
-                )
-            finally:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
+            await _run_turn(
+                harness,
+                broker,
+                next_turn,
+                effort=order.effort,
+                timeout=min(
+                    found.manifest.agent_timeout_sec,
+                    6600 - (time.monotonic() - started),
+                ),
+                material=lambda: material,
+                refresh_material=refresh_material,
+                publish_rotation=publish_rotation,
+                save_checkpoint=lambda: save_checkpoint(thread),
+            )
             current = None
             idle_since = time.monotonic()
         await publish_rotation()
         await broker.event("idle", {})
     except Exception:
-        await harness.close()
-        await publish_rotation()
-        try:
-            await _publish_checkpoint(
-                storage,
-                home,
-                scratch,
-                order,
-                harness,
-                broker,
-                material,
-                thread_id=harness.thread_id,
-            )
-            if current:
-                await broker.event(
-                    "failed",
-                    {"error": "Runtime stopped; retained evidence is available."},
-                    current,
-                )
-            await broker.event("idle", {})
-        except Exception:
-            pass
+        await _recover_session(
+            harness, broker, current, publish_rotation, save_checkpoint
+        )
         raise
     finally:
         await harness.close()

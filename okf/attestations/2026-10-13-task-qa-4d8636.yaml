@@ -230,3 +230,10 @@
   status: pass
   method: "Read Task QA conversation, evidence and comparison passages and the private UI section against paginated history, frozen source view, failed-event projection, proposal-turn task selection and launcher target limits; unrelated UI sections were not reverified."
   details: "Older history remains reachable; failures survive reload; citations show immutable files; comparison scope remains tied to the proposal and exactly two arms."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:11:35Z"
+  kind: reread
+  status: pass
+  method: "Read runtime section against turn dispatch, failure recovery, checkpoint callbacks and detached task completion; confirmed the native test logs, without rereading unrelated sections."
+  details: "Named turn and recovery phases retain lifecycle order; detached exceptions are observed without exposing their messages."

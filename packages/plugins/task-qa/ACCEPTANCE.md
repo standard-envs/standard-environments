@@ -119,3 +119,10 @@ while another principal and unknown sources receive 404.
 The native runtime performed another real task-file read after the changes.
 The retained source opened in the browser's new read-only view with matching
 manifest and file digests. This remains local acceptance, not hosted deployment.
+
+
+Detached tool-reply coverage reproduces an unhandled BrokenPipeError when the
+transport closes before the reply. Its completion callback now observes the
+exception and reports only its type; cancellation stays quiet. All 15 native
+conversation/session cases pass, including after extracting the remaining turn
+dispatch and failure-recovery blocks with checkpoint and masking order preserved.

@@ -15,6 +15,7 @@ class ConversationHarness(Protocol):
     """The session operations a conversational plugin requires from its harness."""
 
     usage: dict[str, Any]
+    thread_id: str | None
 
     async def open(
         self,
@@ -114,6 +115,19 @@ class CodexConversation:
             }
         await self._write({"id": event["id"], "result": response})
 
+    def _tool_finished(self, task: asyncio.Task[None]) -> None:
+        """Observe detached reply failures without exposing sensitive exception text."""
+        self.tool_tasks.discard(task)
+        if task.cancelled():
+            return
+        if (error := task.exception()) is not None:
+            self.events.put_nowait(
+                {
+                    "method": "transport/error",
+                    "params": {"message": type(error).__name__},
+                }
+            )
+
     async def _read(self) -> None:
         """Separate replies, server tool requests and ordered notifications."""
         assert self.process is not None and self.process.stdout is not None
@@ -124,7 +138,7 @@ class CodexConversation:
                     if "id" in event:
                         task = asyncio.create_task(self._serve_tool(event))
                         self.tool_tasks.add(task)
-                        task.add_done_callback(self.tool_tasks.discard)
+                        task.add_done_callback(self._tool_finished)
                     else:
                         await self.events.put(event)
                 elif (
