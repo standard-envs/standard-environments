@@ -2197,6 +2197,9 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                     sa.text("DELETE FROM task_drafts WHERE draft_id = :draft_id"),
                     {"draft_id": draft_id},
                 )
+                # The draft keys are deferred, and a trigger cannot change while their
+                # checks are pending, so run them now.
+                await cleanup.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
                 await cleanup.execute(
                     sa.text(
                         "ALTER TABLE draft_revisions ENABLE TRIGGER "
@@ -2209,7 +2212,7 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                         "fk_task_drafts_current_revision_same_draft "
                         "FOREIGN KEY (draft_id, current_revision_id) "
                         "REFERENCES draft_revisions(draft_id, revision_id) "
-                        "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
+                        "ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED"
                     )
                 )
                 await cleanup.execute(
