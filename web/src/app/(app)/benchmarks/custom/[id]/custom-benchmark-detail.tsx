@@ -105,7 +105,8 @@ function CustomBenchmarkDetailView({
   const keptByRepository = (useRepoSources().data ?? []).some(
     (item) => item.benchmark_id === benchmarkId,
   );
-  const [qaOpened, setQaOpened] = useState(false);
+  const [qaOpened, setQaOpened] = useState(view === "qa");
+  if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
   // Run counts move only when a run group over this benchmark settles; members are reread
@@ -190,11 +191,6 @@ function CustomBenchmarkDetailView({
 
   return (
     <div className="h-full overflow-y-auto">
-      <TaskQa
-        benchmarkId={benchmarkId}
-        availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
-        onOpen={() => setQaOpened(true)}
-      />
       <WorkspaceHeader
         eyebrow={
           <Link href="/tasks" className="hover:text-text">
@@ -352,6 +348,7 @@ function CustomBenchmarkDetailView({
             ["analyze", "Analyze"],
                 ["scores", "Run scores"],
                 ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
+                ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
               ] as const
             ).map(([id, text]) => (
               <button
@@ -371,6 +368,16 @@ function CustomBenchmarkDetailView({
               </button>
             ))}
           </div>
+
+          {qaOpened && capabilities.isAdmin ? (
+            <div hidden={view !== "qa"} data-view="qa">
+              <TaskQa
+                inline
+                benchmarkId={benchmarkId}
+                availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+              />
+            </div>
+          ) : null}
 
           {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
           {promptsOpened && keptByRepository ? (

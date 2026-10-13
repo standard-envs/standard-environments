@@ -1030,10 +1030,14 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   });
   const user = userEvent.setup();
   renderDetail(view);
-  const open = await screen.findByRole("button", { name: "Task QA" });
+  const open = await screen.findByRole("tab", { name: "Task QA" });
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 
   await user.click(open);
+  expect(open).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Close Task QA" })).not.toBeInTheDocument();
+  expect(routerReplace).toHaveBeenCalledWith("/?view=qa", { scroll: false });
   await user.click(await screen.findByRole("button", { name: "Start conversation" }));
   await user.click(await screen.findByText(/^Evidence ·/));
   await user.click(await screen.findByRole("checkbox", { name: "Task 1" }));
