@@ -95,14 +95,6 @@ export function configurationKey(e: ExecutionMetrics): string {
   return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }
 
-/** Sum input and output only on the same attempts; never combine different coverage cohorts. */
-export function totalTokens(executions: readonly ExecutionMetrics[]) {
-  const rows = executions.filter((e) => e.metrics.input_tokens?.value != null && e.metrics.output_tokens?.value != null);
-  return { value: rows.length ? rows.reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0) : null,
-    covered: rows.filter((e) => [e.metrics.input_tokens, e.metrics.output_tokens].every((m) => m.covered === m.eligible)).length,
-    eligible: executions.length };
-}
-
 /** Average per-trial quality rates; resource counters retain subtotal semantics. */
 export function metricSummary(executions: readonly ExecutionMetrics[], key: string) {
   const total = metricTotal(executions, key);

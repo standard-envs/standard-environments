@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheHitRate, executionTokens, fiveNumber, meanTurns, metricMean, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, executionTokens, fiveNumber, meanTurns, metricMean, tokenMix, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -47,9 +47,9 @@ it("does not combine input-only and output-only attempts into a fabricated total
   const a = execution("a", 0), b = execution("b", 1);
   a.metrics.input_tokens = { value: 100, covered: 1, eligible: 1, source: "indexed" };
   b.metrics.output_tokens = { value: 20, covered: 1, eligible: 1, source: "indexed" };
-  expect(totalTokens([a, b])).toEqual({ value: null, covered: 0, eligible: 2 });
+  expect(tokenMix([a, b])).toMatchObject({ total: null, covered: 0, eligible: 2 });
   a.metrics.output_tokens = { value: 0, covered: 1, eligible: 1, source: "indexed" };
-  expect(totalTokens([a, b])).toEqual({ value: 100, covered: 1, eligible: 2 });
+  expect(tokenMix([a, b])).toMatchObject({ total: 100, covered: 1, eligible: 2 });
 });
 
 it("shares scored-repeat pairing and draft provenance with the saved extractor", async () => {

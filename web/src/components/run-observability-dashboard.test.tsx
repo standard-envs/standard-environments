@@ -199,6 +199,14 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
+it("shows a bare placeholder, not '— s', for an execution with no agent time", async () => {
+  mount();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Trial explorer" }));
+  const cells = [...screen.getAllByRole("table")[0].querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells).not.toContain("— s");
+  expect(cells.filter((text) => text === "—").length).toBeGreaterThan(0);
+});
+
 it("leaves review accuracy out of runs without an answer key", () => {
   mount();
   expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
