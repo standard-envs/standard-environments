@@ -51,7 +51,7 @@ export function useDraftDeletion(draftId: string) {
       setPreview(null);
       if (result.outcome === "deleted") {
         // The workbench's reads of a gone draft would answer 404, so they are dropped.
-        queryClient.removeQueries({ queryKey: [queryKeys.draftAuthoring(draftId, "")[0], draftId] });
+        queryClient.removeQueries({ queryKey: queryKeys.draft(draftId) });
       } else {
         setNote(
           result.remaining > 0

@@ -4,6 +4,7 @@ import type {
   AuthoringWorkspace,
   DraftAuthoringWorkspace,
 } from "./authoring-client";
+import * as authoringApi from "./authoring-client";
 import { apiUrl } from "./test-support";
 import {
   AuthoringRequestError,
@@ -894,5 +895,55 @@ describe("removeAuthoringCriterion", () => {
       apiUrl(`/drafts/${DRAFT_ID}/criteria/judge%2Fledger?expected_revision_id=${REVISION_ID}`),
       { method: "DELETE", headers: {} },
     );
+  });
+});
+
+describe("draft deletion", () => {
+  const preview = {
+    preview_token: "token-1",
+    expires_at: "2026-10-13T02:00:00Z",
+    revisions: 2,
+    deletable: 1,
+    later: 0,
+    still_running: 0,
+    held_back: 0,
+    published_versions: ["v1"],
+  };
+
+  it("previews with a bodiless POST and parses the counts", async () => {
+    const fetch = vi.fn().mockResolvedValue(response(preview));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(authoringApi.previewDraftDeletion(DRAFT_ID)).resolves.toEqual(preview);
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/drafts/${DRAFT_ID}/delete/preview`),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(fetch.mock.calls[0][1].body).toBeUndefined();
+  });
+
+  it("confirms with the preview token and parses the outcome", async () => {
+    const result = { deleted_job_ids: ["job-1"], failed_job_ids: [], remaining: 0, outcome: "deleted" };
+    const fetch = vi.fn().mockResolvedValue(response(result));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(authoringApi.deleteDraft(DRAFT_ID, "token-1")).resolves.toEqual(result);
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/drafts/${DRAFT_ID}/delete`),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ preview_token: "token-1" }) }),
+    );
+  });
+
+  it("refuses a result whose outcome it does not know", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response({ deleted_job_ids: [], failed_job_ids: [], remaining: 0, outcome: "archived" }),
+      ),
+    );
+
+    await expect(authoringApi.deleteDraft(DRAFT_ID, "token-1")).rejects.toThrow();
   });
 });

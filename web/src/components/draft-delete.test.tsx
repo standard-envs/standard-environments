@@ -69,6 +69,7 @@ it("deletes a draft from its card, naming its revisions, runs and published vers
   const user = userEvent.setup();
   const { client, reread } = renderCard();
   client.setQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"), { seeded: true });
+  client.setQueryData(queryKeys.forkComparisonDraft(DRAFT.draftId, "dev-user"), { seeded: true });
 
   await openDelete(user);
   expect(
@@ -80,6 +81,10 @@ it("deletes a draft from its card, naming its revisions, runs and published vers
   await waitFor(() => expect(reread).toHaveBeenCalledWith({ queryKey: ["drafts"] }));
   // The workbench's reads of the gone draft would answer 404, so they go.
   expect(client.getQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"))).toBeUndefined();
+  expect(client.getQueryData(queryKeys.forkComparisonDraft(DRAFT.draftId, "dev-user"))).toBeUndefined();
+  // Every read of one draft is keyed under its root, so the delete drops them by that prefix.
+  expect(queryKeys.draftAuthoring(DRAFT.draftId, "u").slice(0, 2)).toEqual(queryKeys.draft(DRAFT.draftId));
+  expect(queryKeys.forkComparisonDraft(DRAFT.draftId, "u").slice(0, 2)).toEqual(queryKeys.draft(DRAFT.draftId));
 });
 
 it("keeps the draft and says what is left when runs remain", async () => {
