@@ -764,7 +764,12 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
             )
             return 0
         advance(fork)
-    push = _require_state(fork).get("push", True) and not args.no_push
+    state = _require_state(fork)
+    if args.no_push and state.get("push", True):
+        # A rehearsal asked for at any step binds every later step of the run.
+        state["push"] = False
+        _save(fork, state)
+    push = state.get("push", True)
     state = finish(fork, push=push, gate=run_gate, open_pr=open_pull_request(fork_url))
     outcome = "pushed" if push else "ready, unpushed"
     print(f"sync/{state['name']} is {outcome}.")

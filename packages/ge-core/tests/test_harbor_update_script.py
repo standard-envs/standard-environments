@@ -1096,3 +1096,16 @@ def test_a_pushed_run_cannot_be_aborted_out_from_under_its_refs(world: World) ->
     mod.finish(world.clone, push=True, gate=gate, open_pr=lambda **r: opened.append(r))
     assert [request["head"] for request in opened] == ["sync/v1.1.0"]
     assert mod.load_state(world.clone) is None
+
+
+def test_a_rehearsal_asked_for_midway_stays_a_rehearsal(cli, world: World) -> None:
+    """`--no-push` on a later `--drop` must bind the rest of the run, not one call."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork]) == 2
+    drop = ["update", *fork, "--drop", "beta", "--reason", "x", "--no-push"]
+    assert cli.main(drop) == 0
+
+    assert cli.main(["update", *fork, "--continue"]) == 0
+
+    assert cli.load_state(world.clone)["phase"] == "unpushed"
+    assert _git(world.origin, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
