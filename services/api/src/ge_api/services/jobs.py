@@ -3243,10 +3243,18 @@ async def submit_task_job(
         gateway_provider = None
         if gateway_model is not None:
             gateway_provider, _, _ = gateway_model.partition("/")
+            try:
+                gateway_options = user_facing_launch_options(effective_agents[0])
+            except LaunchOptionRefused as exc:
+                raise JobSubmissionRefused(str(exc)) from exc
+            except (ImportError, ValueError) as exc:
+                raise JobSubmissionRefused(
+                    f"launch options are unavailable for {effective_agents[0]}"
+                ) from exc
             if (
                 not any(
                     gateway_provider in option.gateway_providers
-                    for option in user_facing_launch_options(effective_agents[0])
+                    for option in gateway_options
                 )
                 or catalogs is None
                 or model_effort is not None

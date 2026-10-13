@@ -9625,3 +9625,51 @@ async def test_gateway_effort_admission_uses_the_option_provider_registry(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize(
+    "failure_name", ["ImportError", "ValueError", "LaunchOptionRefused"]
+)
+async def test_gateway_option_discovery_failure_is_submission_refusal(
+    client, api_app, task, tmp_path, fake_catalogs, monkeypatch, failure_name
+):
+    """Unavailable Harbor option discovery returns a refusal instead of HTTP 500."""
+    from ge_api.services import jobs
+    from ge_core.harbor.launch_options import LaunchOptionRefused
+
+    failure = {
+        "ImportError": ImportError,
+        "ValueError": ValueError,
+        "LaunchOptionRefused": LaunchOptionRefused,
+    }[failure_name]
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("openai/gpt-4.1", ["high"])])
+
+    def unavailable(_agent):
+        """Model a failed pinned Harbor import or option descriptor."""
+        raise failure("option discovery unavailable")
+
+    monkeypatch.setattr(jobs, "user_facing_launch_options", unavailable)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["openrouter/openai/gpt-4.1"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 409, response.text
+    expected = (
+        "option discovery unavailable"
+        if failure is LaunchOptionRefused
+        else "launch options are unavailable for codex"
+    )
+    assert expected in response.text

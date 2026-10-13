@@ -128,3 +128,17 @@
   status: pass
   method: "Read the retained run metadata paragraphs against results.py collectors and runs.py trial fallback. Other sections were not reread. Inspected launch schema predicate extraction against both validators; schema behavior is unchanged."
   details: "Retained cost fallback excludes default Harbor and gateway zero counters while preserving explicit ATIF zero totals. Session limits and malformed events preserve known reasoning effort. Regression baseline had four assertion failures; all 116 focused tests passed after the fixes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T03:32:37Z"
+  kind: reread
+  status: pass
+  method: "Read retained metadata text against results.py aggregate trajectory size preflight and retained step-directory enumeration. Read jobs.py gateway option discovery exception translation against launch_option_kwargs. Other sections were not reread."
+  details: "Both retained collectors reject an aggregate trajectory byte overrun before parsing, and missing agent output in a retained step prevents a partial cost total. Gateway option discovery failures return submission refusals. Five regressions failed against the previous commit; 29 focused tests passed after fixes."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T03:32:38Z"
+  kind: reread
+  status: pass
+  method: "Read rollout verification paragraph against infra/litellm/gcp/main.tf config-secret resource and gateway volume version pin. Reviewed the added gcloud traffic and revision-volume inspection commands and Terraform console reference. No live rollout or command execution was performed; other sections were not reread."
+  details: "Operators identify every serving revision and compare its numeric mounted config version with applied Terraform state before response checks."

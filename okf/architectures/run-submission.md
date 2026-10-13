@@ -1423,8 +1423,9 @@ projection. Run tables prefer those recorded efforts over omitted launch options
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
 Session byte limits and malformed events keep already observed effort; the
 projection records available evidence without claiming every turn was readable.
-A multi-step ATIF cost is summed only when every agent step supplies a valid
-dollar total. Missing job cost can fall back to retained trial costs only when
+All step trajectories share one parsing byte limit. A multi-step ATIF cost is
+summed only when every retained step directory supplies a valid dollar total;
+a missing agent directory or an exceeded byte limit leaves the total unknown. Missing job cost can fall back to retained trial costs only when
 the expected trial count is complete and every trial has a measured cost; zero
 is accepted only from explicit ATIF totals, not default Harbor or gateway counters.
 The table labels missing cost `Not recorded`; it does not price historical tokens using

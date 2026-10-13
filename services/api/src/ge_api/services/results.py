@@ -50,7 +50,7 @@ import json
 import logging
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePath, PurePosixPath
@@ -731,7 +731,9 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     root = trial_dir / "agent"
     if (root / "trajectory.json").is_file():
         return [root]
-    return sorted(path for path in trial_dir.glob("steps/*/agent") if path.is_dir())
+    return [
+        path / "agent" for path in sorted(trial_dir.glob("steps/*")) if path.is_dir()
+    ]
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
@@ -746,12 +748,31 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
     return document if isinstance(document, Mapping) else None
 
 
+def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
+    """Bound all retained step trajectories before parsing any of their payloads."""
+    remaining = _MAX_ATIF_BYTES
+    for agent in agents:
+        path = agent / "trajectory.json"
+        try:
+            if path.is_file():
+                remaining -= path.stat().st_size
+        except OSError:
+            continue
+        if remaining < 0:
+            yield from (None for _agent in agents)
+            return
+    for agent in agents:
+        yield _atif_document(agent)
+
+
 def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
     """Sum a metric only when every retained agent step supplies a valid total."""
     agents = _agent_directories(trial_dir)
     if not agents:
         return None
-    metrics = [(_atif_document(path) or {}).get("final_metrics") for path in agents]
+    metrics = [
+        (document or {}).get("final_metrics") for document in _atif_documents(agents)
+    ]
     # A root summary is authoritative; _merge_atif_metrics validates its fields.
     # Step totals need validation before summing so one invalid step stays unknown.
     if len(agents) == 1 and agents[0] == trial_dir / "agent":
@@ -777,8 +798,9 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
     efforts: set[str] = set()
     remaining = _MAX_ATIF_BYTES
-    for agent_dir in _agent_directories(trial_dir):
-        agent = (_atif_document(agent_dir) or {}).get("agent")
+    agents = _agent_directories(trial_dir)
+    for agent_dir, document in zip(agents, _atif_documents(agents), strict=True):
+        agent = (document or {}).get("agent")
         if not isinstance(agent, Mapping):
             continue
         extra = agent.get("extra")
