@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T04:39:10Z"
+  kind: reread
+  status: pass
+  method: "Read retained metrics and cost fallback paragraphs against shared retained_trial_cost_totals and both retained session collectors; unrelated sections were not re-read."
+  details: "Run and group measured fallback share one bounded SQL helper; usage collection now applies the shared trial session-file limit before remote stat and parse while preserving sealed metrics."

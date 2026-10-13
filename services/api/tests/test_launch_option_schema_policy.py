@@ -44,3 +44,20 @@ def test_launch_option_route_policy_matches_between_request_kinds(
     else:
         with pytest.raises(ValidationError, match="launch options apply"):
             schema.model_validate(body)
+
+
+@pytest.mark.parametrize("schema", [JobSubmitRequest, RunGroupLaunchRequest])
+def test_gateway_schema_follows_registered_option_names(schema, monkeypatch):
+    """The shared registry controls both schema admission and option publication."""
+    from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
+
+    monkeypatch.setitem(GATEWAY_OPTION_PROVIDERS, "new_effort", ("openrouter",))
+    body = {
+        "agents": ["codex"],
+        "gateway": "litellm",
+        "agent_options": {"new_effort": "high"},
+        "sandbox": {"provider": "docker"},
+    }
+    if schema is JobSubmitRequest:
+        body["task_id"] = uuid4()
+    schema.model_validate(body)

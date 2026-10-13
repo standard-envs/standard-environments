@@ -78,7 +78,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import retained_metrics_read
-from ge_api.services.runs import skill_overlay_read
+from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -1952,12 +1952,18 @@ async def _run_group_reads(
                 judge=judge_by_job_id.get(job_id) if job_id is not None else None,
             )
         )
-    for row in retained_jobs:
+    retained_job_rows = retained_jobs.all()
+    retained_costs = await retained_trial_cost_totals(
+        session, [row.job_id for row in retained_job_rows if row.cost_usd is None]
+    )
+    for row in retained_job_rows:
         retained = RetainedJobProjection(
             group_id=row.group_id,
             task_id=row.task_id,
             job_id=row.job_id,
-            cost_usd=row.cost_usd,
+            cost_usd=row.cost_usd
+            if row.cost_usd is not None
+            else retained_costs.get(row.job_id),
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,

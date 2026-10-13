@@ -1421,17 +1421,21 @@ Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
 projection. Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
-Session byte limits and malformed events keep already observed effort; the
-projection records available evidence without claiming every turn was readable.
+Session byte limits, the 1,024-file trial cap, and malformed events keep already
+observed effort; the projection records available evidence without claiming every turn was readable.
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
+Run and run-group readers share the same bounded trial-cost query; existing job
+totals take precedence.
 All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
 or the last cumulative Codex session usage can fill missing sealed totals without
-adding the overlapping sources or charging reasoning tokens again. Split Batch
+adding the overlapping sources or charging reasoning tokens again. Session usage
+shares the trial's byte and file-count limits; exceeding them preserves sealed totals
+and leaves missing usage unknown. Split Batch
 jobs read the source agent phase, never the grader's trajectory.
 
 A separate cost estimate rates known usage against the model's frozen JobModelTarget
@@ -1446,8 +1450,7 @@ A list or page read never requests a provider catalog.
 Harbor ATIF costs explicitly tagged `litellm_estimate` stay estimates, including
 the copy Harbor writes into its context; they never become measured spend.
 Untagged ATIF dollar values remain recorded evidence, not a provider-billing guarantee.
-Cache
-creation/write counters use their harness-provided extra key and frozen cache rate.
+Cache creation/write counters use their harness-provided extra key and frozen cache rate.
 Missing usage or pricing reduces coverage. Context pricing tiers and non-token
 fees are excluded and stated in the pricing basis; an estimate is never written
 as measured cost or billed spend. Run, trial, private/public round and run-group

@@ -371,3 +371,97 @@ def test_aggregate_trajectory_budget_prevents_any_payload_parse(tmp_path, monkey
     monkeypatch.setattr(results, "_atif_document", unexpected_parse)
     assert results.collect_atif_final_metrics(tmp_path) is None
     assert results.collect_reasoning_efforts(tmp_path) == ()
+
+
+def test_session_file_count_is_bounded_before_opening(tmp_path, monkeypatch):
+    """Too many tiny sessions cannot turn bounded bytes into unbounded CAS reads."""
+    from pathlib import Path
+
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "codex", "extra": {"reasoning_effort": "high"}}},
+    )
+    for number in range(3):
+        _write(tmp_path / f"agent/sessions/{number}.jsonl", {})
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        """Reject session I/O while allowing the bounded ATIF metadata read."""
+        assert path.suffix != ".jsonl", "over-budget session opened"
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def test_session_file_count_budget_is_shared_across_steps(tmp_path, monkeypatch):
+    """Earlier recorded effort survives when later sessions exhaust the file cap."""
+    for name, effort, count in [("first", "high", 1), ("second", "low", 2)]:
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {"agent": {"name": "codex"}},
+        )
+        for number in range(count):
+            _write(
+                tmp_path / "steps" / name / f"agent/sessions/{number}.jsonl",
+                {"type": "turn_context", "payload": {"effort": effort}},
+            )
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def test_usage_session_file_count_is_bounded_before_stat(tmp_path, monkeypatch):
+    """Too many session files leave usage unknown without issuing remote stat reads."""
+    from pathlib import Path
+
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "codex"}, "final_metrics": {"total_cost_usd": 0.5}},
+    )
+    for number in range(3):
+        _write(tmp_path / f"agent/sessions/{number}.jsonl", {})
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2)
+    original_stat = Path.stat
+
+    def guarded_stat(path, *args, **kwargs):
+        """Reject session stat calls while preserving the bounded ATIF read."""
+        assert path.suffix != ".jsonl", "over-budget session inspected"
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    summary = results.collect_retained_agent_metrics(tmp_path)
+    assert summary["known_cost_usd"] == 0.5
+    assert summary["prompt_tokens_covered_trajectories"] == 0
+    assert results._session_metrics(tmp_path / "agent") == {}
+
+
+def test_usage_session_file_count_budget_is_shared_across_steps(tmp_path, monkeypatch):
+    """Known earlier usage stays partial when later steps exhaust the session cap."""
+    for name, count in [("first", 1), ("second", 2)]:
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {"agent": {"name": "codex"}},
+        )
+        for number in range(count):
+            _write(
+                tmp_path / "steps" / name / f"agent/sessions/{number}.jsonl",
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "info": {
+                            "total_token_usage": {
+                                "input_tokens": 10,
+                                "output_tokens": 3,
+                            }
+                        },
+                    },
+                },
+            )
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2)
+    summary = results.collect_retained_agent_metrics(tmp_path)
+    assert summary["known_prompt_tokens"] == 10
+    assert summary["prompt_tokens_covered_trajectories"] == 1
+    assert summary["total_trajectories"] == 2
+    assert results.collect_atif_final_metrics(tmp_path) is None

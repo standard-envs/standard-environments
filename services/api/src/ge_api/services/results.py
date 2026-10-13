@@ -53,6 +53,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -189,6 +190,7 @@ from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
+_MAX_RETAINED_SESSION_FILES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -782,11 +784,21 @@ def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None
         yield _atif_document(agent)
 
 
-def _session_metrics(agent_dir: TaskPath) -> dict[str, Any]:
+def _session_metrics(
+    agent_dir: TaskPath, paths: list[TaskPath] | None = None
+) -> dict[str, Any]:
     """Use the last Codex cumulative usage per session, never sum repeated snapshots."""
     sessions: dict[str, dict[str, Any]] = {}
     remaining = _MAX_ATIF_BYTES
-    for path in sorted(agent_dir.glob("sessions/**/*.jsonl")):
+    if paths is None:
+        paths = list(
+            islice(
+                agent_dir.glob("sessions/**/*.jsonl"), _MAX_RETAINED_SESSION_FILES + 1
+            )
+        )
+        if len(paths) > _MAX_RETAINED_SESSION_FILES:
+            return {}
+    for path in sorted(paths):
         latest = None
         session_id = path.name
         try:
@@ -851,20 +863,23 @@ def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None
     documents = list(_atif_documents(agents))
     metrics = [trajectory_metrics(document) for document in documents]
     remaining_sessions = _MAX_ATIF_BYTES
+    remaining_files = _MAX_RETAINED_SESSION_FILES
     for path, document, measured in zip(agents, documents, metrics, strict=True):
         agent = document.get("agent") if document is not None else None
         if isinstance(agent, Mapping) and agent.get("name") == "codex":
+            paths = list(islice(path.glob("sessions/**/*.jsonl"), remaining_files + 1))
+            if len(paths) > remaining_files:
+                remaining_files = 0
+                continue
+            remaining_files -= len(paths)
             try:
-                size = sum(
-                    session.stat().st_size
-                    for session in path.glob("sessions/**/*.jsonl")
-                )
+                size = sum(session.stat().st_size for session in paths)
             except OSError:
                 continue
             if size > remaining_sessions:
                 continue
             remaining_sessions -= size
-            for field, value in _session_metrics(path).items():
+            for field, value in _session_metrics(path, paths).items():
                 if field == "extra":
                     measured["extra"] = {
                         **value,
@@ -900,6 +915,7 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
     efforts: set[str] = set()
     remaining = _MAX_ATIF_BYTES
+    remaining_files = _MAX_RETAINED_SESSION_FILES
     agents = _agent_directories(trial_dir)
     for agent_dir, document in zip(agents, _atif_documents(agents), strict=True):
         agent = (document or {}).get("agent")
@@ -911,7 +927,12 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
             efforts.add(effort)
         if agent.get("name") != "codex":
             continue
-        for path in sorted(agent_dir.glob("sessions/**/*.jsonl")):
+        paths = list(islice(agent_dir.glob("sessions/**/*.jsonl"), remaining_files + 1))
+        if len(paths) > remaining_files:
+            remaining_files = 0
+            continue
+        remaining_files -= len(paths)
+        for path in sorted(paths):
             try:
                 size = path.stat().st_size
                 if size > remaining:

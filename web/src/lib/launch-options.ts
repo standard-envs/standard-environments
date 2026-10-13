@@ -110,19 +110,16 @@ export function carryLaunchOptions(
   if (!previous.options || previous.gateway !== next.gateway) return next;
   if (next.gateway) {
     if (previous.providerModelId !== next.providerModelId) return next;
-    const names = new Set(
-      (agent.launchOptions ?? [])
-        .filter((option) => option.gatewayProviders?.length)
-        .map((option) => option.name),
-    );
+    const model = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
+    const options = model ? offeredLaunchOptions(agent, next, model) :
+      (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
     const kept = Object.fromEntries(
-      Object.entries(previous.options).filter(([name]) => names.has(name)),
+      Object.entries(previous.options).filter(([name, value]) =>
+        options.some((option) => option.name === name && option.choices.includes(String(value))),
+      ),
     );
-    return Object.keys(kept).length ? {
-      ...next,
-      ...(previous.gatewayCatalogModel ? { gatewayCatalogModel: previous.gatewayCatalogModel } : {}),
-      options: kept,
-    } : next;
+    const selection = model ? { ...next, gatewayCatalogModel: model } : next;
+    return Object.keys(kept).length ? { ...selection, options: kept } : selection;
   }
   const sameModel = previous.providerModelId === next.providerModelId;
   const bound = new Set(

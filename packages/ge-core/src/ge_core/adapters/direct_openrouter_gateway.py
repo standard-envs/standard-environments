@@ -192,6 +192,12 @@ class _RequestLimits(_Tolerant):
     completion_tokens: int | None = None
 
 
+class _Reasoning(_Tolerant):
+    """The provider's advertised per-model reasoning effort choices."""
+
+    supported_efforts: _Items16 = []
+
+
 class _ProviderModel(_Tolerant):
     id: Annotated[str, Field(min_length=1, max_length=200)]
     canonical_slug: _OptionalText | None = None
@@ -207,6 +213,7 @@ class _ProviderModel(_Tolerant):
     top_provider: _TopProvider | None = None
     per_request_limits: _RequestLimits | None = None
     default_parameters: dict[str, object] | None = None
+    reasoning: _Reasoning | None = None
 
     @field_validator("canonical_slug", "hugging_face_id", "expiration_date")
     @classmethod
@@ -298,8 +305,11 @@ def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogMode
         output_modalities=tuple(item.architecture.output_modalities),
         supported_parameters=tuple(item.supported_parameters),
         # The pinned LiteLLM maps max to xhigh, so max cannot be offered faithfully.
-        efforts=("none", "minimal", "low", "medium", "high", "xhigh")
+        efforts=tuple(
+            value for value in item.reasoning.supported_efforts if value != "max"
+        )
         if "reasoning_effort" in item.supported_parameters
+        and item.reasoning is not None
         else (),
         price=_price(item.pricing, observed_at),
     )

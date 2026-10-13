@@ -615,10 +615,13 @@ The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose wi
 
 ## OpenRouter launch effort (2026-10-12)
 
-The catalog exposes effort levels only when OpenRouter advertises
-`reasoning_effort`. The launch form intersects them with the harness's declared
-choices. The pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it
-can be transmitted unchanged. No explicit effort preserves the harness default.
+The catalog exposes each model's `reasoning.supported_efforts` only when
+OpenRouter advertises `reasoning_effort`; an absent effort list offers no choices.
+The launch form intersects that list with the harness's declared choices. The
+pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it can be transmitted
+unchanged. No explicit effort preserves the harness default. Reselecting a model
+after search keeps its refreshed catalog metadata and clears any effort it no
+longer offers.
 
 The OpenRouter wildcard deployment allows `reasoning_effort` through even for
 models absent from LiteLLM's bundled catalog. Other unsupported parameters are

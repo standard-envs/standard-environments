@@ -64,6 +64,7 @@ from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
+from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -1119,7 +1120,12 @@ def require_valid_launch_options(
             request.gateway is not None
             and (
                 request.model_effort is not None
-                or set(request.agent_options) - {"reasoning_effort"}
+                or set(request.agent_options)
+                - {
+                    name
+                    for name, providers in GATEWAY_OPTION_PROVIDERS.items()
+                    if providers
+                }
             )
         )
         or (
@@ -1129,7 +1135,7 @@ def require_valid_launch_options(
     ):
         raise ValueError(
             "launch options apply to one agent with at most one model, "
-            "or one exact target; gateway routes accept reasoning_effort only"
+            "or one exact target; gateway routes accept registered options only"
         )
 
 

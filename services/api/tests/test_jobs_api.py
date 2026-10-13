@@ -9673,3 +9673,65 @@ async def test_gateway_option_discovery_failure_is_submission_refusal(
         else "launch options are unavailable for codex"
     )
     assert expected in response.text
+
+
+@pytest.mark.parametrize(
+    "catalog_state", ["stale", "unavailable", "removed", "disabled"]
+)
+async def test_gateway_effort_refuses_changed_catalog_before_creating_job(
+    client, api_app, session, task, tmp_path, fake_catalogs, monkeypatch, catalog_state
+):
+    """Require fresh capabilities and a model still offered at admission."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    catalogs = fake_catalogs(openrouter=[("openai/gpt-4.1", ["high"])])
+    original_catalog = catalogs.catalog
+
+    async def changed_catalog(provider_id, **kwargs):
+        """Return the provider's changed capability state at admission."""
+        catalog = await original_catalog(provider_id, **kwargs)
+        if catalog_state in {"stale", "unavailable"}:
+            return replace(catalog, freshness=CatalogFreshness(catalog_state))
+        models = (
+            ()
+            if catalog_state == "removed"
+            else tuple(
+                replace(
+                    model,
+                    availability_reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+                )
+                for model in catalog.models
+            )
+        )
+        return replace(catalog, models=models)
+
+    monkeypatch.setattr(catalogs, "catalog", changed_catalog)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["openrouter/openai/gpt-4.1"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 409, response.text
+    expected = (
+        "Gateway capabilities are unavailable"
+        if catalog_state in {"stale", "unavailable"}
+        else "no longer offered"
+    )
+    assert expected in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == before
+    )
