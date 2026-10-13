@@ -2106,6 +2106,8 @@ def _target_reasoning_effort(
     if entry.get("name") != harness:
         return None
     row = provider_row_for_harness(harness)
+    # Subscription agents use their registry key; gateway agents use Harbor's
+    # reasoning_effort kwarg, also read by public_reasoning_effort.
     effort_key = (
         row.effort_agent_kwarg if row is not None else None
     ) or "reasoning_effort"

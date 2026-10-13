@@ -114,3 +114,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read the outcome model-call and gateway-cost rules and the dataset selected-source binding paragraphs; searched ingestion and result references. The remaining sections were not re-read. This change projects recorded reasoning and complete cost totals without changing execution classification, grading, source selection or identity checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T02:54:44Z"
+  kind: reread
+  status: pass
+  method: "Read the retained run metadata paragraphs against results.py collectors and runs.py trial fallback. Other sections were not reread. Inspected launch schema predicate extraction against both validators; schema behavior is unchanged."
+  details: "Retained cost fallback excludes default Harbor and gateway zero counters while preserving explicit ATIF zero totals. Session limits and malformed events preserve known reasoning effort. Regression baseline had four assertion failures; all 116 focused tests passed after the fixes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T02:54:44Z"
+  kind: reread
+  status: pass
+  method: "Read the retained run metadata paragraphs against results.py collectors and runs.py trial fallback. Other sections were not reread. Inspected launch schema predicate extraction against both validators; schema behavior is unchanged."
+  details: "Retained cost fallback excludes default Harbor and gateway zero counters while preserving explicit ATIF zero totals. Session limits and malformed events preserve known reasoning effort. Regression baseline had four assertion failures; all 116 focused tests passed after the fixes."

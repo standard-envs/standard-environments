@@ -752,6 +752,8 @@ def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
     if not agents:
         return None
     metrics = [(_atif_document(path) or {}).get("final_metrics") for path in agents]
+    # A root summary is authoritative; _merge_atif_metrics validates its fields.
+    # Step totals need validation before summing so one invalid step stays unknown.
     if len(agents) == 1 and agents[0] == trial_dir / "agent":
         return dict(metrics[0]) if isinstance(metrics[0], Mapping) else None
     totals: dict[str, Any] = {}
@@ -789,21 +791,28 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
             try:
                 size = path.stat().st_size
                 if size > remaining:
-                    return ()
+                    remaining = 0
+                    break
                 remaining -= size
-                for line in path.read_text(encoding="utf-8").splitlines():
-                    event = json.loads(line)
-                    if (
-                        not isinstance(event, Mapping)
-                        or event.get("type") != "turn_context"
-                    ):
-                        continue
-                    payload = event.get("payload")
-                    value = (
-                        payload.get("effort") if isinstance(payload, Mapping) else None
-                    )
-                    if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
-                        efforts.add(value)
+                with path.open(encoding="utf-8") as session:
+                    for line in session:
+                        try:
+                            event = json.loads(line)
+                        except (json.JSONDecodeError, RecursionError):
+                            continue
+                        if (
+                            not isinstance(event, Mapping)
+                            or event.get("type") != "turn_context"
+                        ):
+                            continue
+                        payload = event.get("payload")
+                        value = (
+                            payload.get("effort")
+                            if isinstance(payload, Mapping)
+                            else None
+                        )
+                        if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
+                            efforts.add(value)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
                 continue
     return tuple(sorted(efforts))

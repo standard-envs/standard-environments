@@ -31,6 +31,7 @@ Scalar = str | int | bool
 
 #: The catalog field a bound option's choices come from (the only one today).
 CATALOG_EFFORTS = "efforts"
+#: Gateway providers accepting each harness-declared launch option.
 GATEWAY_OPTION_PROVIDERS = {"reasoning_effort": ("openrouter",)}
 _INT_SPELLING = re.compile(r"-?[0-9]+")
 
