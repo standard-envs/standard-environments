@@ -16,6 +16,7 @@ import test_draft_gate_schema as gates
 import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
+    Contributor,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
@@ -38,6 +39,7 @@ from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.runner import RunStatus
 
 OWNER = drafts.OWNER
@@ -186,6 +188,14 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     assert "in review" in refused.json()["detail"]
 
     submission.state = ReviewState.REJECTED
+    session.add(
+        Review(
+            submission_id=submission.submission_id,
+            reviewer_id=users["reviewer"],
+            decision=ReviewDecision.REJECT,
+        )
+    )
+    contributor = await _contributor(session, rejected=1)
     await session.commit()
     preview = await _preview(client, revision.draft_id)
     confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
@@ -193,6 +203,20 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     assert await _gone(
         session, Submission, Submission.submission_id == submission.submission_id
     )
+    await session.refresh(contributor)
+    assert contributor.rejected_task_count == 0
+
+
+async def _contributor(session, *, accepted: int = 0, rejected: int = 0) -> Contributor:
+    """The owner's contributor row with the counts the review flow would have left."""
+    contributor = await session.get(Contributor, OWNER) or Contributor(
+        user_id=OWNER, handle=f"h-{uuid4().hex[:8]}"
+    )
+    contributor.accepted_task_count = accepted
+    contributor.rejected_task_count = rejected
+    contributor.status = ContributorStatus.ACTIVE
+    session.add(contributor)
+    return contributor
 
 
 async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
@@ -217,6 +241,8 @@ async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
         decision=ReviewDecision.APPROVE,
     )
     session.add(review)
+    # As review._update_contributor_counts left it: one acceptance, and promoted.
+    contributor = await _contributor(session, accepted=1)
     await session.commit()
 
     preview = await _preview(client, revision.draft_id)
@@ -230,6 +256,10 @@ async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
     assert await _gone(session, Review, Review.review_id == review.review_id)
     assert await _gone(session, Task, Task.task_id == published.task_id)
     assert await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
+    # Review (PR 909): the deleted acceptance leaves the counts; status stays.
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 0
+    assert contributor.status is ContributorStatus.ACTIVE
 
 
 async def test_a_private_version_published_from_the_draft_goes_with_it(

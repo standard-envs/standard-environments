@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    Contributor,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     GateHistoryRung,
     GateHistoryTrial,
     JobSubmission,
+    Review,
     RunGroupTaskRevision,
     Submission,
     Task,
@@ -46,7 +48,7 @@ from ge_api.services.task_deletion import (
     lock_versions,
     remove_version,
 )
-from ge_core.models.review import SEALED_STATES, ReviewState
+from ge_core.models.review import SEALED_STATES, ReviewDecision, ReviewState
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
@@ -339,6 +341,34 @@ async def delete_draft(
     return DraftDeletionResult(deleted, failed, 0, "deleted")
 
 
+#: The counter each review decision added to (`review._update_contributor_counts`).
+_COUNTED = {
+    ReviewDecision.APPROVE: Contributor.accepted_task_count,
+    ReviewDecision.REJECT: Contributor.rejected_task_count,
+}
+
+
+async def _uncount_reviews(session: AsyncSession, submissions: sa.Select) -> None:
+    """Take each deleted review's decision back off its contributor's counts; an earned
+    status stays, since a reviewer granted it."""
+    counted = await session.execute(
+        sa.select(Submission.contributor_id, Review.decision, sa.func.count())
+        .join(Review, Review.submission_id == Submission.submission_id)
+        .where(
+            Submission.submission_id.in_(submissions),
+            Review.decision.in_(_COUNTED),
+        )
+        .group_by(Submission.contributor_id, Review.decision)
+    )
+    for contributor_id, decision, reviews in counted:
+        column = _COUNTED[decision]
+        await session.execute(
+            sa.update(Contributor)
+            .where(Contributor.user_id == contributor_id)
+            .values({column: sa.func.greatest(column - reviews, 0)})
+        )
+
+
 async def _remove(
     session: AsyncSession, draft: TaskDraft, published: list[Task]
 ) -> None:
@@ -355,6 +385,15 @@ async def _remove(
     )
     rungs = sa.select(GateHistoryRung.history_rung_id).where(
         GateHistoryRung.history_id.in_(histories)
+    )
+    await _uncount_reviews(
+        session,
+        sa.select(Submission.submission_id).where(
+            sa.or_(
+                Submission.draft_revision_id.in_(revisions),
+                Submission.task_id.in_(tasks),
+            )
+        ),
     )
     for statement in (
         # Review note (PR 892): a closed (rejected or withdrawn) submission goes with
