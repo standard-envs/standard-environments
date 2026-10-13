@@ -1424,6 +1424,7 @@ an unspecified effort is labeled `Not recorded`, not a claim of provider behavio
 Session byte limits, the 1,024-file trial cap, and malformed events keep already
 observed effort; the
 projection records available evidence without claiming every turn was readable.
+Ingest streams each trajectory once for its metric and effort projections.
 All step trajectories share one parsing byte limit. A multi-step ATIF cost is
 summed only when every retained step directory supplies a valid dollar total;
 a missing agent directory or an exceeded byte limit leaves the total unknown.
