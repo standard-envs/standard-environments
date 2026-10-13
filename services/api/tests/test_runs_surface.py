@@ -883,6 +883,22 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["evaluation_configuration_unresolved_count"] == 1
 
 
+async def test_run_uses_recorded_trajectory_effort_instead_of_launch_default(
+    client, corpus
+):
+    """Persisted trajectory facts are shown even without a comparable configuration."""
+    trial = corpus["succeeded_trial"]
+    trial.evaluation_config = None
+    trial.evaluation_config_digest = None
+    trial.harbor_payload = {
+        "agent_info": {"name": "codex"},
+        "config": {"agent": {"kwargs": {}}},
+        "_ge_reasoning_efforts": ["high"],
+    }
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["reasoning_efforts"] == ["high"]
+
+
 async def test_the_row_names_its_task(client, corpus) -> None:
     """A runs table with no task column is a list of opaque ids."""
     row = _row(await _page(client, RUNNER), corpus["own_failed"])
@@ -2196,3 +2212,34 @@ async def test_asking_for_several_versions_reads_the_family_once(
         assert page["has_more"] is True
         assert len(page["items"]) == 3
         assert {row["job_id"] for row in page["items"]} <= family
+
+
+async def test_run_cost_falls_back_to_retained_trial_total(client, corpus, session):
+    """A missing job total does not hide a measured trial cost."""
+    from ge_core.models.trial import CostMeasurementSource
+
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = 0.73
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] == 0.73
+
+
+async def test_run_does_not_present_partial_trial_cost_as_total(
+    client, corpus, session
+):
+    """An unindexed sibling prevents one known trial cost becoming the job total."""
+    from ge_core.models.trial import CostMeasurementSource
+
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    stats.n_total_trials = 2
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = 0.73
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] is None

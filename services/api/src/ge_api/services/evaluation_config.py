@@ -62,6 +62,7 @@ GRADING_KEYS = frozenset({"judge"})
 #: The `agent_options` label naming the skill overlay a run injected, by digest.
 SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
+RETAINED_REASONING_EFFORTS_KEY = "_ge_reasoning_efforts"
 TASK_DEFAULT = "task_default"
 PUBLIC_REASONING_EFFORTS = frozenset(
     effort for provider in MODEL_PROVIDERS.values() for effort in provider.effort_values

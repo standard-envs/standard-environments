@@ -627,3 +627,13 @@ OpenRouter handles model support. The gateway config must deploy with the API
 and web change. Terraform pins the config secret version in the service template,
 so a config edit creates a revision that reloads LiteLLM. Job and run-group admission use the fresh full OpenRouter catalog;
 self-hosted and other gateway providers retain their existing option restrictions.
+
+
+## Retained run metadata (2026-10-12)
+
+Completed run tables read recorded effort from retained agent metadata, including
+multi-step Codex sessions. Explicit ATIF dollar totals can fill missing cost;
+all step totals must be present before they form a trial total. A gateway usage
+snapshot with tokens but zero spend does not establish the missing provider
+charge. The table leaves that cost `Not recorded` unless another retained source
+supplies it; current catalog prices are not substituted for historical charges.

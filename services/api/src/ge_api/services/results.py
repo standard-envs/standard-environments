@@ -79,6 +79,8 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
+    PUBLIC_REASONING_EFFORTS,
+    RETAINED_REASONING_EFFORTS_KEY,
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
@@ -299,6 +301,7 @@ class _TrialEvidence:
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
     atif_final_metrics: Mapping[str, Any] | None = None
+    reasoning_efforts: tuple[str, ...] = ()
     #: The CLI's own resolved model name from `trajectory.json` (191).
     resolved_model_name: str | None = None
     #: The trajectory's ``agent.name`` and ``agent.version``, unvalidated.
@@ -521,7 +524,9 @@ def _read_trial_results(
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
-            atif_final_metrics = collect_atif_final_metrics(result_path.parent)
+            atif_final_metrics = collect_atif_final_metrics(
+                agent_trial or result_path.parent
+            )
             trajectory_agent = _trajectory_agent(result_path.parent)
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
@@ -563,6 +568,11 @@ def _read_trial_results(
                     reward_details_present=verifier_files,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
+                    reasoning_efforts=collect_reasoning_efforts(
+                        agent_trial or result_path.parent
+                    )
+                    if verifier_files
+                    else (),
                     resolved_model_name=resolved_model_name,
                     reported_agent_name=reported_agent[0] if reported_agent else None,
                     # No digest binding: the trial's own trajectory, which a CLI
@@ -716,19 +726,87 @@ def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None
     return trial_dir, None
 
 
-def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
-    """Read bounded ATIF final metrics; absent or invalid evidence is no metric."""
-    path = trial_dir / "agent" / "trajectory.json"
+def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
+    """Use a root trajectory once, otherwise the retained multi-step agents."""
+    root = trial_dir / "agent"
+    if (root / "trajectory.json").is_file():
+        return [root]
+    return sorted(path for path in trial_dir.glob("steps/*/agent") if path.is_dir())
+
+
+def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
+    """Read one bounded retained trajectory without trusting its shape."""
+    path = agent_dir / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
-    if not isinstance(document, Mapping):
+    return document if isinstance(document, Mapping) else None
+
+
+def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
+    """Sum a metric only when every retained agent step supplies a valid total."""
+    agents = _agent_directories(trial_dir)
+    if not agents:
         return None
-    metrics = document.get("final_metrics")
-    return dict(metrics) if isinstance(metrics, Mapping) else None
+    metrics = [(_atif_document(path) or {}).get("final_metrics") for path in agents]
+    if len(agents) == 1 and agents[0] == trial_dir / "agent":
+        return dict(metrics[0]) if isinstance(metrics[0], Mapping) else None
+    totals: dict[str, Any] = {}
+    for field in (
+        "total_cost_usd",
+        "total_prompt_tokens",
+        "total_cached_tokens",
+        "total_completion_tokens",
+    ):
+        read = atif_number if field == "total_cost_usd" else atif_count
+        values = [
+            read(value, field) if isinstance(value, Mapping) else None
+            for value in metrics
+        ]
+        if all(value is not None for value in values):
+            totals[field] = sum(value for value in values if value is not None)
+    return totals or None
+
+
+def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
+    """Read explicit ATIF effort or Codex turn-context effort, never a default."""
+    efforts: set[str] = set()
+    remaining = _MAX_ATIF_BYTES
+    for agent_dir in _agent_directories(trial_dir):
+        agent = (_atif_document(agent_dir) or {}).get("agent")
+        if not isinstance(agent, Mapping):
+            continue
+        extra = agent.get("extra")
+        effort = extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
+        if isinstance(effort, str) and effort in PUBLIC_REASONING_EFFORTS:
+            efforts.add(effort)
+        if agent.get("name") != "codex":
+            continue
+        for path in sorted(agent_dir.glob("sessions/**/*.jsonl")):
+            try:
+                size = path.stat().st_size
+                if size > remaining:
+                    return ()
+                remaining -= size
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    event = json.loads(line)
+                    if (
+                        not isinstance(event, Mapping)
+                        or event.get("type") != "turn_context"
+                    ):
+                        continue
+                    payload = event.get("payload")
+                    value = (
+                        payload.get("effort") if isinstance(payload, Mapping) else None
+                    )
+                    if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
+                        efforts.add(value)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+                continue
+    return tuple(sorted(efforts))
 
 
 #: A model id as CLIs print them; bounded so a hostile trajectory cannot
@@ -1541,6 +1619,11 @@ async def ingest_trial_result(
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
+    harbor_payload.pop(RETAINED_REASONING_EFFORTS_KEY, None)
+    if evidence.reasoning_efforts:
+        harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(
+            evidence.reasoning_efforts
+        )
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
     if evidence.agent_trial_name:

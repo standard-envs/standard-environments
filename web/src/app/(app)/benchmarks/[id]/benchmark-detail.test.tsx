@@ -1397,7 +1397,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
-    expect(within(table).getByText("provider default")).toBeInTheDocument();
+    expect(within(table).getByText("Not recorded")).toBeInTheDocument();
     expect(
       within(table).getByText("Not comparable", { selector: "span" }),
     ).toHaveAttribute(

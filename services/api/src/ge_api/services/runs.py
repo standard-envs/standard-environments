@@ -69,6 +69,8 @@ from ge_api.schemas import (
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
+    PUBLIC_REASONING_EFFORTS,
+    RETAINED_REASONING_EFFORTS_KEY,
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
@@ -151,6 +153,7 @@ class RunRow:
     model_sampling: SamplingValues | None = None
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
+    retained_cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,7 +447,11 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         replaced_by_job_id=row.replaced_by_job_id,
         replaced_by_job_status=row.replaced_by_job_status,
         estimated_usd=job.estimated_usd,
-        cost_usd=row.stats.cost_usd if row.stats else None,
+        cost_usd=(
+            row.stats.cost_usd
+            if row.stats and row.stats.cost_usd is not None
+            else row.retained_cost_usd
+        ),
         n_total_trials=row.stats.n_total_trials if row.stats else None,
         n_completed_trials=row.stats.n_completed_trials if row.stats else None,
         n_errored_trials=row.stats.n_errored_trials if row.stats else None,
@@ -850,6 +857,7 @@ async def _hydrate_run_rows(
         evaluation_configs,
         unresolved_configs,
         observed_efforts,
+        retained_costs,
     ) = await _trial_evidence_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
@@ -864,6 +872,12 @@ async def _hydrate_run_rows(
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
+            ),
+            retained_cost_usd=(
+                retained_costs.get(row.job.job_id)
+                if row.stats
+                and row.stats.n_total_trials == len(trials.get(row.job.job_id, ()))
+                else None
             ),
             reasoning_efforts=(
                 observed_efforts[row.job.job_id]
@@ -941,6 +955,7 @@ async def _trial_evidence_by_job(
     dict[UUID, tuple[EvaluationConfigurationRead, ...]],
     dict[UUID, int],
     dict[UUID, tuple[str, ...]],
+    dict[UUID, float],
 ]:
     """Ingested trial ids and public configuration identities for a run page.
 
@@ -951,12 +966,16 @@ async def _trial_evidence_by_job(
     nothing that requires touching a disk.
     """
     if not job_ids:
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
+            Trial.cost_usd,
             Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
+                "trajectory_efforts"
+            ),
             Trial.harbor_payload["config"]["agent"]["kwargs"].label(
                 "observed_agent_kwargs"
             ),
@@ -969,9 +988,29 @@ async def _trial_evidence_by_job(
     )
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
-    for job_id, trial_id, observed_harness, observed_agent_kwargs in trial_rows.all():
+    costs: dict[UUID, list[float | None]] = {}
+    for (
+        job_id,
+        trial_id,
+        trial_cost,
+        observed_harness,
+        trajectory_efforts,
+        observed_agent_kwargs,
+    ) in trial_rows.all():
         if job_id is not None:
             trials.setdefault(job_id, []).append(trial_id)
+            costs.setdefault(job_id, []).append(trial_cost)
+            if isinstance(trajectory_efforts, list):
+                retained = [
+                    value
+                    for value in trajectory_efforts
+                    if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS
+                ]
+                if retained:
+                    for value in retained:
+                        if value not in observed_efforts.setdefault(job_id, []):
+                            observed_efforts[job_id].append(value)
+                    continue
             effort = public_reasoning_effort(
                 harness=observed_harness,
                 kwargs=observed_agent_kwargs,
@@ -1040,6 +1079,11 @@ async def _trial_evidence_by_job(
             job_id: tuple(efforts)
             for job_id, efforts in observed_efforts.items()
             if efforts
+        },
+        {
+            job_id: sum(value for value in values if value is not None)
+            for job_id, values in costs.items()
+            if values and all(value is not None for value in values)
         },
     )
 

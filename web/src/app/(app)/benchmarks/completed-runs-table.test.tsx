@@ -68,8 +68,8 @@ describe("runReasoningLabel", () => {
       "model default (reasoning)",
     );
     expect(label({ supports: null, defaultEffort: null })).toBe("model default");
-    // A non-self-hosted run keeps the provider wording.
-    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("provider default");
+    // An absent effort is unknown, not evidence of a provider default.
+    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("Not recorded");
   });
 
   it("labels a resolved configuration's effort the same way as the run's", () => {

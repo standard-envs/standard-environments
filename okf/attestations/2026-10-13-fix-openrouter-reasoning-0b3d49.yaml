@@ -88,3 +88,29 @@
   status: pass
   method: "Read deployment and config passages against the config secret resource, Cloud Run volume version, and Terraform mock test. Other runbook sections were not re-read."
   details: "The gateway template pins the generated config secret version so applying an effort config edit creates a new revision. Terraform regression failed with latest and passed with the version reference."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run evidence and gateway metadata sections against results.py, runs.py, and completed-runs-table.tsx; inspected the affected retained multi-step ATIF and Codex session records. Other sections were not re-read."
+  details: "Recorded effort is ingested from root or step evidence; complete ATIF costs and trial totals fill missing summaries. Unknown reasoning and cost are labeled Not recorded. Serial focused metadata and run-surface tests passed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run evidence and gateway metadata sections against results.py, runs.py, and completed-runs-table.tsx; inspected the affected retained multi-step ATIF and Codex session records. Other sections were not re-read."
+  details: "Recorded effort is ingested from root or step evidence; complete ATIF costs and trial totals fill missing summaries. Unknown reasoning and cost are labeled Not recorded. Serial focused metadata and run-surface tests passed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the outcome model-call and gateway-cost rules and the dataset selected-source binding paragraphs; searched ingestion and result references. The remaining sections were not re-read. This change projects recorded reasoning and complete cost totals without changing execution classification, grading, source selection or identity checks."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the outcome model-call and gateway-cost rules and the dataset selected-source binding paragraphs; searched ingestion and result references. The remaining sections were not re-read. This change projects recorded reasoning and complete cost totals without changing execution classification, grading, source selection or identity checks."

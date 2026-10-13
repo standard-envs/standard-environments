@@ -1417,6 +1417,17 @@ new launch default. When that strict identity is unresolved, the table still sho
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
 
+Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
+reasoning effort or Codex session `turn_context.effort` as a public-safe retained
+projection. Run tables prefer those recorded efforts over omitted launch options;
+an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
+A multi-step ATIF cost is summed only when every agent step supplies a valid
+dollar total. Missing job cost can fall back to retained trial costs only when
+the expected trial count is complete and every trial has a cost. The table
+labels missing cost `Not recorded`; it does not price historical tokens using
+today's catalog or treat a missing measurement as free usage.
+
+
 A task row tracks its task across versions (2026-10-12): the graded-run count
 (`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
 read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
