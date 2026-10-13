@@ -1,0 +1,417 @@
+"use client";
+
+import {
+  AssistantRuntimeProvider,
+  ComposerPrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+} from "@assistant-ui/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  qaRequest,
+  qaStream,
+  type QaExperiment,
+  type QaSession,
+} from "@/data/task-qa-client";
+import { useIdentity } from "@/lib/identity";
+import { API_BASE_URL } from "@/lib/api-base";
+import { EvidencePicker } from "./evidence-picker";
+import { Experiment } from "./experiment";
+import { AssistantMessage, UserMessage, messages } from "./transcript";
+import type { TaskOption } from "./types";
+
+/** Keep server history authoritative while applying ordered stream deltas locally. */
+export function Conversation({
+  sessionId,
+  benchmarkId,
+  taskIds,
+  availableTasks,
+}: {
+  sessionId: string;
+  benchmarkId?: string;
+  taskIds: string[];
+  availableTasks: TaskOption[];
+}) {
+  const { identity } = useIdentity();
+  const client = useQueryClient();
+  const queryKey = ["task-qa", identity.userId, sessionId];
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const saved = await qaRequest<QaSession>(
+        `/sessions/${sessionId}`,
+        "GET",
+        undefined,
+        signal,
+      );
+      const current = client.getQueryData<QaSession>(queryKey);
+      return current && current.cursor > saved.cursor ? current : saved;
+    },
+  });
+  const row = query.data;
+  const [error, setError] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [sending, setSending] = useState(false);
+  const pending = useRef<{ message: string; id: string } | null>(null);
+  const [activity, setActivity] = useState("");
+  const [experiment, setExperiment] = useState<{
+    proposalId: string;
+    spec: QaExperiment;
+  } | null>(null);
+  const active =
+    row?.turns.some((turn) => ["queued", "running"].includes(turn.status)) ??
+    false;
+  const ready = Boolean(row);
+
+  /** Connect once after history loads; reconnect resumes rather than re-sending questions. */
+  useEffect(() => {
+    if (!ready) return;
+    const snapshot = client.getQueryData<QaSession>([
+      "task-qa",
+      identity.userId,
+      sessionId,
+    ]);
+    if (!snapshot) return;
+    return qaStream(
+      sessionId,
+      snapshot.cursor,
+      (event) => {
+        if (event.kind === "unavailable") {
+          setError(
+            "This conversation or its selected evidence is no longer available.",
+          );
+          void client.invalidateQueries({
+            queryKey: ["task-qa", identity.userId, sessionId],
+          });
+          return;
+        }
+        client.setQueryData<QaSession>(
+          ["task-qa", identity.userId, sessionId],
+          (current) => {
+            if (!current || event.sequence <= current.cursor) return current;
+            const turns = current.turns.map((turn) =>
+              turn.turn_id !== event.turn_id
+                ? turn
+                : {
+                    ...turn,
+                    ...(event.kind === "text"
+                      ? {
+                          answer:
+                            turn.answer + String(event.payload.text ?? ""),
+                        }
+                      : {}),
+                    ...(event.kind === "started" ? { status: "running" } : {}),
+                    ...(["completed", "failed", "interrupted"].includes(
+                      event.kind,
+                    )
+                      ? { status: event.kind }
+                      : {}),
+                  },
+            );
+            return { ...current, turns, cursor: event.sequence };
+          },
+        );
+        if (event.kind === "started") setActivity("");
+        if (event.kind === "activity")
+          setActivity(
+            `${event.payload.type ?? "Evidence tool"} · ${event.payload.status ?? "working"}`,
+          );
+        if (event.kind !== "text" && event.kind !== "activity")
+          void client.invalidateQueries({
+            queryKey: ["task-qa", identity.userId, sessionId],
+          });
+      },
+      setConnected,
+    );
+  }, [ready, sessionId, identity.userId, client]);
+
+  /** Send a retry-safe question using the exact evidence revision displayed. */
+  async function send(text: string) {
+    if (!row) return;
+    setError(null);
+    setSending(true);
+    if (pending.current?.message !== text)
+      pending.current = { message: text, id: crypto.randomUUID() };
+    try {
+      await qaRequest(`/sessions/${sessionId}/messages`, "POST", {
+        request_id: pending.current.id,
+        message: text,
+        context_revision: row.context_revision,
+      });
+      pending.current = null;
+      await client.invalidateQueries({ queryKey });
+    } catch (cause) {
+      setError(String(cause));
+      throw cause;
+    } finally {
+      setSending(false);
+    }
+  }
+
+  /** All controls show server refusals in the panel and then refresh durable state. */
+  async function action(path: string, body?: unknown, method = "POST") {
+    setError(null);
+    try {
+      await qaRequest(`/sessions/${sessionId}${path}`, method, body);
+      await client.invalidateQueries({ queryKey });
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
+  const runtime = useExternalStoreRuntime({
+    messages: messages(row?.turns ?? []),
+    convertMessage: (message) => message,
+    isRunning: active || sending,
+    isLoading: query.isPending,
+    isSendDisabled:
+      !row || (!row.context.task_ids.length && !row.context.group_ids.length),
+    onNew: async (message) => {
+      await send(
+        message.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n"),
+      );
+    },
+    onCancel: async () => {
+      await action("/interrupt");
+    },
+  });
+  if (query.error)
+    return (
+      <p role="alert" className="p-4 text-err">
+        {query.error.message}
+      </p>
+    );
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+        {row ? (
+          <EvidencePicker
+            key={row.context_revision}
+            row={row}
+            benchmarkId={benchmarkId}
+            taskIds={taskIds}
+            availableTasks={availableTasks}
+            disabled={active || sending}
+            onSave={async (context) => {
+              await action(
+                "/context",
+                { expected_revision: row.context_revision, context },
+                "PUT",
+              );
+            }}
+          />
+        ) : null}
+        <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+          <ThreadPrimitive.Empty>
+            <div className="space-y-3 p-3 text-sm text-muted">
+              <p>Select evidence above to begin.</p>
+              {[
+                "Which failures are caused by the prompt, and which by the environment?",
+                "Where are we spending tokens without improving quality?",
+                "Read the weak trajectories and propose a focused prompt improvement.",
+              ].map((prompt) => (
+                <ThreadPrimitive.Suggestion
+                  key={prompt}
+                  prompt={prompt}
+                  method="replace"
+                  autoSend={false}
+                  className="block w-full rounded border border-border-soft p-3 text-left"
+                >
+                  {prompt}
+                </ThreadPrimitive.Suggestion>
+              ))}
+            </div>
+          </ThreadPrimitive.Empty>
+          <ThreadPrimitive.Messages
+            components={{ UserMessage, AssistantMessage }}
+          />
+          {row?.turns
+            .filter((turn) => !["queued", "running"].includes(turn.status))
+            .map((turn) => (
+              <details
+                key={turn.turn_id}
+                className="border-t border-border-soft pt-2 text-xs"
+              >
+                <summary>
+                  Evidence and feedback · {turn.message.slice(0, 50)}
+                </summary>
+                <div className="space-y-2 py-2">
+                  <p>
+                    Evidence revision {turn.context_revision} · {turn.status}
+                  </p>
+                  {turn.evidence.map((source, index) => (
+                    <div key={index}>
+                      {typeof source.url === "string" ? (
+                        <Link className="underline" href={source.url}>
+                          {String(source.path ?? source.group_id ?? "Source")}
+                        </Link>
+                      ) : (
+                        String(source.path ?? "Source")
+                      )}{" "}
+                      {typeof source.digest === "string" ? (
+                        <code title={source.digest}>
+                          {source.digest.slice(0, 20)}…
+                        </code>
+                      ) : null}
+                      {source.step_ids ? (
+                        <span> · steps {String(source.step_ids)}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                  <pre className="overflow-auto">
+                    {JSON.stringify(turn.usage, null, 2)}
+                  </pre>
+                  <button
+                    className="button-secondary"
+                    aria-pressed={turn.feedback === "positive"}
+                    onClick={() =>
+                      void action(
+                        `/turns/${turn.turn_id}/feedback`,
+                        { value: "positive" },
+                        "PUT",
+                      )
+                    }
+                  >
+                    Useful
+                  </button>{" "}
+                  <button
+                    className="button-secondary"
+                    aria-pressed={turn.feedback === "negative"}
+                    onClick={() =>
+                      void action(
+                        `/turns/${turn.turn_id}/feedback`,
+                        { value: "negative" },
+                        "PUT",
+                      )
+                    }
+                  >
+                    Needs work
+                  </button>
+                </div>
+              </details>
+            ))}
+          {row?.proposals.map((proposal) => (
+            <section
+              key={proposal.proposal_id}
+              className="space-y-3 rounded border border-border-soft p-3 text-sm"
+            >
+              <h3 className="font-semibold">
+                Prompt proposal · {proposal.status}
+              </h3>
+              <p>{proposal.rationale}</p>
+              {proposal.changes.map((change) => (
+                <details key={change.path} open>
+                  <summary>{change.path}</summary>
+                  <pre className="overflow-auto whitespace-pre text-xs">
+                    {change.diff}
+                  </pre>
+                </details>
+              ))}
+              {proposal.status === "proposed" ? (
+                <button
+                  className="button-primary"
+                  disabled={active}
+                  onClick={() =>
+                    void action(`/proposals/${proposal.proposal_id}/approve`)
+                  }
+                >
+                  Approve these prompt edits
+                </button>
+              ) : !proposal.result.group_ids ? (
+                <button
+                  className="button-primary"
+                  onClick={async () => {
+                    try {
+                      const spec = await qaRequest<QaExperiment>(
+                        `/sessions/${sessionId}/proposals/${proposal.proposal_id}/experiment`,
+                        "POST",
+                      );
+                      setExperiment({ proposalId: proposal.proposal_id, spec });
+                    } catch (cause) {
+                      setError(String(cause));
+                    }
+                  }}
+                >
+                  Configure comparison
+                </button>
+              ) : null}
+              {proposal.result.group_ids?.map((id, index) => (
+                <Link
+                  key={id}
+                  className="block underline"
+                  href={`/benchmarks/custom/${proposal.result.benchmark_id ?? benchmarkId}?view=runs&group=${id}`}
+                >
+                  {index === 0 ? "Committed prompts" : "Edited prompts"} ·{" "}
+                  {id.slice(0, 8)}
+                </Link>
+              ))}
+            </section>
+          ))}
+          {experiment ? (
+            <Experiment
+              key={experiment.proposalId}
+              benchmarkId={benchmarkId}
+              experiment={experiment}
+              onLaunched={() => {
+                setExperiment(null);
+                void client.invalidateQueries({ queryKey });
+              }}
+            />
+          ) : null}
+        </ThreadPrimitive.Viewport>
+        <footer className="space-y-2 border-t border-border-soft p-3">
+          <div aria-live="polite" className="text-xs text-muted">
+            {active
+              ? activity || "Task QA is working…"
+              : connected
+                ? `${row?.model ?? "Task QA"} · ready`
+                : "Reconnecting to saved conversation…"}
+          </div>
+          {error || row?.error ? (
+            <p role="alert" className="text-sm text-err">
+              {error ?? row?.error}
+            </p>
+          ) : null}
+          <ComposerPrimitive.Root className="rounded border border-border-soft p-2">
+            <ComposerPrimitive.Input
+              aria-label="Message Task QA"
+              placeholder="Ask about the selected tasks and runs…"
+              className="min-h-20 w-full resize-none bg-transparent text-sm outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <ComposerPrimitive.Cancel className="button-secondary">
+                Stop
+              </ComposerPrimitive.Cancel>
+              <ComposerPrimitive.Send className="button-primary">
+                Send
+              </ComposerPrimitive.Send>
+            </div>
+          </ComposerPrimitive.Root>
+          <a
+            className="text-xs underline"
+            href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`}
+            download
+          >
+            Export conversation and evidence
+          </a>
+          {row?.artifacts?.map((artifact, index) => (
+            <a
+              key={artifact.path}
+              className="ml-2 text-xs underline"
+              download
+              href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}
+            >
+              {artifact.format.toUpperCase()} trace {index + 1}
+            </a>
+          ))}
+        </footer>
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  );
+}
+

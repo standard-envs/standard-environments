@@ -160,3 +160,17 @@
   kind: reread
   status: pass
   method: "Checked the Task QA table document fields and all SQL reads against the category-B guard; verified native checkpoint disk operations execute only in the plugin job, and recorded both contracts in the architecture note."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:05:00Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA architecture against owner checks, SSE delivery authorization, runtime idle polling, UI module extraction and the shared trial detail loader."
+  details: "Owner-only conversations including admins; metadata-only history; idle authorization interval with fresh checks before evidence delivery; shared trial service."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:05:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected test_jobs_api.py diff and searched this note for its test dependency; only a logger patch target moved from router to projection service. Did not reread WorkOS setup or auth adapters."
+  details: "No sign-in, fixture identity, or WorkOS setup behavior changed."

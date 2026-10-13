@@ -64,5 +64,13 @@ The full affected Python sweep completed with 15,367 passed, seven failed and fi
 skipped. The seven cases then passed in a 41-test focused run after updating the
 new plugin's integration contracts and correcting two test fixtures that also
 failed on unchanged main. The connection-count case passed unchanged in isolation.
-Only tests and documentation changed after that sweep; the full Python suite was
-not repeated. The complete web suite passed: 177 files, 3,056 tests.
+Only tests and documentation changed before the initial push; the full Python
+suite was not repeated. The complete web suite passed: 177 files, 3,056 tests.
+
+
+GitHub review follow-ups restrict conversations to their owner, reduce idle evidence
+authorization work, share the trial-detail service and split the chat UI into focused
+modules. The affected API suites passed 546 tests; the focused chat UI/client tests
+passed six. Three ownership/polling regressions failed against the earlier code and
+passed after the changes. Real artifact tests cover selected reads, unselected trial
+refusal and private-principal refusal, including scrubbed content and provenance.

@@ -1,0 +1,191 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { useIdentity } from "@/lib/identity";
+import { Conversation } from "./conversation";
+import type { TaskQaProps } from "./types";
+
+const emptyContext: QaContext = {
+  task_ids: [],
+  group_ids: [],
+  job_ids: [],
+  analysis_ids: [],
+  editable_paths: [],
+};
+
+/** Tabs share the selected conversation without owning its lifetime. */
+export function TaskQaWorkspace({
+  benchmarkId,
+  taskIds = [],
+  availableTasks = [],
+}: TaskQaProps) {
+  const { capabilities, identity } = useIdentity();
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [width, setWidth] = useState(520);
+  const [sessionId, setSessionId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return localStorage.getItem(
+        `ge.task-qa:${identity.userId}:${benchmarkId ?? "my-tasks"}`,
+      );
+    } catch {
+      return null;
+    }
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const client = useQueryClient();
+  const scope = benchmarkId ?? "my-tasks";
+  const historyKey = ["task-qa-history", identity.userId, scope];
+  const history = useQuery({
+    queryKey: historyKey,
+    enabled: open && capabilities.isAdmin,
+    queryFn: ({ signal }) =>
+      qaRequest<{ items: Pick<QaSession, "session_id" | "title">[] }>(
+        `/sessions${benchmarkId ? `?benchmark_id=${benchmarkId}` : ""}`,
+        "GET",
+        undefined,
+        signal,
+      ),
+  });
+
+  /** Remember a conversation ID, without storing its private content in local storage. */
+  function select(id: string | null) {
+    setSessionId(id);
+    const key = `ge.task-qa:${identity.userId}:${scope}`;
+    if (id) localStorage.setItem(key, id);
+    else localStorage.removeItem(key);
+  }
+
+  /** Compute starts on the first message, after the user selects evidence. */
+  async function create() {
+    setCreating(true);
+    setError(null);
+    try {
+      const row = await qaRequest<QaSession>("/sessions", "POST", {
+        benchmark_id: benchmarkId ?? null,
+        context: { ...emptyContext, task_ids: taskIds },
+      });
+      select(row.session_id);
+      await client.invalidateQueries({ queryKey: historyKey });
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  if (!capabilities.isAdmin) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="button-primary fixed bottom-5 right-5 z-30 shadow-lg"
+        onClick={() => setOpen(true)}
+      >
+        Task QA
+      </button>
+      {open ? (
+        <aside
+          aria-label="Task QA"
+          className="fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"
+          style={{
+            width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
+          }}
+        >
+          <header className="flex flex-wrap items-center gap-2 border-b border-border-soft p-3">
+            <strong className="mr-auto text-sm">
+              Task QA <span className="font-normal text-muted">· private</span>
+            </strong>
+            <button
+              className="button-secondary"
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? "Collapse" : "Expand"}
+            </button>
+            <button
+              className="button-secondary"
+              aria-label="Close Task QA"
+              onClick={() => setOpen(false)}
+            >
+              Close
+            </button>
+            <label className="flex w-full items-center gap-2 text-xs">
+              Panel width
+              <input
+                aria-label="Panel width"
+                type="range"
+                min={360}
+                max={1000}
+                step={20}
+                value={width}
+                onChange={(event) => setWidth(Number(event.target.value))}
+                disabled={expanded}
+              />
+            </label>
+            <select
+              aria-label="Conversation history"
+              className="min-w-0 flex-1 rounded border border-border-soft bg-panel p-2 text-sm"
+              value={sessionId ?? ""}
+              onChange={(event) => select(event.target.value || null)}
+            >
+              <option value="">Choose a conversation</option>
+              {history.data?.items.map((row) => (
+                <option value={row.session_id} key={row.session_id}>
+                  {row.title} · {row.session_id.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+            <button
+              className="button-secondary"
+              onClick={() => void create()}
+              disabled={creating}
+            >
+              New
+            </button>
+          </header>
+          {error || history.error ? (
+            <p role="alert" className="p-3 text-sm text-err">
+              {error ?? history.error?.message}
+            </p>
+          ) : null}
+          {sessionId ? (
+            <Conversation
+              key={`${identity.userId}:${sessionId}`}
+              sessionId={sessionId}
+              benchmarkId={benchmarkId}
+              taskIds={taskIds}
+              availableTasks={availableTasks}
+            />
+          ) : (
+            <div className="space-y-4 p-6 text-sm">
+              <h2 className="font-semibold">
+                Understand a task. Test a better prompt.
+              </h2>
+              <p>
+                Select completed runs and reports, then ask about quality, cost,
+                weak prompts or failure patterns. Answers link to the evidence
+                they use.
+              </p>
+              <p>
+                Prompt edits appear as proposals for your review. Configure Task
+                QA’s Codex model and credential in Settings → Plugins.
+              </p>
+              <button
+                className="button-primary"
+                disabled={creating}
+                onClick={() => void create()}
+              >
+                Start conversation
+              </button>
+            </div>
+          )}
+        </aside>
+      ) : null}
+    </>
+  );
+}
+

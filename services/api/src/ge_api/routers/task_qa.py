@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from time import monotonic
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -164,16 +165,12 @@ async def list_sessions(
             .limit(51)
         )
     )
-    items = []
-    for row in rows[:50]:
-        try:
-            await session_for(db, principal, row.session_id)
-        except HTTPException as exc:
-            if exc.status_code == 404:
-                continue
-            raise
-        items.append(_session(row))
-    return {"items": items, "next_offset": offset + 50 if len(rows) > 50 else None}
+    return {
+        "items": [
+            {"session_id": row.session_id, "title": row.title} for row in rows[:50]
+        ],
+        "next_offset": offset + 50 if len(rows) > 50 else None,
+    }
 
 
 async def _validate_editable_paths(
@@ -337,19 +334,9 @@ async def stream(
     async def frames() -> AsyncIterator[str]:
         """Reauthorize the viewer on every batch and resume from the last sequence."""
         nonlocal cursor
+        last_authorized = monotonic()
         while not await request.is_disconnected():
             async with factory() as db:
-                current = await DatabasePrincipalRepository.read_principal(
-                    db, principal.user_id
-                )
-                if current is None:
-                    yield "event: unavailable\ndata: {}\n\n"
-                    return
-                try:
-                    await session_for(db, current, session_id)
-                except HTTPException:
-                    yield "event: unavailable\ndata: {}\n\n"
-                    return
                 rows = list(
                     await db.scalars(
                         sa.select(TaskQaEvent)
@@ -361,6 +348,19 @@ async def stream(
                         .limit(200)
                     )
                 )
+                if rows or monotonic() - last_authorized >= 15:
+                    current = await DatabasePrincipalRepository.read_principal(
+                        db, principal.user_id
+                    )
+                    if current is None:
+                        yield "event: unavailable\ndata: {}\n\n"
+                        return
+                    try:
+                        await session_for(db, current, session_id)
+                    except HTTPException:
+                        yield "event: unavailable\ndata: {}\n\n"
+                        return
+                    last_authorized = monotonic()
             for event in rows:
                 cursor = event.sequence
                 payload = json.dumps(jsonable_encoder(_event(event)))
@@ -400,7 +400,6 @@ async def runtime_next(
     if principal is None:
         raise HTTPException(403, "Conversation owner is inactive")
     await runtime_allowed(db, row, principal)
-    await session_for(db, principal, session_id)
     row.status = "running"
     turn = await db.scalar(
         sa.select(TaskQaTurn)
@@ -410,6 +409,7 @@ async def runtime_next(
     )
     if turn is None:
         return {"command": "idle"}
+    await session_for(db, principal, session_id)
     if turn.status == "running":
         return {
             "command": "interrupt" if turn.interrupt_requested else "turn",

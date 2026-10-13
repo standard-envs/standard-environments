@@ -194,7 +194,7 @@ async def session_for(
 ) -> TaskQaSession:
     """Check conversation ownership and all retained source scopes before reading."""
     row = await db.get(TaskQaSession, session_id, with_for_update=lock)
-    if row is None or (row.owner_id != principal.user_id and not principal.is_admin):
+    if row is None or row.owner_id != principal.user_id:
         raise HTTPException(404, "Task QA conversation not found")
     await authorize_context(db, principal, row.benchmark_id, row.context)
     checked = {json.dumps(row.context, sort_keys=True)}

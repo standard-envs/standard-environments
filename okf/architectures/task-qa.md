@@ -41,6 +41,7 @@ covers:
   - "services/api/src/ge_api/services/task_qa.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
+  - "services/api/src/ge_api/services/trial_projection.py"
   - "services/api/src/ge_api/task_qa_schemas.py"
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/settings.py"
@@ -57,6 +58,12 @@ covers:
   - "web/src/app/(app)/tasks/page.tsx"
   - "web/src/app/(app)/tasks/selection-run.tsx"
   - "web/src/components/task-qa.tsx"
+  - "web/src/components/task-qa/workspace.tsx"
+  - "web/src/components/task-qa/conversation.tsx"
+  - "web/src/components/task-qa/transcript.tsx"
+  - "web/src/components/task-qa/evidence-picker.tsx"
+  - "web/src/components/task-qa/experiment.tsx"
+  - "web/src/components/task-qa/types.ts"
   - "web/src/data/client.ts"
   - "web/src/data/dataset-client.ts"
   - "web/src/data/plugin-settings-client.ts"
@@ -81,12 +88,18 @@ from the last delivered event; older history responses cannot rewind streamed te
 each turn. Changing the task, run, report or editable-file selection requires Apply.
 Tasks need not be runnable to be discussed.
 
-The API reauthorizes current and historical source scopes on reads and runtime
-calls. Completed groups freeze their job membership and displayed aggregates;
+Only the conversation owner may read or change it, including when the caller is
+another admin. The history picker returns only the owner's session IDs and titles;
+opening a conversation rechecks all current and historical evidence scopes.
+SSE rechecks those scopes before every event batch and every 15 seconds while idle.
+An idle runtime poll checks the owner and credential; claiming or returning a turn
+also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
 evidence. Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 
+The trial API and QA tools share `services/trial_projection.py` for authorized
+trial detail, including reward authority, redaction and grading-retry eligibility.
 Tools list files separately from reading them. Each read records its source IDs,
 path, digest and available step/session identity. Task citations open the read-only
 inspector at the file. Text reads are paginated, bounded to 32 MiB per artifact;

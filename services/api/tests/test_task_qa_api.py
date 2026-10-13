@@ -387,7 +387,9 @@ async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
     )
 
 
-async def test_runtime_refuses_deleted_historical_evidence(client, session, qa):
+async def test_runtime_refuses_deleted_historical_evidence(
+    client, session, qa, bundle_storage, tmp_path
+):
     """A resumed native thread cannot retain access through a narrower current scope."""
     from ge_api.db.tables import Task
 
@@ -406,12 +408,24 @@ async def test_runtime_refuses_deleted_historical_evidence(client, session, qa):
         },
     )
     assert completed.status_code == 200
+    remaining = await _published_task(
+        session,
+        bundle_storage,
+        tmp_path,
+        contributor_id=ADMIN,
+        visibility=TaskVisibility.PRIVATE,
+        name="remaining",
+    )
     changed = await client.put(
         f"/task-qa/sessions/{row['session_id']}/context",
         headers=as_user(ADMIN),
-        json={"expected_revision": 1, "context": {}},
+        json={
+            "expected_revision": 1,
+            "context": {"task_ids": [str(remaining.task_id)]},
+        },
     )
     assert changed.status_code == 200, changed.text
+    await message(client, changed.json())
     await session.execute(
         sa.delete(Task).where(Task.task_id == UUID(context["task_ids"][0]))
     )
@@ -737,3 +751,142 @@ async def test_repository_skill_approval_is_atomic_and_comparison_freezes_overla
     assert [item["session_id"] for item in listed.json()["items"]] == [
         row["session_id"]
     ]
+
+
+async def test_other_admin_cannot_read_or_mutate_conversation(
+    client, session, qa, api_app, monkeypatch
+):
+    """Administrative task access does not grant access to another user's chat."""
+    from contextlib import asynccontextmanager
+
+    from ge_api.db.tables import User
+    from ge_api.deps import get_current_user
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_core.models.user import Role
+
+    row, context = qa
+    other = await session.get(User, "dev-reviewer")
+    other.role = Role.ADMIN
+    await session.commit()
+
+    async def current_user():
+        """Use the stored admin role instead of the static dev-header fixture."""
+        return await DatabasePrincipalRepository.read_principal(session, "dev-reviewer")
+
+    @asynccontextmanager
+    async def factory():
+        """Keep the stream's initial authorization in the isolated test transaction."""
+        yield session
+
+    monkeypatch.setitem(api_app.dependency_overrides, get_current_user, current_user)
+    api_app.state.sessionmaker = factory
+    headers = as_user("dev-reviewer")
+    path = f"/task-qa/sessions/{row['session_id']}"
+    for suffix in ("", "/export", "/prompts", "/task-runs", "/stream", "/artifacts/0"):
+        response = await client.get(path + suffix, headers=headers)
+        assert response.status_code == 404, (suffix, response.text)
+    for method, suffix, body in (
+        (
+            "POST",
+            "/messages",
+            {"request_id": str(uuid4()), "message": "private?", "context_revision": 1},
+        ),
+        ("PUT", "/context", {"expected_revision": 1, "context": context}),
+        ("POST", "/interrupt", None),
+        ("POST", f"/proposals/{uuid4()}/approve", None),
+        ("POST", f"/proposals/{uuid4()}/experiment", None),
+        ("PUT", f"/turns/{uuid4()}/feedback", {"value": "positive"}),
+    ):
+        response = await client.request(
+            method, path + suffix, json=body, headers=headers
+        )
+        assert response.status_code == 404, (suffix, response.text)
+    assert (await client.get("/task-qa/sessions", headers=headers)).json()[
+        "items"
+    ] == []
+
+
+async def test_idle_runtime_and_title_list_skip_evidence_reads(
+    client, session, qa, monkeypatch
+):
+    """An idle lease and history picker never load retained evidence scopes."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import task_qa
+
+    row, _ = qa
+    path, headers = await runtime(session, row)
+    authorize = AsyncMock(wraps=task_qa.session_for)
+    monkeypatch.setattr(task_qa, "session_for", authorize)
+    assert (await client.post(path + "/next", headers=headers)).json() == {
+        "command": "idle"
+    }
+    history = (await client.get("/task-qa/sessions", headers=as_user(ADMIN))).json()
+    assert history["items"] == [
+        {"session_id": row["session_id"], "title": row["title"]}
+    ]
+    assert authorize.await_count == 0
+    await message(client, row)
+    authorize.reset_mock()
+    assert (await client.post(path + "/next", headers=headers)).json()[
+        "command"
+    ] == "turn"
+    assert authorize.await_count == 1
+
+
+async def test_idle_stream_rechecks_on_interval_and_before_delivery(
+    session, qa, monkeypatch
+):
+    """Idle heartbeats are cheap; newly queued evidence still requires fresh access."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from ge_api.routers import task_qa
+    from ge_api.services.identity import DatabasePrincipalRepository
+
+    row, _ = qa
+    session_id = UUID(row["session_id"])
+    await session.execute(
+        sa.delete(TaskQaEvent).where(TaskQaEvent.session_id == session_id)
+    )
+    await session.flush()
+
+    @asynccontextmanager
+    async def factory():
+        """Share the isolated fixture transaction with the stream generator."""
+        yield session
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
+    authorize = AsyncMock(wraps=task_qa.session_for)
+    monkeypatch.setattr(task_qa, "session_for", authorize)
+    monkeypatch.setattr(task_qa.asyncio, "sleep", AsyncMock())
+    clock = [0.0]
+    monkeypatch.setattr(task_qa, "monotonic", lambda: clock[0], raising=False)
+    response = await task_qa.stream(
+        session_id, request, principal, after=0, last_event_id=None
+    )
+    for tick in range(20):
+        clock[0] = float(tick)
+        assert await anext(response.body_iterator) == ": heartbeat\n\n"
+    assert authorize.await_count == 2
+    session.add(
+        TaskQaEvent(
+            session_id=session_id,
+            sequence=1,
+            event_id=uuid4(),
+            kind="text",
+            payload={"text": "private evidence"},
+        )
+    )
+    await session.flush()
+    authorize.side_effect = HTTPException(404, "revoked")
+    assert await anext(response.body_iterator) == "event: unavailable\ndata: {}\n\n"
+    assert authorize.await_count == 3
+    await response.body_iterator.aclose()

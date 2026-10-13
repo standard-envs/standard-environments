@@ -16,7 +16,7 @@ def evidence(monkeypatch):
     tools = QaTools(None, None, None, turn, None)
 
     async def resolve(args):
-        """Artifact authorization is covered by the API's scope tests."""
+        """Isolate pagination; retained_tools exercises real artifact authorization."""
         return object()
 
     monkeypatch.setattr(tools, "_trial", resolve)
@@ -69,3 +69,105 @@ async def test_nested_trace_pages_preserve_session_step_and_content(
     assert full["next_offset"] is None
     assert full["source"]["digest"] == first["source"]["digest"]
     assert full["source"]["path"] == args["path"]
+
+
+@pytest.fixture
+async def retained_tools(client, session, users, tmp_path, api_app):
+    """Use a shipped Harbor tree and real trial rows, with no local source files."""
+    from test_plugin_inputs import _batch_trial, _reads
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_core.ports.identity import Principal, Role
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    turn = SimpleNamespace(context={"job_ids": [str(job.job_id)]}, evidence=[])
+    tools = QaTools(
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        None,
+        turn,
+        _reads(api_app, lane_outputs),
+    )
+    return tools, trial
+
+
+async def test_trial_evidence_projection_does_not_invoke_http_router(
+    retained_tools, client, monkeypatch
+):
+    """The tool shares the authorized detail projection without invoking a route."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.testing import as_user
+
+    tools, trial = retained_tools
+    response = await client.get(f"/trials/{trial.trial_id}", headers=as_user(RUNNER))
+    assert response.status_code == 200, response.text
+
+    async def forbidden_router(*args, **kwargs):
+        """Service code cannot depend on HTTP endpoint invocation."""
+        raise AssertionError("evidence service invoked the HTTP router")
+
+    monkeypatch.setattr("ge_api.routers.trials.get_trial", forbidden_router)
+    result = await tools.trials({})
+    assert [item.model_dump(mode="json") for item in result["items"]] == [
+        response.json()
+    ]
+    assert result["next_offset"] is None
+
+
+async def test_selected_trial_reads_shipped_retained_file(retained_tools):
+    """Real resolution serves the selected trial's scrubbed bytes and provenance."""
+    from test_trial_artifacts_api import AGENT, LEAKED
+
+    tools, trial = retained_tools
+    path = f"{trial.trial_name}/agent/{AGENT}.txt"
+    result = await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
+    assert "thinking about the task" in result["content"]
+    assert "done" in result["content"]
+    assert LEAKED not in result["content"]
+    assert result["source"]["trial_id"] == str(trial.trial_id)
+    assert result["source"]["path"] == path
+    assert result["source"]["digest"].startswith("sha256:")
+    assert tools.turn.evidence == [result["source"]]
+
+
+@pytest.mark.parametrize("method", ["trial_files", "trial_file"])
+async def test_unselected_trial_is_refused_before_artifact_read(retained_tools, method):
+    """A real readable trial remains unavailable outside this turn's selection."""
+    from fastapi import HTTPException
+
+    tools, trial = retained_tools
+    tools.turn.context = {"job_ids": [str(uuid4())]}
+    with pytest.raises(HTTPException) as raised:
+        await getattr(tools, method)(
+            {
+                "trial_id": str(trial.trial_id),
+                "path": f"{trial.trial_name}/agent/trajectory.json",
+            }
+        )
+    assert raised.value.status_code == 404
+    assert "outside this turn's selection" in raised.value.detail
+    assert tools.turn.evidence == []
+
+
+async def test_selected_private_trial_still_requires_principal_access(retained_tools):
+    """Selection does not override retained-artifact authorization for another user."""
+    from fastapi import HTTPException
+    from test_trial_artifacts_api import STRANGER
+
+    from ge_core.ports.identity import Principal, Role
+
+    tools, trial = retained_tools
+    tools.principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    with pytest.raises(HTTPException) as raised:
+        await tools.trial_file(
+            {
+                "trial_id": str(trial.trial_id),
+                "path": f"{trial.trial_name}/agent/trajectory.json",
+            }
+        )
+    assert raised.value.status_code == 404
+    assert "retained artifacts are unavailable" in raised.value.detail
+    assert tools.turn.evidence == []

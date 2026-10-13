@@ -34,6 +34,7 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     resolve_trial_artifacts,
 )
+from ge_api.services.trial_projection import load_trial_detail
 from ge_core.conversation_tools import EVIDENCE_TOOLS
 from ge_core.ports.identity import Principal
 
@@ -118,8 +119,6 @@ class QaTools:
     async def trials(self, args: dict[str, Any]) -> dict[str, Any]:
         """Page through recorded outcomes without interpreting missing
         scores as zero."""
-        from ge_api.routers.trials import get_trial
-
         offset = max(0, int(args.get("offset", 0)))
         ids = list(
             await self.db.scalars(
@@ -131,7 +130,9 @@ class QaTools:
             )
         )
         rows = [
-            await get_trial(self.principal, self.db, self.reads.services, trial_id)
+            await load_trial_detail(
+                self.db, self.principal, self.reads.services, trial_id
+            )
             for trial_id in ids[:PAGE_SIZE]
         ]
         return {
