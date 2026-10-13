@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheHitRate, fiveNumber, meanTurns, metricMean, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, executionTokens, fiveNumber, meanTurns, metricMean, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -79,6 +79,14 @@ describe("per-task resource summaries", () => {
   it("pools the cache hit rate over executions that recorded both counts", () => {
     expect(cacheHitRate([tokens(1000, 800, 1), tokens(1000, 0, 1), tokens(1000, null, 1)])).toEqual({ value: .4, covered: 2, eligible: 3 });
     expect(cacheHitRate([tokens(null, 5, 1)]).value).toBeNull();
+  });
+
+  it("treats a partially recorded trace token count as unmeasured in per-execution figures", () => {
+    const partial = tokens(400, 100, 50);
+    partial.metrics.input_tokens = { value: 400, source: "trajectory.steps", covered: 2, eligible: 5 };
+    expect(executionTokens(partial)).toBeNull();
+    expect(tokenMix([tokens(1000, 800, 100), partial])).toMatchObject({ total: 1100, covered: 1, eligible: 2 });
+    expect(cacheHitRate([tokens(1000, 800, 100), partial])).toEqual({ value: .8, covered: 1, eligible: 2 });
   });
 
   it("leaves out executions whose cached count exceeds input, as the token split does", () => {

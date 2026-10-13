@@ -57,8 +57,10 @@ from scored means while retaining its recorded reward and resource measurements.
 ## Per-task resource formulas (2026-10-13)
 
 Summary cards and the Cost, Time and Tokens panels now report means per execution,
-not run totals: `metricMean` divides by executions that recorded the value and shows
-n/N. Totals remain in the Total cost tab and the run summary. Token usage averages
+not run totals: `metricMean` divides by executions whose measurement is complete
+(`covered == eligible`, read through `completeValue`) and shows n/N. A partial sum,
+such as trace tokens recorded on some steps only, counts as unmeasured in every
+per-execution figure: means, token totals, cache hit rate, distributions and scatters. Totals remain in the Total cost tab and the run summary. Token usage averages
 over executions with both input and output; it splits not-cached input (input −
 cached) from cached input only when every such execution reports cached tokens and
 cached ≤ input, otherwise it shows input whole. Cache hit rate pools Σcached ÷ Σinput

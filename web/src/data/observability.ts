@@ -110,44 +110,49 @@ export function metricSummary(executions: readonly ExecutionMetrics[], key: stri
   return { ...total, value: key in JUDGE_RATES && total.value != null ? total.value / measured : total.value };
 }
 
-/** Per-execution mean over complete measurements; a partial sum (some steps untimed) would bias the mean low. */
+/** One execution's value for `key` only when complete; a partial sum (some steps unrecorded) would undercount. */
+export function completeValue(e: ExecutionMetrics, key: string): number | null {
+  const m = e.metrics[key];
+  return m?.value != null && m.covered === m.eligible ? m.value : null;
+}
+
+/** Per-execution mean over complete measurements, with the complete count as coverage. */
 export function metricMean(executions: readonly ExecutionMetrics[], key: string) {
-  const values = executions.flatMap((e) => { const m = e.metrics[key]; return m?.value != null && m.covered === m.eligible ? [m.value] : []; });
+  const values = executions.flatMap((e) => { const v = completeValue(e, key); return v == null ? [] : [v]; });
   return { value: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, covered: values.length, eligible: executions.length };
 }
 
-/** One execution's total tokens, only when both input and output were recorded. */
+/** One execution's total tokens, only when both input and output are complete. */
 export function executionTokens(e: ExecutionMetrics): number | null {
-  const input = e.metrics.input_tokens?.value, output = e.metrics.output_tokens?.value;
+  const input = completeValue(e, "input_tokens"), output = completeValue(e, "output_tokens");
   return input != null && output != null ? input + output : null;
 }
 
-/** Input and cached counts that agree: both recorded and cached within input, which already includes it. */
-function cacheConsistent(e: ExecutionMetrics): boolean {
-  const input = e.metrics.input_tokens?.value, cached = e.metrics.cached_tokens?.value;
-  return input != null && cached != null && cached <= input;
+/** Complete input and cached counts that agree: cached within input, which already includes it. */
+function cachedSplit(e: ExecutionMetrics): { input: number; cached: number } | null {
+  const input = completeValue(e, "input_tokens"), cached = completeValue(e, "cached_tokens");
+  return input != null && cached != null && cached <= input ? { input, cached } : null;
 }
 
-/** Mean token mix per execution; cached input is split out only on executions that report it. */
+/** Mean token mix per execution; cached input is split out only when every counted execution reports it. */
 export function tokenMix(executions: readonly ExecutionMetrics[]) {
-  const cohort = executions.filter((e) => executionTokens(e) != null);
-  const cached = cohort.filter(cacheConsistent);
-  /** Mean of a per-execution value over the chosen cohort. */
-  const mean = (rows: readonly ExecutionMetrics[], read: (e: ExecutionMetrics) => number) => rows.length ? rows.reduce((sum, e) => sum + read(e), 0) / rows.length : null;
-  const split = cached.length === cohort.length;
+  const cohort = executions.flatMap((e) => { const total = executionTokens(e); return total == null ? [] : [{ e, total, split: cachedSplit(e) }]; });
+  /** Mean of a per-execution value over the cohort. */
+  const mean = (read: (row: (typeof cohort)[number]) => number) => cohort.length ? cohort.reduce((sum, row) => sum + read(row), 0) / cohort.length : null;
+  const split = cohort.every((row) => row.split);
   return {
-    uncachedInput: split ? mean(cohort, (e) => e.metrics.input_tokens.value! - e.metrics.cached_tokens.value!) : null,
-    cachedInput: split ? mean(cohort, (e) => e.metrics.cached_tokens.value!) : null,
-    input: mean(cohort, (e) => e.metrics.input_tokens.value!), output: mean(cohort, (e) => e.metrics.output_tokens.value!),
-    total: mean(cohort, (e) => executionTokens(e)!), covered: cohort.length, eligible: executions.length,
+    uncachedInput: split ? mean((row) => row.split!.input - row.split!.cached) : null,
+    cachedInput: split ? mean((row) => row.split!.cached) : null,
+    input: mean((row) => completeValue(row.e, "input_tokens")!), output: mean((row) => completeValue(row.e, "output_tokens")!),
+    total: mean((row) => row.total), covered: cohort.length, eligible: executions.length,
   };
 }
 
-/** Cached share of input, pooled over executions that recorded both counts. */
+/** Cached share of input, pooled over executions with complete, consistent counts. */
 export function cacheHitRate(executions: readonly ExecutionMetrics[]) {
-  const rows = executions.filter(cacheConsistent);
-  const input = rows.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0);
-  return { value: input ? rows.reduce((sum, e) => sum + e.metrics.cached_tokens.value!, 0) / input : null, covered: rows.length, eligible: executions.length };
+  const rows = executions.flatMap((e) => { const split = cachedSplit(e); return split ? [split] : []; });
+  const input = rows.reduce((sum, r) => sum + r.input, 0);
+  return { value: input ? rows.reduce((sum, r) => sum + r.cached, 0) / input : null, covered: rows.length, eligible: executions.length };
 }
 
 /** Mean agent turns per execution, counted from readable primary traces. */

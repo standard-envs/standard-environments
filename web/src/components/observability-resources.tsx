@@ -1,6 +1,6 @@
 "use client";
 
-import { cacheHitRate, executionTokens, metricMean, metricTotal, meanTurns, tokenMix, type ExecutionMetrics } from "@/data/observability";
+import { cacheHitRate, completeValue, executionTokens, metricMean, metricTotal, meanTurns, tokenMix, type ExecutionMetrics } from "@/data/observability";
 import { Bars, COLORS, Distribution, Stacked, Tabbed, XY, format, type Group } from "./observability-charts";
 
 const TOKEN_SEGMENTS = [{ label: "Input (not cached)", color: COLORS[0] }, { label: "Cached input", color: COLORS[2] }, { label: "Output", color: COLORS[3] }];
@@ -28,7 +28,7 @@ export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task"
   return <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">
     <Tabbed title={`Cost ${per}`} tabs={[
       { key: "run", label: "Cost to run", detail: `Mean reported cost per execution, ${per}.`, method: `${mean} Uses the recorded cost source (often a harness estimate); excludes analyst and infrastructure cost.`, render: () => statBars(groups, (rows) => metricMean(rows, "cost_usd"), true) },
-      { key: "distribution", label: "Cost distribution", detail: "Box spans p25–p75 with the median marked; whiskers reach min and max. Each dot is one execution.", render: () => <Distribution groups={groups} value={(e) => e.metrics.cost_usd?.value ?? null} label="Cost" money /> },
+      { key: "distribution", label: "Cost distribution", detail: "Box spans p25–p75 with the median marked; whiskers reach min and max. Each dot is one execution.", render: () => <Distribution groups={groups} value={(e) => completeValue(e, "cost_usd")} label="Cost" money /> },
       { key: "total", label: "Total cost", detail: `Summed reported cost, ${per}.`, method: "Sum of recorded execution costs; executions without a recorded cost are left out and counted in the coverage.", render: () => statBars(groups, (rows) => ({ ...metricTotal(rows, "cost_usd"), covered: rows.filter((e) => e.metrics.cost_usd?.value != null).length }), true) },
     ]} />
     <Tabbed title={`Time ${per}`} tabs={[
@@ -42,7 +42,7 @@ export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task"
       }; })} /> },
       { key: "distribution", label: "Token distribution", detail: "Total tokens (input + output) per execution: box spans p25–p75, whiskers reach min and max, dots are executions.", render: () => <Distribution groups={groups} value={executionTokens} label="Total tokens" /> },
       { key: "cache", label: "Cache hit rate", detail: `Cached input as a share of all input, ${per}.`, method: "Sum of cached tokens divided by sum of input tokens over executions that recorded both. Depends on the provider's prompt caching.", render: () => statBars(groups, cacheHitRate, false, 100, "%") },
-      { key: "io", label: "Input vs. output", detail: "Each dot is one execution: input tokens across, output tokens up.", method: "Hover a dot for its task; click to open the trial.", render: () => <XY groups={groups} x={(e) => e.metrics.input_tokens?.value ?? null} y={(e) => e.metrics.output_tokens?.value ?? null} xLabel="Input tokens" yLabel="Output tokens" /> },
+      { key: "io", label: "Input vs. output", detail: "Each dot is one execution: input tokens across, output tokens up.", method: "Hover a dot for its task; click to open the trial.", render: () => <XY groups={groups} x={(e) => completeValue(e, "input_tokens")} y={(e) => completeValue(e, "output_tokens")} xLabel="Input tokens" yLabel="Output tokens" /> },
     ]} /></div>
   </div>;
 }

@@ -6,7 +6,7 @@ import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, configurationKey, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ResourcePanels } from "./observability-resources";
 
@@ -248,9 +248,9 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
       </div>
       <ResourcePanels groups={byTask(own)} unit="task" />
       <div className="grid gap-5 lg:grid-cols-3">
-        <Panel title="Cost versus quality" detail="Each point is a scored trial with recorded cost. Click a point for evidence."><Scatter rows={own} x={(e) => e.metrics.cost_usd?.value ?? null} label="Reported cost ($)" money /></Panel>
+        <Panel title="Cost versus quality" detail="Each point is a scored trial with recorded cost. Click a point for evidence."><Scatter rows={own} x={(e) => completeValue(e, "cost_usd")} label="Reported cost ($)" money /></Panel>
         <Panel title="Tokens versus quality" detail="Each point is a scored trial with recorded input and output tokens."><Scatter rows={own} x={executionTokens} label="Total tokens" /></Panel>
-        <Panel title="Agent time versus quality" detail="Agent time excludes environment setup and grading."><Scatter rows={own} x={(e) => e.metrics.agent_execution_seconds?.value ?? null} label="Agent time (seconds)" /></Panel>
+        <Panel title="Agent time versus quality" detail="Agent time excludes environment setup and grading."><Scatter rows={own} x={(e) => completeValue(e, "agent_execution_seconds")} label="Agent time (seconds)" /></Panel>
       </div>
     </> : null}
     {view === "compare" ? <>
