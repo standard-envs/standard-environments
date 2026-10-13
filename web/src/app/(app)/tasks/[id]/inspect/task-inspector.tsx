@@ -13,7 +13,8 @@ import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
-import { cn, formatDuration, formatUsd } from "@/lib/utils";
+import { retainedCostLabel } from "@/lib/retained-metrics";
+import { cn, formatDuration } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import { HeroTaskInspectorView } from "./hero-task-inspector-view";
@@ -459,7 +460,7 @@ function Runs({ runs }: { runs: TaskRuns }) {
               <Chip>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip>
 
               <span className="shrink-0 font-mono text-[11px] text-muted">
-                {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
+                {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}
               </span>
             </Link>
           </li>

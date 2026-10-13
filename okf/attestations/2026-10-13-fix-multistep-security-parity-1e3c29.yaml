@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-security-parity"
+  at: "2026-10-13T15:35:48Z"
+  kind: reread
+  status: pass
+  method: "Read changed trajectory-download and encoded-observation policies against trial_artifacts.py, and CLI catalog configuration against both cli.py ingestion constructors. Other note sections were not re-verified."
+  details: "Direct trajectory downloads now use bounded structured scrubbing; nested observations share the pre-parse structural budget. CLI ingestion passes configured keys and refresh interval. Six security regressions and two CLI regressions fail before fixes; 27 artifact, two download/visibility and two CLI cases pass sequentially. Ruff and scoped mypy pass. Download JSON values are preserved with possible whitespace changes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-security-parity"
+  at: "2026-10-13T15:35:48Z"
+  kind: reread
+  status: pass
+  method: "Read changed trajectory-download and encoded-observation policies against trial_artifacts.py, and CLI catalog configuration against both cli.py ingestion constructors. Other note sections were not re-verified."
+  details: "Direct trajectory downloads now use bounded structured scrubbing; nested observations share the pre-parse structural budget. CLI ingestion passes configured keys and refresh interval. Six security regressions and two CLI regressions fail before fixes; 27 artifact, two download/visibility and two CLI cases pass sequentially. Ruff and scoped mypy pass. Download JSON values are preserved with possible whitespace changes."

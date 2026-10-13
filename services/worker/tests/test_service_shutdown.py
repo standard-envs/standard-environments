@@ -15,6 +15,7 @@ class ClosableRunner:
 
 
 async def test_worker_shutdown_closes_each_runner_once() -> None:
+    """Shared runner aliases and the secret store close exactly once."""
     local = ClosableRunner()
     remote = ClosableRunner()
     vault = ClosableRunner()
@@ -26,6 +27,7 @@ async def test_worker_shutdown_closes_each_runner_once() -> None:
                 runner=local,
                 runners={"gcpbatch": remote, "alias": remote},
                 secrets=vault,
+                model_gateway=SimpleNamespace(),
             ),
         ),
         cast(Any, SimpleNamespace()),

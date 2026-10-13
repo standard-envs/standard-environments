@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T05:05:53Z"
+  kind: reread
+  status: pass
+  method: "Read streaming, task inspector and trial orientation sections against both inspector views, retained cost helpers, transcript and trajectory modules and atif source boundaries; unrelated console sections were not re-read."
+  details: "Retained views preserve estimated and partial coverage labels; hero known-run cost excludes unknown values, and parallel step timestamps do not invent sequential timing."

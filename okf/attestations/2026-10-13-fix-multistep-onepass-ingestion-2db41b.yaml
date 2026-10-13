@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T06:25:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read retained metrics/effort and multi-step ingestion sections against the shared file and byte budgets, streaming ATIF collector, single Codex session reader and source-agent identity projection; unrelated launch sections were not re-read."
+  details: "One ingestion shares session limits across trials and reads each retained trajectory/session once for usage, effort and agent identity; sealed metrics survive exhausted sessions and malformed usage stays unknown."

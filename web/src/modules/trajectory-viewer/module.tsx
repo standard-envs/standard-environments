@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
+
 /**
  * The trajectory viewer (SPEC §8.4i, D21).
  *
@@ -146,7 +148,7 @@ function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
         <span
           className={cn(
             "h-1.5 w-1.5 shrink-0 rounded-full",
-            summary.complete ? "bg-ok" : "pulse-dot bg-accent",
+            summary.retainedMetrics || summary.complete ? "bg-ok" : "pulse-dot bg-accent",
           )}
           aria-hidden
         />
@@ -157,8 +159,8 @@ function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
         <EntityChip kind="model" value={summary.model ?? "no model"} />
         <div className="flex-1" />
         <Chip>{summary.schemaVersion}</Chip>
-        <Chip tone={summary.complete ? "neutral" : "accent"}>
-          {summary.complete ? "complete" : "streaming"}
+        <Chip tone={summary.retainedMetrics || summary.complete ? "neutral" : "accent"}>
+          {summary.retainedMetrics ? "retained" : summary.complete ? "complete" : "streaming"}
         </Chip>
       </div>
 
@@ -172,9 +174,7 @@ function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
         <Stat
           label="tokens"
           value={
-            summary.promptTokens === null
-              ? "—"
-              : `${compact(summary.promptTokens)}↓ ${compact(summary.completionTokens ?? 0)}↑`
+            `${retainedTokenLabel(summary.promptTokens, summary.retainedMetrics, "prompt")}↓ ${retainedTokenLabel(summary.completionTokens, summary.retainedMetrics, "completion")}↑`
           }
           title={
             summary.cachedTokens === null
@@ -185,7 +185,7 @@ function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
         {showCost ? (
           <Stat
             label="cost"
-            value={summary.costUsd === null ? "—" : formatUsd(summary.costUsd)}
+            value={retainedCostLabel(summary.costUsd, summary.retainedMetrics, "—")}
             tone="accent"
           />
         ) : null}
@@ -483,6 +483,7 @@ function Step({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
+            {step.trajectoryName ? <Chip>{step.trajectoryName}</Chip> : null}
             {scene ? (
               <button
                 type="button"

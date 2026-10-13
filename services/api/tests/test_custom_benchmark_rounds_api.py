@@ -633,3 +633,112 @@ async def test_the_community_scope_keeps_the_public_task_clause(session) -> None
     assert "canonical_dataset_tasks" in sql
     assert "run_group" not in sql
     assert "'community'" in sql
+
+
+async def test_mixed_retained_and_legacy_round_does_not_claim_full_usage(
+    client, session, users
+) -> None:
+    """Known estimates include measured siblings without inventing their inventory."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    _, trial = await _trial(session, group, tasks[0])
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_retained_metrics": {
+            "total_trajectories": 8,
+            "observed_trajectories": 8,
+            "estimated_cost_usd": 0.5,
+            "estimated_trajectories": 8,
+        },
+    }
+    await _trial(session, group, tasks[1], cost=0.25)
+    await session.flush()
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+    retained = row["retained_metrics"]
+    assert retained["estimated_cost_usd"] == 0.75
+    assert retained["estimated_trajectories"] == 8
+    assert retained["total_trajectories"] == 8
+    assert retained["missing_trajectory_inventory"] is True
+
+
+async def test_retry_round_retains_task_scoped_agent_receipts_once(
+    client, session, users
+) -> None:
+    """Retry usage includes ancestors, excluding regrade copies and other tasks."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    first, ancestor = await _trial(session, group, tasks[0], failed=True)
+    retry, leaf = await _trial(session, group, tasks[0], retry_of=first, member=False)
+    _, sibling = await _trial(session, group, tasks[1])
+    for trial, tokens, estimate in (
+        (ancestor, 100, 0.1),
+        (leaf, 200, 0.2),
+        (sibling, 300, 0.3),
+    ):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+                "estimated_cost_usd": estimate,
+                "estimated_trajectories": 1,
+            },
+        }
+    _, unrelated = await _trial(session, group, tasks[1], failed=True, member=False)
+    unrelated.job_id = first.job_id
+    unrelated.harbor_payload = leaf.harbor_payload
+    for index in range(2):
+        regrade, copied = await _trial(
+            session,
+            group,
+            tasks[0],
+            member=False,
+            finished_at=FINISHED + timedelta(seconds=index + 1),
+        )
+        regrade.retry_of_trial_id = leaf.trial_id
+        regrade.source_agent_job_id = retry.job_id
+        copied.harbor_payload = leaf.harbor_payload
+    await session.flush()
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+    assert row["covered_tasks"] == 2
+    retained = row["retained_metrics"]
+    assert retained["total_trajectories"] == 3
+    assert retained["known_prompt_tokens"] == 600
+    assert retained["estimated_trajectories"] == 3
+    assert abs(retained["estimated_cost_usd"] - 0.6) < 1e-12
+
+
+async def test_same_task_siblings_keep_their_own_retained_usage(client, session, users):
+    """Separate trials of one task in a job do not inherit each other's usage."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks, attempts=2)
+    job, first = await _trial(session, group, tasks[0])
+    _, second = await _trial(
+        session,
+        group,
+        tasks[0],
+        member=False,
+        finished_at=FINISHED + timedelta(seconds=1),
+    )
+    second.job_id = job.job_id
+    inventory = await session.get(Job, job.job_id)
+    inventory.n_total_trials = 2
+    inventory.n_completed_trials = 2
+    for trial, tokens in ((first, 100), (second, 200)):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+            },
+        }
+    await session.flush()
+    rows = (await _rounds(client, benchmark)).json()["items"]
+    assert sorted(row["retained_metrics"]["known_prompt_tokens"] for row in rows) == [
+        100,
+        200,
+    ]

@@ -21,11 +21,13 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
+import anyio
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
-from starlette.concurrency import iterate_in_threadpool
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.types import Receive, Scope, Send
 from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
@@ -1661,11 +1663,51 @@ async def _run_folder_of(
     return resolved
 
 
+_TRAJECTORY_DOWNLOAD_SECONDS = 60.0
+
+
+class _TrajectoryDownloadResponse(StreamingResponse):
+    """Keep download admission until completion, disconnect or the send deadline."""
+
+    def __init__(
+        self, download: ArtifactDownload, resolved: ResolvedTrialArtifacts
+    ) -> None:
+        """Retain the closeable iterator, including before the first body chunk."""
+        self.download = download
+        self.resolved = resolved
+        super().__init__(
+            iterate_in_threadpool(download.chunks),
+            media_type=download.media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{download.filename}"'
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Bound blocked sends as well as iteration, then release both resources."""
+        try:
+            async with asyncio.timeout(_TRAJECTORY_DOWNLOAD_SECONDS):
+                await super().__call__(scope, receive, send)
+        except TimeoutError:
+            logger.info("Trajectory download exceeded its response deadline")
+        finally:
+            with anyio.CancelScope(shield=True):
+                close = getattr(self.download.chunks, "close", None)
+                try:
+                    if close is not None:
+                        await run_in_threadpool(close)
+                finally:
+                    await self.resolved.aclose()
+
+
 def _attachment(
     download: ArtifactDownload, resolved: ResolvedTrialArtifacts
 ) -> StreamingResponse:
     """The download as an attachment; the trial's bucket client closes when the
     body ends, fails or is abandoned."""
+
+    if download.kind == "agent-trajectory":
+        return _TrajectoryDownloadResponse(download, resolved)
 
     async def body() -> AsyncIterator[str | bytes]:
         """The chunks, read off the event loop, then the close."""

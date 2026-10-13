@@ -1,3 +1,4 @@
+import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
  *
@@ -186,6 +187,7 @@ const runWireSchema = z.object({
     .nullable()
     .default(null),
   best_reward: z.number().nullable().default(null),
+  retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nullable().default(null),
   /**
    * Fully public on a public run (principal ruling 5, 2026-08-27): error text
@@ -262,6 +264,7 @@ export interface Run {
   readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;
+  readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
   readonly lastError: string | null;
   readonly failureStage: "agent" | "grader" | null;
@@ -469,6 +472,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
+    retainedMetrics: wire.retained_metrics,
     costUsd: wire.cost_usd,
     lastError: wire.last_error,
     failureStage: wire.failure_stage,

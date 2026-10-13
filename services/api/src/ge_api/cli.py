@@ -3274,7 +3274,17 @@ async def _run_image_compose(args: argparse.Namespace) -> int:
 
 
 async def _run_job(args: argparse.Namespace) -> int:
-    storage = build_object_storage(get_settings())
+    """Ingest a retained job with the configured storage and pricing catalog."""
+    settings = get_settings()
+    api_settings = get_api_settings()
+    secrets = build_secret_store(settings)
+    model_catalogs = build_model_catalog_service(
+        build_model_gateway(settings, secrets),
+        secret_store=secrets,
+        catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
+        catalog_keys=resolved_catalog_keys(api_settings),
+    )
+    storage = build_object_storage(settings)
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
         report = await ingest_job(
@@ -3284,6 +3294,7 @@ async def _run_job(args: argparse.Namespace) -> int:
             args.path,
             limit=args.limit,
             dry_run=args.dry_run,
+            model_catalogs=model_catalogs,
         )
     _print_job_report(report)
     return 1 if report.failed else 0
@@ -3496,6 +3507,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         settings = get_settings()
         api_settings = get_api_settings()
         artifact_storage = build_object_storage(settings)
+        secrets = build_secret_store(settings)
+        model_catalogs = build_model_catalog_service(
+            build_model_gateway(settings, secrets),
+            secret_store=secrets,
+            catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
+            catalog_keys=resolved_catalog_keys(api_settings),
+        )
         private_storage_kwargs: _PrivateStorageKwargs = {}
         if evidence_policy != "full":
             try:
@@ -3552,6 +3570,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             persisted,
                             storage=artifact_storage,
                             snapshot_root=snapshot_root,
+                            model_catalogs=model_catalogs,
                             **policy_kwargs,
                             **private_storage_kwargs,
                             max_snapshot_bytes=(

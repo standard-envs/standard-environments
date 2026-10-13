@@ -317,6 +317,18 @@ describe("timing and stalls", () => {
     expect(run.shape.stallThresholdMs).toBeNull();
     expect(run.shape.stallSteps).toEqual([]);
   });
+
+  it("derives large trajectories without passing every timestamp as an argument", () => {
+    const steps = Array.from({ length: 150_000 }, (_, i) => step({
+      step_id: i + 1,
+      timestamp: i === 149_999 ? "2026-10-12T12:00:00Z" : "2026-10-12T12:00:01Z",
+    }));
+    const run = deriveRun(trajectoryOf(steps));
+    expect(run.summary.stepCount).toBe(150_000);
+    expect(run.steps[0].elapsedMs).toBe(1_000);
+    expect(run.steps.at(-1)?.elapsedMs).toBe(0);
+    expect(run.summary.wallMs).toBe(1_000);
+  });
 });
 
 describe("completeness", () => {
@@ -722,4 +734,17 @@ describe("unkeyed observations", () => {
     const run = deriveRun(trajectoryOf([step({ step_id: 1, observation: "orphan output" })]));
     expect(run.steps[0].looseResults).toEqual(["orphan output"]);
   });
+});
+
+it("keeps usage coverage and parallel trajectory boundaries in combined playback", () => {
+  const derived = deriveRun({ schema_version: "ATIF-v1.7", agent: { name: "codex" }, extra: { _ge_retained_metrics: { total_trajectories: 2, observed_trajectories: 2, known_prompt_tokens: 10, prompt_tokens_covered_trajectories: 1 } }, final_metrics: null, steps: [
+    { step_id: 1, source: "agent", timestamp: "2026-10-12T12:00:00Z", extra: { trajectory_name: "first" }, metrics: { cost_usd: 0.1 } },
+    { step_id: 2, source: "agent", timestamp: "2026-10-12T12:05:00Z", extra: { trajectory_name: "second" } },
+  ] });
+  expect(derived.summary.promptTokens).toBeNull();
+  expect(derived.summary.costUsd).toBeNull();
+  expect(derived.summary.retainedMetrics?.prompt_tokens_covered_trajectories).toBe(1);
+  expect(derived.steps[0]?.durationMs).toBeNull();
+  expect(derived.steps[1]?.gapBeforeMs).toBeNull();
+  expect(derived.steps[1]?.isStall).toBe(false);
 });

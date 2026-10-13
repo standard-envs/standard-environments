@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T03:30:37Z"
+  kind: reread
+  status: pass
+  method: "Read the retained metrics and round coverage sections against the current catalog fallback and worker/CLI ingestion wiring; unrelated sections were not re-read."
+  details: "Frozen DB prices remain preferred; absent historical rates may use the existing cached advertised catalog with endpoint, observation time, freshness and rate snapshot. Read APIs never fetch prices."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T03:30:37Z"
+  kind: reread
+  status: pass
+  method: "Read the retained metrics and round coverage sections against the current catalog fallback and worker/CLI ingestion wiring; unrelated sections were not re-read."
+  details: "Frozen DB prices remain preferred; absent historical rates may use the existing cached advertised catalog with endpoint, observation time, freshness and rate snapshot. Read APIs never fetch prices."

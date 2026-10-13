@@ -1548,3 +1548,618 @@ async def test_a_batch_job_ingests_the_same_rows_from_its_manifests_as_from_disk
     assert from_disk and from_disk == from_manifests
     trial = from_manifests[0]["trial"]  # type: ignore[index]
     assert trial["harbor_payload"]["_ge_evidence_authority"] == "batch_attested"
+
+
+async def test_failed_estimate_catalog_is_attempted_once_per_job(
+    session, users, submission
+) -> None:
+    """An optional timeout cannot repeat for every trial in the same transaction."""
+    from types import SimpleNamespace
+
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    class Catalogs:
+        """Fail the existing catalog read and count provider attempts."""
+
+        providers = {
+            "openrouter": SimpleNamespace(
+                id="openrouter", harbor_model_prefix="openrouter"
+            )
+        }
+
+        def __init__(self):
+            """Start without a provider attempt."""
+            self.calls = 0
+
+        async def catalog(self, provider, *, freshness):
+            """An unreachable provider makes estimates unavailable."""
+            self.calls += 1
+            raise TimeoutError
+
+    catalog = Catalogs()
+    trials = [trial_result(agent_result=None) for _ in range(2)]
+    summary = summarize_trajectories(
+        [{}], [{"total_prompt_tokens": 100, "total_completion_tokens": 10}]
+    )
+    summary["trajectories"] = [
+        {
+            "model_name": "openrouter/vendor/model",
+            "metrics": {"total_prompt_tokens": 100, "total_completion_tokens": 10},
+        }
+    ]
+    candidates = [
+        _TrialCandidate(
+            result=trial,
+            evidence=_TrialEvidence(
+                authority="legacy_unverified", retained_metrics=summary
+            ),
+        )
+        for trial in trials
+    ]
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result(trials),
+        _trial_candidates=candidates,
+        model_catalogs=catalog,
+    )
+    assert catalog.calls == 1
+
+
+@pytest.mark.parametrize("gateway_spend", [None, 1.23])
+async def test_harbor_price_guess_never_becomes_measured_trial_spend(
+    session, users, gateway_spend
+):
+    """An explicit harness estimate remains visible outside the billed-cost columns."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    payload = trial_result(
+        agent_result={
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+            "cost_usd": 0.13,
+        }
+    )
+    summary = summarize_trajectories([document])
+    summary["trajectories"] = [
+        {"model_name": "claude-opus-5", "metrics": trajectory_metrics(document)}
+    ]
+    await ingest_trial_result(
+        session,
+        payload,
+        _evidence=_TrialEvidence(retained_metrics=summary),
+        _gateway_usage=(
+            GatewayUsage(
+                requests=1,
+                prompt_tokens=100,
+                completion_tokens=10,
+                spend_usd=gateway_spend,
+            )
+            if gateway_spend is not None
+            else None
+        ),
+    )
+    trial = await session.get(Trial, payload["id"])
+    assert trial.cost_usd == gateway_spend
+    assert trial.cost_measurement_source == (
+        "model_gateway_snapshot" if gateway_spend is not None else None
+    )
+    assert trial.harbor_payload["_ge_retained_metrics"]["estimated_cost_usd"] == (
+        None if gateway_spend is not None else 0.13
+    )
+    attribution = await session.get(CostAttribution, trial.trial_id)
+    if attribution is not None:
+        assert attribution.cost_usd == gateway_spend
+        assert attribution.cost_measurement_source == trial.cost_measurement_source
+
+
+@pytest.mark.parametrize(
+    ("costs", "existing", "reported"),
+    [
+        ([0.2, None], False, 1.5),
+        ([0.2, 0.3], False, 1.5),
+        ([0.2, None], True, None),
+        ([0.2, None], True, 0),
+        ([0.2, None], True, 0.4),
+    ],
+)
+async def test_recorded_job_cost_survives_retained_trial_aggregation(
+    session, submission, costs, existing, reported
+):
+    """A recorded aggregate is not replaced by missing or smaller trial totals."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    if existing:
+        session.add(Job(job_id=submission.job_id, cost_usd=1.5, harbor_payload={}))
+        await session.flush()
+    trials = [trial_result(agent_result={"cost_usd": cost}) for cost in costs]
+    payload = job_result(trials)
+    if reported is None:
+        payload["stats"].pop("cost_usd")
+    else:
+        payload["stats"]["cost_usd"] = reported
+    candidates = []
+    for trial, cost in zip(trials, costs, strict=True):
+        metrics = {"total_prompt_tokens": 10} if cost is not None else {}
+        if cost is not None:
+            metrics["total_cost_usd"] = cost
+        retained = summarize_trajectories([{}], [metrics])
+        retained["trajectories"] = [{"metrics": metrics}]
+        candidates.append(
+            _TrialCandidate(
+                result=trial, evidence=_TrialEvidence(retained_metrics=retained)
+            )
+        )
+    await ingest_job_result(
+        session, submission.job_id, payload, _trial_candidates=candidates
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    assert job.cost_usd == 1.5
+    summary = job.harbor_payload["_ge_retained_metrics"]
+    assert summary["known_cost_usd"] == 1.5
+    assert summary["cost_usd_covered_trajectories"] == 2
+    assert summary["recorded_cost_scope"] == "job"
+    assert summary["estimated_cost_usd"] is None
+    assert summary["prompt_tokens_covered_trajectories"] == sum(
+        cost is not None for cost in costs
+    )
+    recorded = (
+        (
+            await session.execute(
+                sa.select(Trial.cost_usd).where(Trial.job_id == submission.job_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sorted(value for value in recorded if value is not None) == sorted(
+        value for value in costs if value is not None
+    )
+    assert recorded.count(None) == costs.count(None)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .join(Trial)
+            .where(Trial.job_id == submission.job_id)
+        )
+        == 4
+    )
+
+
+@pytest.mark.parametrize(
+    ("gateway_spend", "source_agent"),
+    [(None, False), (0.26, False), (1.23, False), (1.23, True)],
+)
+async def test_copied_job_harness_estimate_yields_to_gateway_receipt(
+    session, submission, gateway_spend, source_agent
+):
+    """Copied guesses stay estimates; job receipts need no allocation."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    trials = [trial_result(agent_result={"cost_usd": 0.13}) for _ in range(2)]
+    payload = job_result(trials)
+    payload["stats"]["cost_usd"] = 0.26
+    candidates = []
+    for trial in trials:
+        summary = summarize_trajectories([document])
+        summary["trajectories"] = [{"metrics": trajectory_metrics(document)}]
+        candidates.append(
+            _TrialCandidate(
+                result=trial,
+                evidence=_TrialEvidence(
+                    retained_metrics=summary,
+                    agent_record=trial if source_agent else None,
+                ),
+            )
+        )
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        payload,
+        _trial_candidates=candidates,
+        gateway_usage=(
+            GatewayUsage(
+                requests=2,
+                prompt_tokens=100,
+                completion_tokens=10,
+                spend_usd=gateway_spend,
+            )
+            if gateway_spend is not None
+            else None
+        ),
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    expected = 0.26 if source_agent else gateway_spend
+    assert job.cost_usd == expected
+    summary = job.harbor_payload["_ge_retained_metrics"]
+    assert summary["estimated_cost_usd"] == (0.26 if gateway_spend is None else None)
+    assert summary["known_cost_usd"] == expected
+    costs = (
+        (
+            await session.execute(
+                sa.select(Trial.cost_usd).where(Trial.job_id == submission.job_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert costs == [None, None]
+
+
+async def test_distinct_context_cost_is_not_discarded_because_atif_has_an_estimate(
+    session, users
+):
+    """An estimate with another amount does not identify a recorded cost as its copy."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    summary = summarize_trajectories([document])
+    summary["trajectories"] = [{"metrics": trajectory_metrics(document)}]
+    payload = trial_result(agent_result={"cost_usd": 1.5})
+    await ingest_trial_result(
+        session, payload, _evidence=_TrialEvidence(retained_metrics=summary)
+    )
+    trial = await session.get(Trial, payload["id"])
+    assert trial.cost_usd == 1.5
+    assert trial.cost_measurement_source == "harbor_context"
+    assert trial.harbor_payload["_ge_retained_metrics"]["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize(
+    ("source", "amount", "incoming"),
+    [
+        ("model_gateway_snapshot", 0.13, None),
+        ("model_gateway_snapshot", 1.23, None),
+        ("model_gateway_snapshot", 1.23, 0.42),
+        ("atif_final_metrics", 0.7, None),
+        ("atif_final_metrics", 0.0, None),
+    ],
+)
+async def test_reingest_preserves_recorded_trial_cost_and_ledger(
+    session, users, source, amount, incoming
+):
+    """Missing or weaker retained evidence cannot erase an existing measurement."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    payload = trial_result(agent_result=None)
+    await ingest_trial_result(
+        session,
+        payload,
+        _evidence=(
+            _TrialEvidence(atif_final_metrics={"total_cost_usd": amount})
+            if source == "atif_final_metrics"
+            else None
+        ),
+        _gateway_usage=(
+            GatewayUsage(
+                requests=1, prompt_tokens=100, completion_tokens=10, spend_usd=amount
+            )
+            if source == "model_gateway_snapshot"
+            else None
+        ),
+    )
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    summary = summarize_trajectories([document])
+    summary["trajectories"] = [{"metrics": trajectory_metrics(document)}]
+    updated = {**payload, "agent_result": {"cost_usd": incoming}}
+    await ingest_trial_result(
+        session, updated, _evidence=_TrialEvidence(retained_metrics=summary)
+    )
+    trial = await session.get(Trial, payload["id"], populate_existing=True)
+    ledger = await session.get(CostAttribution, payload["id"], populate_existing=True)
+    assert trial.cost_usd == amount
+    assert trial.cost_measurement_source == source
+    assert ledger.cost_usd == amount
+    assert ledger.cost_measurement_source == source
+    assert trial.harbor_payload["_ge_retained_metrics"]["estimated_cost_usd"] is None
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+        )
+        == 2
+    )
+
+
+async def test_reingest_explicit_estimate_clears_old_trial_and_ledger_guess(
+    session, users
+):
+    """Clearing a proven old estimate updates both mirrors and preserves grades."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+
+    payload = trial_result(agent_result={"cost_usd": 0.13})
+    await ingest_trial_result(session, payload)
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    summary = summarize_trajectories([document])
+    summary["trajectories"] = [{"metrics": trajectory_metrics(document)}]
+    await ingest_trial_result(
+        session, payload, _evidence=_TrialEvidence(retained_metrics=summary)
+    )
+    trial = await session.get(Trial, payload["id"], populate_existing=True)
+    ledger = await session.get(CostAttribution, payload["id"], populate_existing=True)
+    assert trial.cost_usd is None
+    assert ledger.cost_usd is None
+    assert ledger.cost_measurement_source is None
+    assert trial.harbor_payload["_ge_retained_metrics"]["estimated_cost_usd"] == 0.13
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+        )
+        == 2
+    )
+
+
+def _placeholder_cost_fixture(*, zero_confirmed=False, positive_second=False):
+    """Create Harbor contexts with independently covered ATIF costs."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    second_cost = 0.3 if positive_second else 0.0
+    payload = trial_result(
+        agent_result=None,
+        step_results=[
+            {"agent_result": {"cost_usd": 0.2}},
+            {"agent_result": {"cost_usd": second_cost}},
+        ],
+    )
+    metrics = [
+        {"total_cost_usd": 0.2},
+        {"total_cost_usd": 0.0} if zero_confirmed else {},
+    ]
+    summary = summarize_trajectories([{}, {}], metrics)
+    summary["trajectories"] = [{"metrics": value} for value in metrics]
+    return payload, summary
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("reported", [None, 0, 0.2])
+async def test_placeholder_harbor_subtotal_never_becomes_complete_job_cost(
+    session, submission, legacy, reported
+):
+    """A default zero cannot complete a cost total on first ingest or exact replay."""
+    from ge_api.services.runs import retained_trial_cost_totals
+
+    trial_payload, retained = _placeholder_cost_fixture()
+    payload = job_result([trial_payload])
+    payload["stats"]["cost_usd"] = 0.2
+    if legacy:
+        await ingest_job_result(session, submission.job_id, payload)
+    if reported is None:
+        payload["stats"].pop("cost_usd")
+    else:
+        payload["stats"]["cost_usd"] = reported
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        payload,
+        _trial_candidates=[
+            _TrialCandidate(
+                result=trial_payload, evidence=_TrialEvidence(retained_metrics=retained)
+            )
+        ],
+    )
+    trial = await session.get(Trial, trial_payload["id"], populate_existing=True)
+    ledger = await session.get(
+        CostAttribution, trial_payload["id"], populate_existing=True
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    assert trial.cost_usd is None
+    assert ledger is None or ledger.cost_usd is None
+    assert job.cost_usd is None
+    assert await retained_trial_cost_totals(session, [submission.job_id]) == {}
+    summary = job.harbor_payload["_ge_retained_metrics"]
+    assert summary["known_cost_usd"] == 0.2
+    assert summary["cost_usd_covered_trajectories"] == 1
+    assert summary["total_trajectories"] == 2
+    assert not summary.get("recorded_cost_scope")
+    assert trial.harbor_payload["step_results"][1]["agent_result"]["cost_usd"] == 0
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+        )
+        == 2
+    )
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        "prior_gateway",
+        "prior_atif",
+        "fresh_gateway",
+        "distinct_job",
+        "same_job_without_copy",
+    ],
+)
+async def test_placeholder_proof_preserves_independent_recorded_cost(
+    session, submission, receipt
+):
+    """Partial Harbor contexts cannot erase a separately recorded currency receipt."""
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_payload, retained = _placeholder_cost_fixture()
+    gateway = GatewayUsage(
+        requests=1, prompt_tokens=10, completion_tokens=1, spend_usd=0.2
+    )
+    if receipt in {"prior_gateway", "prior_atif"}:
+        session.add(Job(job_id=submission.job_id, n_total_trials=1, harbor_payload={}))
+        await session.flush()
+        seed = {**trial_payload, "agent_result": None, "step_results": []}
+        await ingest_trial_result(
+            session,
+            seed,
+            job_id=submission.job_id,
+            _gateway_usage=gateway if receipt == "prior_gateway" else None,
+            _evidence=_TrialEvidence(atif_final_metrics={"total_cost_usd": 0.2})
+            if receipt == "prior_atif"
+            else None,
+        )
+    if receipt in {"distinct_job", "same_job_without_copy"}:
+        amount = 1.5 if receipt == "distinct_job" else 0.2
+        session.add(Job(job_id=submission.job_id, cost_usd=amount, harbor_payload={}))
+        await session.flush()
+    payload = job_result([trial_payload])
+    payload["stats"]["cost_usd"] = 0.2
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        payload,
+        _trial_candidates=[
+            _TrialCandidate(
+                result=trial_payload, evidence=_TrialEvidence(retained_metrics=retained)
+            )
+        ],
+        gateway_usage=gateway if receipt == "fresh_gateway" else None,
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    trial = await session.get(Trial, trial_payload["id"], populate_existing=True)
+    if receipt in {"prior_gateway", "prior_atif", "fresh_gateway"}:
+        assert trial.cost_usd == 0.2
+        assert trial.cost_measurement_source == (
+            "atif_final_metrics"
+            if receipt == "prior_atif"
+            else "model_gateway_snapshot"
+        )
+        assert job.cost_usd == 0.2
+    else:
+        assert trial.cost_usd is None
+        assert job.cost_usd == (1.5 if receipt == "distinct_job" else 0.2)
+    assert job.harbor_payload["_ge_retained_metrics"]["known_cost_usd"] == job.cost_usd
+
+
+@pytest.mark.parametrize("complete", ["confirmed_zero", "all_positive"])
+async def test_complete_harbor_currency_survives_sparse_atif(session, users, complete):
+    """Complete Harbor values or an ATIF zero retain the full amount."""
+    trial_payload, retained = _placeholder_cost_fixture(
+        zero_confirmed=complete == "confirmed_zero",
+        positive_second=complete == "all_positive",
+    )
+    await ingest_trial_result(
+        session, trial_payload, _evidence=_TrialEvidence(retained_metrics=retained)
+    )
+    trial = await session.get(Trial, trial_payload["id"])
+    assert trial.cost_usd == (0.2 if complete == "confirmed_zero" else 0.5)
+    assert trial.cost_measurement_source == "harbor_context"
+    assert (
+        trial.harbor_payload["_ge_retained_metrics"]["cost_usd_covered_trajectories"]
+        == 2
+    )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("independent", [None, 0.2, 1.5])
+async def test_job_component_placeholder_zero_keeps_unknown_total(
+    session, submission, legacy, independent
+):
+    """Copied job costs stay partial; independent receipts keep their amounts."""
+    from ge_api.services.runs import retained_trial_cost_totals
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trials = [trial_result(agent_result={"cost_usd": value}) for value in [0.2, 0.0]]
+    payload = job_result(trials)
+    payload["stats"]["cost_usd"] = 0.2
+    if legacy:
+        await ingest_job_result(session, submission.job_id, payload)
+    if independent is not None:
+        job = (
+            await session.get(Job, submission.job_id)
+            if legacy
+            else Job(job_id=submission.job_id, harbor_payload={})
+        )
+        if not legacy:
+            session.add(job)
+        job.cost_usd = independent
+        if legacy and independent == 0.2:
+            job.harbor_payload = {
+                **job.harbor_payload,
+                "_ge_gateway_usage": GatewayUsage(
+                    requests=1, prompt_tokens=10, completion_tokens=1, spend_usd=0.2
+                ).projection(),
+            }
+        await session.flush()
+    candidates = []
+    for trial, metrics in zip(trials, [{"total_cost_usd": 0.2}, {}], strict=True):
+        summary = summarize_trajectories([{}], [metrics])
+        summary["trajectories"] = [{"metrics": metrics}]
+        candidates.append(
+            _TrialCandidate(
+                result=trial, evidence=_TrialEvidence(retained_metrics=summary)
+            )
+        )
+    await ingest_job_result(
+        session, submission.job_id, payload, _trial_candidates=candidates
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    rows = [
+        await session.get(Trial, trial["id"], populate_existing=True)
+        for trial in trials
+    ]
+    assert [row.cost_usd for row in rows] == [0.2, None]
+    assert job.cost_usd == independent
+    assert await retained_trial_cost_totals(session, [submission.job_id]) == {}
+    summary = job.harbor_payload["_ge_retained_metrics"]
+    assert summary["known_cost_usd"] == (0.2 if independent is None else independent)
+    assert summary["cost_usd_covered_trajectories"] == (1 if independent is None else 2)
+    assert summary["total_trajectories"] == 2
+    assert bool(summary.get("recorded_cost_scope")) is (independent is not None)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .join(Trial)
+            .where(Trial.job_id == submission.job_id)
+        )
+        == 4
+    )

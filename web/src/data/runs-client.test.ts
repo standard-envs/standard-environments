@@ -142,6 +142,7 @@ describe("fetchRuns", () => {
       cancelRequestedAt: null,
       reward: 1,
       costUsd: 0.36,
+      retainedMetrics: null,
       lastError: null,
       failureStage: null,
       failureReason: null,

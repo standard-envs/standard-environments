@@ -1,3 +1,4 @@
+import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
 
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
@@ -21,6 +22,7 @@ const roundWireSchema = z.object({
   complete: z.boolean(),
   completed_at: z.string().datetime({ offset: true }),
   full_marks_tasks: z.number().int().nonnegative(),
+  retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nullable(),
   cost_covered_tasks: z.number().int().nonnegative(),
   cost_per_full_marks_task: z.number().nullable(),
@@ -66,6 +68,7 @@ export interface CustomBenchmarkRound {
   readonly completedAt: string;
   /** Tasks whose reward is 1.0 or more. */
   readonly fullMarksTasks: number;
+  readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
   readonly costCoveredTasks: number;
   readonly costPerFullMarksTask: number | null;
@@ -132,6 +135,7 @@ export async function fetchCustomBenchmarkRounds(
       complete: item.complete,
       completedAt: item.completed_at,
       fullMarksTasks: item.full_marks_tasks,
+      retainedMetrics: item.retained_metrics,
       costUsd: item.cost_usd,
       costCoveredTasks: item.cost_covered_tasks,
       costPerFullMarksTask: item.cost_per_full_marks_task,

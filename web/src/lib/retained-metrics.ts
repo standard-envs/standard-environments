@@ -1,0 +1,79 @@
+import { z } from "zod";
+import type { RetainedMetrics } from "@/contracts";
+
+export type { RetainedMetrics } from "@/contracts";
+
+export const retainedMetricsSchema: z.ZodType<RetainedMetrics> = z.object({
+  total_trajectories: z.number().int().nonnegative(),
+  observed_trajectories: z.number().int().nonnegative(),
+  missing_trajectory_inventory: z.boolean().optional(),
+  known_prompt_tokens: z.number().nullable().default(null),
+  prompt_tokens_covered_trajectories: z.number().int().default(0),
+  known_cached_tokens: z.number().nullable().default(null),
+  cached_tokens_covered_trajectories: z.number().int().default(0),
+  known_completion_tokens: z.number().nullable().default(null),
+  completion_tokens_covered_trajectories: z.number().int().default(0),
+  known_cost_usd: z.number().nullable().default(null),
+  cost_usd_covered_trajectories: z.number().int().default(0),
+  recorded_cost_scope: z.literal("job").nullable().optional(),
+  estimated_cost_usd: z.number().nullable().default(null),
+  estimated_trajectories: z.number().int().default(0),
+  pricing_basis: z.string().nullable().default(null),
+});
+
+/** Accept recorded totals only when their scope or retained coverage establishes authority. */
+function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null): cost is number {
+  return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
+}
+
+/** Label estimates and known subtotals with their original trajectory coverage. */
+export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded"): string {
+  if (hasRecordedCost(cost, metrics)) {
+    return `$${cost.toFixed(2)}${metrics?.recorded_cost_scope === "job" ? " recorded · aggregate" : ""}`;
+  }
+  if (metrics?.estimated_cost_usd != null) {
+    const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
+    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""} (${metrics.estimated_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+  }
+  if (metrics?.known_cost_usd != null) {
+    return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial (${metrics.cost_usd_covered_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+  }
+  return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
+}
+
+/** Show a known token subtotal with coverage when a complete total is absent. */
+export function retainedTokenLabel(total: number | null, metrics: RetainedMetrics | null | undefined, kind: "prompt" | "completion" | "cached"): string {
+  if (total !== null) return total.toLocaleString("en-US");
+  const known = kind === "cached" ? metrics?.known_cached_tokens : kind === "prompt" ? metrics?.known_prompt_tokens : metrics?.known_completion_tokens;
+  const covered = kind === "cached" ? metrics?.cached_tokens_covered_trajectories : kind === "prompt" ? metrics?.prompt_tokens_covered_trajectories : metrics?.completion_tokens_covered_trajectories;
+  return known == null ? "—" : `${known.toLocaleString("en-US")} · partial (${covered}/${metrics?.total_trajectories} trajectories${metrics?.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+}
+
+type RetainedRunCost = { costUsd: number | null; retainedMetrics?: RetainedMetrics | null };
+
+/** Identify partial inventory or cost coverage after recorded-cost authority is checked. */
+function hasPartialCostCoverage(run: RetainedRunCost): boolean {
+  const metrics = run.retainedMetrics;
+  if (!metrics) return false;
+
+  const hasRecordedJobCost = run.costUsd !== null && metrics.recorded_cost_scope === "job";
+  const hasMissingInventory = Boolean(metrics.missing_trajectory_inventory) && !hasRecordedJobCost;
+  const coveredTrajectories = metrics.estimated_cost_usd != null
+    ? metrics.estimated_trajectories
+    : metrics.cost_usd_covered_trajectories;
+  const hasIncompleteCostCoverage = run.costUsd === null && coveredTrajectories < metrics.total_trajectories;
+  return hasMissingInventory || hasIncompleteCostCoverage;
+}
+
+/** Sum known run costs while preserving missing usage and estimated provenance. */
+export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string {
+  const coveredRuns = runs.map((run) => ({ ...run, costUsd: hasRecordedCost(run.costUsd, run.retainedMetrics) ? run.costUsd : null }));
+  const values = coveredRuns.map((run) => run.costUsd ?? run.retainedMetrics?.estimated_cost_usd ?? run.retainedMetrics?.known_cost_usd);
+  const known = values.filter((value): value is number => value != null);
+  if (!known.length) return "Not recorded";
+  const estimated = coveredRuns.some((run) => run.costUsd === null && run.retainedMetrics?.estimated_cost_usd != null);
+  const hasMissingRuns = known.length < runs.length;
+  const partial = hasMissingRuns || coveredRuns.some(hasPartialCostCoverage);
+  const sum = known.reduce((total, value) => total + value, 0);
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : " recorded"}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
+}

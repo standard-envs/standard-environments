@@ -752,9 +752,10 @@ async def test_download_serves_the_whole_file_as_a_scrubbed_attachment(
     assert "thinking about the task" in transcript.text
     assert LEAKED not in transcript.text
     assert "[redacted:" in transcript.text
-    # A file with nothing to mask arrives byte-identical to the one on disk.
+    # Structured scrubbing preserves all JSON values but can change whitespace.
     assert recorded.headers["content-type"].startswith("application/json")
-    assert recorded.content == trajectory.read_bytes()
+    assert recorded.status_code == 200, recorded.text
+    assert recorded.json() == json.loads(trajectory.read_bytes())
 
 
 async def test_download_is_whole_where_the_json_route_serves_a_tail(

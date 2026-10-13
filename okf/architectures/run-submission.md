@@ -1480,27 +1480,106 @@ observed effort; the
 projection records available evidence without claiming every turn was readable.
 The session-file, byte, and 4,096-entry traversal budgets span all trials; every
 visited local or manifest session entry consumes traversal allowance, including
-nonmatching files and directories. Exhaustion preserves each trial’s ATIF metrics
-and explicit effort. Local session reads reject symlinks and special files without
-blocking; unreadable step inventories leave optional metadata unknown. Malformed
-JSON integers are skipped like other malformed session events.
-Ingest streams each trajectory once for its metric and effort projections.
-Manifest step and session discovery traverses the existing parent-to-child index
-lazily, without per-trial full-phase scans or eager descendant sorting.
+nonmatching files and directories. Exhaustion preserves ATIF metrics and explicit
+effort while leaving incomplete session usage unknown. Local session reads reject
+symlinks and special files without blocking; unreadable step inventories leave
+optional metadata unknown. Oversized JSON integers are malformed session events.
+Ingest streams each trajectory and Codex session once for metrics, effort and agent
+identity; session limits also bound cost and token parsing across the job.
+`retained_agent_metadata` owns these bounded readers; `retained_job_metrics` owns
+post-trial aggregate reconciliation. Manifest session paths stream before the cap,
+without a whole-tree glob or sort.
+Missing job cost falls back to retained trial costs only when the expected trial
+count is complete and every trial has a measured cost. A zero fallback requires
+explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
+Run and run-group readers share the same bounded trial-cost query; existing job
+totals take precedence.
+Run rows retain token usage, recorded spend and separate estimates from every
+execution receipt, including superseded attempts. Grade, configuration and visible trial authority
+still use the successful replacement. Stored job receipts retain aggregate scope;
+missing sibling receipts or metadata leave known usage visible with partial inventory.
+Retained ingestion preserves a positive recorded job aggregate when trial amounts
+are missing or smaller, including on re-ingestion without fresh job cost stats.
+Its cost projection identifies the job scope without assigning dollars to individual
+trajectories or promoting token coverage. Explicit harness estimates clear a copied
+cost only when complete retained costs and the original contexts agree on the amount;
+agent evidence cannot identify a grader job's aggregate as that copy. Positive job
+gateway receipts remain at job scope when multiple trials prevent allocation.
+Re-ingestion preserves recorded trial costs over absent or weaker evidence and keeps
+CostAttribution consistent when an explicitly identified old estimate is cleared.
+Harbor context counts must match retained trajectory inventory before their token
+or cost aggregates can establish complete coverage, including nonzero subtotals.
+Harbor totals containing a zero without retained cost evidence remain partial across
+steps and job trials. Exact legacy copies are cleared from Trial, CostAttribution and
+Job totals; independently recorded aggregates, provider receipts, explicit ATIF zeros
+and complete positive Harbor contexts remain recorded.
+All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
+Multi-step usage includes every expected step directory, preferring step trajectories
+when a root summary also exists. Complete totals require every step to report the
+field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
+or the last cumulative Codex session usage can fill missing sealed totals without
+adding the overlapping sources or charging reasoning tokens again. An invalid or
+missing harness-estimated sealed cost falls back to complete per-call costs,
+keeping their estimated provenance. Session usage
+shares the ingestion's byte and file-count limits; exceeding them preserves sealed totals
+and leaves missing usage unknown. Split Batch
+jobs read the source agent phase, never the grader's trajectory.
+
+A separate cost estimate rates known usage against the model's frozen JobModelTarget
+or JobGatewayRoute prices in the database. Where historical runs lack a frozen
+price, worker ingestion and CLI imports can use the existing cached model catalog.
+That fallback is labeled current advertised catalog API pricing, with its endpoint,
+freshness and observation time; the retained projection keeps the rate snapshot.
+The estimator preserves recorded costs and cache rates and matches canonical model
+identity. Catalog reads, including failures, are reused only within one job or import
+transaction and only for the same anonymous or platform provider source.
+Frozen target and route reads are also cached within ingestion; configured API
+catalog keys are passed to worker and CLI ingestion catalog lookup; CLI
+constructors also use the configured refresh interval. Unknown cache-write attribution
+prevents token pricing when its rate differs from ordinary input pricing.
+A list or page read never requests a provider catalog. An explicit OpenRouter route
+prefix selects its catalog; otherwise retained model-provider evidence supplies the
+catalog for an unprefixed vendor/model identity.
+Harbor ATIF costs explicitly tagged `litellm_estimate` stay estimates, including
+the copy Harbor writes into its context; they never become measured spend.
+Untagged ATIF dollar values remain recorded evidence, not a provider-billing guarantee.
+Cache creation/write counters use their harness-provided extra key and frozen cache rate.
+Per-call write aliases aggregate once only with complete coverage; an incomplete
+write count leaves its estimate absent rather than assuming zero.
+Missing usage or pricing reduces coverage. Context pricing tiers and non-token
+fees are excluded and stated in the pricing basis; an estimate is never written
+as measured cost or billed spend. Run, trial, private/public round and run-group
+projections carry the same usage coverage and separate estimate. Grader-only
+retries count the original agent execution once. Same-job receipts match the exact
+trial. Across ancestor jobs, task receipts are attributable only when both jobs
+have one trial for that task; ambiguous ancestors remain unknown instead of
+charging sibling usage to every round. Historical rows require retained
+artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
+Matching protected receipts can add a missing retained-usage projection during replay.
+Replay uses the ordinary ingestion proof for copied harness estimates before
+labeling a positive stored job cost as recorded spend.
+This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
+conflicting receipts do not gain usage. Persisted trajectory metadata contains only
+supported bounded metrics and model identity. Malformed optional identity stays unknown.
+Provider registry prefixes match frozen rates for native CLI model names. Unknown
+cache usage prevents pricing when a separate cache rate could change the charge;
+a rejected token estimate preserves an available harness estimate. SQL aggregates
+validate numeric bounds before casting and retain other known metrics on overflow.
+Mixed historical rounds or groups keep known estimates while marking missing
+trajectory inventory; their denominator covers only inventoried trajectories. Trial
+review, both task inspectors and group views preserve estimate and partial labels.
+Rendering never turns missing cost into zero. Groups without a completed Job summary
+aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
+and deduplicate source-agent receipts. Individual and summed token counts must fit
+the database's signed 64-bit range; malformed legacy counts remain partial.
+Recorded and estimated cost aggregates must remain finite; an overflowing total is
+unknown with zero coverage while valid tokens and independent receipt evidence survive.
+The test database rebuild guard excludes only autovacuum workers from its occupied
+connection count; every other backend, including an unknown type, still blocks it.
+Ordinary DROP retains PostgreSQL's own connection safety.
 Local and manifest-backed trials enumerate at most 1,025 immediate step entries
 before sorting; more than 1,024 leaves retained metadata unknown, including a root
 summary that cannot establish the oversized inventory’s completeness.
-All step trajectories share one parsing byte limit. A multi-step ATIF cost is
-summed only when every retained step directory supplies a valid dollar total;
-a missing agent directory or an exceeded byte limit leaves the total unknown.
-Missing job cost can fall back to retained trial costs only when
-the expected trial count is complete and every trial has a measured cost; zero
-is accepted only from explicit ATIF totals, not default Harbor or gateway counters.
-Run and run-group tables share this trial-cost fallback; an existing job total
-takes precedence. Spend includes superseded execution attempts; run-group totals
-count an agent execution once when grader-only retries reuse its output. The table labels missing cost `Not recorded`; it does not price
-historical tokens using
-today's catalog or treat a missing measurement as free usage.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count
@@ -1848,6 +1927,10 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
 ## Where run files live (2026-10-05, #710)
+
+Protected real-agent CLI snapshots retain each discovered step trajectory and
+registry-mapped transcript using the same bounded, steps-first agent inventory.
+Analysis-only projections continue to exclude agent evidence.
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
@@ -2341,8 +2424,11 @@ The single-task execution lane select and boot-disk field stay within their form
 
 Public-dataset and private-benchmark run-group reads fetch target metadata and
 frozen launch settings together; the regression test requires both projections
-in one statement. Retained metric reads select only
-`harbor_payload.stats.evals`, rather than each job's full Harbor document.
+in one statement. Retained aggregate reads project `harbor_payload.stats.evals`
+and retained coverage rather than each job's full Harbor document. A missing Job
+summary uses a page-scoped grouped Trial projection in that same retained-job read;
+one and three groups stay within the existing nine-query budget. An absent model
+provider adds no metadata key, while a recorded provider remains available for pricing.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
 

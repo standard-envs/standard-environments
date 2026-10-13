@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedCostLabel } from "@/lib/retained-metrics";
+
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -414,8 +416,8 @@ function GroupRow({
               {group.elapsedSeconds === null ? null : (
                 <span>{formatElapsed(group.elapsedSeconds)} elapsed</span>
               )}
-              {group.costUsd === null ? null : (
-                <span>${group.costUsd.toFixed(2)} retained cost</span>
+              {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null && group.retainedMetrics?.known_cost_usd == null ? null : (
+                <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
               )}
             </div>
             {group.harborAggregates.length === 0 ? (

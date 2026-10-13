@@ -1,3 +1,4 @@
+import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
@@ -192,6 +193,7 @@ export interface DatasetLeaderboardRow {
   readonly score: number;
   readonly completedAt: string;
   readonly taskCount: number;
+  readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
   readonly costCoveredTasks: number;
   readonly runtimeSeconds: number | null;
@@ -343,6 +345,7 @@ const datasetLeaderboardWireSchema = z.object({
     score: z.number(),
     completed_at: z.string().datetime({ offset: true }),
     task_count: z.number().int().positive(),
+    retained_metrics: retainedMetricsSchema.nullable().default(null),
     cost_usd: z.number().nullable(),
     cost_covered_tasks: z.number().int().nonnegative(),
     runtime_seconds: z.number().nullable(),
@@ -734,6 +737,7 @@ export async function fetchDatasetLeaderboard(
       score: row.score,
       completedAt: row.completed_at,
       taskCount: row.task_count,
+      retainedMetrics: row.retained_metrics,
       costUsd: row.cost_usd,
       costCoveredTasks: row.cost_covered_tasks,
       runtimeSeconds: row.runtime_seconds,
@@ -1616,6 +1620,7 @@ export interface TaskRun {
   readonly stepCount: number | null;
   readonly toolCallCount: number | null;
   readonly durationMs: number | null;
+  readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
   readonly exceptionType: string | null;
   /** 166: `failed` when the platform classified the attempt as failed
@@ -1724,7 +1729,8 @@ export async function fetchTaskRuns(
       stepCount: null,
       toolCallCount: null,
       durationMs: millisBetween(trial.started_at, trial.finished_at),
-      costUsd: trial.cost_usd,
+      retainedMetrics: trial.retained_metrics,
+    costUsd: trial.cost_usd,
       exceptionType: trial.exception_type,
       attemptOutcome: trial.attempt_outcome ?? null,
       attemptFailure: trial.attempt_failure ?? null,

@@ -190,3 +190,57 @@ def test_only_a_ge_test_database_is_ever_rebuilt(migrated_database: str) -> None
     for name in ("postgres", "ge", "ge_production", "ge_test-x"):
         with pytest.raises(ValueError, match="only a ge_test database"):
             _rebuild(url.set(database=name))
+
+
+@pytest.mark.parametrize(
+    "backend_type,refused",
+    [("autovacuum worker", False), ("logical replication worker", True), (None, True)],
+)
+def test_rebuild_ignores_only_autovacuum_workers(
+    migrated_database: str, backend_type: str | None, refused: bool
+) -> None:
+    """A system vacuum row does not impersonate another run's connection."""
+    with _sibling(migrated_database, "autovacuum") as engine:
+        with engine.begin() as connection:
+            connection.execute(sa.text("CREATE TABLE old_evidence (id integer)"))
+        injected = 0
+
+        def with_autovacuum(
+            connection, cursor, statement, parameters, context, executemany
+        ):
+            """Add one controlled worker to the real guard query's activity relation."""
+            nonlocal injected
+            if (
+                "FROM pg_stat_activity" not in statement
+                or not isinstance(parameters, dict)
+                or parameters.get("name") != engine.url.database
+            ):
+                return statement, parameters
+            injected += 1
+            return (
+                "WITH pg_stat_activity AS ("
+                "SELECT datname, pid, backend_type FROM pg_catalog.pg_stat_activity "
+                "UNION ALL SELECT %(name)s::name, -2147483647, "
+                "%(synthetic_backend_type)s) " + statement,
+                {**parameters, "synthetic_backend_type": backend_type},
+            )
+
+        refusal = None
+        sa.event.listen(
+            sa.Engine, "before_cursor_execute", with_autovacuum, retval=True
+        )
+        try:
+            try:
+                _rebuild(engine.url)
+            except RuntimeError as error:
+                refusal = str(error)
+        finally:
+            sa.event.remove(sa.Engine, "before_cursor_execute", with_autovacuum)
+        assert injected == 1
+        if refused:
+            assert refusal is not None and "in use by 1 connection" in refusal
+        else:
+            assert refusal is None, refusal
+        with engine.connect() as connection:
+            evidence = connection.scalar(sa.text("SELECT to_regclass('old_evidence')"))
+        assert (evidence == "old_evidence") is refused
