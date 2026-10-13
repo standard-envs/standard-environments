@@ -44,8 +44,9 @@ import os
 import re
 import stat
 import tarfile
+import threading
 import zlib
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -88,7 +89,7 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
+from ge_core.scrubber import is_sensitive_key, scrub, scrub_structure
 from ge_core.storage_stream import CorruptObject, read_exactly
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,12 @@ MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
 _DOWNLOAD_READ_BYTES = 1024 * 1024
 _FLUSH_CHARS = 1024 * 1024
 _MAX_BUFFER_CHARS = 16 * 1024 * 1024
+
+_MAX_TRAJECTORY_STRUCTURE = 100_000
+_MAX_TRAJECTORY_DEPTH = 64
+_TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
+_TRAJECTORY_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
+_JSON_STRUCTURE = re.compile(rb'"(?:[^"\\]++|\\.)*+(?:"|$)|[{}\[\],:]|[^"{}\[\],:]++')
 
 #: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
 _DANGLING_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s*$")
@@ -1360,8 +1367,19 @@ def read_sealed_trajectory(
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return authoritative
+    if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        return _read_bounded_trajectories(entries)
+    finally:
+        _TRAJECTORY_READ_SLOTS.release()
+
+
+def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
+    """Bound retained structure before JSON allocation under process read admission."""
     documents = []
     remaining = MAX_AUTHORITATIVE_BYTES
+    structure_remaining = _MAX_TRAJECTORY_STRUCTURE
     for entry in entries:
         opened = _open_entry(entry)
         value = None
@@ -1372,19 +1390,47 @@ def read_sealed_trajectory(
                 remaining -= opened.size
                 try:
                     payload = opened.read_exact()
-                    parsed = json.loads(payload) if payload is not None else None
+                    if payload is None:
+                        return None
+                    structure_remaining = _trajectory_structure_budget(
+                        payload, structure_remaining
+                    )
+                    if structure_remaining < 0:
+                        return None
+                    parsed = json.loads(payload)
                     value = parsed if isinstance(parsed, dict) else None
                 except (OSError, ValueError, RecursionError):
                     pass
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     if len(documents) == 1 and entries[0].segments == ("agent",):
         return documents[0][1]
-    if not _combined_growth_fits(documents, MAX_AUTHORITATIVE_BYTES - remaining):
+    if not _combined_growth_fits(
+        documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
+    ):
         return None
     combined = combine_trajectories(documents)
     if combined is not None and _bounded_json_size(combined) is None:
         return None
     return combined
+
+
+def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:
+    """Count containers and members outside strings before allocating JSON objects."""
+    depth = 0
+    for match in _JSON_STRUCTURE.finditer(payload):
+        token = payload[match.start() : match.start() + 1]
+        if token[:1] == b'"':
+            continue
+        if token in (b"{", b"["):
+            depth += 1
+            remaining -= 1
+        elif token in (b"}", b"]"):
+            depth -= 1
+        elif token in (b",", b":"):
+            remaining -= 1
+        if remaining < 0 or depth > _MAX_TRAJECTORY_DEPTH:
+            return -1
+    return remaining
 
 
 def _bounded_json_size(value: Any) -> int | None:
@@ -1401,7 +1447,9 @@ def _bounded_json_size(value: Any) -> int | None:
 
 
 def _combined_growth_fits(
-    documents: list[tuple[str, dict[str, Any] | None]], source_bytes: int
+    documents: list[tuple[str, dict[str, Any] | None]],
+    source_bytes: int,
+    structure_remaining: int,
 ) -> bool:
     """Budget repeated source labels and call IDs before playback duplicates them."""
     remaining = MAX_AUTHORITATIVE_BYTES - source_bytes
@@ -1422,6 +1470,12 @@ def _combined_growth_fits(
             observation = step.get("observation")
             encoded_observation = isinstance(observation, str)
             if isinstance(observation, str):
+                structure_remaining = _trajectory_structure_budget(
+                    observation.encode("utf-8", errors="surrogatepass"),
+                    structure_remaining,
+                )
+                if structure_remaining < 0:
+                    return False
                 try:
                     observation = json.loads(observation)
                 except (ValueError, RecursionError):
@@ -1574,19 +1628,12 @@ def open_artifact_download(
     if name == "agent/trajectory.json" and any(
         entry.segments != ("agent",) for entry in _agent_trajectory_entries(resolved)
     ):
-        document = read_sealed_trajectory(resolved)
-        if document is None:
-            return None
-        return ArtifactDownload(
-            name=name,
-            kind="agent-trajectory",
-            media_type="application/json",
-            filename=download_filename(resolved.trial_id, name),
-            chunks=_scrubbed_json_chunks(document),
-        )
+        return _open_trajectory_download(resolved, name)
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
+    if entry.kind == "agent-trajectory":
+        return _open_trajectory_download(resolved, name, entry)
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -1616,6 +1663,96 @@ def open_artifact_download(
         filename=download_filename(resolved.trial_id, entry.name),
         chunks=_scrubbed_chunks(opened),
     )
+
+
+class _TrajectoryDownloadChunks(Iterator[str]):
+    """Own one parsed trajectory and its admission slot until closed or exhausted."""
+
+    def __init__(self, document: dict[str, Any]) -> None:
+        """Transfer an already acquired download slot to this iterator."""
+        self._chunks: Generator[str, None, None] | None = _scrubbed_json_chunks(
+            document
+        )
+        self._slots = _TRAJECTORY_DOWNLOAD_SLOTS
+        self._lock = threading.RLock()
+
+    def __next__(self) -> str:
+        """Release the document and slot on completion or a serialization failure."""
+        with self._lock:
+            if self._chunks is None:
+                raise StopIteration
+            try:
+                return next(self._chunks)
+            except BaseException:
+                self.close()
+                raise
+
+    def close(self) -> None:
+        """Release an unstarted or suspended stream exactly once."""
+        with self._lock:
+            chunks, self._chunks = self._chunks, None
+            if chunks is not None:
+                try:
+                    chunks.close()
+                finally:
+                    self._slots.release()
+
+    def __del__(self) -> None:
+        """Release streams abandoned by non-HTTP readers."""
+        self.close()
+
+
+def _open_trajectory_download(
+    resolved: ResolvedTrialArtifacts, name: str, entry: _Entry | None = None
+) -> ArtifactDownload | None:
+    """Reserve response memory before reading either a combined or direct trace."""
+    if not _TRAJECTORY_DOWNLOAD_SLOTS.acquire(blocking=False):
+        return None
+    transferred = False
+    try:
+        if entry is None:
+            document = read_sealed_trajectory(resolved)
+        else:
+            opened = _open_entry(entry)
+            document = _read_download_trajectory(opened) if opened is not None else None
+        if document is None:
+            return None
+        chunks = _TrajectoryDownloadChunks(document)
+        transferred = True
+        return ArtifactDownload(
+            name=name,
+            kind="agent-trajectory",
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, name),
+            chunks=chunks,
+        )
+    finally:
+        if not transferred:
+            _TRAJECTORY_DOWNLOAD_SLOTS.release()
+
+
+def _read_download_trajectory(
+    opened: _Opened,
+) -> dict[str, Any] | None:
+    """Parse direct trajectory downloads within the shared byte and structure bounds."""
+    with opened:
+        if opened.size > MAX_AUTHORITATIVE_BYTES:
+            return None
+        if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
+            return None
+        try:
+            payload = opened.read_exact()
+            if (
+                payload is None
+                or _trajectory_structure_budget(payload, _MAX_TRAJECTORY_STRUCTURE) < 0
+            ):
+                return None
+            document = json.loads(payload)
+            return document if isinstance(document, dict) else None
+        except (OSError, ValueError, RecursionError):
+            return None
+        finally:
+            _TRAJECTORY_READ_SLOTS.release()
 
 
 # -- the run folder (451) -----------------------------------------------------
@@ -2313,11 +2450,41 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
         opened.close()
 
 
-def _scrubbed_json_chunks(document: dict[str, Any]) -> Iterator[str]:
-    """Serialize bounded playback incrementally through the file-download scrubber."""
-    yield from _scrubbed_text_chunks(
-        json.JSONEncoder(ensure_ascii=False).iterencode(document)
-    )
+def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:
+    """Scrub complete values before serialization to preserve credential boundaries."""
+    yield from _scrubbed_json_value(document)
+
+
+def _scrubbed_json_value(
+    value: Any, containing_key: str | None = None
+) -> Iterator[str]:
+    """Serialize one value at a time with the shared structured-secret policy."""
+    if isinstance(value, dict):
+        safe_keys = scrub_structure(dict.fromkeys(value), scrub)
+        yield "{"
+        for index, ((key, child), safe_key) in enumerate(
+            zip(value.items(), safe_keys, strict=True)
+        ):
+            if index:
+                yield ", "
+            yield json.dumps(safe_key, ensure_ascii=False) + ": "
+            context = (
+                containing_key
+                if containing_key and is_sensitive_key(containing_key)
+                else key
+            )
+            yield from _scrubbed_json_value(child, context)
+        yield "}"
+    elif isinstance(value, list):
+        yield "["
+        for index, child in enumerate(value):
+            if index:
+                yield ", "
+            yield from _scrubbed_json_value(child, containing_key)
+        yield "]"
+    else:
+        safe = scrub_structure(value, scrub, containing_key=containing_key)
+        yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
 def _scrubbed_text_chunks(chunks: Iterable[str]) -> Iterator[str]:

@@ -758,8 +758,9 @@ def test_manifest_session_budget_does_not_materialize_glob(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("authority", ["host_attested", "batch_attested"])
 @pytest.mark.parametrize("conflict", [False, True])
+@pytest.mark.parametrize("cost_kind", ["none", "copied_estimate", "provider"])
 async def test_protected_replay_backfills_usage_without_rewriting_receipt(
-    session, users, authority, conflict
+    session, users, authority, conflict, cost_kind
 ):
     """Matching receipts gain derived usage; conflicts preserve every existing field."""
     from uuid import uuid4
@@ -777,10 +778,20 @@ async def test_protected_replay_backfills_usage_without_rewriting_receipt(
     session.add(JobSubmission(job_id=job_id, submitted_by="dev-admin"))
     await session.flush()
     job_payload = {results._EVIDENCE_JOB_HMAC: "original"}
-    job = Job(job_id=job_id, n_total_trials=1, cost_usd=0, harbor_payload=job_payload)
+    if cost_kind != "none":
+        job_payload["stats"] = {"cost_usd": 0.25}
+    recorded_cost = {"none": 0, "copied_estimate": 0.25, "provider": 0.75}[cost_kind]
+    job = Job(
+        job_id=job_id,
+        n_total_trials=1,
+        cost_usd=recorded_cost,
+        harbor_payload=job_payload,
+    )
     session.add(job)
     await session.flush()
     payload = _result(trial_id)
+    if cost_kind != "none":
+        payload["agent_result"] = {"cost_usd": 0.25}
     await results.ingest_trial_result(
         session,
         payload,
@@ -809,10 +820,26 @@ async def test_protected_replay_backfills_usage_without_rewriting_receipt(
                     "total_prompt_tokens": 100,
                     "total_completion_tokens": 10,
                     "total_cost_usd": 0.25,
+                    **(
+                        {"extra": {"cost_source": "litellm_estimate"}}
+                        if cost_kind != "none"
+                        else {}
+                    ),
                 }
             }
         ]
     )
+    if cost_kind != "none":
+        retained["trajectories"] = [
+            {
+                "metrics": {
+                    "total_prompt_tokens": 100,
+                    "total_completion_tokens": 10,
+                    "estimated_cost_usd": 0.25,
+                    "extra": {"cost_source": "litellm_estimate"},
+                }
+            }
+        ]
     candidate = results._TrialCandidate(
         payload,
         results._TrialEvidence(
@@ -842,7 +869,15 @@ async def test_protected_replay_backfills_usage_without_rewriting_receipt(
         assert job.harbor_payload == job_payload
     else:
         assert trial.harbor_payload[RETAINED_METRICS_KEY]["known_prompt_tokens"] == 100
-        assert job.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 0.25
+        job_summary = job.harbor_payload[RETAINED_METRICS_KEY]
+        if cost_kind == "copied_estimate":
+            assert job_summary["estimated_cost_usd"] == 0.25
+            assert job_summary.get("recorded_cost_scope") is None
+            assert job_summary["known_cost_usd"] is None
+        else:
+            assert job_summary["known_cost_usd"] == (
+                0.75 if cost_kind == "provider" else 0.25
+            )
         assert trial.harbor_payload["_ge_reasoning_efforts"] == ["high"]
         assert {
             key: value
@@ -1013,3 +1048,67 @@ def test_manifest_session_nonmatches_are_bounded(tmp_path):
     tree._children["agent/sessions"] = ManyNonmatches()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert count == 4096
+
+
+@pytest.mark.parametrize("contexts", [6, 8])
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_nonzero_harbor_totals_require_complete_retained_inventory(
+    session, users, contexts, legacy
+):
+    """A six-context subtotal cannot be promoted to eight-trajectory complete usage."""
+    from uuid import uuid4
+
+    from test_transcript_projection_rows import _result
+
+    from ge_api.db.tables import Trial
+    from ge_core.harbor.trajectory_metrics import (
+        RETAINED_METRICS_KEY,
+        summarize_trajectories,
+    )
+
+    trial_id = uuid4()
+    payload = _result(trial_id)
+    payload["agent_result"] = None
+    payload["step_results"] = [
+        {
+            "agent_result": {
+                "n_input_tokens": 100,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 10,
+                "cost_usd": 0.2,
+            }
+        }
+        for _ in range(contexts)
+    ]
+    summary = summarize_trajectories(
+        [{}] * 8,
+        [
+            {
+                "total_prompt_tokens": 100,
+                "total_cached_tokens": 0,
+                "total_completion_tokens": 10,
+                "total_cost_usd": 0.2,
+            }
+        ]
+        * 6
+        + [{}, {}],
+    )
+    if legacy:
+        await results.ingest_trial_result(session, payload, submitted_by="dev-admin")
+    await results.ingest_trial_result(
+        session,
+        payload,
+        submitted_by="dev-admin",
+        _evidence=results._TrialEvidence(
+            authority="host_attested",
+            retained_metrics=summary,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.n_input_tokens == (800 if contexts == 8 else None)
+    assert trial.n_output_tokens == (80 if contexts == 8 else None)
+    assert trial.cost_usd == (pytest.approx(1.6) if contexts == 8 else None)
+    retained = trial.harbor_payload[RETAINED_METRICS_KEY]
+    assert retained["prompt_tokens_covered_trajectories"] == contexts
+    assert retained["cost_usd_covered_trajectories"] == contexts
+    assert retained["known_prompt_tokens"] == (800 if contexts == 8 else 600)

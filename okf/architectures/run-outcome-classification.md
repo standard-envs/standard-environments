@@ -1410,3 +1410,7 @@ trajectory name and original step ID, and tool-call/result IDs are scoped to tha
 trajectory. Parallel trajectory boundaries do not create synthetic pause durations.
 This projection counts expected missing trajectories in its usage coverage and
 preserves the original per-step artifacts. It changes no outcome or validity gate.
+
+Completed Batch agent evidence supplies retained usage and identity even when
+the separate grader is incomplete. Verifier authority still controls rewards,
+details and validity; collecting agent usage does not make the grader complete.

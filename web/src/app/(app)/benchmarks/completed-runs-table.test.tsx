@@ -205,6 +205,7 @@ describe("runSkillOverlayLabel", () => {
   });
 });
 
+/** Recorded effort takes precedence when the launch configuration left it unresolved. */
 it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });

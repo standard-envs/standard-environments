@@ -350,7 +350,7 @@ def test_combined_expansion_is_refused_before_rewriting(tmp_path, monkeypatch):
     )
 
 
-def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
+def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
     """Download construction never eagerly serializes and scrubs the whole trace."""
     from ge_api.services import trial_artifacts
 
@@ -363,7 +363,7 @@ def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
     calls = []
 
     def observe_scrub(text):
-        """Record window sizes without changing the JSON fixture."""
+        """Record complete value sizes without changing the JSON fixture."""
         calls.append(len(text))
         return text
 
@@ -377,7 +377,8 @@ def test_combined_download_scrubs_incrementally(tmp_path, monkeypatch):
     parsed = json.loads("".join(download.chunks))
     assert len(parsed["steps"]) == 2
     assert len(calls) > 1
-    assert max(calls) <= 320
+    assert calls.count(len("visible " * 500)) == 2
+    assert max(calls) == len("visible " * 500)
 
 
 def test_combined_encoded_observation_obeys_final_byte_budget(tmp_path, monkeypatch):
@@ -400,3 +401,279 @@ def test_combined_encoded_observation_obeys_final_byte_budget(tmp_path, monkeypa
         trial_artifacts, "MAX_AUTHORITATIVE_BYTES", path.stat().st_size * 2
     )
     assert read_sealed_trajectory(resolved) is None
+
+
+@pytest.mark.parametrize("padding", [235, 247, 495])
+def test_combined_json_masks_credentials_across_old_chunk_boundaries(
+    monkeypatch, padding
+):
+    """Whole-value masking preserves credentials that straddle former hard cuts."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import scrub, scrub_structure
+
+    secret = "sk-" + "aB3xY9" * 8
+    document = {
+        "message": "x" * padding + " " + secret + " trailing" * 100,
+        "authorization": "opaque credential",
+    }
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
+    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document))
+    assert secret not in rendered
+    assert "opaque credential" not in rendered
+    assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+def test_combined_structure_is_refused_before_json_allocation(tmp_path, monkeypatch):
+    """Tiny-object expansion is rejected before the JSON object graph is allocated."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 10, raising=False)
+
+    def refuse_parsing(*args, **kwargs):
+        """Parsing must not start after the structural budget is exhausted."""
+        raise AssertionError("JSON allocated before structural check")
+
+    monkeypatch.setattr(trial_artifacts.json, "loads", refuse_parsing)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+def test_combined_structure_budget_is_shared_between_steps(tmp_path, monkeypatch):
+    """Individually acceptable steps still obey one combined structural budget."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    payload = (tmp_path / "trial/steps/first/agent/trajectory.json").read_bytes()
+    used = 1000 - trial_artifacts._trajectory_structure_budget(payload, 1000)
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", used)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+def test_trajectory_structure_ignores_escaped_string_punctuation():
+    """String contents cannot consume the container budget or conceal nesting."""
+    from ge_api.services import trial_artifacts
+
+    payload = json.dumps({"message": '"{}[],: ' * 100}).encode()
+    assert trial_artifacts._trajectory_structure_budget(payload, 2) == 0
+    nested = b"[" * 65 + b"0" + b"]" * 65
+    assert trial_artifacts._trajectory_structure_budget(nested, 1000) == -1
+
+
+def test_combined_read_admission_is_nonblocking_and_reusable(tmp_path, monkeypatch):
+    """Busy readers refuse another allocation and recover after a slot is released."""
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_READ_SLOTS", slots, raising=False)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    slots.acquire()
+    try:
+        assert read_sealed_trajectory(resolved) is None
+    finally:
+        slots.release()
+    assert read_sealed_trajectory(resolved) is not None
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+@pytest.mark.parametrize("encoded", [json.dumps([{}] * 200), "[" * 65 + "0" + "]" * 65])
+def test_encoded_observation_is_bounded_before_parsing(tmp_path, monkeypatch, encoded):
+    """Encoded observations obey structure and depth caps before nested allocation."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial/steps/first/agent/trajectory.json"
+    document = json.loads(path.read_text())
+    document["steps"][0]["observation"] = encoded
+    path.write_text(json.dumps(document))
+    loads = json.loads
+
+    def guarded_loads(value, *args, **kwargs):
+        """Catch a nested allocation that must be rejected by the budget first."""
+        assert value != encoded, "nested observation parsed before structure check"
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 150)
+    monkeypatch.setattr(trial_artifacts.json, "loads", guarded_loads)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize(
+    "name", ["steps/first/agent/trajectory.json", "agent/root-trajectory.json"]
+)
+async def test_direct_trajectory_download_masks_boundary_credentials(
+    tmp_path, monkeypatch, stored, name
+):
+    """Direct step and original-root downloads preserve whole-value scrub context."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import scrub, scrub_structure
+
+    root = tmp_path / "source"
+    _trial(root)
+    secret = "sk-" + "aB3xY9" * 8
+    document = {
+        "message": "x" * 235 + " " + secret + " trailing" * 100,
+        "authorization": "opaque credential",
+    }
+    relative = "agent/trajectory.json" if name.startswith("agent/") else name
+    path = root / "trial" / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), root / "trial", root, "codex")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        resolved = ResolvedTrialArtifacts(
+            uuid4(),
+            PurePosixPath("trial"),
+            PurePosixPath("."),
+            "codex",
+            StoredTree(storage, {entry.path: entry for entry in entries}),
+        )
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    rendered = "".join(download.chunks)
+    assert secret not in rendered
+    assert "opaque credential" not in rendered
+    assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+@pytest.mark.parametrize(
+    "name", ["agent/trajectory.json", "steps/first/agent/trajectory.json"]
+)
+def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name):
+    """Unstarted and suspended responses hold admission until explicit close."""
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(
+        trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
+    )
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    try:
+        assert not slots.acquire(blocking=False), "parsed response released admission"
+        assert open_artifact_download(resolved, name) is None
+        next(download.chunks)
+        assert open_artifact_download(resolved, name) is None
+    finally:
+        download.chunks.close()
+    replacement = open_artifact_download(resolved, name)
+    assert replacement is not None
+    replacement.chunks.close()
+    replacement.chunks.close()
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+@pytest.mark.parametrize("block_at", ["http.response.start", "http.response.body"])
+@pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
+async def test_trajectory_download_deadline_closes_blocked_response(
+    tmp_path, monkeypatch, block_at, asgi_version
+):
+    """The HTTP deadline cancels stalled sends and releases either body state."""
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(
+        trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
+    )
+    monkeypatch.setattr(trials, "_TRAJECTORY_DOWNLOAD_SECONDS", 0.01, raising=False)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    closed = AsyncMock()
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", closed)
+    download = open_artifact_download(resolved, "agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+
+    async def receive():
+        """Keep the client connected until the response's own deadline fires."""
+        await asyncio.Event().wait()
+
+    async def send(message):
+        """Simulate backpressure at the selected ASGI send boundary."""
+        if message["type"] == block_at:
+            await asyncio.Event().wait()
+
+    try:
+        await asyncio.wait_for(
+            response(
+                {"type": "http", "asgi": {"spec_version": asgi_version}}, receive, send
+            ),
+            timeout=0.5,
+        )
+        closed.assert_awaited_once()
+        assert slots.acquire(blocking=False)
+        slots.release()
+    finally:
+        download.chunks.close()
+
+
+async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
+    """Cancellation cannot release admission while a worker still owns the document."""
+    import asyncio
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots)
+    entered, release, closing = threading.Event(), threading.Event(), threading.Event()
+
+    def delayed_chunks(document):
+        """Hold a parsed document while simulating in-flight scalar scrubbing."""
+        entered.set()
+        assert release.wait(timeout=2)
+        yield str(document)
+
+    monkeypatch.setattr(trial_artifacts, "_scrubbed_json_chunks", delayed_chunks)
+    slots.acquire()
+    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"})
+
+    def close_chunks():
+        """Signal that response cleanup has started in another worker."""
+        closing.set()
+        chunks.close()
+
+    reading = asyncio.create_task(asyncio.to_thread(next, chunks))
+    cleanup = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 1)
+        cleanup = asyncio.create_task(asyncio.to_thread(close_chunks))
+        assert await asyncio.to_thread(closing.wait, 1)
+        await asyncio.sleep(0.01)
+        assert not cleanup.done()
+        assert not slots.acquire(blocking=False)
+    finally:
+        release.set()
+        await reading
+        if cleanup is not None:
+            await cleanup
+        chunks.close()
+    assert slots.acquire(blocking=False)
+    slots.release()

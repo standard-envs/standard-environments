@@ -3276,9 +3276,13 @@ async def _run_image_compose(args: argparse.Namespace) -> int:
 async def _run_job(args: argparse.Namespace) -> int:
     """Ingest a retained job with the configured storage and pricing catalog."""
     settings = get_settings()
+    api_settings = get_api_settings()
     secrets = build_secret_store(settings)
     model_catalogs = build_model_catalog_service(
-        build_model_gateway(settings, secrets), secret_store=secrets
+        build_model_gateway(settings, secrets),
+        secret_store=secrets,
+        catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
+        catalog_keys=resolved_catalog_keys(api_settings),
     )
     storage = build_object_storage(settings)
     async with session_scope() as session:
@@ -3505,7 +3509,10 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         artifact_storage = build_object_storage(settings)
         secrets = build_secret_store(settings)
         model_catalogs = build_model_catalog_service(
-            build_model_gateway(settings, secrets), secret_store=secrets
+            build_model_gateway(settings, secrets),
+            secret_store=secrets,
+            catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
+            catalog_keys=resolved_catalog_keys(api_settings),
         )
         private_storage_kwargs: _PrivateStorageKwargs = {}
         if evidence_policy != "full":

@@ -146,7 +146,7 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_api.services.trial_policy import completed_graded_run
-from ge_api.settings import get_api_settings
+from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
@@ -595,7 +595,9 @@ class JobService:
         self._control_lease = control_lease
         self._services = services
         self._model_catalogs = build_model_catalog_service(
-            services.model_gateway, secret_store=services.secrets
+            services.model_gateway,
+            secret_store=services.secrets,
+            catalog_keys=resolved_catalog_keys(get_api_settings()),
         )
         self._settings = settings
         self._trial_watcher = trial_watcher or TrialWatcher()

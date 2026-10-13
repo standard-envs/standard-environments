@@ -27,6 +27,16 @@ if TYPE_CHECKING:
     from ge_api.schemas import RetainedMetricsRead
 
 
+class RetainedPricingCache(dict[str, ModelCatalog | None]):
+    """Keep provider catalogs and immutable admitted routes within one ingestion."""
+
+    def __init__(self) -> None:
+        """Start empty caches without changing the provider dictionary contract."""
+        super().__init__()
+        self.targets: dict[tuple[UUID, str], list[JobModelTarget]] = {}
+        self.routes: dict[UUID, JobGatewayRoute | None] = {}
+
+
 def _provider_prefix(provider: str | None) -> str | None:
     """Resolve a provider ID or credential name to one registry model prefix."""
     if not isinstance(provider, str):
@@ -102,7 +112,14 @@ def _token_cost(
         )
         if isinstance(extra, Mapping)
         else None
-    ) or 0
+    )
+    if (
+        write is None
+        and write_rate is not None
+        and Decimal(str(write_rate)) != input_rate
+    ):
+        return None
+    write = write or 0
     if cache + write > prompt:
         return None
     amount = (
@@ -137,16 +154,27 @@ async def estimate_retained_cost(
         == result.get("total_trajectories")
     ):
         return result
-    targets = list(
-        await session.scalars(
-            sa.select(JobModelTarget)
-            .join(JobModelRoute)
-            .where(
-                JobModelRoute.job_id == job_id, JobModelTarget.harness_name == harness
+    cache = (
+        catalog_cache
+        if isinstance(catalog_cache, RetainedPricingCache)
+        else RetainedPricingCache()
+    )
+    target_key = (job_id, harness)
+    if target_key not in cache.targets:
+        cache.targets[target_key] = list(
+            await session.scalars(
+                sa.select(JobModelTarget)
+                .join(JobModelRoute)
+                .where(
+                    JobModelRoute.job_id == job_id,
+                    JobModelTarget.harness_name == harness,
+                )
             )
         )
-    )
-    route = await session.get(JobGatewayRoute, job_id)
+    targets = cache.targets[target_key]
+    if job_id not in cache.routes:
+        cache.routes[job_id] = await session.get(JobGatewayRoute, job_id)
+    route = cache.routes[job_id]
     if not isinstance(provider, str):
         provider = None
     if provider is None:
@@ -490,6 +518,28 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
             ),
             else_=0,
         )
+    row_has_recorded_cost_authority = sa.and_(
+        fallback_cost.is_not(None),
+        sa.or_(
+            eligible.c.retained_metrics["recorded_cost_scope"].astext == "job",
+            sa.and_(
+                counts["total_trajectories"] > 0,
+                counts["cost_usd_covered_trajectories"] == counts["total_trajectories"],
+                sa.func.coalesce(
+                    eligible.c.retained_metrics["missing_trajectory_inventory"].astext,
+                    "false",
+                )
+                != "true",
+            ),
+        ),
+    )
+    aggregate_has_recorded_cost_authority = sa.and_(
+        sa.func.bool_or(
+            eligible.c.retained_metrics["recorded_cost_scope"].astext == "job"
+        ),
+        sa.func.bool_and(sa.func.coalesce(row_has_recorded_cost_authority, False)),
+        _cost_sum(fallback_cost).is_not(None),
+    )
     return [
         *[
             (
@@ -502,14 +552,9 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         sa.func.string_agg(
             sa.distinct(eligible.c.retained_metrics["pricing_basis"].astext), "; "
         ).label("retained_pricing_basis"),
-        sa.case(
-            (
-                sa.func.bool_or(
-                    eligible.c.retained_metrics["recorded_cost_scope"].astext == "job"
-                ),
-                "job",
-            )
-        ).label("retained_recorded_cost_scope"),
+        sa.case((aggregate_has_recorded_cost_authority, "job")).label(
+            "retained_recorded_cost_scope"
+        ),
         (
             sa.or_(
                 sa.func.count(counts["total_trajectories"]) < sa.func.count(),

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
+import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import type { ModuleCapabilities } from "../types";
 import TranscriptViewer from "./module";
@@ -58,6 +59,28 @@ function transcriptWith(
 }
 
 describe("header", () => {
+  /** Missing siblings and missing counters both preserve known input and output evidence. */
+  it.each([true, false])("shows both token subtotals with missing inventory=%s", (missingInventory) => {
+    const covered = missingInventory ? 2 : 1;
+    renderViewer(transcriptWith([], {
+      tokens: { input: null, cache: 19_200, output: null },
+      retainedMetrics: retainedMetricsSchema.parse({
+        total_trajectories: 2,
+        observed_trajectories: 2,
+        missing_trajectory_inventory: missingInventory,
+        known_prompt_tokens: 1_234,
+        prompt_tokens_covered_trajectories: covered,
+        known_completion_tokens: 56,
+        completion_tokens_covered_trajectories: covered,
+      }),
+    }));
+
+    const coverage = `${covered}/2 trajectories${missingInventory ? " + unreported usage" : ""}`;
+    expect(screen.getByText(`1,234 · partial (${coverage}) input`)).toBeInTheDocument();
+    expect(screen.getByText(`56 · partial (${coverage}) output`)).toBeInTheDocument();
+    expect(screen.getByText("19,200 cache")).toBeInTheDocument();
+  });
+
   it("shows model, token, cost, and measurement provenance", () => {
     renderViewer(fixtures.transcript);
     expect(screen.getByText(fixtures.transcript.status)).toBeInTheDocument();

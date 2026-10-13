@@ -1,0 +1,21 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-security-usage"
+  at: "2026-10-13T15:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed retained playback, Batch evidence and CLI projection paragraphs against trial_artifacts.py, results.py and cli_run_artifact_storage.py. Other note sections were not re-verified."
+  details: "Whole JSON values are scrubbed before streaming; retained parsing has shared structural and concurrent-read bounds. Incomplete Batch grading preserves agent usage, and protected CLI projections retain step artifacts. Five security baseline failures become passing; 21 artifact cases and six focused usage/import cases pass sequentially. Scoped Ruff and mypy pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/multistep-security-usage"
+  at: "2026-10-13T15:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed retained playback, Batch evidence and CLI projection paragraphs against trial_artifacts.py, results.py and cli_run_artifact_storage.py. Other note sections were not re-verified."
+  details: "Whole JSON values are scrubbed before streaming; retained parsing has shared structural and concurrent-read bounds. Incomplete Batch grading preserves agent usage, and protected CLI projections retain step artifacts. Five security baseline failures become passing; 21 artifact cases and six focused usage/import cases pass sequentially. Scoped Ruff and mypy pass."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-security-usage"
+  at: "2026-10-13T15:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed retained playback, Batch evidence and CLI projection paragraphs against trial_artifacts.py, results.py and cli_run_artifact_storage.py. Other note sections were not re-verified."
+  details: "Whole JSON values are scrubbed before streaming; retained parsing has shared structural and concurrent-read bounds. Incomplete Batch grading preserves agent usage, and protected CLI projections retain step artifacts. Five security baseline failures become passing; 21 artifact cases and six focused usage/import cases pass sequentially. Scoped Ruff and mypy pass."

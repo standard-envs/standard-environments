@@ -164,9 +164,12 @@ from ge_api.services.retained_job_metrics import (
     _token_cost_totals as _token_cost_totals,
 )
 from ge_api.services.retained_job_metrics import (
+    copied_harness_estimate_cost,
+    harbor_inventory_matches,
     project_retained_job_metrics,
 )
 from ge_api.services.retained_metrics import (
+    RetainedPricingCache,
     combine_trial_summaries,
     estimate_retained_cost,
 )
@@ -613,17 +616,6 @@ def _read_trial_results(
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
-            retained_metrics, reasoning_efforts, trajectory_agent = (
-                _collect_retained_agent_evidence(
-                    agent_trial or result_path.parent, session_budget=session_budget
-                )
-            )
-            atif_final_metrics = (
-                complete_metrics(retained_metrics) if retained_metrics else None
-            )
-            resolved_model_name = _resolved_model_name(trajectory_agent)
-            # A batch grader trial's trajectory is not the agent CLI's own.
-            reported_agent = _reported_agent(trajectory_agent)
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -647,6 +639,18 @@ def _read_trial_results(
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+        if verifier_files or (agent_record is not None and agent_trial is not None):
+            retained_metrics, reasoning_efforts, trajectory_agent = (
+                _collect_retained_agent_evidence(
+                    agent_trial or result_path.parent, session_budget=session_budget
+                )
+            )
+            atif_final_metrics = (
+                complete_metrics(retained_metrics) if retained_metrics else None
+            )
+            resolved_model_name = _resolved_model_name(trajectory_agent)
+            # A batch grader trial's trajectory is not the agent CLI's own.
+            reported_agent = _reported_agent(trajectory_agent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -1043,7 +1047,24 @@ async def _backfill_replayed_usage(
         )
     )
     summary = combine_trial_summaries(summaries, job.n_total_trials)
-    if job.cost_usd is not None and job.cost_usd > 0:
+    stats = job.harbor_payload.get("stats")
+    gateway = job.harbor_payload.get(GATEWAY_USAGE_KEY)
+    reported_cost = (
+        atif_number(stats, "cost_usd") if isinstance(stats, Mapping) else None
+    )
+    gateway_cost = (
+        atif_number(gateway, "spend_usd") if isinstance(gateway, Mapping) else None
+    )
+    copied_estimate = (
+        job.cost_usd is not None
+        and reported_cost is not None
+        and not gateway_cost
+        and math.isclose(job.cost_usd, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
+        and copied_harness_estimate_cost(
+            reported_cost, candidates, job.n_total_trials or 0
+        )
+    )
+    if job.cost_usd is not None and job.cost_usd > 0 and not copied_estimate:
         summary = with_recorded_job_cost(summary, job.cost_usd)
     if summary is not None:
         job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
@@ -1148,6 +1169,8 @@ async def ingest_job_result(
         # Raw `_ge_*` input was stripped before authentication. Only this
         # platform-created, per-receipt keyed identity can select replay policy.
         payload[_EVIDENCE_JOB_HMAC] = replay_job_hmac
+    if catalog_cache is None:
+        catalog_cache = RetainedPricingCache()
     replay_outcome = await _receipt_replay_outcome(
         session,
         job_id=job_id,
@@ -1351,9 +1374,10 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
-    if catalog_cache is None:
-        catalog_cache = {}
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
+    ingestion_context = _TrialIngestionContext(
+        model_catalogs, catalog_cache, harbor_replay_costs
+    )
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -1381,9 +1405,7 @@ async def ingest_job_result(
                     or slot_task_id,
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
-                    _model_catalogs=model_catalogs,
-                    _catalog_cache=catalog_cache,
-                    _harbor_replay_costs=harbor_replay_costs,
+                    _context=ingestion_context,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
@@ -1468,6 +1490,15 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
 
 
+@dataclass(slots=True)
+class _TrialIngestionContext:
+    """Shared pricing inputs and cost reconciliation state for one job ingestion."""
+
+    catalogs: ModelCatalogService | None = None
+    catalog_cache: dict[str, Any] | None = None
+    harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -1482,9 +1513,7 @@ async def ingest_trial_result(
     _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
-    _model_catalogs: ModelCatalogService | None = None,
-    _catalog_cache: dict[str, Any] | None = None,
-    _harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None,
+    _context: _TrialIngestionContext | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
@@ -1509,6 +1538,7 @@ async def ingest_trial_result(
     # Disabling digest resolution keeps the lock digest without a Task join
     # for a non-Task execution subject.
     effective_source = _credential_source(credential_source)
+    context = _context or _TrialIngestionContext()
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
     trial_result = cast(dict[str, Any], strip_reserved_fields(trial_result))
@@ -1688,6 +1718,10 @@ async def ingest_trial_result(
         else scrubbed_trial
     )
     n_input, n_cache, n_output, cost = _token_cost_totals(usage_record)
+    if evidence.retained_metrics is not None and not harbor_inventory_matches(
+        usage_record, evidence.retained_metrics
+    ):
+        n_input = n_cache = n_output = cost = None
     n_input, n_cache, n_output, cost, cost_source = _merge_atif_metrics(
         n_input,
         n_cache,
@@ -2137,8 +2171,8 @@ async def ingest_trial_result(
         and not retained.get("cost_usd_covered_trajectories")
     ):
         cost, cost_source = None, None
-    if _harbor_replay_costs is not None:
-        _harbor_replay_costs[trial_id] = None
+    if context.harbor_replay_costs is not None:
+        context.harbor_replay_costs[trial_id] = None
     if previous_trial is not None:
         previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
         previous_trial_source = previous_trial.cost_measurement_source
@@ -2179,11 +2213,14 @@ async def ingest_trial_result(
         )
         copied_previous_partial = copied_previous_harbor and previous_placeholder
         if (
-            _harbor_replay_costs is not None
+            context.harbor_replay_costs is not None
             and copied_previous_harbor
             and previous_trial_cost is not None
         ):
-            _harbor_replay_costs[trial_id] = (previous_trial_cost, previous_placeholder)
+            context.harbor_replay_costs[trial_id] = (
+                previous_trial_cost,
+                previous_placeholder,
+            )
         preserve_previous_cost = (
             not copied_previous_partial
             and not copied_previous_estimate
@@ -2246,8 +2283,8 @@ async def ingest_trial_result(
             agent_info.get("name", ""),
             model_info.get("name"),
             retained,
-            catalogs=_model_catalogs,
-            catalog_cache=_catalog_cache,
+            catalogs=context.catalogs,
+            catalog_cache=context.catalog_cache,
             provider=model_info.get("provider"),
         )
 

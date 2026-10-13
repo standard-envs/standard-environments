@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/retained-cost-labels"
+  at: "2026-10-13T14:47:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retained usage-label paragraph against the extracted run-cost predicate; other console sections were not re-verified."
+  details: "Named checks separate missing runs, missing inventory and incomplete cost coverage. Existing authority and displayed labels are unchanged. All 11 label tests pass; scoped ESLint passes. No full suite rerun."

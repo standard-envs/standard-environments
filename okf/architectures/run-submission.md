@@ -1455,6 +1455,8 @@ agent evidence cannot identify a grader job's aggregate as that copy. Positive j
 gateway receipts remain at job scope when multiple trials prevent allocation.
 Re-ingestion preserves recorded trial costs over absent or weaker evidence and keeps
 CostAttribution consistent when an explicitly identified old estimate is cleared.
+Harbor context counts must match retained trajectory inventory before their token
+or cost aggregates can establish complete coverage, including nonzero subtotals.
 Harbor totals containing a zero without retained cost evidence remain partial across
 steps and job trials. Exact legacy copies are cleared from Trial, CostAttribution and
 Job totals; independently recorded aggregates, provider receipts, explicit ATIF zeros
@@ -1464,7 +1466,9 @@ Multi-step usage includes every expected step directory, preferring step traject
 when a root summary also exists. Complete totals require every step to report the
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
 or the last cumulative Codex session usage can fill missing sealed totals without
-adding the overlapping sources or charging reasoning tokens again. Session usage
+adding the overlapping sources or charging reasoning tokens again. An invalid or
+missing harness-estimated sealed cost falls back to complete per-call costs,
+keeping their estimated provenance. Session usage
 shares the ingestion's byte and file-count limits; exceeding them preserves sealed totals
 and leaves missing usage unknown. Split Batch
 jobs read the source agent phase, never the grader's trajectory.
@@ -1477,6 +1481,10 @@ freshness and observation time; the retained projection keeps the rate snapshot.
 The estimator preserves recorded costs and cache rates and matches canonical model
 identity. Catalog reads, including failures, are reused only within one job or import
 transaction and only for the same anonymous or platform provider source.
+Frozen target and route reads are also cached within ingestion; configured API
+catalog keys are passed to worker and CLI ingestion catalog lookup; CLI
+constructors also use the configured refresh interval. Unknown cache-write attribution
+prevents token pricing when its rate differs from ordinary input pricing.
 A list or page read never requests a provider catalog. An explicit OpenRouter route
 prefix selects its catalog; otherwise retained model-provider evidence supplies the
 catalog for an unprefixed vendor/model identity.
@@ -1490,9 +1498,14 @@ Missing usage or pricing reduces coverage. Context pricing tiers and non-token
 fees are excluded and stated in the pricing basis; an estimate is never written
 as measured cost or billed spend. Run, trial, private/public round and run-group
 projections carry the same usage coverage and separate estimate. Grader-only
-retries count the original agent execution once. Historical rows require retained
+retries count the original agent execution once. Same-job receipts match the exact
+trial. Across ancestor jobs, task receipts are attributable only when both jobs
+have one trial for that task; ambiguous ancestors remain unknown instead of
+charging sibling usage to every round. Historical rows require retained
 artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
 Matching protected receipts can add a missing retained-usage projection during replay.
+Replay uses the ordinary ingestion proof for copied harness estimates before
+labeling a positive stored job cost as recorded spend.
 This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
 conflicting receipts do not gain usage. Persisted trajectory metadata contains only
 supported bounded metrics and model identity. Malformed optional identity stays unknown.
@@ -1862,6 +1875,10 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
 ## Where run files live (2026-10-05, #710)
+
+Protected real-agent CLI snapshots retain each discovered step trajectory and
+registry-mapped transcript using the same bounded, steps-first agent inventory.
+Analysis-only projections continue to exclude agent evidence.
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced

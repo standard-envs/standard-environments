@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-download-lifetime"
+  at: "2026-10-13T16:07:44Z"
+  kind: reread
+  status: pass
+  method: "Read updated download lifetime, transcript coverage, Harbor inventory and protected-replay paragraphs against the changed services, response class and transcript header. Other note sections were not re-verified."
+  details: "Two download slots now cover parsed document lifetime; a 60-second response deadline includes stalled sends, and closure waits for in-flight scrubbing. Incomplete nonzero Harbor inventory remains partial; replay copied estimates remain estimates. Typed ingestion context groups shared controls. Sequential checks passed 36 artifact/download, 17 ingestion/replay and 3 transcript cases; defect regressions failed before fixes. Scoped Ruff/mypy/ESLint/TypeScript passed. No full suite."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-download-lifetime"
+  at: "2026-10-13T16:07:44Z"
+  kind: reread
+  status: pass
+  method: "Read updated download lifetime, transcript coverage, Harbor inventory and protected-replay paragraphs against the changed services, response class and transcript header. Other note sections were not re-verified."
+  details: "Two download slots now cover parsed document lifetime; a 60-second response deadline includes stalled sends, and closure waits for in-flight scrubbing. Incomplete nonzero Harbor inventory remains partial; replay copied estimates remain estimates. Typed ingestion context groups shared controls. Sequential checks passed 36 artifact/download, 17 ingestion/replay and 3 transcript cases; defect regressions failed before fixes. Scoped Ruff/mypy/ESLint/TypeScript passed. No full suite."
