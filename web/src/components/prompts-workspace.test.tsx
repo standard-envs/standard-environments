@@ -553,7 +553,7 @@ it("launches both arms with the drafts and names a draft that changes its grader
   });
   expect(props.taskSelection).toEqual({ mode: "all" });
   expect(screen.getByText(/dev-contributor\/ge-001 also changes tests\/test\.sh/)).toBeInTheDocument();
-  props.onLaunched?.();
+  props.onLaunched?.([]);
   expect(onLaunched).toHaveBeenCalledOnce();
 });
 

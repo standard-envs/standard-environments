@@ -250,6 +250,14 @@ A small History link opens timestamped attempts inline, with saved Markdown rend
 and download. Existing reports never replace the launch action. Clicking an active
 analysis reopens it; a terminal attempt permits a new run. Missing credentials or
 models are repaired inline. This control does not launch GE Analyze.
+
+GE Analyze has a shared benchmark tab for private groups and standard rounds.
+Checkbox selection and a baseline radio persist in the URL. Saved reports supply
+per-configuration usage, coverage, capabilities, tools, weaknesses and paired task
+deltas; unknown telemetry stays unknown. Comparisons of multiple baseline
+configurations require an explicit selection. Analyze selected launches individual
+masters and a persisted comparison. Repository benchmarks also link to manual
+prompt editing with the baseline's recommendations.
 ## Retained benchmark rubrics and grading reports
 
 Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list and both task inspectors; RewardKit weights remain editable. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.
@@ -262,3 +270,24 @@ The retained grading reader applies to local, shipped Batch and imported trial a
 under their existing access rules. It permits inspection of invalid or absent-authority
 reports with a warning, without admitting their scores. Task judge defaults do not establish
 which model judged an attempt and are omitted from normalized native report provenance.
+
+The custom-benchmark Analyze prototype adds visual overview, comparison and trial
+explorer tabs. Overview charts reward, outcomes, task/criterion scores, tokens,
+cost, duration, tools and coverage; comparisons plot submission-order trends and
+paired task changes. Clicking outcomes filters the explorer, and scored scatter
+points link to authorized trial pages. The richer dashboard is private-benchmark
+only for this rollout. The existing standard master report is unchanged.
+
+Selected private runs automatically load primary traces. Token comparisons show input,
+output and cached-token histories plus mean usage by agent-turn ordinal, with optional
+per-run peak normalization and changing sample counts. Calculation tooltips state the
+denominators. Cost labels retain sub-cent precision; a source table separates indexed
+cost from ATIF final cost without adding them together. Scored-zero and failed-attempt
+token shares remain separate derived signals, not claims of wasted spend.
+
+Metrics and GE Analyze are distinct subviews within Analyze. The former loads
+observations automatically; the latter explicitly launches per-run analysis and
+shows saved master prose, CSV findings and recommendation/verdict metadata. Saved
+findings are labeled with analysis provenance. Individual launches do not implicitly
+start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
+remains a benchmark tab.

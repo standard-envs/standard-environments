@@ -48,8 +48,8 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     """The repo's own plugin, read through the loader the launch uses."""
     found = plugin("run-analysis", REPO_PLUGINS)
 
-    assert found.version == "0.3.0"
-    assert found.targets == ("round", "run_group", "jobs")
+    assert found.version == "0.4.0"
+    assert found.targets == ("round", "run_group", "jobs", "comparison")
     assert found.skill.name == "analyze-runs"
     assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()
     assert [path.name for path in found.skill_folders] == ["scripts", "config"]
@@ -249,3 +249,27 @@ def test_the_report_is_the_listed_files_and_dirs_without_drafts() -> None:
     assert not found.records("sections/draft-task-a.md")
     assert not found.records("raw/trial.json")
     assert not found.records("sections")
+
+
+@pytest.mark.parametrize("prepare", ["python3", [""], ["python3", " "]])
+def test_malformed_preparation_is_refused(prepare: object) -> None:
+    """The optional preparation command must be a nonempty argv tuple."""
+    from pydantic import ValidationError
+
+    from ge_core.run_plugins import ReportSpec
+
+    with pytest.raises(ValidationError):
+        ReportSpec.model_validate(
+            {"folder": "out", "files": [], "check": ["true"], "prepare_check": prepare}
+        )
+
+
+def test_preparation_requires_check_and_defaults_absent() -> None:
+    """Other plugins keep their existing behavior without the opt-in hook."""
+    from pydantic import ValidationError
+
+    from ge_core.run_plugins import ReportSpec
+
+    assert ReportSpec(folder="out", files=()).prepare_check == ()
+    with pytest.raises(ValidationError):
+        ReportSpec(folder="out", files=(), prepare_check=("true",))

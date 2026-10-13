@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
@@ -118,6 +120,40 @@ async def _blockers(
         count = await session.scalar(rows)
         if count:
             held.append(f"{table.name} ({count})")
+    sole_groups = (
+        sa.select(RunGroupTask.group_id)
+        .group_by(RunGroupTask.group_id)
+        .having(
+            sa.func.count() == 1, sa.func.bool_or(RunGroupTask.task_id == task.task_id)
+        )
+    )
+    sources = sa.select(Analysis.analysis_id).where(Analysis.group_id.in_(sole_groups))
+    comparisons = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            sa.or_(
+                Analysis.baseline_analysis_id.in_(sources),
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisSource.analysis_id).where(
+                        AnalysisSource.source_analysis_id.in_(sources)
+                    )
+                ),
+            )
+        )
+    )
+    followups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            Analysis.previous_analysis_id.in_(sources),
+            Analysis.analysis_id.not_in(sources),
+        )
+    )
+    if comparisons:
+        held.append(f"saved analysis comparisons ({comparisons})")
+    if followups:
+        held.append(f"saved analysis follow-ups ({followups})")
     return sorted(set(held))
 
 

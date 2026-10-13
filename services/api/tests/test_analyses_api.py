@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from test_dataset_reads_api import two_publications  # noqa: F401 (fixture)
 
 from ge_api.db.tables import (
     Analysis,
@@ -573,3 +574,276 @@ async def test_an_uploaded_report_file_a_reader_cannot_open_is_refused(
 
     assert refused.status_code == 422, refused.text
     assert "results.csv is not UTF-8 text" in refused.text
+
+
+async def test_metrics_larger_than_prose_limit_publish_and_read(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Large structured reports use the same bounded limit on publish and read."""
+    from ge_api.services.bundles import archive_dir
+
+    job_id = (await _job(session, OWNER)).job_id
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "SUMMARY.md").write_text("# Metrics\n")
+    content = '{"executions":[]}' + " " * (3 * 1024 * 1024)
+    (root / "metrics.json").write_text(content)
+    response = await client.post(
+        f"/analyses?job_id={job_id}&producer=p",
+        content=archive_dir(root),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert response.status_code == 201, response.text
+    read = await client.get(
+        f"/analyses/{response.json()['analysis_id']}/files/content?path=metrics.json",
+        headers=as_user(OWNER),
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["content"] == content
+
+
+@pytest.fixture
+async def public_metric_reports(session, users, api_app, two_publications):  # noqa: F811
+    """Two hosted public round reports containing confidential execution metrics."""
+    from test_dataset_reads_api import _stored_round
+
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    publications = two_publications
+    stored = await _stored_round(session, publications["alpha"])
+    storage = api_app.state.services.storage
+    entries = []
+    for name, raw in {
+        "SUMMARY.md": b"# Public summary",
+        "sections/review/analysis.md": b"# Public narrative",
+        "run.json": b'{"executions":[{"model":"private-model"}]}',
+        "results.csv": b"task_id,reward\nprivate-task,0.5",
+        "ledger.tsv": b"trial_id\nprivate-trial",
+        "raw/trial.json": b'{"prompt":"private-prompt"}',
+        "facts/trial.md": b"Private trial facts",
+        "briefs/trial.md": b"Private analyst input",
+        "metrics.json": (
+            b'{"schema":1,"extractor_version":1,"executions":[],"hidden":"rubric-hint"}'
+        ),
+        "recommendations.json": b'{"suggestions":[]}',
+    }.items():
+        blob = await storage.put_bytes(raw)
+        entries.append(LayerEntry(name, blob.digest, len(raw)))
+    manifest = await storage.put_bytes(encode_layer_manifest(entries))
+    rows = [
+        Analysis(
+            target_kind="round",
+            round_id=stored.round_id,
+            round_revision=stored.revision,
+            membership_digest=stored.membership_digest,
+            submitted_by=OWNER,
+            public_inputs=True,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=len(entries),
+            unpacked_bytes=sum(e.size for e in entries),
+        )
+        for _ in range(2)
+    ]
+    session.add_all(rows)
+    await session.commit()
+    return rows
+
+
+@pytest.mark.parametrize(
+    "viewer,allowed", [(OWNER, True), ("dev-admin", True), (STRANGER, False)]
+)
+@pytest.mark.parametrize("route", ["analyses", "round-analyses"])
+async def test_public_round_metrics_retain_owner_privacy(
+    client, public_metric_reports, viewer, allowed, route
+) -> None:
+    """Public summaries stay readable while metrics listing and direct reads agree."""
+    row = public_metric_reports[0]
+    url = f"/{route}/{row.analysis_id}"
+    detail = await client.get(url, headers=as_user(viewer))
+    assert detail.status_code == 200
+    assert (
+        "metrics.json" in [entry["path"] for entry in detail.json()["files"]]
+    ) is allowed
+    summary = await client.get(
+        url + "/files/content?path=SUMMARY.md", headers=as_user(viewer)
+    )
+    assert summary.status_code == 200
+    for path in (
+        "metrics.json",
+        "run.json",
+        "raw/trial.json",
+        "facts/trial.md",
+        "briefs/trial.md",
+    ):
+        assert (path in [entry["path"] for entry in detail.json()["files"]]) is allowed
+        evidence = await client.get(
+            url + "/files/content", params={"path": path}, headers=as_user(viewer)
+        )
+        assert evidence.status_code == (200 if allowed else 404), path
+    narrative = await client.get(
+        url + "/files/content?path=sections/review/analysis.md", headers=as_user(viewer)
+    )
+    assert narrative.status_code == 200
+    for path in ("results.csv", "ledger.tsv"):
+        assert path in [entry["path"] for entry in detail.json()["files"]]
+        public_result = await client.get(
+            url + "/files/content", params={"path": path}, headers=as_user(viewer)
+        )
+        assert public_result.status_code == 200
+
+
+async def test_public_round_metrics_cannot_be_synthesized_by_another_viewer(
+    client, session, api_app, public_metric_reports, monkeypatch
+) -> None:
+    """Public summary access grants neither comparison launch nor staging access."""
+    from unittest.mock import AsyncMock
+
+    from test_plugin_inputs import _reads
+    from test_plugin_runs_api import _launch, _set_up
+
+    from ge_api.plugin_inputs import comparison_inputs
+    from ge_api.services import plugin_runs
+    from ge_api.services.analyses import AnalysisTargetMissing, target_spec
+    from ge_core.ports.identity import Principal, Role
+
+    monkeypatch.setattr(
+        plugin_runs,
+        "validate_models_for_selected_credential",
+        AsyncMock(return_value={}),
+    )
+    await _set_up(client)
+    ids = [row.analysis_id for row in public_metric_reports]
+    response = await _launch(
+        client,
+        STRANGER,
+        analysis_ids=[str(i) for i in ids],
+        baseline_analysis_id=ids[0],
+    )
+    assert response.status_code == 404, response.text
+    spec = target_spec(
+        round_id=None,
+        group_id=None,
+        job_ids=(),
+        analysis_ids=ids,
+        baseline_analysis_id=ids[0],
+    )
+    with pytest.raises(AnalysisTargetMissing):
+        await comparison_inputs(
+            session,
+            _reads(api_app, None),
+            Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+            spec,
+        )
+
+
+async def test_saved_comparisons_recheck_round_metric_access(
+    client, session, public_metric_reports
+) -> None:
+    """An existing synthesis cannot retain access to another owner's metrics."""
+    from ge_api.db.tables import AnalysisSource
+
+    source = public_metric_reports[0]
+    comparison = Analysis(
+        target_kind="comparison",
+        submitted_by=STRANGER,
+        public_inputs=False,
+        producer="run-analysis@0.4.0",
+        status="ready",
+        baseline_analysis_id=source.analysis_id,
+        manifest_digest=source.manifest_digest,
+        file_count=source.file_count,
+        unpacked_bytes=source.unpacked_bytes,
+    )
+    session.add(comparison)
+    await session.flush()
+    session.add_all(
+        [
+            AnalysisSource(
+                analysis_id=comparison.analysis_id, source_analysis_id=s.analysis_id
+            )
+            for s in public_metric_reports
+        ]
+    )
+    await session.commit()
+    response = await client.get(
+        f"/analyses/{comparison.analysis_id}", headers=as_user(STRANGER)
+    )
+    assert response.status_code == 404
+    assert (
+        await client.get(
+            f"/analyses/{comparison.analysis_id}", headers=as_user("dev-admin")
+        )
+    ).status_code == 200
+
+
+async def test_group_metrics_keep_existing_group_viewer_access(
+    client, session, public_metric_reports
+) -> None:
+    """A group owner retains access when an admin published its report."""
+    source = public_metric_reports[0]
+    group = await _custom_run_group(session, OWNER)
+    row = Analysis(
+        target_kind="run_group",
+        group_id=group.group_id,
+        submitted_by="dev-admin",
+        public_inputs=True,
+        producer="run-analysis@0.4.0",
+        status="ready",
+        manifest_digest=source.manifest_digest,
+        file_count=source.file_count,
+        unpacked_bytes=source.unpacked_bytes,
+    )
+    session.add(row)
+    await session.commit()
+    response = await client.get(
+        f"/analyses/{row.analysis_id}/files/content?path=metrics.json",
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("reader", ["metrics", "recommendations"])
+async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
+    monkeypatch, reader
+):
+    """Source validation leaves the request loop available during JSON decoding."""
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.analysis_targets import AnalysisStatus
+    from ge_api.services import analyses
+
+    loop_thread = threading.get_ident()
+    decoder_threads = []
+    decode = analyses.json.loads
+
+    def recording_decode(content):
+        """Record the actual decoder thread while preserving JSON validation."""
+        decoder_threads.append(threading.get_ident())
+        return decode(content)
+
+    monkeypatch.setattr(analyses.json, "loads", recording_decode)
+    monkeypatch.setattr(
+        analyses,
+        "read_analysis_tree",
+        AsyncMock(return_value=[SimpleNamespace(path="metrics.json")]),
+    )
+    monkeypatch.setattr(
+        analyses,
+        "read_analysis_file",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                content='{"schema":1,"extractor_version":1,"executions":[]}'
+            )
+        ),
+    )
+    analysis = SimpleNamespace(agent="codex", status=AnalysisStatus.READY)
+    if reader == "metrics":
+        await analyses.require_comparison_metrics(None, analysis)
+    else:
+        await analyses.read_recommendations(None, analysis)
+    assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)

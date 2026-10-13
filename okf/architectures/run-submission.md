@@ -1831,6 +1831,13 @@ The import records that store's scope beside its private snapshot digest; the co
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). New code writes the hash-named files through the CAS
   client, never through `batch_cas`.
+  Run-analysis reports now include `metrics.json`; comparison inputs pin source
+  report manifests and copy their summary, metrics and recommendations into the
+  staged CAS layer. Previous recommendations are staged alongside ordinary inputs.
+  Run-analysis final validation uses a separate temporary HOME, outside the analyst's
+  mount. It copies bounded regular report files, restores original inputs from their
+  CAS reference, and rebuilds run.json and raw evidence before recomputing metrics.
+  Only this checked output is published; the temporary tree is removed on exit.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2310,6 +2317,68 @@ health, a live probe and the model against its catalog, then queues an analysis 
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled`.
 
+Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
+`baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
+reuse includes membership, baseline and previous-analysis context. Comparison
+sources cannot themselves be comparisons; failed and cancelled sources are refused
+at launch, while queued sources remain eligible to wait. Every source is authorized at launch,
+staging and read time. Comparison reports are private to the launcher and admins;
+adding private previous recommendations also makes an otherwise public analysis
+private. A source round's stale revision propagates to its comparison.
+Comparison launch accepts at most 20 hosted GE Analyze sources. Ready sources need
+supported structured metrics; uploaded reports remain readable but cannot establish
+verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons using
+the named target, and each response identifies its sources and baseline. A follow-up
+only accepts a run-group source and a distinct run-group target. Round, jobs and
+comparison targets cannot supply or evaluate prior recommendations; launch and staging
+enforce this boundary so alternate target aliases cannot reuse the original evidence. Structured `metrics.json`
+uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
+whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
+source-file budget, checked from verified manifests before decoding metrics. API
+admission takes one of two request slots per process/event loop before authentication
+or request-session SQL and holds it through session cleanup. Metrics decode on a
+worker thread; an authorized identical queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
+bytes and shares two materialization slots per worker. Missing or non-object previous
+recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
+reports in a sole-member group before deleting any of that task's runs. Benchmark
+delete preview and confirm also refuse saved comparisons that pin a group report,
+before purging runs; the final deletion rechecks after cleanup. Group and source-report
+locks prevent a new comparison reference from racing that final cascade.
+Run-analysis declares its comparison input path, byte limit and digest environment
+variable in `report.input_integrity`. The generic entrypoint captures that input’s
+SHA-256 before starting the analyst and keeps it outside the writable sandbox. The fresh final check
+requires the original bytes before calculating or publishing comparison numbers; changing
+the staged input, raw copy, summary marker or report mode cannot replace that authority.
+Run-analysis opts into the optional `report.prepare_check` command to restore
+ordinary round, group and jobs evidence, including planner facts and transcript
+outlines cited by observations, before the final check; other plugins keep
+their existing behavior when this option is absent.
+The serialized snapshot also has a 32 MiB cap, including JSON escaping. Admission
+and staging use the same bounded UTF-8 JSON encoder off the event loop; ready
+sources that exceed the encoded limit are refused before queueing. Queued sources
+are checked every 30 seconds for at most 24 hours; expiry fails the comparison
+with an instruction to retry once its source finishes.
+
+A public round report keeps `SUMMARY.md`, `recommendations.json`, existing
+`results.csv`/`ledger.tsv` and Markdown under `sections/` readable to signed-in viewers. Enriched execution artifacts (`run.json`, `metrics.json`
+and raw/facts files) are listed and served only to its launcher and admins, including on legacy
+`/round-analyses` routes. Comparison launch, staging and saved-report reads
+require that same access to every round source's metrics. Run-group and jobs reports
+retain their existing target permissions; a group owner can still read a report
+published by an admin when those permissions allow it.
+
+The shared Analyze tab on private and standard benchmarks selects groups or public
+registered rounds and launches each master. A separate action compares ready reports;
+the API also permits queued sources and waits before starting synthesis.
+It reads the last ready report even after a newer failure. Its metrics preserve
+missing measurements, sources and coverage, partition recorded model/harness
+configurations, and average scored repeats per matched task. Draft arms match their
+recorded base-task lineage and retain revision differences; task names never match
+versions. These means do not replace leaderboard attempt selection. Costs are
+reported subtotals, including failed attempts where measured, and analyst usage is
+separate. Old reports remain readable without metrics. Group changes do not yet
+produce a stale badge, and no automatic artifact backfill runs at ingestion.
+
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
 its own stack launched (`ge_worker.plugin_runs`). The launch stamps `analyses.deployment`
 with the API's `Settings.deployment`, as `job_submissions.deployment` scopes jobs, and a
@@ -2388,3 +2457,28 @@ The job runs the `plugin-run` image, this release's control-plane image as root,
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
 `staging/`, no secret role of its own) and the worker's run, read and cancel rights;
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
+
+Custom-benchmark observability can also read existing group lineage, jobs and
+indexed trials when no structured report exists. Shared lineage jobs are read once;
+each distinct trial retains its recorded model and harness when the job has multiple
+targets. Saved reports retain scored criterion labels and values from reward details.
+It does not regenerate the master
+analysis. Primary traces load automatically for every selected run through the authorized trial reader;
+missing, truncated or unreadable traces are reported separately. This prototype
+adds no ingestion projection or new artifact storage.
+
+The local observability branch extends run-analysis task briefs with optional
+behavior observations: kind, finding, observed/inferred basis and evidence locators.
+The checker validates their shape and relative raw/facts paths; CSV and metrics
+exports retain them. Older reports without the field remain readable. Metrics are
+calculated from recorded facts, not numbers estimated by the analyst.
+
+Analysis predecessor retention uses schema head `b73f9c14d208`, after `a62d8e90f713`.
+The predecessor foreign key is deferred NO ACTION: deletion cannot clear a surviving
+follow-up’s requested recommendation source, but can remove a whole chain together.
+Benchmark and sole-task-group deletion preflights and final checks name surviving
+follow-up references before removing source analyses. Recommendation launch admission
+requires a suggestions list, as the staged plugin reader does.
+
+If a saved-report reference appears after benchmark run purging, final deletion keeps
+the benchmark and returns the completed run deletions with outcome `kept`.

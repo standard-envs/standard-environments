@@ -1013,3 +1013,5 @@ files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
+
+Comparison analyses wait in staging while a source is queued, checking again every 30 seconds without starting a container. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.

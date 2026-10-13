@@ -88,6 +88,45 @@ describe("AnalysisView", () => {
     CONTENT["results.csv"] = RESULTS_CSV;
   });
 
+  it.each([
+    { customBenchmarkId: null, datasetId: null, href: "/tasks" },
+    { customBenchmarkId: "private-benchmark", datasetId: null, href: `/benchmarks/custom/private-benchmark?view=analyze&comparison=${ANALYSIS_ID}` },
+    { customBenchmarkId: null, datasetId: "public-benchmark", href: `/benchmarks/public-benchmark?view=analyze&comparison=${ANALYSIS_ID}` },
+  ])("links a comparison back to its available source ($href)", async ({ customBenchmarkId, datasetId, href }) => {
+    renderView({ ...DETAIL, targetKind: "comparison", roundId: null, roundRevision: null, currentRevision: null,
+      roundNumber: null, configDigest: null, stale: false, customBenchmarkId, datasetId,
+      sourceAnalysisIds: ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
+      baselineAnalysisId: "11111111-1111-4111-8111-111111111111" });
+    expect(await screen.findByRole("link", { name: "benchmark / comparison" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("heading", { name: "Comparison analysis" })).toBeInTheDocument();
+  });
+
+  it("renders saved comparison pairs with source configurations, scores and candidate filtering", async () => {
+    const user = userEvent.setup();
+    const configuration = JSON.stringify({ harness: "codex", model: "model-alias", resolved_model_name: "revision-1" });
+    const columns = ["baseline_analysis_id", "candidate_analysis_id", "baseline_configuration", "candidate_configuration", "task_id", "baseline", "candidate", "delta"];
+    const rows = [
+      ["baseline-report", "candidate-one", configuration, configuration, "task-one", "0.25", "0.75", "0.5"],
+      ["baseline-report", "candidate-two", configuration, configuration, "task-two", "1", "0.5", "-0.5"],
+    ];
+    CONTENT["results.csv"] = [columns, ...rows].map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(",")).join("\n");
+    renderView({ ...DETAIL, targetKind: "comparison" });
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    const table = await screen.findByRole("table", { name: "Analysis results" });
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(columns.map((name) => name.replaceAll("_", " ")));
+    expect(within(table).getByText("task-one")).toBeInTheDocument();
+    expect(within(table).getByText("0.250")).toBeInTheDocument();
+    expect(within(table).getByText("0.750")).toBeInTheDocument();
+    expect(within(table).getByText("-0.500")).toBeInTheDocument();
+    expect(within(table).getAllByText(configuration)).toHaveLength(4);
+    expect(screen.queryByLabelText("outcome")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("candidate analysis id"), "candidate-two");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).queryByText("task-one")).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 2 matched task pairs")).toBeInTheDocument();
+  });
+
   it("mounts a published results table a page at a time", async () => {
     // Review (Codex, PR 783): a report's CSV is untrusted and may hold huge row counts.
     const user = userEvent.setup();

@@ -1,0 +1,155 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
+
+const FIRST = "11111111-1111-4111-8111-111111111111";
+const SECOND = "22222222-2222-4222-8222-222222222222";
+
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: () => <span>Analyze control</span> }));
+vi.mock("@/data/run-groups-client", () => ({
+  fetchRunGroups: vi.fn(async () => ({ total: 2, items: [FIRST, SECOND].map((id) => ({
+    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc",
+  })) })),
+}));
+vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
+vi.mock("@/data/dataset-client", () => ({ fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
+vi.mock("@/data/analyses-client", () => ({
+  fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
+  fetchAnalysis: vi.fn(async () => ({ files: [{ path: "metrics.json" }] })),
+  fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
+  launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
+  launchComparison: vi.fn(async () => ({ analysisId: "33333333-3333-4333-8333-333333333333", status: "queued" })),
+  fetchAnalysisFile: vi.fn(async (id) => ({ content: JSON.stringify({
+    schema: 1, extractor_version: 1, scope: "benchmark executions; excludes analyst usage",
+    executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? 0.5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: { weaknesses: ["Missed edge case"] } }],
+  }) })),
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
+});
+afterEach(cleanup);
+
+/** Mount the real comparison view with isolated query state. */
+function mount(kind: "custom" | "dataset" = "custom") {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
+}
+
+it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks · 1 improved/);
+  expect(screen.getAllByText("Missed edge case", { exact: false })).toHaveLength(2);
+  expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
+  expect(screen.queryByRole("link", { name: "Edit prompts" })).not.toBeInTheDocument();
+  expect(launchComparison).not.toHaveBeenCalled();
+});
+
+it("carries the earlier recommendations into each follow-up analysis", async () => {
+  window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: "Run GE Analyze (2)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
+});
+
+it("does not compare older reports using live metrics as a substitute", async () => {
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ files: [] } as never).mockResolvedValueOnce({ files: [] } as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findAllByText(/indexed/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+});
+
+it("pins the chosen baseline when saving a comparison", async () => {
+  window.history.replaceState(null, "", `/?compare=${FIRST}&compare=${SECOND}&baseline=${SECOND}`);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([SECOND, FIRST], SECOND));
+  expect(new URLSearchParams(window.location.search).get("comparison")).toBe("33333333-3333-4333-8333-333333333333");
+});
+
+it("does not apply a report's recommendations back to its source run", async () => {
+  window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, files: [] } as never);
+  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
+});
+
+
+it("opens the existing Prompts workspace with the displayed report's recommendations", async () => {
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getAllByRole("button", { name: "Use recommendations" })[1]);
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("view")).toBe("prompts");
+  expect(params.get("previous_analysis")).toBe(SECOND);
+  expect(params.getAll("compare")).toEqual([FIRST, SECOND]);
+  expect(params.get("baseline")).toBe(FIRST);
+  expect(screen.queryByRole("link", { name: "Edit prompts" })).not.toBeInTheDocument();
+});
+
+
+it("ignores newer uploaded reports when selecting hosted analysis and comparison sources", async () => {
+  vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [
+    { analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" },
+    { analysisId: FIRST, status: "ready", agent: "codex", producer: "run-analysis@0.4.0" },
+  ] as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([FIRST, SECOND], FIRST));
+  expect(fetchAnalysis).not.toHaveBeenCalledWith("uploaded", expect.anything());
+});
+
+it("does not enable comparison from uploaded reports alone", async () => {
+  vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [{ analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" }] as never);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.");
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+});
+
+it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope", async (kind) => {
+  mount(kind);
+  if (kind === "custom") expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
+  else {
+    expect(screen.getByText(/Indexed trial measurements and saved report metrics/)).toBeInTheDocument();
+    expect(screen.queryByText(/trace behavior load automatically/)).not.toBeInTheDocument();
+  }
+});
+
+
+it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
+  vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
+  mount();
+  expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
+  expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
+});

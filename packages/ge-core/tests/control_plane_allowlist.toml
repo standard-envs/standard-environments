@@ -383,7 +383,7 @@ module = "services/api/src/ge_api/routers/custom_benchmarks.py"
 function = "confirm_delete_benchmark"
 names = ["runner_work_dir"]
 host = "EH"
-reason = "deleting a custom benchmark runs the owner-bound run deletion above, which frees only local-lane run folders"
+reason = "benchmark deletion delegates to owner-bound run deletion, which removes only selected local-lane execution folders"
 
 [[allow]]
 module = "services/api/src/ge_api/routers/draft_deletion.py"

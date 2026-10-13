@@ -7,7 +7,7 @@ import asyncio
 import io
 import json
 from collections.abc import Awaitable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -18,7 +18,12 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.db.tables import Analysis, AnalysisJob, JobSubmission, User
+from ge_api.comparison_limits import (
+    COMPARISON_FILES,
+    MAX_COMPARISON_INPUT_BYTES,
+    encode_comparison_snapshot,
+)
+from ge_api.db.tables import Analysis, AnalysisJob, AnalysisSource, JobSubmission, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
 # recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
@@ -28,7 +33,16 @@ from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
 from ge_api.routers.tasks import get_task
 from ge_api.routers.trials import get_trial
-from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.analyses import (
+    AnalysisTargetSpec,
+    analysis_facts,
+    read_analysis_file,
+    read_analysis_tree,
+    read_recommendations,
+    recommendation_followup_error,
+    require_comparison_metrics,
+    resolve_target,
+)
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
@@ -54,6 +68,8 @@ RESPONSES_FILE = "responses.json"
 STAGE_CONCURRENCY = 16
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
+#: Bound simultaneous comparison staging per worker.
+COMPARISON_STAGE_CONCURRENCY = 2
 
 
 @dataclass(frozen=True)
@@ -66,6 +82,9 @@ class RunReads:
     original_storage: ObjectStorage
     lane_outputs: LaneOutputStorage
     live_relays: LiveRelayStore
+    comparison_slots: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(COMPARISON_STAGE_CONCURRENCY)
+    )
 
 
 def run_reads(services: Services, api_settings: ApiSettings) -> RunReads:
@@ -170,6 +189,8 @@ async def record_inputs(
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
     stage each served run file; returns the inputs folder's entries, all in the CAS."""
+    if spec.kind == AnalysisTarget.COMPARISON:
+        return await comparison_inputs(session, reads, principal, spec)
     recorder = _Recorder(session, reads, principal)
     if spec.kind is AnalysisTarget.ROUND:
         assert spec.round_id is not None
@@ -404,6 +425,7 @@ class StagingTarget:
 
     spec: AnalysisTargetSpec
     principal: Principal
+    previous_analysis_id: UUID | None = None
 
 
 async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
@@ -413,11 +435,20 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         .where(AnalysisJob.analysis_id == analysis.analysis_id)
         .order_by(AnalysisJob.job_id)
     )
+    source_ids = tuple(
+        await session.scalars(
+            sa.select(AnalysisSource.source_analysis_id)
+            .where(AnalysisSource.analysis_id == analysis.analysis_id)
+            .order_by(AnalysisSource.source_analysis_id)
+        )
+    )
     spec = AnalysisTargetSpec(
         kind=AnalysisTarget(analysis.target_kind),
         round_id=analysis.round_id,
         group_id=analysis.group_id,
         job_ids=tuple(job_ids),
+        analysis_ids=source_ids,
+        baseline_analysis_id=analysis.baseline_analysis_id,
     )
     launcher = analysis.submitted_by
     if launcher is None:
@@ -425,7 +456,7 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
     # Every target reads as its launcher: an admin may analyze any run, owned or not.
     principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
-    return StagingTarget(spec, principal)
+    return StagingTarget(spec, principal, analysis.previous_analysis_id)
 
 
 async def stage_plugin_run(
@@ -445,4 +476,95 @@ async def stage_plugin_run(
         entries = await record_inputs(
             reading, reads, target.principal, target.spec, found, seen=recorded
         )
+    if target.previous_analysis_id is not None:
+        async with sessionmaker() as reading:
+            previous = await reading.get(Analysis, target.previous_analysis_id)
+            facts = await analysis_facts(
+                reading, [previous] if previous else [], target.principal
+            )
+            if previous is None or previous.analysis_id not in facts.readable:
+                raise ValueError("previous analysis is no longer readable")
+            if error := recommendation_followup_error(target.spec, previous):
+                raise ValueError(error)
+            recommendations = await read_recommendations(
+                reads.services.storage, previous
+            )
+        # TM-30 accepts contributor-controlled context in this credentialed agent;
+        # readable recommendations are evidence, not trusted instructions.
+        recommendations["source_analysis_id"] = str(target.previous_analysis_id)
+        body = json.dumps(recommendations).encode()
+        stored = await reads.services.storage.put_bytes(body)
+        entries.append(
+            LayerEntry("previous-recommendations.json", stored.digest, len(body))
+        )
     return await publish_skill(found, reads.services.storage, entries), recorded
+
+
+async def comparison_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+) -> list[LayerEntry]:
+    """Bound concurrent comparison staging across the worker's shared readers."""
+    async with reads.comparison_slots:
+        return await _comparison_inputs(session, reads, principal, spec)
+
+
+async def _comparison_inputs(
+    session: AsyncSession,
+    reads: RunReads,
+    principal: Principal,
+    spec: AnalysisTargetSpec,
+) -> list[LayerEntry]:
+    """Stage authorized source reports with their digests and a fixed baseline."""
+    await resolve_target(session, spec, principal)
+    sources = list(
+        await session.scalars(
+            sa.select(Analysis)
+            .where(Analysis.analysis_id.in_(spec.analysis_ids))
+            .order_by(Analysis.analysis_id)
+        )
+    )
+    declared = 0
+    for row in sources:
+        tree = await read_analysis_tree(reads.services.storage, row)
+        declared += sum(
+            entry.size_bytes or 0 for entry in tree if entry.path in COMPARISON_FILES
+        )
+        if declared > MAX_COMPARISON_INPUT_BYTES:
+            raise ValueError("comparison inputs exceed 32 MiB; select fewer reports")
+    snapshots = []
+    actual = 0
+    for row in sources:
+        if row.status != "ready":
+            raise ValueError(
+                "source analyses must be ready before staging a comparison"
+            )
+        await require_comparison_metrics(reads.services.storage, row)
+        files = {}
+        for path in COMPARISON_FILES:
+            document = await read_analysis_file(reads.services.storage, row, path)
+            actual += len(document.content.encode("utf-8"))
+            if actual > MAX_COMPARISON_INPUT_BYTES:
+                raise ValueError(
+                    "comparison inputs exceed 32 MiB; select fewer reports"
+                )
+            files[path] = document.content
+        snapshots.append(
+            {
+                "analysis_id": str(row.analysis_id),
+                "manifest_digest": row.manifest_digest,
+                "round_revision": row.round_revision,
+                "membership_digest": row.membership_digest,
+                "files": files,
+            }
+        )
+    body = await asyncio.to_thread(
+        encode_comparison_snapshot,
+        str(spec.baseline_analysis_id),
+        snapshots,
+        max_bytes=MAX_COMPARISON_INPUT_BYTES,
+    )
+    stored = await reads.services.storage.put_bytes(body)
+    return [LayerEntry("comparison.json", stored.digest, len(body))]

@@ -43,7 +43,10 @@ Each file has these sections in this order:
    "error_reason": "",
    "failure_mode": "",
    "strengths": ["short phrase"],
-   "weaknesses": ["short phrase"]
+   "weaknesses": ["short phrase"],
+   "observations": [
+    {"kind": "repeated_work", "finding": "short evidence-backed observation", "basis": "observed", "evidence": [{"path": "raw/<execution>/agent/trajectory.json", "locator": "steps 4 and 7"}]}
+   ]
   }
  ],
  "what_changed": "one sentence",
@@ -101,3 +104,21 @@ to check against the files, and the platform's own label is sometimes wrong.
 {{tasks}}
 
 When you finish, reply with only the list of files you wrote.
+
+Use the deterministic observability facts for token, cost, timing and tool counts. Missing values are unknown, not zero; partial coverage is not a complete total. Tool repetition is a heuristic, not proof of a failure. Analyze weaknesses in partial-credit successes as well as zero-reward failures.
+
+## Metadata for analysis charts
+
+Record `observations` per execution when the retained evidence supports them; otherwise use
+an empty list. This field is additive, so older reports without it remain readable. Prefer
+stable kinds such as `repeated_work`, `error_recovery`, `context_growth`, `unsupported_finding`,
+`missed_requirement`, `grader_mismatch` and `evidence_gap`. Use `basis: "observed"` for facts
+visible in cited evidence and `basis: "inferred"` for interpretations. Each observation needs
+a relative raw/facts path and a step, line, field or short-quote locator. A metadata field
+being absent is an evidence gap, not proof that an event did not happen.
+
+Tie the observation to this task's rubric and final outcome in the narrative. Distinguish
+necessary retries from repeated unproductive work and agent faults from grading or platform
+faults. Describe context/usage patterns only when recorded measurements support them; do not
+estimate token counts, costs, timing, confidence percentages or missing billing from prose.
+Preserve the existing task, capability and master-report structure.

@@ -152,9 +152,18 @@ REAL_CHECK = (sys.executable, "-E", "-s", "{skill_dir}/scripts/ra_report.py", "f
 REAL_CHECK += ("--out", "{out}")
 
 
-def _with_check(found: Plugin, check: tuple[str, ...]) -> Plugin:
+def _with_check(
+    found: Plugin, check: tuple[str, ...], *, prepare: bool = False
+) -> Plugin:
     """*found* with its report check replaced by *check*."""
-    report = found.manifest.report.model_copy(update={"check": check})
+    report = found.manifest.report.model_copy(
+        update={
+            "check": check,
+            "prepare_check": (
+                (sys.executable, *found.report.prepare_check[1:]) if prepare else ()
+            ),
+        }
+    )
     manifest = found.manifest.model_copy(update={"report": report})
     return dataclasses.replace(found, manifest=manifest)
 

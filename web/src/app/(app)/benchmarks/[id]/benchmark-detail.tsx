@@ -38,6 +38,7 @@ import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
+import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
   BenchmarkRunLauncher,
@@ -429,6 +430,7 @@ function BenchmarkDetailForDataset({
           [
             ["tasks", "Tasks"],
             ["runs", "Runs"],
+            ["analyze", "Analyze"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -449,6 +451,7 @@ function BenchmarkDetailForDataset({
         ))}
       </div>
 
+      {view === "analyze" ? <BenchmarkAnalyze source={source} /> : null}
       {view === "runs" ? (
         <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
       ) : null}

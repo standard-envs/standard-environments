@@ -2271,6 +2271,8 @@ class TrialRead(ORMModel):
     #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
     #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
     resolved_model_name: str | None = None
+    #: Public-safe effort from this trial's retained configuration, not its job.
+    reasoning_effort: str | None = None
     #: The CLI's own version report; null where the trajectory only echoes a pin.
     reported_agent_version: str | None = None
     #: A pinned release checked against that report; null when unpinned.
@@ -3834,6 +3836,9 @@ class AnalysisRead(BaseModel):
         default=None,
         description="Null unless a round analysis read its current revision.",
     )
+    source_analysis_ids: list[UUID] = Field(default_factory=list)
+    previous_analysis_id: UUID | None = None
+    baseline_analysis_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
     file_count: int | None = Field(default=None, ge=1)
@@ -3870,6 +3875,9 @@ class PluginRunLaunch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    analysis_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    baseline_analysis_id: UUID | None = None
+    previous_analysis_id: UUID | None = None
     plugin: str = Field(default=ANALYZE_PLUGIN, min_length=1, max_length=63)
     round_id: UUID | None = None
     group_id: UUID | None = None
