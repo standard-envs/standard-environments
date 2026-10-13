@@ -1109,3 +1109,19 @@ def test_a_rehearsal_asked_for_midway_stays_a_rehearsal(cli, world: World) -> No
 
     assert cli.load_state(world.clone)["phase"] == "unpushed"
     assert _git(world.origin, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
+
+
+def test_a_pin_that_is_not_a_fork_commit_is_a_refusal_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every subcommand reads the pin first, so its refusal must reach `refused:`."""
+    mod = _load()
+
+    def not_a_fork_pin():
+        """Stand in for a pin on a released Harbor version."""
+        raise mod.PinMismatch("harbor is pinned as harbor==0.24.0, not a fork commit")
+
+    monkeypatch.setattr(mod, "harbor_fork_pin", not_a_fork_pin)
+
+    assert mod.main(["status"]) == 1
+    assert "refused: harbor is pinned as harbor==0.24.0" in capsys.readouterr().err

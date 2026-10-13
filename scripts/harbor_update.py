@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from build_batch_runner_image import build_harbor_wheels, harbor_fork_pin
+from build_batch_runner_image import PinMismatch, build_harbor_wheels, harbor_fork_pin
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_URL = "https://github.com/harbor-framework/harbor.git"
@@ -834,9 +834,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     move.add_argument("path", type=Path)
     args = parser.parse_args(argv)
-    declared = harbor_fork_pin()
-    assert declared.url is not None and declared.commit is not None
     try:
+        declared = harbor_fork_pin()
+        assert declared.url is not None and declared.commit is not None
         if args.command == "status":
             found = status(
                 args.fork,
@@ -855,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
     except Conflict as stopped:
         print(stopped, file=sys.stderr)
         return 2
-    except UpdateError as refused:
+    except (UpdateError, PinMismatch) as refused:
         print(f"refused: {refused}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as failed:
