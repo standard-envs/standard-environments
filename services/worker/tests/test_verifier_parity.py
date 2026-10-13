@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
 from ge_worker.verifier_parity import (
     COMMIT_LABEL,
     JUDGES_LABEL,
@@ -397,7 +397,10 @@ def test_the_built_image_registry_agrees_with_its_own_label() -> None:
         text=True,
         check=True,
     )
-    assert json.loads(completed.stdout.strip()) == list(expected_judges())
+    # The registry holds the offered judges plus the reviewed unoffered ones (fx).
+    assert json.loads(completed.stdout.strip()) == sorted(
+        {*expected_judges(), *UNOFFERED_REWARDKIT_JUDGES}
+    )
 
 
 @pytest.mark.docker
