@@ -7,8 +7,8 @@
   details: "The fork chain note names build_harbor_wheels and points at the new Harbor update runbook; the pin itself does not move."
 - note: "okf/runbooks/harbor-update.md"
   by: "claude/harbor-update-command"
-  at: "2026-10-13T16:28:23Z"
+  at: "2026-10-13T16:32:45Z"
   kind: reread
   status: pass
-  method: "Read every section of the runbook against scripts/harbor_update.py (read_stack, newest_patched, begin, advance, resume, _settle, drop, finish, abort, run_gate, move_pin, _pin, checkout, status, main) and the four harbor:* tasks in mise.toml, after the last edit to the note; ran the 33 tests in test_harbor_update_script.py. Not checked against a real pushed run: no update has been pushed to the fork yet."
-  details: "New runbook for the update, pin and checkout commands. Corrected in this read: a later fix folds into its patch only when no patch in between edits the same file; --drop takes every queued commit of a slug; a failed gate, push or gh call exits 1 and the run resumes with --continue; a failed lock puts the pin lines back."
+  method: "Read every section of the runbook against scripts/harbor_update.py (read_stack, newest_patched, begin, advance, resume, _settle, drop, finish, abort, run_gate, move_pin, _pin, checkout, status, _update, main) and the four harbor:* tasks in mise.toml, after the last edit to the note; ran the 40 tests in test_harbor_update_script.py. Not checked against a real pushed run: no update has been pushed to the fork yet."
+  details: "New runbook for the update, pin and checkout commands. This read added: a rehearsal stays one across --continue and --drop; --at needs a commit on an upstream branch; status compares the patched base with the newest release; the push is atomic and an empty stack opens no pull request; the gate syncs with --locked; an existing local sync branch stops the start."

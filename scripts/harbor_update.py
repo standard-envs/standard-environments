@@ -235,9 +235,10 @@ def begin(
     upstream_url: str,
     tag: str | None = None,
     at: str | None = None,
+    push: bool = True,
 ) -> dict:
     """Create `patched/<name>` at the upstream target and a `sync/<name>` worktree,
-    and queue the previous stack for replay."""
+    and queue the previous stack for replay; `push=False` makes the run a rehearsal."""
     if load_state(repo) is not None:
         raise UpdateError("an update is in progress; --continue, --drop or --abort it")
     ensure_upstream(repo, upstream_url)
@@ -246,7 +247,12 @@ def begin(
     if at is not None:
         target = _out(repo, "rev-parse", f"{at}^{{commit}}")
         name, tag = f"at-{target[:8]}", None
+        upstream_branches = f"refs/remotes/{UPSTREAM}"
+        if not _out(repo, "for-each-ref", "--contains", target, upstream_branches):
+            raise UpdateError(f"{at} is not a commit on an upstream branch")
     else:
+        if tag and not _out(repo, "ls-remote", "--tags", UPSTREAM, f"refs/tags/{tag}"):
+            raise UpdateError(f"upstream has no tag {tag}")
         tag = tag or newest_release(repo)
         target = _out(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}")
         name = tag
@@ -279,6 +285,13 @@ def begin(
             for patch in read_stack(repo, old_base, old_ref)
         ]
     worktree = repo.parent / f"{repo.name}-worktrees" / f"sync-{name}"
+    if (
+        _run(repo, "rev-parse", "-q", "--verify", f"refs/heads/sync/{name}").returncode
+        == 0
+    ):
+        raise UpdateError(
+            f"sync/{name} already exists here; delete it or finish its run first"
+        )
     try:
         _out(
             repo,
@@ -304,6 +317,7 @@ def begin(
         "fork_url": fork_url,
         "worktree": str(worktree),
         "phase": "replay",
+        "push": push,
         "queue": queue,
         "kept": [],
         "rewritten": [],
@@ -483,7 +497,8 @@ def finish(
     if uncommitted:
         raise UpdateError(f"{worktree} has uncommitted changes:\n{uncommitted}")
     stack = read_stack(worktree, state["target"], "HEAD")
-    state["kept"] = [p.slug for p in stack if p.slug not in state["rewritten"]]
+    slugs = dict.fromkeys(p.slug for p in stack)
+    state["kept"] = [slug for slug in slugs if slug not in state["rewritten"]]
     gate(worktree, state["target"])
     name = state["name"]
     if not push:
@@ -494,8 +509,8 @@ def finish(
     refs = [f"refs/heads/patched/{name}", f"refs/heads/sync/{name}"]
     if state["tag"] is not None:
         refs.append(f"refs/tags/{state['tag']}")
-    _out(repo, "push", "--quiet", remote, *refs)
-    if open_pr is not None:
+    _out(repo, "push", "--quiet", "--atomic", remote, *refs)
+    if open_pr is not None and stack:
         open_pr(
             base=f"patched/{name}",
             head=f"sync/{name}",
@@ -521,7 +536,7 @@ def run_gate(worktree: Path, base: str) -> None:
     """The fork's own checks on the new stack: unit suites, ruff on the files we
     changed, and both wheels built the way the images build them."""
     for command in (
-        ["uv", "sync", "--all-extras", "--dev"],
+        ["uv", "sync", "--locked", "--all-extras", "--dev"],
         ["uv", "run", "pytest", "tests/unit", "packages/rewardkit/tests", "-q"],
     ):
         subprocess.run(command, cwd=worktree, check=True)
@@ -560,7 +575,7 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
     remote = fork_remote(repo, fork_url)
     _out(repo, "fetch", "--quiet", remote)
     tag = newest_release(repo)
-    name, tip, waiting_on = None, None, None
+    name, tip, waiting_on, current = None, None, None, False
     try:
         newest = newest_patched(repo, remote)
     except UpdateError as unmerged:
@@ -568,13 +583,16 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
     else:
         if newest is not None:
             name, tip = newest[0], _out(repo, "rev-parse", newest[1])
+            release, base = f"refs/tags/{tag}^{{commit}}", base_of(repo, newest[1])
+            behind = _run(repo, "merge-base", "--is-ancestor", release, base)
+            current = behind.returncode == 0
     return {
         "upstream_tag": tag,
         "patched": name,
         "patched_tip": tip,
         "pin": pin_commit,
         "waiting_on": waiting_on,
-        "up_to_date": name == tag,
+        "up_to_date": current,
         "pin_current": tip is not None and pin_commit == tip,
     }
 
@@ -712,7 +730,12 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
         resume(fork)
     else:
         state = begin(
-            fork, fork_url=fork_url, upstream_url=UPSTREAM_URL, tag=args.tag, at=args.at
+            fork,
+            fork_url=fork_url,
+            upstream_url=UPSTREAM_URL,
+            tag=args.tag,
+            at=args.at,
+            push=not args.no_push,
         )
         if state["previous"] is None:
             print(
@@ -721,13 +744,9 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
             )
             return 0
         advance(fork)
-    state = finish(
-        fork,
-        push=not args.no_push,
-        gate=run_gate,
-        open_pr=open_pull_request(fork_url),
-    )
-    outcome = "ready, unpushed" if args.no_push else "pushed"
+    push = _require_state(fork).get("push", True) and not args.no_push
+    state = finish(fork, push=push, gate=run_gate, open_pr=open_pull_request(fork_url))
+    outcome = "pushed" if push else "ready, unpushed"
     print(f"sync/{state['name']} is {outcome}.")
     return 0
 

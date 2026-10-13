@@ -9,7 +9,7 @@ tags:
   - fork
   - pin
   - upstream
-timestamp: "2026-10-13T16:25:00Z"
+timestamp: "2026-10-13T16:30:00Z"
 status: stable
 sources:
   - "scripts/harbor_update.py"
@@ -59,8 +59,8 @@ unless `--fork <dir>` is given.
 
 | Task | What it does |
 |---|---|
-| `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when either is behind. |
-| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets an upstream commit instead; `--no-push` rehearses. |
+| `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when the newest `patched/*` is not based on that tag or a later upstream commit, or when our pin is not its tip. |
+| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets a commit on an upstream branch instead; `--no-push` rehearses, and the run stays a rehearsal through every later `--continue` and `--drop`. |
 | `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
 | `mise run harbor:update --drop <slug> --reason "..."` | Leaves every queued commit of a patch out of the new stack, recording why. |
 | `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed. |
@@ -71,15 +71,18 @@ unless `--fork <dir>` is given.
 
 1. Adds the `upstream` remote if the checkout lacks it, and fetches its tags.
 2. Creates `patched/<tag>` at the upstream tag and a worktree on `sync/<tag>`
-   beside the checkout, in `harbor-patches-worktrees/`.
+   beside the checkout, in `harbor-patches-worktrees/`. It refuses to start
+   when a local `sync/<tag>` already exists, and leaves that branch alone.
 3. Replays the previous stack with `git cherry-pick`, patch by patch. A patch
    whose every commit replays empty is dropped as already in upstream.
-4. Runs the fork gate in the worktree: `uv sync`, the unit suites under
+4. Runs the fork gate in the worktree: `uv sync --locked` (a patch that changes
+   dependencies must commit its `uv.lock`), the unit suites under
    `tests/unit` and `packages/rewardkit/tests`, ruff on the Python files the
    stack changes, and both wheels built by `build_harbor_wheels`, the function
    the image builders use.
-5. Pushes the tag, `patched/<tag>` and `sync/<tag>` to the fork and opens a
-   pull request from `sync/<tag>` into `patched/<tag>`. Its diff is exactly our
+5. Pushes the tag, `patched/<tag>` and `sync/<tag>` to the fork in one atomic
+   push and opens a pull request from `sync/<tag>` into `patched/<tag>`, unless
+   no patch is left in the stack. Its diff is exactly our
    patch set and its body lists each patch as kept, rewritten or dropped.
 
 Merge that pull request by rebase, not squash, so one commit per patch

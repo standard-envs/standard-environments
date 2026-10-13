@@ -851,3 +851,129 @@ def test_the_pin_command_moves_every_pin_line_to_the_newest_patched_commit(
     out = capsys.readouterr().out
     assert "moved the pin in packages/ge-core/pyproject.toml" in out
     assert "Breaking entries added:\n- (none)" in out
+
+
+def test_a_rehearsal_stays_a_rehearsal_across_a_conflict(cli, world: World) -> None:
+    """`--no-push` is given once; a later `--drop` or `--continue` must not push."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork, "--no-push"]) == 2
+
+    assert cli.main(["update", *fork, "--drop", "beta", "--reason", "x"]) == 0
+
+    assert cli.load_state(world.clone)["phase"] == "unpushed"
+    assert _git(world.origin, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
+
+
+def test_the_gate_refuses_a_stack_whose_lock_is_stale(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain `uv sync` would relock in place and test a tree nobody pushes."""
+    mod = _load()
+    real = subprocess.run
+    ran: list[list[str]] = []
+
+    def record(command, *args, **kwargs):
+        """Record `uv` commands without running them; everything else is real."""
+        if command[0] != "uv":
+            return real(command, *args, **kwargs)
+        ran.append(list(command))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    monkeypatch.setattr(mod, "build_harbor_wheels", lambda checkout, out: [])
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    mod.run_gate(world.clone, "HEAD")
+
+    assert ran[0] == ["uv", "sync", "--locked", "--all-extras", "--dev"]
+
+
+def test_a_rejected_ref_publishes_nothing(world: World) -> None:
+    """A half-pushed release has branches on the fork and no pull request."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    _git(world.origin, "tag", "v1.1.0", "v1.0.0")
+
+    with pytest.raises(mod.UpdateError):
+        mod.finish(
+            world.clone, push=True, gate=lambda worktree, base: None, open_pr=None
+        )
+
+    assert _git(world.origin, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
+    assert mod.load_state(world.clone) is not None
+
+
+def test_a_start_that_fails_leaves_an_existing_sync_branch_alone(world: World) -> None:
+    """Only a branch this run created may be cleaned up."""
+    mod = _load()
+    stack = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    _git(world.clone, "branch", "sync/v1.1.0", stack)
+
+    with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
+        _begin(mod, world)
+
+    assert _git(world.clone, "rev-parse", "sync/v1.1.0") == stack
+    assert mod.load_state(world.clone) is None
+
+
+def test_a_fork_based_past_the_newest_release_is_up_to_date(world: World) -> None:
+    """An `--at` branch is named by sha, so its name never equals the release tag."""
+    mod = _load()
+    name = f"at-{world.v110[:8]}"
+    _begin(mod, world, at=world.v110[:12])
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    mod.finish(world.clone, push=True, gate=lambda worktree, base: None, open_pr=None)
+    merged = _git(world.origin, "rev-parse", f"sync/{name}")
+    _git(world.origin, "update-ref", f"refs/heads/patched/{name}", merged)
+
+    report = mod.status(
+        world.clone,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        pin_commit=merged,
+    )
+
+    assert (report["patched"], report["upstream_tag"]) == (name, "v1.1.0")
+    assert report["up_to_date"] is True
+    assert report["pin_current"] is True
+
+
+def test_a_target_that_is_not_an_upstream_commit_is_refused(world: World) -> None:
+    """`--at HEAD` on a patched checkout would base the new branch on our commits."""
+    mod = _load()
+    ours = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    _git(world.clone, "tag", "v9.9.9", ours)
+
+    with pytest.raises(mod.UpdateError, match="upstream"):
+        _begin(mod, world, at=ours)
+    with pytest.raises(mod.UpdateError, match="upstream"):
+        _begin(mod, world, tag="v9.9.9")
+
+    assert mod.load_state(world.clone) is None
+    assert _git(world.clone, "branch", "--list", "patched/at-*", "sync/*") == ""
+
+
+def test_a_stack_with_no_patches_left_opens_no_pull_request(world: World) -> None:
+    """GitHub refuses a pull request with no commits; the run must still finish."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.drop(world.clone, "alpha", "upstream #2 covers it")
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    opened: list[dict] = []
+
+    mod.finish(
+        world.clone,
+        push=True,
+        gate=lambda worktree, base: None,
+        open_pr=lambda **request: opened.append(request),
+    )
+
+    assert opened == []
+    assert mod.load_state(world.clone) is None
+    assert _git(world.origin, "rev-parse", "patched/v1.1.0") == world.v110
