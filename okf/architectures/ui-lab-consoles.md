@@ -262,7 +262,8 @@ workspace's `can_edit`) shows Edit in place of Submit, which opens its successor
 run controls show "Save version" in place of Submit, with no gate or authored-run
 precondition, and save the task's next private version. A new-task draft and a fork
 draft (no base task) show "Save version" too, and their save mints version 1, private
-and the author's (#908). A draft whose base is shared, collaborative or someone else's
+and the author's (#908); on another user's draft, which an admin may open, Save version is
+disabled, since only the author saves. A draft whose base is shared, collaborative or someone else's
 shows a disabled "Fork to edit": such a task is edited through a fork, which is the
 editor's own private copy. Only a draft of a public task (`rfq_submitted`, `benchmark`,
 `listed`) keeps Submit, since review is the way to public. Until the base task has

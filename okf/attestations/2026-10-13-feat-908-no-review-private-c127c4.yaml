@@ -54,3 +54,17 @@
   status: pass
   method: "Read the image-binding sentence against private_versions.save_private_version (inherit_image_bindings from fork_parent) and forks.fork_task; test_a_saved_fork_draft_keeps_its_parents_image_bindings fails before the change and passes after. The rest of the note was not re-read."
   details: "#920 review: a fork draft's save binds its parent's pinned images it still names."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:11:32Z"
+  kind: reread
+  status: pass
+  method: "Read the repeat-save sentence against save_private_version (base_task_id moves only when fork_parent is None) and test_a_fork_draft_saves_as_a_private_fork_of_its_parent, which asserts the second save's 409. The rest of the note was not re-read."
+  details: "#920 review: a fork draft's next save answers 409; the next version is edited from the saved task's draft."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:11:32Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench sentence against ownDraft in workbench.tsx; the workbench test for someone else's draft fails before the change and passes after. The rest of the note was not re-read."
+  details: "#920 review: Save version is disabled on another user's draft."

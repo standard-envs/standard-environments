@@ -329,6 +329,8 @@ function DraftRunControls({
     workspace.baseTaskId === null ||
     (base.data?.visibility === "private" && base.data.contributorId === identity.userId);
   const reviewed = base.data !== undefined && PUBLIC_VISIBILITIES.has(base.data.visibility);
+  // The save API answers only the draft's author; an admin reading it gets no save.
+  const ownDraft = workspace.contributorId === identity.userId;
   // The base decides the button, so none is offered until it is known; a failed
   // refetch keeps the base it already read.
   const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
@@ -400,10 +402,17 @@ function DraftRunControls({
           <Button
             variant="primary"
             disabled={
-              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing || staged
+              !ownDraft ||
+              !capabilities.canWrite ||
+              workspace.state !== "draft" ||
+              save.isPending ||
+              writing ||
+              staged
             }
             title={
-              staged
+              !ownDraft
+                ? "Only this draft's author can save it"
+                : staged
                 ? "Save or discard the staged Harbor and app changes first"
                 : "Save this revision as your task's next private version; nothing private is reviewed"
             }

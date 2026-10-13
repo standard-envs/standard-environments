@@ -450,6 +450,26 @@ describe("DraftWorkbench saving a private fork", () => {
     },
   );
 
+  it("disables Save version on someone else's draft, which only its author saves", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const body = await workspaceResponse().json();
+        body.draft.contributor_id = "dev-reviewer";
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("title", "Only this draft's author can save it");
+  });
+
   it("saves a fork draft, which has no base task, without review", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
 
