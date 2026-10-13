@@ -83,7 +83,7 @@ export function Stacked({ rows, segments }: { segments: Segment[]; rows: { label
   if (!shown.length) return <p className="flex min-h-40 items-center justify-center text-sm text-muted">No recorded observations for this chart.</p>;
   const max = Math.max(1e-6, ...shown.map((r) => r.values.reduce<number>((a, b) => a + (b ?? 0), 0)));
   return <div className="space-y-3">
-    <div className="flex flex-wrap gap-4 text-xs">{segments.map((s) => <span key={s.label} className="flex items-center gap-2"><span className="h-2 w-4 rounded" style={{ background: s.color }} />{s.label}</span>)}</div>
+    <div className="flex flex-wrap gap-4 text-xs">{segments.filter((_, i) => shown.some((r) => r.values[i] != null)).map((s) => <span key={s.label} className="flex items-center gap-2"><span className="h-2 w-4 rounded" style={{ background: s.color }} />{s.label}</span>)}</div>
     {shown.map((r) => { const total = r.values.reduce<number>((a, b) => a + (b ?? 0), 0); return <div key={r.label} title={r.detail}>
       <span className="mb-1 flex justify-between gap-3 text-xs"><span className="truncate">{r.label}</span><span className="shrink-0 font-mono tabular-nums">{format(total)}</span></span>
       <span className="flex h-3 overflow-hidden rounded-sm bg-background">{r.values.map((v, i) => v ? <span key={segments[i].label} aria-label={`${r.label} ${segments[i].label} ${format(v)}`} className="block h-full" style={{ width: `${v / max * 100}%`, background: segments[i].color }} /> : null)}</span>

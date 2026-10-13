@@ -3,7 +3,7 @@
 import { cacheHitRate, completeValue, executionTokens, metricMean, metricTotal, meanTurns, tokenMix, type ExecutionMetrics } from "@/data/observability";
 import { Bars, COLORS, Distribution, Stacked, Tabbed, XY, format, type Group } from "./observability-charts";
 
-const TOKEN_SEGMENTS = [{ label: "Input (not cached)", color: COLORS[0] }, { label: "Cached input", color: COLORS[2] }, { label: "Output", color: COLORS[3] }];
+const TOKEN_SEGMENTS = [{ label: "Input (not cached)", color: COLORS[0] }, { label: "Cached input", color: COLORS[2] }, { label: "Input (cache split not reported)", color: "var(--border)" }, { label: "Output", color: COLORS[3] }];
 
 /** Coverage suffix shared by every per-group bar. */
 function covered(m: { covered: number; eligible: number }): string {
@@ -37,7 +37,7 @@ export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task"
     ]} />
     <div className="lg:col-span-2 2xl:col-span-1"><Tabbed title={`Tokens ${per}`} tabs={[
       { key: "usage", label: "Token usage", detail: `Mean input (not cached), cached input and output tokens per execution, ${per}.`, method: "Input includes cached tokens, so not-cached input = input − cached. Means use executions that recorded input and output; the cached split appears only when every one of them also recorded cached tokens.", render: () => <Stacked segments={TOKEN_SEGMENTS} rows={groups.map((g) => { const m = tokenMix(g.executions); return {
-        label: g.label, values: m.cachedInput == null ? [m.input, null, m.output] : [m.uncachedInput, m.cachedInput, m.output],
+        label: g.label, values: m.cachedInput == null ? [null, null, m.input, m.output] : [m.uncachedInput, m.cachedInput, null, m.output],
         detail: `${g.label}: ${format(m.total)} tokens per execution · ${covered(m)}${m.cachedInput == null && m.input != null ? " · cached split not reported" : ""}`,
       }; })} /> },
       { key: "distribution", label: "Token distribution", detail: "Total tokens (input + output) per execution: box spans p25–p75, whiskers reach min and max, dots are executions.", render: () => <Distribution groups={groups} value={executionTokens} label="Total tokens" /> },

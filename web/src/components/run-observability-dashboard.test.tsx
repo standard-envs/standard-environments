@@ -217,6 +217,17 @@ it("labels a partially timed multi-step trial with its step coverage instead of 
   expect(cells).toContain("320 s · 1/2 steps");
 });
 
+it("labels input as split-unknown, not as uncached, when cached tokens are not reported", () => {
+  const measure = { source: "indexed", covered: 1, eligible: 1 };
+  const run: ObservedRun = { id: "nocache", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("no-cache", 1), metrics: { input_tokens: { value: 1000, ...measure }, output_tokens: { value: 100, ...measure } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="nocache" /></QueryClientProvider>);
+  const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
+  expect(within(tokens).getByLabelText("org/task Input (cache split not reported) 1,000")).toBeInTheDocument();
+  expect(within(tokens).queryByLabelText(/Input \(not cached\)/)).not.toBeInTheDocument();
+});
+
 it("leaves review accuracy out of runs without an answer key", () => {
   mount();
   expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
