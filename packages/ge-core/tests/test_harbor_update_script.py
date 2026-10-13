@@ -865,13 +865,17 @@ def test_a_rehearsal_stays_a_rehearsal_across_a_conflict(cli, world: World) -> N
     assert _git(world.origin, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
 
 
-def test_the_gate_refuses_a_stack_whose_lock_is_stale(
+def test_a_green_gate_runs_every_step_and_builds_the_wheels(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A plain `uv sync` would relock in place and test a tree nobody pushes."""
+    """The sync is `--locked`: a plain `uv sync` would relock in place and test a
+    tree nobody pushes."""
     mod = _load()
+    _git(world.clone, "switch", "--quiet", "-c", "work", "patched/v1.0.0")
+    _commit(world.clone, _patch("add code", "delta"), tool__py="x = 1\n")
     real = subprocess.run
     ran: list[list[str]] = []
+    built: list[tuple[Path, Path]] = []
 
     def record(command, *args, **kwargs):
         """Record `uv` commands without running them; everything else is real."""
@@ -881,12 +885,24 @@ def test_the_gate_refuses_a_stack_whose_lock_is_stale(
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(subprocess, "run", record)
-    monkeypatch.setattr(mod, "build_harbor_wheels", lambda checkout, out: [])
+    monkeypatch.setattr(
+        mod,
+        "build_harbor_wheels",
+        lambda checkout, out: built.append((checkout, out)) or [],
+    )
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
 
-    mod.run_gate(world.clone, "HEAD")
+    mod.run_gate(world.clone, "v1.0.0")
 
-    assert ran[0] == ["uv", "sync", "--locked", "--all-extras", "--dev"]
+    assert ran == [
+        ["uv", "sync", "--locked", "--all-extras", "--dev"],
+        ["uv", "run", "pytest", "tests/unit", "packages/rewardkit/tests", "-q"],
+        ["uv", "run", "ruff", "check", "tool.py"],
+        ["uv", "run", "ruff", "format", "--check", "tool.py"],
+    ]
+    wheels = tmp_path / ".cache" / "ge-harbor-update" / world.clone.name / "wheels"
+    assert built == [(world.clone, wheels)]
+    assert wheels.is_dir()
 
 
 def test_a_rejected_ref_publishes_nothing(world: World) -> None:
