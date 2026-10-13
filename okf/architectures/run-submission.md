@@ -1426,6 +1426,7 @@ projection records available evidence without claiming every turn was readable.
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
+All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics

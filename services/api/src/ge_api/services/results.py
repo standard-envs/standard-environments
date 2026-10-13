@@ -50,7 +50,7 @@ import json
 import logging
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePath, PurePosixPath
@@ -764,6 +764,23 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
     return document if isinstance(document, Mapping) else None
 
 
+def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
+    """Bound all retained step trajectories before parsing any of their payloads."""
+    remaining = _MAX_ATIF_BYTES
+    for agent in agents:
+        path = agent / "trajectory.json"
+        try:
+            if path.is_file():
+                remaining -= path.stat().st_size
+        except OSError:
+            continue
+        if remaining < 0:
+            yield from (None for _agent in agents)
+            return
+    for agent in agents:
+        yield _atif_document(agent)
+
+
 def _session_metrics(agent_dir: TaskPath) -> dict[str, Any]:
     """Use the last Codex cumulative usage per session, never sum repeated snapshots."""
     sessions: dict[str, dict[str, Any]] = {}
@@ -892,8 +909,9 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
     efforts: set[str] = set()
     remaining = _MAX_ATIF_BYTES
-    for agent_dir in _agent_directories(trial_dir):
-        agent = (_atif_document(agent_dir) or {}).get("agent")
+    agents = _agent_directories(trial_dir)
+    for agent_dir, document in zip(agents, _atif_documents(agents), strict=True):
+        agent = (document or {}).get("agent")
         if not isinstance(agent, Mapping):
             continue
         extra = agent.get("extra")
@@ -948,8 +966,8 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
     """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
     agents = [
-        (_atif_document(path) or {}).get("agent")
-        for path in _agent_directories(trial_dir)
+        (document or {}).get("agent")
+        for document in _atif_documents(_agent_directories(trial_dir))
     ]
     if not agents or not all(isinstance(agent, Mapping) for agent in agents):
         return None

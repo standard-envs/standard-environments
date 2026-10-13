@@ -340,3 +340,34 @@ def test_explicit_atif_effort_without_codex_sessions(tmp_path):
         {"agent": {"name": "terminus-2", "extra": {"reasoning_effort": "low"}}},
     )
     assert results.collect_reasoning_efforts(tmp_path) == ("low",)
+
+
+def test_missing_step_agent_directory_leaves_trial_cost_unknown(tmp_path):
+    """A retained step without agent output still requires its own cost total."""
+    _write(
+        tmp_path / "steps/first/agent/trajectory.json",
+        {"final_metrics": {"total_cost_usd": 0.5}},
+    )
+    (tmp_path / "steps/second/verifier").mkdir(parents=True)
+    assert results.collect_atif_final_metrics(tmp_path) is None
+
+
+def test_aggregate_trajectory_budget_prevents_any_payload_parse(tmp_path, monkeypatch):
+    """Individually bounded step files cannot exceed the shared parsing budget."""
+    for name in ("first", "second"):
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {
+                "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
+                "final_metrics": {"total_cost_usd": 0.5},
+            },
+        )
+    monkeypatch.setattr(results, "_MAX_ATIF_BYTES", 160)
+
+    def unexpected_parse(_agent):
+        """Fail if an over-budget trial starts allocating parsed payloads."""
+        raise AssertionError("over-budget payload parsed")
+
+    monkeypatch.setattr(results, "_atif_document", unexpected_parse)
+    assert results.collect_atif_final_metrics(tmp_path) is None
+    assert results.collect_reasoning_efforts(tmp_path) == ()
