@@ -239,3 +239,5 @@ they do not read credentials or mutate live infrastructure.
 
 Shell scripts, workflow YAML and JavaScript outside `web/` have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. Mapped tooling retains its reader tests and affected contracts, while unmapped code retains the full gate.
 Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree. The pushed tree still needs its own Makefile: shared contracts supplement successful local checks rather than replace a missing build file.
+
+Generic repository guards are selected by declared input patterns alongside literal reader tests. The storage-removal guard covers Dockerfile, compose, environment and project/lock filenames plus retired AWS-script names, including newly added files; an older pushed tree selects only guards it contains.

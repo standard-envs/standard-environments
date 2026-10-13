@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,21 @@ PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
+# Slash-free guard patterns match basenames, as the repository-wide scans do.
+SHARED_GUARD_INPUTS = {
+    "packages/ge-core/tests/test_storage_removal_guard.py": (
+        "Dockerfile*",
+        "compose*.yml",
+        "compose*.yaml",
+        "docker-compose*.yml",
+        "docker-compose*.yaml",
+        ".env*",
+        "Makefile",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/aws*",
+    ),
+}
 
 
 def test_kind(path: str) -> str | None:
@@ -331,6 +347,19 @@ def _run_shared_contracts() -> None:
         run(["make", "-f", str(SHARED_MAKEFILE), "contracts"])
 
 
+def _shared_guard_readers(path: str) -> list[str]:
+    """Select existing generic guards whose declared input patterns cover a path."""
+    return [
+        guard
+        for guard, patterns in SHARED_GUARD_INPUTS.items()
+        if Path(guard).is_file()
+        and any(
+            fnmatchcase(path if "/" in pattern else Path(path).name, pattern)
+            for pattern in patterns
+        )
+    ]
+
+
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
     python_roots: list[str] = []
@@ -343,6 +372,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             continue
         if path.startswith("docs/"):
             python_roots.append("cli/tests/test_repo_tooling.py")
+        guards = _shared_guard_readers(path)
+        python_roots.extend(guards)
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.

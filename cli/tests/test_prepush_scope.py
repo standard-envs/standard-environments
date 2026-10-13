@@ -193,3 +193,41 @@ def test_shared_file_reader_in_support_module_selects_owning_suite(
         False,
         [],
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "images/control-plane/Dockerfile",
+        "images/new-image/Dockerfile.debug",
+        "Dockerfile",
+        "compose.yml",
+        "images/new-image/docker-compose.test.yaml",
+        ".env.example",
+        "scripts/config/.env.worker",
+        "Makefile",
+        "scripts/bootstrap/pyproject.toml",
+        "scripts/bootstrap/uv.lock",
+        "scripts/aws-bootstrap.sh",
+    ],
+)
+def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
+    """Directory-wide security guards survive narrowing to literal reader tests."""
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" in roots
+    if path.startswith("images/") or path == "Dockerfile":
+        assert "packages/ge-core/tests" not in roots
+
+
+def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
+    """A workflow without a storage-guard input keeps its ordinary readers."""
+    roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" not in roots
+
+
+@pytest.mark.parametrize("path", ["Dockerfile.py", ".env.js"])
+def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> None:
+    """A filename guard supplements rather than classifies unknown executable code."""
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" in roots
+    assert unknown == [path]
