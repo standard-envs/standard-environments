@@ -774,3 +774,122 @@ def test_legacy_retained_count_keeps_money_without_invalid_token_coverage(value)
     assert combined["prompt_tokens_covered_trajectories"] == 0
     assert combined["known_cost_usd"] == 0.5
     assert combined["cost_usd_covered_trajectories"] == 1
+
+
+async def test_ingestion_pricing_cache_bounds_job_harness_queries():
+    """Repeated trials reuse reads; different jobs and harnesses remain isolated."""
+    from ge_api.services.retained_metrics import RetainedPricingCache
+
+    class CountingSession(_Session):
+        """Count database trips independently of catalog provider caching."""
+
+        def __init__(self):
+            """Start with no frozen route and empty query counts."""
+            super().__init__(None)
+            self.target_reads = 0
+            self.route_reads = 0
+
+        async def scalars(self, statement):
+            """Count a job/harness target query, including cached empty results."""
+            self.target_reads += 1
+            return []
+
+        async def get(self, table, key):
+            """Count an absent gateway route lookup."""
+            self.route_reads += 1
+            return None
+
+    session = CountingSession()
+    cache = RetainedPricingCache()
+    first, second = uuid4(), uuid4()
+    for job, harness in (
+        (first, "codex"),
+        (first, "codex"),
+        (first, "codex"),
+        (first, "claude-code"),
+        (second, "codex"),
+    ):
+        await estimate_retained_cost(
+            session, job, harness, "unknown", _summary(), catalog_cache=cache
+        )
+    assert session.target_reads == 3
+    assert session.route_reads == 2
+    await estimate_retained_cost(
+        session,
+        first,
+        "codex",
+        "unknown",
+        _summary(),
+        catalog_cache=RetainedPricingCache(),
+    )
+    assert session.target_reads == 4
+    assert session.route_reads == 3
+
+
+@pytest.mark.parametrize("write", [None, 0, 30])
+@pytest.mark.parametrize("write_rate", [None, "0.001", "0.002"])
+async def test_unknown_cache_write_needs_attribution_for_different_rate(
+    write, write_rate
+):
+    """Unknown writes are priceable only when they cannot change the token rate."""
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=None,
+        cache_creation_input_token_cost=write_rate,
+        catalog_observed_at=None,
+    )
+    metrics = {
+        "total_prompt_tokens": 100,
+        "total_cached_tokens": 0,
+        "total_completion_tokens": 10,
+    }
+    if write is not None:
+        metrics["extra"] = {"total_cache_write_input_tokens": write}
+    summary = summarize_trajectories([{}], [metrics])
+    summary["trajectories"] = [{"model_name": route.model, "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "codex", route.model, summary
+    )
+    if write is None and write_rate == "0.002":
+        assert result["estimated_cost_usd"] is None
+        assert result["estimated_trajectories"] == 0
+    else:
+        assert result["estimated_cost_usd"] == pytest.approx(
+            0.13 + (0.001 * (write or 0) if write_rate == "0.002" else 0)
+        )
+        assert result["estimated_trajectories"] == 1
+
+
+@pytest.mark.parametrize(
+    "second_cost,second_scope,expected",
+    [(None, None, None), (0.2, None, None), (0.2, "job", "job")],
+)
+async def test_round_cost_scope_requires_every_receipt_authority(
+    session, second_cost, second_scope, expected
+):
+    """One authoritative job receipt cannot promote a partial round cost to complete."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from ge_api.services.retained_metrics import retained_metric_columns
+
+    def row(cost, scope):
+        """Select one job receipt with unknown per-trajectory cost coverage."""
+        return sa.select(
+            sa.literal(
+                {"total_trajectories": 1, "recorded_cost_scope": scope}, JSONB
+            ).label("retained_metrics"),
+            sa.literal(cost, sa.Float).label("cost_usd"),
+        )
+
+    eligible = sa.union_all(row(0.1, "job"), row(second_cost, second_scope)).subquery()
+    result = (
+        (await session.execute(sa.select(*retained_metric_columns(eligible))))
+        .mappings()
+        .one()
+    )
+    assert result["retained_recorded_cost_scope"] == expected

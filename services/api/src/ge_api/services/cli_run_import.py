@@ -53,6 +53,7 @@ from ge_api.services.results import (
     ingest_job_result,
     prelock_trial_identities,
 )
+from ge_api.services.retained_metrics import RetainedPricingCache
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.services.trial_artifacts import (
@@ -1516,7 +1517,7 @@ async def apply_cli_run_import(
             if not exists
         ]
         await prelock_trial_identities(session, pending_payloads)
-        catalog_cache: dict[str, ModelCatalog | None] = {}
+        catalog_cache = RetainedPricingCache()
         for item in planned:
             if not item.run_exists:
                 await _create_run(

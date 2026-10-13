@@ -302,6 +302,14 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         .distinct()
         .cte("distinct_agent_receipt_jobs")
     )
+    task_trial_counts = (
+        sa.select(Trial.job_id, Trial.task_id, sa.func.count().label("trial_count"))
+        .where(Trial.job_id.in_(sa.select(receipt_jobs.c.lineage_job_id)))
+        .group_by(Trial.job_id, Trial.task_id)
+        .cte("receipt_task_trial_counts")
+    )
+    root_count = task_trial_counts.alias("root_task_trial_count")
+    receipt_count = task_trial_counts.alias("receipt_task_trial_count")
     receipts = (
         sa.select(
             receipt_jobs.c.root_trial_id,
@@ -309,11 +317,33 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             receipt.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
         )
         .join(receipt_root, receipt_root.trial_id == receipt_jobs.c.root_trial_id)
+        .join(
+            root_count,
+            sa.and_(
+                root_count.c.job_id == receipt_root.job_id,
+                root_count.c.task_id == receipt_root.task_id,
+            ),
+        )
+        .outerjoin(
+            receipt_count,
+            sa.and_(
+                receipt_count.c.job_id == receipt_jobs.c.lineage_job_id,
+                receipt_count.c.task_id == receipt_root.task_id,
+            ),
+        )
         .outerjoin(
             receipt,
             sa.and_(
                 receipt.job_id == receipt_jobs.c.lineage_job_id,
                 receipt.task_id == receipt_root.task_id,
+                sa.or_(
+                    receipt.trial_id == receipt_root.trial_id,
+                    sa.and_(
+                        receipt.job_id != receipt_root.job_id,
+                        root_count.c.trial_count == 1,
+                        receipt_count.c.trial_count == 1,
+                    ),
+                ),
             ),
         )
         .cte("task_agent_receipts")

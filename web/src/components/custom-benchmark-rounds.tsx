@@ -156,6 +156,7 @@ function RoundRow({
   const { configuration } = round;
   const tasks = coverage(round.coveredTasks, round.taskCount);
   const costCoverage = coverage(round.costCoveredTasks, round.coveredTasks);
+  const completeTokens = round.tokenCoveredTasks === round.coveredTasks;
   return (
     <tr
       className={cn("border-t border-border-soft", !round.complete && "opacity-70")}
@@ -186,12 +187,12 @@ function RoundRow({
       </td>
       <td className="px-2 py-2">{round.attemptCount}</td>
       <td className="px-2 py-2" title={`${coverage(round.tokenCoveredTasks, round.coveredTasks)} tasks reported tokens; includes cache`}>
-        {retainedTokenLabel(round.inputTokens, round.retainedMetrics, "prompt")}
+        {retainedTokenLabel(completeTokens ? round.inputTokens : null, round.retainedMetrics, "prompt")}
       </td>
       <td className="px-2 py-2">
         {round.cacheRatio === null ? "—" : percent(round.cacheRatio)}
       </td>
-      <td className="px-2 py-2">{retainedTokenLabel(round.outputTokens, round.retainedMetrics, "completion")}</td>
+      <td className="px-2 py-2">{retainedTokenLabel(completeTokens ? round.outputTokens : null, round.retainedMetrics, "completion")}</td>
       <td className="px-2 py-2" title={round.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
         {retainedCostLabel(round.costUsd, round.retainedMetrics, "—")} · {costCoverage}
       </td>

@@ -167,6 +167,7 @@ from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
 )
 from ge_api.services.retained_metrics import (
+    RetainedPricingCache,
     combine_trial_summaries,
     estimate_retained_cost,
 )
@@ -1149,6 +1150,8 @@ async def ingest_job_result(
         # Raw `_ge_*` input was stripped before authentication. Only this
         # platform-created, per-receipt keyed identity can select replay policy.
         payload[_EVIDENCE_JOB_HMAC] = replay_job_hmac
+    if catalog_cache is None:
+        catalog_cache = RetainedPricingCache()
     replay_outcome = await _receipt_replay_outcome(
         session,
         job_id=job_id,
@@ -1352,8 +1355,6 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
-    if catalog_cache is None:
-        catalog_cache = {}
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
     for candidate in trial_candidates:
         trial_result = candidate.result

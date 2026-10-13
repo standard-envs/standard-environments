@@ -69,7 +69,7 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
     )
     for total, field in METRIC_FIELDS:
         if field == "cost_usd" and estimated_cost:
-            continue
+            total = "estimated_cost_usd"
         if metric_number(metrics.get(total), count=field != "cost_usd") is not None:
             continue
         metrics.pop(total, None)

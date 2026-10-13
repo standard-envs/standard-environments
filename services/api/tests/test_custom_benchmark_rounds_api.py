@@ -708,3 +708,37 @@ async def test_retry_round_retains_task_scoped_agent_receipts_once(
     assert retained["known_prompt_tokens"] == 600
     assert retained["estimated_trajectories"] == 3
     assert abs(retained["estimated_cost_usd"] - 0.6) < 1e-12
+
+
+async def test_same_task_siblings_keep_their_own_retained_usage(client, session, users):
+    """Separate trials of one task in a job do not inherit each other's usage."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks, attempts=2)
+    job, first = await _trial(session, group, tasks[0])
+    _, second = await _trial(
+        session,
+        group,
+        tasks[0],
+        member=False,
+        finished_at=FINISHED + timedelta(seconds=1),
+    )
+    second.job_id = job.job_id
+    inventory = await session.get(Job, job.job_id)
+    inventory.n_total_trials = 2
+    inventory.n_completed_trials = 2
+    for trial, tokens in ((first, 100), (second, 200)):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+            },
+        }
+    await session.flush()
+    rows = (await _rounds(client, benchmark)).json()["items"]
+    assert sorted(row["retained_metrics"]["known_prompt_tokens"] for row in rows) == [
+        100,
+        200,
+    ]

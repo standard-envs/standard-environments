@@ -138,6 +138,9 @@ all sources and nesting at 64 levels. Two process-local admission slots bound
 concurrent retained parsing and combination; busy or oversized combined reads
 are unavailable while individual step downloads remain accessible.
 The shared client contract preserves cached-token subtotals and their coverage.
+Custom benchmark rounds accept legacy token totals only with complete task
+coverage; otherwise the retained subtotal shows its trajectory coverage. Aggregate
+job-cost scope requires every constituent cost to be authoritative.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain
 execution usage without restoring their grades. Currency from complete recorded
