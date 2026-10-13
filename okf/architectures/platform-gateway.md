@@ -611,3 +611,18 @@ no earlier live copy exists, so its saved-not-live answer still raises.
 ## Skill2Env integration (2026-10-01)
 
 The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose with an owner-selected native credential. It does not allocate a gateway route or virtual key. Ordinary benchmark gateway admission, runtime origins, and cleanup retain their existing paths.
+
+
+## OpenRouter launch effort (2026-10-12)
+
+The catalog exposes effort levels only when OpenRouter advertises
+`reasoning_effort`. The launch form intersects them with the harness's declared
+choices. The pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it
+can be transmitted unchanged. No explicit effort preserves the harness default.
+
+The OpenRouter wildcard deployment allows `reasoning_effort` through even for
+models absent from LiteLLM's bundled catalog. Other unsupported parameters are
+still dropped. This also forwards harness-supplied default effort on that route;
+OpenRouter handles model support. The gateway config must deploy with the API
+and web change. Job and run-group admission use the fresh full OpenRouter catalog;
+self-hosted and other gateway providers retain their existing option restrictions.

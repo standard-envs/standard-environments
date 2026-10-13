@@ -325,3 +325,38 @@ describe("the compaction switch", () => {
     });
   });
 });
+
+describe("OpenRouter reasoning", () => {
+  const model: AgentCatalogModel = {
+    ...catalogModel("anthropic/claude-haiku-5.5"),
+    provider: "openrouter",
+    supportedParameters: ["reasoning", "reasoning_effort"],
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  };
+  const agent = { ...codex, launchOptions: [
+    { ...effort, gatewayProviders: ["openrouter"] }, webSearch,
+  ] };
+  const pick = { harness: "codex", providerModelId: model.providerModelId, gateway: "litellm" as const };
+
+  it("offers only the effort values shared by the model and harness", () => {
+    const options = offeredLaunchOptions(agent, pick, model);
+    expect(options).toHaveLength(1);
+    expect(launchOptionChoices(options[0], model)).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(launchOptionDefault(options[0], model)).toBeUndefined();
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "high" } }, model)).toBeNull();
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "max" } }, model)).not.toBeNull();
+  });
+
+  it("refuses unsupported models and unrelated gateway options", () => {
+    expect(offeredLaunchOptions(agent, pick, { ...model, efforts: [] })).toEqual([]);
+    expect(offeredLaunchOptions(agent, pick, { ...model, provider: "cheaperinference" })).toEqual([]);
+    expect(launchOptionRefusal(agent, { ...pick, options: { web_search: "live" } }, model)).not.toBeNull();
+  });
+
+  it("keeps an unchanged gateway selection but resets effort across model or route changes", () => {
+    const chosen = { ...pick, options: { reasoning_effort: "high" } };
+    expect(carryLaunchOptions(agent, chosen, pick).options).toEqual(chosen.options);
+    expect(carryLaunchOptions(agent, chosen, { ...pick, providerModelId: "another/model" }).options).toBeUndefined();
+    expect(carryLaunchOptions(agent, chosen, { ...pick, gateway: undefined }).options).toBeUndefined();
+  });
+});

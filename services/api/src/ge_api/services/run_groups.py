@@ -316,7 +316,11 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     options = {name: spelled_scalar(value) for name, value in options.items()}
     row = provider_row_for_harness(harness) if harness is not None else None
     kwarg = row.effort_agent_kwarg if row is not None else None
-    if kwarg in options and run.get("model_effort") in (None, options[kwarg]):
+    if (
+        body.run.gateway is None
+        and kwarg in options
+        and run.get("model_effort") in (None, options[kwarg])
+    ):
         run["model_effort"] = options.pop(kwarg)
     if options:
         run["agent_options"] = options
@@ -2102,9 +2106,10 @@ def _target_reasoning_effort(
     if entry.get("name") != harness:
         return None
     row = provider_row_for_harness(harness)
-    if row is None or row.effort_agent_kwarg is None:
-        return None
-    value = (entry.get("kwargs") or {}).get(row.effort_agent_kwarg)
+    effort_key = (
+        row.effort_agent_kwarg if row is not None else None
+    ) or "reasoning_effort"
+    value = (entry.get("kwargs") or {}).get(effort_key)
     return str(value) if value is not None else None
 
 

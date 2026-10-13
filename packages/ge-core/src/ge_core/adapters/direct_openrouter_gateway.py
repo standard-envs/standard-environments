@@ -297,6 +297,10 @@ def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogMode
         input_modalities=tuple(item.architecture.input_modalities),
         output_modalities=tuple(item.architecture.output_modalities),
         supported_parameters=tuple(item.supported_parameters),
+        # The pinned LiteLLM maps max to xhigh, so max cannot be offered faithfully.
+        efforts=("none", "minimal", "low", "medium", "high", "xhigh")
+        if "reasoning_effort" in item.supported_parameters
+        else (),
         price=_price(item.pricing, observed_at),
     )
 

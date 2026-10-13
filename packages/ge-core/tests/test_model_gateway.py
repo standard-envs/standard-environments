@@ -893,3 +893,21 @@ async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() ->
             SpendCeiling(user_id="contributor", max_job_usd=10),
         )
     assert transport.calls == 0, "a refused target must not fetch the catalog"
+
+
+@pytest.mark.parametrize(
+    "parameters", [["reasoning_effort", "reasoning"], ["reasoning"], []]
+)
+def test_openrouter_efforts_require_an_advertised_effort_parameter(parameters) -> None:
+    """Only advertised effort support exposes levels the gateway carries unchanged."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    row = _minimal_row("anthropic/claude-haiku-5.5")
+    row["supported_parameters"] = parameters
+    model = _catalog_model(row, datetime.now(UTC))
+    assert model.efforts == (
+        ("none", "minimal", "low", "medium", "high", "xhigh")
+        if "reasoning_effort" in parameters
+        else ()
+    )
+    assert model.default_effort is None

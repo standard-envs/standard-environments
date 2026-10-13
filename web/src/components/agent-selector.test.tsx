@@ -3411,6 +3411,23 @@ describe("AgentSelector launch options (layer 3)", () => {
   const maxTurns = () =>
     screen.queryByRole("spinbutton", { name: "codex max turns" });
 
+  it("offers supported OpenRouter effort and submits the selection", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const routedModel: AgentCatalogModel = { ...astra, providerModelId: "anthropic/claude-haiku-5.5", harborModelName: "openrouter/anthropic/claude-haiku-5.5", provider: "openrouter", supportedParameters: ["reasoning_effort"], defaultEffort: undefined };
+    const routedAgent: AgentRosterEntry = {
+      ...codex,
+      routing: { ...codex.routing!, gatewaySmokeProven: true, gatewaySmokeModel: routedModel.harborModelName },
+      launchOptions: codex.launchOptions!.map((option) => option.name === "reasoning_effort" ? { ...option, gatewayProviders: ["openrouter"] } : option),
+      gatewayModels: { state: "gateway_proven", freshness: "fresh", choices: [routedModel.providerModelId], models: [routedModel] },
+    };
+    render(<AgentSelector {...selectorRoster([routedAgent])} targets={[{ harness: "codex", providerModelId: routedModel.providerModelId, gateway: "litellm" }]} onTargetsChange={onTargetsChange} />);
+    expect(effort()).toHaveValue("");
+    expect(webSearch()).toBeNull();
+    await user.selectOptions(effort()!, "high");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([expect.objectContaining({ gateway: "litellm", options: { reasoning_effort: "high" } })]);
+  });
+
   it("offers the picked model's effort tiers with the model default first", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();

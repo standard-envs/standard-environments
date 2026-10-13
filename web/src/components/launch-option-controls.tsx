@@ -45,7 +45,9 @@ export function LaunchOptionControls({
   onChange: (target: RunTargetSelection) => void;
 }) {
   const options = offeredLaunchOptions(agent, target, model);
-  if (options.length === 0) return null;
+  if (options.length === 0) return target.gateway && model?.efforts.length ? (
+    <p className="font-mono text-xs text-faint">This harness cannot set reasoning effort on the selected route.</p>
+  ) : null;
   return (
     <>
       {options.map((option) => (
@@ -80,7 +82,7 @@ function LaunchOptionControl({
   const ariaLabel = `${target.harness} ${label}`;
   const value = target.options?.[option.name];
   const fallback = launchOptionDefault(option, model);
-  const defaultText = `${option.catalogField ? "model default" : "default"}${
+  const defaultText = target.gateway ? "Harness default" : `${option.catalogField ? "model default" : "default"}${
     fallback === undefined ? "" : ` (${String(fallback)})`
   }`;
   const set = (next: LaunchOptionValue | undefined) =>

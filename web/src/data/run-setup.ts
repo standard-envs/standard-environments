@@ -307,6 +307,7 @@ export function configuredRunRequest({
         sandbox: sandboxProvider,
         ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         gateway: "litellm",
+        ...(selectedTargets.length === 1 && first.options ? { agentOptions: first.options } : {}),
         ...(Object.keys(compactionOff).length > 0
           ? { compaction: compactionOff }
           : {}),

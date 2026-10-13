@@ -398,6 +398,7 @@ const launchOptionWireSchema = z.object({
   default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
   source: z.enum(["cli_flag", "env_var"]),
   catalog_field: z.string().nullable().optional(),
+  gateway_providers: z.array(z.string()).default([]),
   required: z.boolean().optional(),
 });
 // The list read's row. Not strict, so the placeholder model keys a deferred
@@ -1204,6 +1205,7 @@ function agentVerdictFieldsFromWire(
             choices: option.choices,
             ...(option.default != null ? { default: option.default } : {}),
             source: option.source,
+            ...(option.gateway_providers.length ? { gatewayProviders: option.gateway_providers } : {}),
             ...(option.catalog_field ? { catalogField: option.catalog_field } : {}),
             ...(option.required ? { required: true } : {}),
           })),

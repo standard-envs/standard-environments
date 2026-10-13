@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
@@ -943,4 +943,24 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
 
     expect(search).not.toHaveBeenCalled();
   });
+});
+
+
+it("validates OpenRouter effort from a retained live-search pick", () => {
+  const catalogModel = {
+    providerModelId: "anthropic/new-reasoner", harborModelName: "openrouter/anthropic/new-reasoner",
+    displayName: "New reasoner", provider: "openrouter", contextLength: null,
+    inputModalities: ["text"], outputModalities: ["text"], supportedParameters: ["reasoning_effort"],
+    efforts: ["low", "high"], price: null, isFree: false, available: true,
+  };
+  const agent: AgentRosterEntry = {
+    name: "codex", state: "available", credentialKinds: [],
+    routing: { classification: "shared-routing", acceptedProviders: ["openai"], credentialChannel: "model_connection", evidenceFreshness: "fresh", gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/model" },
+    modelCatalog: { state: "unknown", choices: [] },
+    gatewayModels: { state: "gateway_proven", freshness: "fresh", choices: [], models: [], truncated: true },
+    launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["low", "medium", "high"], source: "cli_flag", gatewayProviders: ["openrouter"] }],
+  };
+  const pick: RunTargetSelection = { harness: "codex", providerModelId: catalogModel.providerModelId, gateway: "litellm", modelFreshness: "fresh", gatewayCatalogModel: catalogModel, options: { reasoning_effort: "high" } };
+  expect(runTargetRefusal([agent], [pick])).toBeNull();
+  expect(runTargetRefusal([agent], [{ ...pick, options: { reasoning_effort: "medium" } }])).toMatch(/does not accept medium/);
 });

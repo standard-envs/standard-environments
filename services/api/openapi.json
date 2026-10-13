@@ -10796,6 +10796,13 @@
             ],
             "title": "Default"
           },
+          "gateway_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gateway Providers",
+            "type": "array"
+          },
           "kind": {
             "enum": [
               "str",

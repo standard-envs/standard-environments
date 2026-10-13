@@ -304,6 +304,7 @@ def _launch_options(definition: NativeAgentDefinition) -> list[LaunchOptionRead]
             source=option.source,
             catalog_field=option.catalog_field,
             required=option.required,
+            gateway_providers=list(option.gateway_providers),
         )
         for option in options
     ]

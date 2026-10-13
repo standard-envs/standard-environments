@@ -779,7 +779,13 @@ class JobSubmitRequest(BaseModel):
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
         if (self.model_effort is not None or self.agent_options) and (
-            self.gateway is not None
+            (
+                self.gateway is not None
+                and (
+                    self.model_effort is not None
+                    or set(self.agent_options) - {"reasoning_effort"}
+                )
+            )
             or (
                 len(self.targets or []) != 1
                 and (len(self.agents) != 1 or len(self.models or []) > 1)
@@ -787,7 +793,7 @@ class JobSubmitRequest(BaseModel):
         ):
             raise ValueError(
                 "launch options apply to one agent with at most one model, "
-                "or one exact target, never a gateway route"
+                "or one exact target; gateway routes accept reasoning_effort only"
             )
         return self
 
@@ -1115,7 +1121,13 @@ class RunGroupLaunchRequest(BaseModel):
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
         if (self.model_effort is not None or self.agent_options) and (
-            self.gateway is not None
+            (
+                self.gateway is not None
+                and (
+                    self.model_effort is not None
+                    or set(self.agent_options) - {"reasoning_effort"}
+                )
+            )
             or (
                 len(self.targets or []) != 1
                 and (len(self.agents) != 1 or len(self.models or []) > 1)
@@ -1123,7 +1135,7 @@ class RunGroupLaunchRequest(BaseModel):
         ):
             raise ValueError(
                 "launch options apply to one agent with at most one model, "
-                "or one exact target, never a gateway route"
+                "or one exact target; gateway routes accept reasoning_effort only"
             )
         return self
 
@@ -3130,6 +3142,7 @@ class LaunchOptionRead(BaseModel):
     catalog_field: str | None = None
     #: A tiered model runs only with a value; the catalog names no default for it.
     required: bool = False
+    gateway_providers: list[str] = Field(default_factory=list)
 
 
 class HarnessVersionsRead(BaseModel):

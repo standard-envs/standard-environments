@@ -2382,6 +2382,7 @@ def launch_option_kwargs(
     model_effort: str | None = None,
     catalog_models: Sequence[CatalogModel] = (),
     catalog_evidence: bool = True,
+    gateway_provider: str | None = None,
 ) -> dict[str, str | int | bool]:
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
     options; ``model_effort`` aliases the row's effort kwarg for one release."""
@@ -2404,7 +2405,12 @@ def launch_option_kwargs(
         # measured tiers to admit against, so it is refused (PR 387 r3).
         catalog_choices = {CATALOG_EFFORTS: []}
     try:
-        return admit_launch_options(agent, options, catalog_choices=catalog_choices)
+        return admit_launch_options(
+            agent,
+            options,
+            catalog_choices=catalog_choices,
+            gateway_provider=gateway_provider,
+        )
     except LaunchOptionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     except (ImportError, ValueError) as exc:
@@ -3217,13 +3223,12 @@ async def submit_task_job(
         )
     agent_kwargs: dict[str, str | int | bool] = {}
     if model_effort is not None or agent_options:
-        if gateway_model is not None or (
-            len(normalized_targets) != 1
-            and (len(effective_agents) != 1 or len(models or []) > 1)
+        if len(normalized_targets) != 1 and (
+            len(effective_agents) != 1 or len(models or []) > 1
         ):
             raise JobSubmissionRefused(
                 "launch options apply to one agent with at most one model, "
-                "or one exact target, never a gateway route"
+                "or one exact target"
             )
         option_row = (
             catalogs.provider_for_harness(effective_agents[0])
@@ -3234,6 +3239,34 @@ async def submit_task_job(
             served_by_provider.get(option_row.id) if option_row is not None else None
         )
         served_models = served_row.models if served_row is not None else ()
+        gateway_provider = None
+        if gateway_model is not None:
+            gateway_provider, _, _ = gateway_model.partition("/")
+            if (
+                gateway_provider != "openrouter"
+                or catalogs is None
+                or model_effort is not None
+            ):
+                raise JobSubmissionRefused(
+                    "this gateway route does not accept launch options"
+                )
+            gateway_catalog = await catalogs.catalog(
+                gateway_provider,
+                freshness=FreshnessRequirement.ADMISSION_FRESH,
+            )
+            if gateway_catalog.freshness is not CatalogFreshness.FRESH:
+                raise JobSubmissionRefused(
+                    "OpenRouter capabilities are unavailable; refresh the model catalog"
+                )
+            served_models = tuple(
+                model
+                for model in gateway_catalog.models
+                if model.harbor_model_name == gateway_model and model.available
+            )
+            if not served_models:
+                raise JobSubmissionRefused(
+                    "the selected OpenRouter model is no longer offered"
+                )
         agent_kwargs = launch_option_kwargs(
             option_row,
             agent=effective_agents[0],
@@ -3242,8 +3275,10 @@ async def submit_task_job(
             catalog_models=[
                 model
                 for model in served_models
-                if model.harbor_model_name in (models or ())
+                if gateway_provider is not None
+                or model.harbor_model_name in (models or ())
             ],
+            gateway_provider=gateway_provider,
             catalog_evidence=not normalized_targets,
         )
 

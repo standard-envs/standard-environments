@@ -251,6 +251,7 @@ def _with_gateway_registry(
     api_app, *, smoke_proven: bool, smoke_harness: str = "goose"
 ) -> None:
     smoke_model = {
+        "codex": "openrouter/openai/gpt-4.1",
         "goose": "openrouter/openai/gpt-4.1",
         "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
         "terminus-2": "openrouter/openai/gpt-4.1",
@@ -9445,3 +9446,150 @@ async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(
     assert {job.gateway_route.deployment_alias for job in jobs} == {
         login_deployment_alias(credential.credential_id, "deepseek/deepseek-flash")
     }
+
+
+@pytest.mark.parametrize("effort", ["low", "high"])
+async def test_openrouter_effort_reaches_harbor_and_survives_replay(
+    client,
+    api_app,
+    session,
+    task,
+    tmp_path,
+    fake_catalogs,
+    effort,
+) -> None:
+    """A gateway launch admits the full provider catalog and freezes its effort."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(
+        openrouter=[
+            *(f"vendor/model-{i}" for i in range(250)),
+            ("anthropic/claude-haiku-5.5", ["low", "high"]),
+        ]
+    )
+    body = {
+        "task_id": str(task.task_id),
+        "agents": ["codex"],
+        "models": ["openrouter/anthropic/claude-haiku-5.5"],
+        "gateway": "litellm",
+        "agent_options": {"reasoning_effort": effort},
+    }
+    first = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == effort
+    replay = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    changed = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "agent_options": {"reasoning_effort": "high" if effort == "low" else "low"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert changed.status_code == 409, changed.text
+    job.status = RunStatus.FAILED
+    job.failure_stage = "agent"
+    job.failure_reason = "runner_transport"
+    job.failure_retryable = True
+    job.finished_at = datetime.now(UTC)
+    await session.flush()
+    retry = await client.post(
+        f"/jobs/{job.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retry.status_code == 202, retry.text
+    replacement = await session.get(JobSubmission, UUID(retry.json()["job_id"]))
+    assert (
+        replacement.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"]
+        == effort
+    )
+
+
+@pytest.mark.parametrize(
+    "efforts,value", [([], "high"), (["low"], "high"), (["high"], "turbo")]
+)
+async def test_openrouter_refuses_unavailable_effort(
+    client,
+    api_app,
+    task,
+    tmp_path,
+    fake_catalogs,
+    efforts,
+    value,
+) -> None:
+    """The server checks provider capabilities even when the browser is bypassed."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("openai/gpt-4.1", efforts)])
+    result = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert result.status_code == 409, result.text
+    assert "not offered" in result.text
+
+
+async def test_openrouter_run_group_keeps_effort_in_replayable_intent(
+    client,
+    api_app,
+    session,
+    users,
+    tmp_path,
+    fake_catalogs,
+) -> None:
+    """Benchmark children and replayable intent retain the selected gateway effort."""
+    from run_groups_api_support import _benchmark, _children, _request
+
+    from ge_api.schemas import RunGroupSubmitRequest
+    from ge_api.services.run_groups import _canonical_run_intent
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("anthropic/claude-haiku-5.5", ["low", "high"])])
+    dataset_id, tasks = await _benchmark(session, count=2)
+    body = _request(dataset_id, tasks, key="openrouter-effort")
+    body["run"].update(
+        agents=["codex"],
+        models=["openrouter/anthropic/claude-haiku-5.5"],
+        gateway="litellm",
+        agent_options={"reasoning_effort": "high"},
+    )
+    intent = _canonical_run_intent(RunGroupSubmitRequest.model_validate(body))
+    assert RunGroupSubmitRequest.model_validate(intent).run.agent_options == {
+        "reasoning_effort": "high"
+    }
+    response = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    children = await _children(session, response)
+    assert len(children) == 2
+    assert all(
+        job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
+        for job in children
+    )
+    replay = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == response.json()["group_id"]

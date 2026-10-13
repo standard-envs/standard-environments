@@ -432,7 +432,7 @@ export function runTargetRefusal(
     const optionRefusal = launchOptionRefusal(
       agent,
       target,
-      agent.modelCatalog.models?.find(
+      target.gatewayCatalogModel ?? (gatewayRouted ? agent.gatewayModels?.models : agent.modelCatalog.models)?.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
       ),
       gatewayRouted,

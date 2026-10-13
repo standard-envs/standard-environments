@@ -3,6 +3,8 @@ model_list:
     litellm_params:
       model: openrouter/*
       api_key: os.environ/OPENROUTER_API_KEY
+      # Admission uses OpenRouter capabilities, including models newer than LiteLLM.
+      allowed_openai_params: [reasoning_effort]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -14,7 +16,6 @@ general_settings:
 
 litellm_settings:
   telemetry: false
-  # Harness CLIs send provider-specific knobs (vibe: reasoning_effort) that
-  # OpenRouter rejects; the gateway drops them instead of failing the run.
+  # Drop unsupported harness knobs; the OpenRouter entry preserves reasoning effort.
   drop_params: true
   include_cost_in_streaming_usage: true

@@ -217,3 +217,26 @@ def test_int_options_stay_inside_the_policy_range() -> None:
     for value in (-1, 10**9, "--5"):
         with pytest.raises(LaunchOptionRefused):
             admit_launch_options("claude-code", {"max_turns": value})
+
+
+def test_gateway_effort_is_admitted_against_provider_and_harness() -> None:
+    """OpenRouter effort is the intersection of catalog capabilities and CLI values."""
+    assert admit_launch_options(
+        "codex",
+        {"reasoning_effort": "high"},
+        catalog_choices={"efforts": ["low", "high"]},
+        gateway_provider="openrouter",
+    ) == {"reasoning_effort": "high"}
+    for values, provider, efforts in (
+        ({"reasoning_effort": "max"}, "openrouter", ["low", "high"]),
+        ({"reasoning_effort": "high"}, "openrouter", []),
+        ({"reasoning_effort": "high"}, "cheaperinference", ["high"]),
+        ({"web_search": "live"}, "openrouter", ["high"]),
+    ):
+        with pytest.raises(LaunchOptionRefused):
+            admit_launch_options(
+                "codex",
+                values,
+                catalog_choices={"efforts": efforts},
+                gateway_provider=provider,
+            )

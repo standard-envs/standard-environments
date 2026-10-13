@@ -443,7 +443,10 @@ field; command, path, package, permission and cost-limit names are denied until
 reviewed (`LAUNCH_OPTION_POLICY.denied_names`). The provider row's
 `catalog_option_bindings` (codex: `reasoning_effort → efforts`) turns a bound
 option into an enum over `effort_values`, and a picked catalog model narrows it
-further at admission. `admit_launch_options` coerces values by kind and refuses
+further at admission. Since 2026-10-12, bounded reasoning options publish
+`gateway_providers: ["openrouter"]`; gateway admission also requires the picked
+model's fresh catalog to offer that effort. Unbounded string options remain hidden.
+`admit_launch_options` coerces values by kind and refuses
 anything undeclared, denied, mistyped or outside the model's tiers; the local
 runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
 pin bump surfaces a new flag with no edit outside the policy table. Two

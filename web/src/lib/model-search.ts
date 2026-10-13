@@ -94,6 +94,7 @@ export function liveModelFromOption(option: OpenRouterModelOption): AgentCatalog
   return {
     providerModelId: option.providerModelId,
     harborModelName: option.providerModelId,
+    ...(option.provider ? { provider: option.provider } : {}),
     displayName: option.displayName,
     contextLength: option.contextLength ?? null,
     inputModalities: option.inputModalities ?? [],

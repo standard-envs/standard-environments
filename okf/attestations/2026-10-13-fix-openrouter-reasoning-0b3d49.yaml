@@ -1,0 +1,76 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
