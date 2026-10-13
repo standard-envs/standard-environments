@@ -416,8 +416,8 @@ function GroupRow({
               {group.elapsedSeconds === null ? null : (
                 <span>{formatElapsed(group.elapsedSeconds)} elapsed</span>
               )}
-              {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null ? null : (
-                <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}</span>
+              {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null && group.retainedMetrics?.known_cost_usd == null ? null : (
+                <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
               )}
             </div>
             {group.harborAggregates.length === 0 ? (

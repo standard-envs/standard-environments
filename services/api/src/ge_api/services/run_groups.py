@@ -2025,8 +2025,11 @@ async def _run_group_reads(
                 combine_summaries(
                     [
                         job.retained_metrics
+                        or {
+                            "missing_trajectory_inventory": True,
+                            "known_cost_usd": job.cost_usd,
+                        }
                         for job in _agent_metric_jobs(jobs_by_group[group.group_id])
-                        if job.retained_metrics is not None
                     ]
                 )
             ),

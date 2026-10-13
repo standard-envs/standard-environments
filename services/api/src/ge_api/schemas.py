@@ -1375,6 +1375,7 @@ class RetainedMetricsRead(BaseModel):
 
     total_trajectories: int = Field(ge=0)
     observed_trajectories: int = Field(ge=0)
+    missing_trajectory_inventory: bool = False
     known_prompt_tokens: int | None = None
     prompt_tokens_covered_trajectories: int = 0
     known_cached_tokens: int | None = None

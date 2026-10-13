@@ -1440,13 +1440,23 @@ price, worker ingestion and CLI imports can use the existing cached model catalo
 That fallback is labeled current advertised catalog API pricing, with its endpoint,
 freshness and observation time; the retained projection keeps the rate snapshot.
 The estimator preserves recorded costs and cache rates and matches canonical model
-identity. A list or page read never requests a provider catalog.
+identity. Catalog reads, including failures, are reused only within one job or import
+transaction and only for the same anonymous or platform provider source.
+A list or page read never requests a provider catalog.
+Harbor ATIF costs explicitly tagged `litellm_estimate` stay estimates, including
+the copy Harbor writes into its context; they never become measured spend.
+Untagged ATIF dollar values remain recorded evidence, not a provider-billing guarantee.
+Cache
+creation/write counters use their harness-provided extra key and frozen cache rate.
 Missing usage or pricing reduces coverage. Context pricing tiers and non-token
 fees are excluded and stated in the pricing basis; an estimate is never written
 as measured cost or billed spend. Run, trial, private/public round and run-group
 projections carry the same usage coverage and separate estimate. Grader-only
 retries count the original agent execution once. Historical rows require retained
 artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
+Mixed historical rounds or groups keep known estimates while marking missing
+trajectory inventory; their denominator covers only inventoried trajectories. Trial
+review, both task inspectors and group views preserve estimate and partial labels.
 Rendering never turns missing cost into zero.
 
 

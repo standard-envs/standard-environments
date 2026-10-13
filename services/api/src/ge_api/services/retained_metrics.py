@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.trajectory_metrics import metric_number
-from ge_core.ports.model_gateway import FreshnessRequirement
+from ge_core.ports.model_gateway import FreshnessRequirement, ModelCatalog
 
 if TYPE_CHECKING:
     from ge_api.schemas import RetainedMetricsRead
@@ -34,6 +34,7 @@ async def estimate_retained_cost(
     model: str | None,
     summary: Mapping[str, Any] | None,
     catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, ModelCatalog | None] | None = None,
 ) -> dict[str, Any] | None:
     """Keep measurements, then frozen rates, then current advertised rates."""
     if summary is None:
@@ -113,12 +114,19 @@ async def estimate_retained_cost(
             if len(providers) != 1:
                 continue
             provider_id = providers[0].id
-            try:
-                async with asyncio.timeout(5):
-                    catalog = await catalogs.catalog(
-                        provider_id, freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE
-                    )
-            except Exception:  # noqa: BLE001 -- optional pricing must not fail result ingestion
+            if catalog_cache is None:
+                catalog_cache = {}
+            if provider_id not in catalog_cache:
+                try:
+                    async with asyncio.timeout(5):
+                        catalog_cache[provider_id] = await catalogs.catalog(
+                            provider_id,
+                            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                        )
+                except Exception:  # noqa: BLE001 -- optional pricing must not fail ingestion
+                    catalog_cache[provider_id] = None
+            catalog = catalog_cache[provider_id]
+            if catalog is None:
                 continue
             matching = [
                 entry
@@ -157,6 +165,8 @@ async def estimate_retained_cost(
     costs: list[Decimal] = []
     estimated = False
     used_current: dict[str, dict[str, Any]] = {}
+    used_harness = False
+    used_frozen = False
     for trajectory in result.get("trajectories", []):
         metrics = trajectory.get("metrics", {})
         measured = metric_number(metrics.get("total_cost_usd"))
@@ -164,16 +174,27 @@ async def estimate_retained_cost(
             costs.append(Decimal(str(measured)))
             continue
         selected_key = canonical_model(trajectory.get("model_name") or model)
+        # A different recorded model cannot borrow the trial model's frozen rate.
+        # test_unknown_model_pricing_cannot_borrow_another_models_rate pins this.
         rates = prices.get(selected_key or "")
         prompt = metric_number(metrics.get("total_prompt_tokens"), count=True)
         completion = metric_number(metrics.get("total_completion_tokens"), count=True)
         if rates is None or prompt is None or completion is None:
+            harness_estimate = metric_number(metrics.get("estimated_cost_usd"))
+            if harness_estimate is not None:
+                costs.append(Decimal(str(harness_estimate)))
+                estimated = used_harness = True
             continue
         input_rate, output_rate, cache_rate, write_rate = rates
         cache = metric_number(metrics.get("total_cached_tokens"), count=True) or 0
         extra = metrics.get("extra")
         write = (
-            metric_number(extra.get("total_cache_write_input_tokens"), count=True)
+            metric_number(
+                extra.get("total_cache_write_input_tokens")
+                if "total_cache_write_input_tokens" in extra
+                else extra.get("total_cache_creation_input_tokens"),
+                count=True,
+            )
             if isinstance(extra, Mapping)
             else None
         )
@@ -195,6 +216,8 @@ async def estimate_retained_cost(
         estimated = True
         if selected_key in current_sources:
             used_current[selected_key] = current_sources[selected_key]
+        else:
+            used_frozen = True
     if estimated:
         result["estimated_cost_usd"] = float(sum(costs))
         result["estimated_trajectories"] = len(costs)
@@ -208,8 +231,17 @@ async def estimate_retained_cost(
                 for source in used_current.values()
             )
         )
-        if used_current and observed:
+        if used_current and used_frozen:
             basis = f"Frozen catalog token rates (observed {observed_text}); {basis}"
+        if used_harness:
+            harness_basis = (
+                "Harness token price estimate (price observation not recorded)"
+            )
+            basis = (
+                f"{basis}; {harness_basis}"
+                if used_current or used_frozen
+                else harness_basis
+            )
         result["pricing_basis"] = f"{basis}; context tiers and non-token fees excluded"
         result["pricing_sources"] = list(used_current.values())
     if not estimated and result.get("known_prompt_tokens"):
@@ -293,6 +325,10 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         sa.func.string_agg(
             sa.distinct(eligible.c.retained_metrics["pricing_basis"].astext), "; "
         ).label("retained_pricing_basis"),
+        (
+            sa.func.count(eligible.c.retained_metrics["total_trajectories"].astext)
+            < sa.func.count()
+        ).label("retained_missing_trajectory_inventory"),
     ]
 
 

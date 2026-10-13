@@ -161,6 +161,7 @@ from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     combine_summaries,
     complete_metrics,
+    cost_is_estimated,
     summarize_trajectories,
     trajectory_metrics,
 )
@@ -847,17 +848,7 @@ def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None
     agents = _agent_directories(trial_dir)
     if not agents:
         return None
-    documents = []
-    remaining = _MAX_ATIF_BYTES
-    for path in agents:
-        trajectory = path / "trajectory.json"
-        try:
-            size = trajectory.stat().st_size if trajectory.is_file() else 0
-        except OSError:
-            size = 0
-        document = _atif_document(path) if size <= remaining else None
-        remaining -= min(size, remaining)
-        documents.append(document)
+    documents = list(_atif_documents(agents))
     metrics = [trajectory_metrics(document) for document in documents]
     remaining_sessions = _MAX_ATIF_BYTES
     for path, document, measured in zip(agents, documents, metrics, strict=True):
@@ -1199,6 +1190,7 @@ async def ingest_job_result(
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
     model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, Any] | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -1444,6 +1436,8 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
+    if catalog_cache is None:
+        catalog_cache = {}
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -1472,6 +1466,7 @@ async def ingest_job_result(
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
                     _model_catalogs=model_catalogs,
+                    _catalog_cache=catalog_cache,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
@@ -1596,6 +1591,7 @@ async def ingest_trial_result(
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
     _model_catalogs: ModelCatalogService | None = None,
+    _catalog_cache: dict[str, Any] | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
@@ -1806,6 +1802,16 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    if (
+        cost_source is CostMeasurementSource.HARBOR_CONTEXT
+        and evidence.retained_metrics is not None
+        and any(
+            isinstance(trajectory.get("metrics"), Mapping)
+            and atif_number(trajectory["metrics"], "estimated_cost_usd") is not None
+            for trajectory in evidence.retained_metrics.get("trajectories", [])
+        )
+    ):
+        cost, cost_source = None, None
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
         n_input,
         n_output,
@@ -2227,6 +2233,7 @@ async def ingest_trial_result(
             model_info.get("name"),
             retained,
             catalogs=_model_catalogs,
+            catalog_cache=_catalog_cache,
         )
 
     values: dict[str, Any] = {
@@ -2833,7 +2840,9 @@ def _merge_atif_metrics(
     source = CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
     if metrics is None:
         return n_input, n_cache, n_output, cost, source
-    atif_cost = atif_number(metrics, "total_cost_usd")
+    atif_cost = (
+        None if cost_is_estimated(metrics) else atif_number(metrics, "total_cost_usd")
+    )
     if atif_cost is not None and (cost is None or cost == 0):
         cost = atif_cost
         source = CostMeasurementSource.ATIF_FINAL_METRICS

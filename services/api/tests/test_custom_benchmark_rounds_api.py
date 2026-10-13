@@ -633,3 +633,29 @@ async def test_the_community_scope_keeps_the_public_task_clause(session) -> None
     assert "canonical_dataset_tasks" in sql
     assert "run_group" not in sql
     assert "'community'" in sql
+
+
+async def test_mixed_retained_and_legacy_round_does_not_claim_full_usage(
+    client, session, users
+) -> None:
+    """Known estimates include measured siblings without inventing their inventory."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    _, trial = await _trial(session, group, tasks[0])
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_retained_metrics": {
+            "total_trajectories": 8,
+            "observed_trajectories": 8,
+            "estimated_cost_usd": 0.5,
+            "estimated_trajectories": 8,
+        },
+    }
+    await _trial(session, group, tasks[1], cost=0.25)
+    await session.flush()
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+    retained = row["retained_metrics"]
+    assert retained["estimated_cost_usd"] == 0.75
+    assert retained["estimated_trajectories"] == 8
+    assert retained["total_trajectories"] == 8
+    assert retained["missing_trajectory_inventory"] is True

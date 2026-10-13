@@ -3,6 +3,7 @@ import { z } from "zod";
 export const retainedMetricsSchema = z.object({
   total_trajectories: z.number().int().nonnegative(),
   observed_trajectories: z.number().int().nonnegative(),
+  missing_trajectory_inventory: z.boolean().optional(),
   known_prompt_tokens: z.number().nullable().default(null),
   prompt_tokens_covered_trajectories: z.number().int().default(0),
   known_completion_tokens: z.number().nullable().default(null),
@@ -18,15 +19,15 @@ export type RetainedMetrics = z.infer<typeof retainedMetricsSchema>;
 
 /** Label estimates and known subtotals with their original trajectory coverage. */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded"): string {
-  if (cost !== null && (!metrics || metrics.cost_usd_covered_trajectories === metrics.total_trajectories || metrics.estimated_cost_usd === null)) {
+  if (cost !== null && (!metrics || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory))) {
     return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
-    const partial = metrics.estimated_trajectories < metrics.total_trajectories;
-    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""} (${metrics.estimated_trajectories}/${metrics.total_trajectories} trajectories)`;
+    const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
+    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""} (${metrics.estimated_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
   }
   if (metrics?.known_cost_usd != null) {
-    return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial (${metrics.cost_usd_covered_trajectories}/${metrics.total_trajectories} trajectories)`;
+    return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial (${metrics.cost_usd_covered_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
   }
   return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
 }
@@ -36,5 +37,16 @@ export function retainedTokenLabel(total: number | null, metrics: RetainedMetric
   if (total !== null) return total.toLocaleString();
   const known = kind === "prompt" ? metrics?.known_prompt_tokens : metrics?.known_completion_tokens;
   const covered = kind === "prompt" ? metrics?.prompt_tokens_covered_trajectories : metrics?.completion_tokens_covered_trajectories;
-  return known == null ? "—" : `${known.toLocaleString()} · partial (${covered}/${metrics?.total_trajectories} trajectories)`;
+  return known == null ? "—" : `${known.toLocaleString()} · partial (${covered}/${metrics?.total_trajectories} trajectories${metrics?.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+}
+
+/** Sum known run costs while preserving missing usage and estimated provenance. */
+export function retainedRunCostsLabel(runs: readonly { costUsd: number | null; retainedMetrics?: RetainedMetrics | null }[]): string {
+  const values = runs.map((run) => run.costUsd ?? run.retainedMetrics?.estimated_cost_usd ?? run.retainedMetrics?.known_cost_usd);
+  const known = values.filter((value): value is number => value != null);
+  if (!known.length) return "Not recorded";
+  const estimated = runs.some((run) => run.costUsd === null && run.retainedMetrics?.estimated_cost_usd != null);
+  const partial = known.length < runs.length || runs.some((run) => run.retainedMetrics && (run.retainedMetrics.missing_trajectory_inventory || (run.costUsd === null && (run.retainedMetrics.estimated_cost_usd != null ? run.retainedMetrics.estimated_trajectories : run.retainedMetrics.cost_usd_covered_trajectories) < run.retainedMetrics.total_trajectories)));
+  const sum = known.reduce((total, value) => total + value, 0);
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : " recorded"}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
 }

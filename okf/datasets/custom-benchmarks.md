@@ -448,6 +448,8 @@ coverage. Cost estimates prefer frozen job rates, then explicitly current advert
 catalog rates, and remain separate from
 recorded cost and reward-per-dollar metrics; missing steps or prices stay partial.
 The public dataset round reader shares this aggregation with private rounds.
+When a historical sibling has no trajectory inventory, the known estimate remains
+visible with an additional unreported-usage marker; it is never labeled complete.
 
 Tokens (input includes cache, as Harbor reports it), cost
 and runtime are sums over the trials that reported them, shown with a covered count; a

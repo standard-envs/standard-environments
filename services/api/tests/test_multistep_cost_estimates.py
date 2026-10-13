@@ -207,3 +207,68 @@ async def test_missing_completion_usage_does_not_fetch_a_catalog():
         catalogs=object(),
     )
     assert result["estimated_cost_usd"] is None
+
+
+async def test_claude_cache_creation_uses_the_frozen_write_rate():
+    """Harbor includes cache creation in prompt tokens and reports its extra key."""
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=Decimal("0.0005"),
+        cache_creation_input_token_cost=Decimal("0.00125"),
+        catalog_observed_at=None,
+    )
+    summary = _summary()
+    summary["trajectories"][1]["metrics"]["extra"] = {
+        "total_cache_creation_input_tokens": 30,
+    }
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "claude-code", route.model, summary
+    )
+    assert result["estimated_cost_usd"] == pytest.approx(0.6275)
+
+
+def test_harness_estimated_cost_is_separate_from_measured_cost():
+    """The pinned Claude converter labels its fallback total as litellm_estimate."""
+    document = {
+        "final_metrics": {
+            "total_prompt_tokens": 100,
+            "total_completion_tokens": 10,
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        },
+        "steps": [{"source": "agent", "metrics": {"cost_usd": 0.13}}],
+    }
+    summary = summarize_trajectories([document])
+    assert summary["known_cost_usd"] is None
+    assert summary["cost_usd_covered_trajectories"] == 0
+    assert summary["estimated_cost_usd"] == 0.13
+    assert summary["estimated_trajectories"] == 1
+    assert "Harness" in summary["pricing_basis"]
+
+
+def test_mixed_inventory_keeps_measured_siblings_without_complete_coverage():
+    """A legacy sibling has spend but no known trajectory denominator."""
+    estimated = summarize_trajectories([{}], [{}])
+    estimated.update(estimated_cost_usd=0.25, estimated_trajectories=1)
+    result = combine_summaries(
+        [estimated, {"known_cost_usd": 0.5, "missing_trajectory_inventory": True}]
+    )
+    assert result["estimated_cost_usd"] == 0.75
+    assert result["estimated_trajectories"] == 1
+    assert result["total_trajectories"] == 1
+    assert result.get("missing_trajectory_inventory") is True
+
+
+def test_missing_inventory_cannot_promote_a_known_subset_to_complete_metrics():
+    """A complete known subset does not prove the missing execution's token total."""
+    from ge_core.harbor.trajectory_metrics import complete_metrics
+
+    known = summarize_trajectories(
+        [{}], [{"total_prompt_tokens": 100, "total_cost_usd": 0.25}]
+    )
+    result = combine_summaries([known, {"missing_trajectory_inventory": True}])
+    assert complete_metrics(result) == {}

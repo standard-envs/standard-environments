@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import type { Transcript } from "@/contracts";
+
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as hooks from "@/data/hooks";
@@ -19,9 +21,9 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string) {
+function renderPage(trialId: string, transcript?: Transcript) {
   vi.spyOn(hooks, "useWorkspace").mockReturnValue({
-    resources: {},
+    resources: transcript ? { transcript } : {},
     actions: {},
     isLoading: false,
     error: null,
@@ -57,4 +59,21 @@ it("offers no GE analyze on a replay trial, which has no run of its own", async 
   expect(await screen.findByText("No transcript yet")).toBeVisible();
   expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
   expect(api.fetchTrialLinks).not.toHaveBeenCalled();
+});
+
+
+it("shows a retained partial cost without asserting a subscription", async () => {
+  renderPage(TRIAL, {
+    trialId: TRIAL, agent: "codex", model: "openrouter/vendor/model", modelProvider: "openrouter", credentialSource: "byo_api_key", judge: null,
+    status: "complete", startedAt: "2026-10-12T10:00:00Z", durationMs: 1000,
+    costUsd: null, costMeasurementSource: null,
+    tokens: { input: null, cache: null, output: null }, steps: [],
+    retainedMetrics: { total_trajectories: 8, observed_trajectories: 8,
+      estimated_cost_usd: 0.5, estimated_trajectories: 6,
+      known_prompt_tokens: null, prompt_tokens_covered_trajectories: 0,
+      known_completion_tokens: null, completion_tokens_covered_trajectories: 0,
+      known_cost_usd: null, cost_usd_covered_trajectories: 0, pricing_basis: "Frozen catalog token rates" },
+  });
+  expect((await screen.findAllByText("$0.5000 estimated · partial (6/8 trajectories)")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("subscription")).toBeNull();
 });

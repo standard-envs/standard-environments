@@ -74,6 +74,7 @@ from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
+from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
@@ -962,6 +963,7 @@ async def _create_run(
     item: _PlannedTrial,
     principal: Principal,
     model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, ModelCatalog | None] | None = None,
 ) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -977,7 +979,7 @@ async def _create_run(
         )
     )
     await session.flush()
-    await _ingest_run(session, item, model_catalogs)
+    await _ingest_run(session, item, model_catalogs, catalog_cache)
     session.add(
         CliJobImport(
             job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
@@ -1098,6 +1100,7 @@ async def _ingest_run(
     session: AsyncSession,
     item: _PlannedTrial,
     model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, ModelCatalog | None] | None = None,
 ) -> None:
     """Project the retained real-agent trial and repair graded timeout failures."""
     artifact = item.artifact
@@ -1125,6 +1128,7 @@ async def _ingest_run(
         resolve_task_by_digest=False,
         _trial_candidates=[candidate],
         model_catalogs=model_catalogs,
+        catalog_cache=catalog_cache,
         _record_harbor_job_id=False,
         _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
     )
@@ -1509,12 +1513,15 @@ async def apply_cli_run_import(
             if not exists
         ]
         await prelock_trial_identities(session, pending_payloads)
+        catalog_cache: dict[str, ModelCatalog | None] = {}
         for item in planned:
             if not item.run_exists:
-                await _create_run(session, item, principal, model_catalogs)
+                await _create_run(
+                    session, item, principal, model_catalogs, catalog_cache
+                )
                 created_runs += 1
             else:
-                await _ingest_run(session, item, model_catalogs)
+                await _ingest_run(session, item, model_catalogs, catalog_cache)
             artifact_snapshots_attached += int(
                 await _preserve_artifacts(
                     session,

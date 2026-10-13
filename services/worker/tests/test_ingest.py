@@ -1548,3 +1548,117 @@ async def test_a_batch_job_ingests_the_same_rows_from_its_manifests_as_from_disk
     assert from_disk and from_disk == from_manifests
     trial = from_manifests[0]["trial"]  # type: ignore[index]
     assert trial["harbor_payload"]["_ge_evidence_authority"] == "batch_attested"
+
+
+async def test_failed_estimate_catalog_is_attempted_once_per_job(
+    session, users, submission
+) -> None:
+    """An optional timeout cannot repeat for every trial in the same transaction."""
+    from types import SimpleNamespace
+
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    class Catalogs:
+        """Fail the existing catalog read and count provider attempts."""
+
+        providers = {
+            "openrouter": SimpleNamespace(
+                id="openrouter", harbor_model_prefix="openrouter"
+            )
+        }
+
+        def __init__(self):
+            """Start without a provider attempt."""
+            self.calls = 0
+
+        async def catalog(self, provider, *, freshness):
+            """An unreachable provider makes estimates unavailable."""
+            self.calls += 1
+            raise TimeoutError
+
+    catalog = Catalogs()
+    trials = [trial_result(agent_result=None) for _ in range(2)]
+    summary = summarize_trajectories(
+        [{}], [{"total_prompt_tokens": 100, "total_completion_tokens": 10}]
+    )
+    summary["trajectories"] = [
+        {
+            "model_name": "openrouter/vendor/model",
+            "metrics": {"total_prompt_tokens": 100, "total_completion_tokens": 10},
+        }
+    ]
+    candidates = [
+        _TrialCandidate(
+            result=trial,
+            evidence=_TrialEvidence(
+                authority="legacy_unverified", retained_metrics=summary
+            ),
+        )
+        for trial in trials
+    ]
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result(trials),
+        _trial_candidates=candidates,
+        model_catalogs=catalog,
+    )
+    assert catalog.calls == 1
+
+
+@pytest.mark.parametrize("gateway_spend", [None, 1.23])
+async def test_harbor_price_guess_never_becomes_measured_trial_spend(
+    session, users, gateway_spend
+):
+    """An explicit harness estimate remains visible outside the billed-cost columns."""
+    from ge_core.harbor.trajectory_metrics import (
+        summarize_trajectories,
+        trajectory_metrics,
+    )
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.13,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    payload = trial_result(
+        agent_result={
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+            "cost_usd": 0.13,
+        }
+    )
+    summary = summarize_trajectories([document])
+    summary["trajectories"] = [
+        {"model_name": "claude-opus-5", "metrics": trajectory_metrics(document)}
+    ]
+    await ingest_trial_result(
+        session,
+        payload,
+        _evidence=_TrialEvidence(retained_metrics=summary),
+        _gateway_usage=(
+            GatewayUsage(
+                requests=1,
+                prompt_tokens=100,
+                completion_tokens=10,
+                spend_usd=gateway_spend,
+            )
+            if gateway_spend is not None
+            else None
+        ),
+    )
+    trial = await session.get(Trial, payload["id"])
+    assert trial.cost_usd == gateway_spend
+    assert trial.cost_measurement_source == (
+        "model_gateway_snapshot" if gateway_spend is not None else None
+    )
+    assert trial.harbor_payload["_ge_retained_metrics"]["estimated_cost_usd"] == (
+        None if gateway_spend is not None else 0.13
+    )
+    attribution = await session.get(CostAttribution, trial.trial_id)
+    if attribution is not None:
+        assert attribution.cost_usd == gateway_spend
+        assert attribution.cost_measurement_source == trial.cost_measurement_source

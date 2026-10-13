@@ -1036,8 +1036,8 @@ export interface Transcript {
   readonly canAnalyze?: boolean;
   readonly startedAt: string;
   readonly durationMs: number;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly retainedMetrics?: RetainedMetrics | null;
+  /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** 166: set when the platform classified the attempt as failed before
       scoring (for example the agent never reached a model). */
@@ -1117,8 +1117,8 @@ export interface TrialSummary {
   readonly model: string;
   readonly status: TrialStatus;
   readonly score: number | null;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly retainedMetrics?: RetainedMetrics | null;
+  /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** Null while the trial is queued — never an empty string, which parses
       to NaN dates downstream (Devin, PR 101). */

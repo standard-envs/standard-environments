@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 RETAINED_METRICS_KEY = "_ge_retained_metrics"
+ESTIMATED_COST_SOURCES = frozenset({"litellm_estimate"})
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
     ("total_cached_tokens", "cached_tokens"),
@@ -32,12 +33,22 @@ def metric_number(value: object, *, count: bool = False) -> int | float | None:
     return value
 
 
+def cost_is_estimated(metrics: Mapping[str, Any]) -> bool:
+    """Recognize explicit estimate provenance without guessing untagged costs."""
+    extra = metrics.get("extra")
+    source = extra.get("cost_source") if isinstance(extra, Mapping) else None
+    return isinstance(source, str) and source in ESTIMATED_COST_SOURCES
+
+
 def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
     """Prefer sealed totals; otherwise sum per-call metrics only with full coverage."""
     if document is None:
         return {}
     final = document.get("final_metrics")
     metrics = dict(final) if isinstance(final, Mapping) else {}
+    estimated_cost = cost_is_estimated(metrics)
+    if estimated_cost:
+        metrics["estimated_cost_usd"] = metrics.pop("total_cost_usd", None)
     steps = document.get("steps")
     calls = (
         [
@@ -49,6 +60,8 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
         else []
     )
     for total, field in METRIC_FIELDS:
+        if field == "cost_usd" and estimated_cost:
+            continue
         if metric_number(metrics.get(total), count=field != "cost_usd") is not None:
             continue
         values = [
@@ -96,11 +109,26 @@ def summarize_trajectories(
         known = [value for value in measured if value is not None]
         summary[f"known_{field}"] = sum(known) if known else None
         summary[f"{field}_covered_trajectories"] = len(known)
+    if any(metric_number(m.get("estimated_cost_usd")) is not None for m in values):
+        costs = [
+            metric_number(m.get("total_cost_usd"))
+            if metric_number(m.get("total_cost_usd")) is not None
+            else metric_number(m.get("estimated_cost_usd"))
+            for m in values
+        ]
+        summary["estimated_cost_usd"] = sum(v for v in costs if v is not None)
+        summary["estimated_trajectories"] = sum(v is not None for v in costs)
+        summary["pricing_basis"] = (
+            "Harness token price estimate "
+            "(litellm_estimate; price observation not recorded)"
+        )
     return summary
 
 
 def complete_metrics(summary: Mapping[str, Any]) -> dict[str, Any]:
     """Expose a total only when every expected trajectory supplies that metric."""
+    if summary.get("missing_trajectory_inventory"):
+        return {}
     expected = summary.get("total_trajectories", 0)
     return {
         total: summary[f"known_{field}"]
@@ -114,6 +142,8 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
     if not summaries:
         return None
     combined: dict[str, Any] = {}
+    if any(s.get("missing_trajectory_inventory") for s in summaries):
+        combined["missing_trajectory_inventory"] = True
     for field in (
         "total_trajectories",
         "observed_trajectories",
@@ -145,7 +175,7 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None
-    return combined
+    return combined if combined["total_trajectories"] else None
 
 
 def combine_trajectories(
