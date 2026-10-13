@@ -2307,10 +2307,9 @@ and staging use the same bounded UTF-8 JSON encoder off the event loop; ready
 sources that exceed the encoded limit are refused before queueing. Queued sources
 are rechecked once their reports are available.
 
-A public round report's summary remains readable to signed-in viewers, but its
-only `SUMMARY.md`, `recommendations.json` and Markdown under `sections/` are public.
-Execution artifacts (including `run.json`, `metrics.json`, CSV, ledger and raw/facts
-files) are listed and served only to its launcher and admins, including on legacy
+A public round report keeps `SUMMARY.md`, `recommendations.json`, existing
+`results.csv`/`ledger.tsv` and Markdown under `sections/` readable to signed-in viewers. Enriched execution artifacts (`run.json`, `metrics.json`
+and raw/facts files) are listed and served only to its launcher and admins, including on legacy
 `/round-analyses` routes. Comparison launch, staging and saved-report reads
 require that same access to every round source's metrics. Run-group and jobs reports
 retain their existing target permissions; a group owner can still read a report

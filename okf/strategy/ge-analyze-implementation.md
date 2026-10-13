@@ -349,8 +349,9 @@ launch and staging. Round, jobs and comparison source/target aliases are refused
 they cannot evaluate recommendations against their own original executions. Ordinary
 analyses and comparisons remain available without prior-recommendation context.
 
-Public round reports share narrative files only: SUMMARY.md, recommendations.json
-and sections/*.md. Execution artifacts, including run.json and metrics.json, require
+Public round reports retain SUMMARY.md, recommendations.json, sections/*.md and the
+existing results.csv/ledger.tsv views. Enriched execution artifacts, including run.json
+and metrics.json, require
 the launcher or an admin through both listings and direct downloads. Private-target
 permissions are unchanged. Comparison admission and staging use the same off-thread
 bounded encoder for the complete UTF-8 JSON snapshot, including escaping and metadata;

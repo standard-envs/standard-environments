@@ -346,10 +346,13 @@ def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
 
 
 def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) -> bool:
-    """Public narratives stay readable; round execution evidence requires ownership."""
-    narrative = path in ("SUMMARY.md", "recommendations.json") or (
-        path.startswith("sections/") and path.endswith(".md")
-    )
+    """Existing reports stay public; enriched round evidence requires ownership."""
+    narrative = path in (
+        "SUMMARY.md",
+        "recommendations.json",
+        "results.csv",
+        "ledger.tsv",
+    ) or (path.startswith("sections/") and path.endswith(".md"))
     return may_read_analysis_metrics(analysis, principal) or narrative
 
 

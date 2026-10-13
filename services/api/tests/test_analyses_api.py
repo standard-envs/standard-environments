@@ -674,8 +674,6 @@ async def test_public_round_metrics_retain_owner_privacy(
     for path in (
         "metrics.json",
         "run.json",
-        "results.csv",
-        "ledger.tsv",
         "raw/trial.json",
         "facts/trial.md",
         "briefs/trial.md",
@@ -689,6 +687,12 @@ async def test_public_round_metrics_retain_owner_privacy(
         url + "/files/content?path=sections/review/analysis.md", headers=as_user(viewer)
     )
     assert narrative.status_code == 200
+    for path in ("results.csv", "ledger.tsv"):
+        assert path in [entry["path"] for entry in detail.json()["files"]]
+        public_result = await client.get(
+            url + "/files/content", params={"path": path}, headers=as_user(viewer)
+        )
+        assert public_result.status_code == 200
 
 
 async def test_public_round_metrics_cannot_be_synthesized_by_another_viewer(
