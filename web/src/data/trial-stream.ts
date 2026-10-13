@@ -1,3 +1,4 @@
+import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import type { Credential } from "@/contracts";
 import type {
   AtifStep,
@@ -333,6 +334,7 @@ const stepSchema: z.ZodType<AtifStep> = z
 const trajectorySchema: z.ZodType<AtifTrajectory> = z
   .object({
     schema_version: z.string().min(1),
+    extra: unknownRecord.nullable().optional(),
     session_id: nullableString,
     agent: z
       .object({
@@ -1115,8 +1117,10 @@ export async function fetchRecordedTrajectory(
   trialId: string,
 ): Promise<RecordedTrajectory | null> {
   const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`);
+  const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);
+  const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;
   const embedded = embeddedTrajectory(detail);
-  if (embedded) return { kind: "trajectory", trajectory: await refolded(trialId, embedded) };
+  if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded)) };
   const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json");
   if (artifact === null) return null;
   if (artifact.truncated) {
@@ -1126,13 +1130,13 @@ export async function fetchRecordedTrajectory(
     const projected = await fetchProjectedTranscript(trialId).catch(
       () => null, // the optional projection never blocks the download/tail fallback
     );
-    if (projected) return { kind: "trajectory", trajectory: projected };
+    if (projected) return { kind: "trajectory", trajectory: withMetrics(projected) };
   }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
       const full = await fetchTrialTraceDownload(trialId, "agent/trajectory.json");
       const trajectory = parseRecordedTrajectoryText(await full.blob.text());
-      if (trajectory) return { kind: "trajectory", trajectory };
+      if (trajectory) return { kind: "trajectory", trajectory: withMetrics(trajectory) };
     } catch {
       // The retained tail still explains that evidence exists when download fails.
     }
@@ -1143,7 +1147,7 @@ export async function fetchRecordedTrajectory(
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
   return trajectory
-    ? { kind: "trajectory", trajectory: await refolded(trialId, trajectory) }
+    ? { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, trajectory)) }
     : null;
 }
 

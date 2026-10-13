@@ -46,7 +46,7 @@ import stat
 import tarfile
 import zlib
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath
@@ -70,6 +70,7 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
+from ge_core.harbor.trajectory_metrics import combine_trajectories
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
@@ -635,17 +636,45 @@ def trial_present(resolved: ResolvedTrialArtifacts) -> bool:
     return any(path.startswith(prefix) for path in resolved.tree.entries)
 
 
+def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    """Enumerate expected step agents in the local or stored tree."""
+    names: set[str] = set()
+    if resolved.tree is not None:
+        prefix = f"{resolved.trial_dir.as_posix()}/steps/"
+        names = {
+            path[len(prefix) :].split("/")[0]
+            for path in resolved.tree.entries
+            if path.startswith(prefix)
+        }
+    else:
+        with suppress(OSError):
+            names = {
+                path.name
+                for path in (Path(resolved.trial_dir) / "steps").iterdir()
+                if path.is_dir() and not path.is_symlink()
+            }
+    if len(names) > 1_000:
+        return []
+    directories = (
+        [f"steps/{name}/agent" for name in sorted(names)] if names else ["agent"]
+    )
+    return [
+        _Entry(
+            name=f"{directory}/trajectory.json",
+            kind="agent-trajectory",
+            root=resolved.trial_dir,
+            segments=tuple(directory.split("/")),
+            filename="trajectory.json",
+            tree=resolved.tree,
+        )
+        for directory in directories
+    ]
+
+
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     """Every name this module will resolve, for this trial. Nothing else."""
     entries = [
-        _Entry(
-            name="agent/trajectory.json",
-            kind="agent-trajectory",
-            root=resolved.trial_dir,
-            segments=("agent",),
-            filename="trajectory.json",
-            tree=resolved.tree,
-        ),
+        *_agent_trajectory_entries(resolved),
         _Entry(
             name="harbor.log",
             kind="harbor-log",
@@ -713,17 +742,19 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         ]
     )
     if _AGENT_NAME.fullmatch(resolved.agent_name):
-        entries.insert(
-            0,
-            _Entry(
-                name=f"agent/{resolved.agent_name}.txt",
-                kind="agent-transcript",
-                root=resolved.trial_dir,
-                segments=("agent",),
-                filename=f"{resolved.agent_name}.txt",
-                tree=resolved.tree,
-            ),
-        )
+        for trajectory in _agent_trajectory_entries(resolved):
+            filename = agent_log_name(resolved.agent_name)
+            entries.insert(
+                0,
+                _Entry(
+                    name="/".join((*trajectory.segments, filename)),
+                    kind="agent-transcript",
+                    root=resolved.trial_dir,
+                    segments=trajectory.segments,
+                    filename=filename,
+                    tree=resolved.tree,
+                ),
+            )
     return entries
 
 
@@ -1135,6 +1166,25 @@ def read_artifact(
     safety checks" identically -- the client's remedy is the same in all three
     and distinguishing them would report on the operator's filesystem.
     """
+    if name == "agent/trajectory.json" and any(
+        entry.segments != ("agent",) for entry in _agent_trajectory_entries(resolved)
+    ):
+        document = read_sealed_trajectory(resolved)
+        if document is None:
+            return None
+        text = scrub(json.dumps(document, ensure_ascii=False))
+        size = len(text.encode("utf-8"))
+        if max_bytes is not None and size > max_bytes:
+            return None
+        return TrialArtifactContent(
+            name=name,
+            kind="agent-trajectory",
+            media_type="application/json",
+            size_bytes=size,
+            modified_at=None,
+            truncated=size > MAX_ARTIFACT_BYTES,
+            text=text if size <= MAX_ARTIFACT_BYTES else text[-MAX_ARTIFACT_BYTES:],
+        )
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
@@ -1285,21 +1335,38 @@ def read_sealed_trajectory(
 ) -> dict[str, Any] | None:
     """The trial's final document, unscrubbed: the stored `.ge-live` trajectory for
     *stream_ref*, else `agent/trajectory.json`; None when absent. Blocking."""
-    if resolved.tree is None:
+    entries = _agent_trajectory_entries(resolved)
+    if (
+        len(entries) == 1
+        and entries[0].segments == ("agent",)
+        and resolved.tree is None
+    ):
         return read_trajectory_source(Path(resolved.trial_dir))
     raw = read_live_control(resolved, "trajectory.json") if stream_ref else None
     if raw is not None and stream_ref is not None:
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return authoritative
-    opened = _open_entry(_trajectory_entry(resolved.trial_dir, resolved.tree))
-    if not isinstance(opened, _StoredFile) or opened.size > MAX_AUTHORITATIVE_BYTES:
-        return None
-    try:
-        value = json.loads(opened.read_exact())
-    except (ValueError, RecursionError):  # CorruptObject is a ValueError
-        return None
-    return value if isinstance(value, dict) else None
+    documents = []
+    remaining = MAX_AUTHORITATIVE_BYTES
+    for entry in entries:
+        opened = _open_entry(entry)
+        value = None
+        if opened is not None:
+            with opened:
+                if opened.size > remaining:
+                    return None
+                remaining -= opened.size
+                try:
+                    payload = opened.read_exact()
+                    parsed = json.loads(payload) if payload is not None else None
+                    value = parsed if isinstance(parsed, dict) else None
+                except (OSError, ValueError, RecursionError):
+                    pass
+        documents.append(("/".join(entry.segments[:-1]) or "root", value))
+    if len(documents) == 1 and entries[0].segments == ("agent",):
+        return documents[0][1]
+    return combine_trajectories(documents)
 
 
 def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
@@ -1424,6 +1491,19 @@ def open_artifact_download(
     No 4 MiB tail cap here -- that bound exists so one JSON response stays
     small, and the whole point of a download is the part it cuts off.
     """
+    if name == "agent/trajectory.json" and any(
+        entry.segments != ("agent",) for entry in _agent_trajectory_entries(resolved)
+    ):
+        document = read_sealed_trajectory(resolved)
+        if document is None:
+            return None
+        return ArtifactDownload(
+            name=name,
+            kind="agent-trajectory",
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, name),
+            chunks=iter((scrub(json.dumps(document, ensure_ascii=False)),)),
+        )
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None

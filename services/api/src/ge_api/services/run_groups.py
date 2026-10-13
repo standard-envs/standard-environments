@@ -77,6 +77,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
+from ge_api.services.retained_metrics import retained_metrics_read
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
@@ -118,6 +119,7 @@ from ge_core.harbor.provider_support import (
     harness_takes_compaction,
 )
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY, combine_summaries
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
@@ -220,6 +222,8 @@ class RetainedJobProjection:
     started_at: datetime | None
     finished_at: datetime | None
     harbor_evals: object
+    retained_metrics: dict[str, Any] | None = None
+    source_agent_job_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1762,12 +1766,15 @@ async def _run_group_reads(
             lineage_jobs.c.task_id,
             lineage_jobs.c.job_id,
             Job.cost_usd,
+            JobSubmission.source_agent_job_id,
+            Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
         .outerjoin(
             metric_jobs,
             sa.and_(
@@ -1954,6 +1961,8 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
+            retained_metrics=row.retained_metrics,
+            source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
@@ -2011,7 +2020,16 @@ async def _run_group_reads(
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
-            cost_usd=_cost_usd(jobs_by_group[group.group_id]),
+            cost_usd=_cost_usd(_agent_metric_jobs(jobs_by_group[group.group_id])),
+            retained_metrics=retained_metrics_read(
+                combine_summaries(
+                    [
+                        job.retained_metrics
+                        for job in _agent_metric_jobs(jobs_by_group[group.group_id])
+                        if job.retained_metrics is not None
+                    ]
+                )
+            ),
             harbor_aggregates=(
                 _harbor_aggregates(metric_jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
@@ -2059,6 +2077,23 @@ def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
     started = [row.started_at for row in jobs if row.started_at is not None]
     finished = [row.finished_at for row in jobs if row.finished_at is not None]
     return (max(finished) - min(started)).total_seconds()
+
+
+def _agent_metric_jobs(
+    jobs: list[RetainedJobProjection],
+) -> list[RetainedJobProjection]:
+    """A grader-only retry shares its original agent's cost and usage once."""
+    by_agent: dict[UUID, RetainedJobProjection] = {}
+    for row in jobs:
+        source = row.source_agent_job_id or row.job_id
+        previous = by_agent.get(source)
+        if (
+            previous is None
+            or (row.retained_metrics is not None and previous.retained_metrics is None)
+            or (previous.cost_usd is None and row.cost_usd is not None)
+        ):
+            by_agent[source] = row
+    return list(by_agent.values())
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:

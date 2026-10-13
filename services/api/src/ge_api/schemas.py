@@ -1377,6 +1377,24 @@ class RunGroupStockoutRead(BaseModel):
     last_seen_at: datetime
 
 
+class RetainedMetricsRead(BaseModel):
+    """Known agent usage and price estimates, with expected trajectory coverage."""
+
+    total_trajectories: int = Field(ge=0)
+    observed_trajectories: int = Field(ge=0)
+    known_prompt_tokens: int | None = None
+    prompt_tokens_covered_trajectories: int = 0
+    known_cached_tokens: int | None = None
+    cached_tokens_covered_trajectories: int = 0
+    known_completion_tokens: int | None = None
+    completion_tokens_covered_trajectories: int = 0
+    known_cost_usd: float | None = None
+    cost_usd_covered_trajectories: int = 0
+    estimated_cost_usd: float | None = None
+    estimated_trajectories: int = 0
+    pricing_basis: str | None = None
+
+
 class RunGroupRead(BaseModel):
     #: A user-set cap on concurrent trials for a subscription-routed run
     #: (429); the launcher composes "N of M running - capped at N" from this
@@ -1409,6 +1427,7 @@ class RunGroupRead(BaseModel):
     progress: RunGroupProgressRead
     attempts: RunGroupAttemptsRead
     elapsed_seconds: float | None
+    retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
@@ -2296,6 +2315,7 @@ class TrialRead(ORMModel):
     n_input_tokens: int | None
     n_cache_tokens: int | None
     n_output_tokens: int | None
+    retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None
     cost_measurement_source: CostMeasurementSource | None
     submitted_by: str | None
@@ -3363,6 +3383,7 @@ class DatasetLeaderboardRow(BaseModel):
     score: float
     completed_at: datetime
     task_count: int = Field(ge=1)
+    retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
     cost_covered_tasks: int = Field(ge=0)
     runtime_seconds: float | None = None
@@ -3399,6 +3420,7 @@ class CustomBenchmarkRoundRead(BaseModel):
     full_marks_tasks: int = Field(
         ge=0, description="Tasks whose reward is 1.0 or more."
     )
+    retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
     cost_covered_tasks: int = Field(ge=0)
     cost_per_full_marks_task: float | None = None
@@ -3634,6 +3656,7 @@ class RunRead(BaseModel):
 
     estimated_usd: float | None = None
     #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.
+    retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
     n_total_trials: int | None = None
     n_completed_trials: int | None = None

@@ -68,6 +68,7 @@ from ge_core.harbor.attempt_outcome import (
     scored_agent_timeout,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
@@ -945,6 +946,11 @@ async def _set_one_trial_stats(
     job.n_cache_tokens = trial.n_cache_tokens
     job.n_output_tokens = trial.n_output_tokens
     job.cost_usd = trial.cost_usd
+    if trial.retained_metrics is not None:
+        job.harbor_payload = {
+            **job.harbor_payload,
+            RETAINED_METRICS_KEY: trial.retained_metrics,
+        }
     job.started_at = trial.started_at
     job.finished_at = trial.finished_at
     job.updated_at = trial.finished_at
@@ -1056,6 +1062,9 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
         agent_model_calls=None
         if role == "analysis"
         else candidate.evidence.agent_model_calls,
+        retained_metrics=None
+        if role == "analysis"
+        else candidate.evidence.retained_metrics,
         atif_final_metrics=None
         if role == "analysis"
         else candidate.evidence.atif_final_metrics,

@@ -142,6 +142,8 @@ def _is_read_evidence_path(relative: Path) -> bool:
         return False
     if len(parts) <= 2:
         return True
+    if parts[2] == "agent":
+        return len(parts) == 3 or (len(parts) == 4 and parts[3] == "trajectory.json")
     if parts[2] != "verifier":
         return False
     return len(parts) == 3 or (

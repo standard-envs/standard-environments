@@ -1399,3 +1399,14 @@ Harbor analysis history pages return attempt metadata and report availability wi
 An explicit matching Harbor analysis target reuses the caller's active attempt with its still-runnable retained key, even when the source trial used another harness. Omitted-credential comparisons still reject a different currently runnable key after revocation, and never borrow another caller's retained key. Empty requests continue to reuse active work without new admission.
 
 A successful readiness refresh invalidates a selected analysis credential absent from its runnable options and uses the current preselection instead; fetch failures preserve the previous successful choices. Snapshot scrubbing, wrapper assembly, and hashing run off the worker event loop on both lanes; cancellation waits for that bounded build before temporary staging is removed.
+
+
+## Retained multi-step playback and usage (2026-10-12)
+
+The artifact catalog exposes each retained step's agent trajectory and transcript
+for local and stored trees. The conventional `agent/trajectory.json` read/download
+can project combined playback of the step documents; each step retains its source
+trajectory name and original step ID, and tool-call/result IDs are scoped to that
+trajectory. Parallel trajectory boundaries do not create synthetic pause durations.
+This projection counts expected missing trajectories in its usage coverage and
+preserves the original per-step artifacts. It changes no outcome or validity gate.

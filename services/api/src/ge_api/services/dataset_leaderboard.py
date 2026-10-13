@@ -33,6 +33,10 @@ from ge_api.schemas import (
     DatasetLeaderboardRow,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.retained_metrics import (
+    retained_metric_columns,
+    retained_metrics_from_row,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
 from ge_api.services.trial_policy import (
@@ -46,6 +50,7 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -490,6 +495,7 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             numbered.c.is_outdated,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
+            Trial.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
             Trial.n_input_tokens.label("n_input_tokens"),
             Trial.n_cache_tokens.label("n_cache_tokens"),
             Trial.n_output_tokens.label("n_output_tokens"),
@@ -531,6 +537,7 @@ def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
         sa.func.avg(eligible.c.reward).label("score"),
         sa.func.max(eligible.c.finished_at).label("completed_at"),
         sa.func.count().label("covered_tasks"),
+        *retained_metric_columns(eligible),
         sa.func.sum(eligible.c.cost_usd).label("cost_usd"),
         sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
         sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
@@ -905,6 +912,7 @@ async def dataset_leaderboard(
                 score=float(row["score"]),
                 completed_at=row["completed_at"],
                 task_count=task_count,
+                retained_metrics=retained_metrics_from_row(row),
                 cost_usd=(
                     float(row["cost_usd"]) if row["cost_covered_tasks"] else None
                 ),

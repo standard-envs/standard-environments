@@ -4264,3 +4264,15 @@ describe("usePickerRoster", () => {
     }
   });
 });
+
+it("preserves recorded partial usage when terminal playback replaces the transcript", async () => {
+  const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  const retainedMetrics = { total_trajectories: 8, observed_trajectories: 8, known_prompt_tokens: 600, prompt_tokens_covered_trajectories: 6, known_completion_tokens: 60, completion_tokens_covered_trajectories: 6, known_cost_usd: null, cost_usd_covered_trajectories: 0, estimated_cost_usd: 0.5, estimated_trajectories: 6, pricing_basis: "Frozen catalog token rates" };
+  vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, costUsd: null, retainedMetrics });
+  vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+    await onEvent({ type: "complete", data: { state: "complete", trial_id: trialId, trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "recorded playback" }] } } });
+  });
+  const { Wrapper } = wrapper();
+  const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+  await waitFor(() => expect(mounted.result.current.resources.transcript?.retainedMetrics).toEqual(retainedMetrics));
+});

@@ -1,3 +1,4 @@
+import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
  *
@@ -220,6 +221,7 @@ export const trialWireSchema = z.object({
     .default(null),
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
+  retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nonnegative().nullable(),
   n_input_tokens: z.number().int().nonnegative().nullable().default(null),
   n_cache_tokens: z.number().int().nonnegative().nullable().default(null),
@@ -1448,6 +1450,7 @@ export async function fetchTranscript(
     canAnalyze: trial.can_analyze,
     startedAt,
     durationMs: Math.max(0, finished - started),
+    retainedMetrics: trial.retained_metrics,
     costUsd: trial.cost_usd,
     costMeasurementSource: trial.cost_measurement_source,
     tokens: {

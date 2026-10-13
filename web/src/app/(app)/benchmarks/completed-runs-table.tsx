@@ -1,3 +1,4 @@
+import { retainedCostLabel } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import type {
@@ -98,15 +99,11 @@ export function runHarnessLabel(run: Run): string {
   ) ?? "—";
 }
 
-/** Every reasoning effort the run's configurations and config name, each once. */
+/** Prefer retained efforts; use evaluated configuration when no effort was recorded. */
 export function runReasoningLabel(run: Run): string {
-  const efforts = [
-    ...(run.evaluationConfigurations ?? []).map((configuration) =>
-      effortLabel(configuration.reasoningEffort, run),
-    ),
-    ...(run.reasoningEfforts ?? []).map((value) => effortLabel(value, run)),
-  ];
-  return [...new Set(efforts)].join(" + ") || "—";
+  const retained = run.reasoningEfforts ?? [];
+  const efforts = retained.length > 0 ? retained : (run.evaluationConfigurations ?? []).map((configuration) => configuration.reasoningEffort);
+  return [...new Set(efforts.map((value) => effortLabel(value, run)))].join(" + ") || "—";
 }
 
 /** "continuation", or which harnesses asked for it and could not (single-turn). */
@@ -226,7 +223,7 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2">
-                  {run.costUsd === null ? "Not recorded" : `$${run.costUsd.toFixed(2)}`}
+                  <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics)}</span>
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap gap-2">

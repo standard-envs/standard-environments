@@ -1421,11 +1421,23 @@ Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
 projection. Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
-A multi-step ATIF cost is summed only when every agent step supplies a valid
-dollar total. Missing job cost can fall back to retained trial costs only when
-the expected trial count is complete and every trial has a cost. The table
-labels missing cost `Not recorded`; it does not price historical tokens using
-today's catalog or treat a missing measurement as free usage.
+Multi-step usage includes every expected step directory, preferring step trajectories
+when a root summary also exists. Complete totals require every step to report the
+field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
+or the last cumulative Codex session usage can fill missing sealed totals without
+adding the overlapping sources or charging reasoning tokens again. Split Batch
+jobs read the source agent phase, never the grader's trajectory.
+
+A separate cost estimate rates known usage against the model's frozen JobModelTarget
+or JobGatewayRoute prices in the database. It preserves recorded costs and cache
+rates, matches canonical model identity, and names the catalog observation time.
+Missing usage or pricing reduces coverage. Context pricing tiers and non-token
+fees are excluded and stated in the pricing basis; an estimate is never written
+as measured cost or billed spend. Run, trial, private/public round and run-group
+projections carry the same usage coverage and separate estimate. Grader-only
+retries count the original agent execution once. Historical rows require retained
+artifact re-ingestion to gain this projection; rendering never fetches today's
+catalog or turns missing cost into zero.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count

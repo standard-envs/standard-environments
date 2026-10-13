@@ -723,3 +723,16 @@ describe("unkeyed observations", () => {
     expect(run.steps[0].looseResults).toEqual(["orphan output"]);
   });
 });
+
+it("keeps usage coverage and parallel trajectory boundaries in combined playback", () => {
+  const derived = deriveRun({ schema_version: "ATIF-v1.7", agent: { name: "codex" }, extra: { _ge_retained_metrics: { total_trajectories: 2, observed_trajectories: 2, known_prompt_tokens: 10, prompt_tokens_covered_trajectories: 1 } }, final_metrics: null, steps: [
+    { step_id: 1, source: "agent", timestamp: "2026-10-12T12:00:00Z", extra: { trajectory_name: "first" }, metrics: { cost_usd: 0.1 } },
+    { step_id: 2, source: "agent", timestamp: "2026-10-12T12:05:00Z", extra: { trajectory_name: "second" } },
+  ] });
+  expect(derived.summary.promptTokens).toBeNull();
+  expect(derived.summary.costUsd).toBeNull();
+  expect(derived.summary.retainedMetrics?.prompt_tokens_covered_trajectories).toBe(1);
+  expect(derived.steps[0]?.durationMs).toBeNull();
+  expect(derived.steps[1]?.gapBeforeMs).toBeNull();
+  expect(derived.steps[1]?.isStall).toBe(false);
+});

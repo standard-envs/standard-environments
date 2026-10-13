@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
+
 import Link from "next/link";
 
 import {
@@ -39,11 +41,6 @@ const HEADINGS = [
 /** A share as a whole percent, e.g. 0.333 -> "33%". */
 function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
-}
-
-/** A token count with thousands separators, or a dash when no trial reported it. */
-function tokens(count: number | null): string {
-  return count === null ? "—" : count.toLocaleString();
 }
 
 /** The cells' coverage note: how many of the round's tasks reported the value. */
@@ -189,14 +186,14 @@ function RoundRow({
       </td>
       <td className="px-2 py-2">{round.attemptCount}</td>
       <td className="px-2 py-2" title={`${coverage(round.tokenCoveredTasks, round.coveredTasks)} tasks reported tokens; includes cache`}>
-        {tokens(round.inputTokens)}
+        {retainedTokenLabel(round.inputTokens, round.retainedMetrics, "prompt")}
       </td>
       <td className="px-2 py-2">
         {round.cacheRatio === null ? "—" : percent(round.cacheRatio)}
       </td>
-      <td className="px-2 py-2">{tokens(round.outputTokens)}</td>
-      <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
-        {round.costUsd === null ? "—" : `$${round.costUsd.toFixed(2)}`} · {costCoverage}
+      <td className="px-2 py-2">{retainedTokenLabel(round.outputTokens, round.retainedMetrics, "completion")}</td>
+      <td className="px-2 py-2" title={round.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
+        {retainedCostLabel(round.costUsd, round.retainedMetrics, "—")} · {costCoverage}
       </td>
       <td className="px-2 py-2">
         {round.costPerFullMarksTask === null ? "—" : `$${round.costPerFullMarksTask.toFixed(2)}`}

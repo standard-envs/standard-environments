@@ -1,12 +1,14 @@
 "use client";
 
+import { retainedCostLabel } from "@/lib/retained-metrics";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
-import { cn, formatDuration, formatUsd } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
@@ -327,6 +329,9 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             <span>{formatWall(transcript.durationMs)}</span>
           </>
         ) : null}
+        {transcript.retainedMetrics && transcript.retainedMetrics.prompt_tokens_covered_trajectories < transcript.retainedMetrics.total_trajectories ? (
+          <span className="text-faint">{transcript.retainedMetrics.known_prompt_tokens?.toLocaleString() ?? "—"} input · partial ({transcript.retainedMetrics.prompt_tokens_covered_trajectories}/{transcript.retainedMetrics.total_trajectories} trajectories)</span>
+        ) : null}
         {Object.entries(transcript.tokens).map(([label, value]) => {
           const display = formatTokens(value, label);
           return display ? (
@@ -336,11 +341,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           ) : null;
         })}
         <Sep />
-        {transcript.costUsd === null ? (
-          <span>cost not retained</span>
-        ) : (
-          <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
-        )}
+        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}{running && transcript.costUsd !== null ? " estimated" : ""}</span>
         {transcript.costMeasurementSource ? (
           <span className="text-faint">
             {COST_SOURCE_LABEL[transcript.costMeasurementSource]}

@@ -91,3 +91,217 @@ async def test_ingest_retains_only_collected_reasoning(session, users):
     )
     trial = await session.get(Trial, trial_id)
     assert trial.harbor_payload["_ge_reasoning_efforts"] == ["high"]
+
+
+def test_step_trajectories_override_a_stale_root_summary(tmp_path):
+    """A root aggregate cannot hide the other retained agent trajectories."""
+    _write(
+        tmp_path / "agent/trajectory.json", {"final_metrics": {"total_cost_usd": 1.0}}
+    )
+    for name in ("first", "second"):
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {"final_metrics": {"total_cost_usd": 1.0}},
+        )
+    assert results.collect_atif_final_metrics(tmp_path) == {"total_cost_usd": 2.0}
+
+
+def test_harbor_partial_step_usage_is_not_a_complete_total():
+    """One step reporting usage never turns an unknown sibling into zero."""
+    payload = {
+        "step_results": [
+            {"agent_result": {"n_input_tokens": 10, "cost_usd": 0.2}},
+            {"agent_result": None},
+        ]
+    }
+    assert results._token_cost_totals(payload) == (None, None, None, None)
+
+
+def test_missing_agent_directory_counts_as_expected_trajectory(tmp_path):
+    """Missing the entire agent folder reduces coverage just like missing metrics."""
+    _write(
+        tmp_path / "steps/first/agent/trajectory.json",
+        {"final_metrics": {"total_prompt_tokens": 10}},
+    )
+    (tmp_path / "steps/second/verifier").mkdir(parents=True)
+    summary = results.collect_retained_agent_metrics(tmp_path)
+    assert summary["total_trajectories"] == 2
+    assert summary["observed_trajectories"] == 1
+    assert summary["known_prompt_tokens"] == 10
+    assert summary["prompt_tokens_covered_trajectories"] == 1
+    assert results.collect_atif_final_metrics(tmp_path) is None
+
+
+def test_codex_session_uses_last_cumulative_usage_once(tmp_path):
+    """Repeated usage events are cumulative; reasoning is already in output tokens."""
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "codex"}, "final_metrics": None},
+    )
+    events = [
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": value,
+                        "cached_input_tokens": 0,
+                        "output_tokens": 7,
+                        "reasoning_output_tokens": 5,
+                    }
+                },
+            },
+        }
+        for value in (10, 20, 20)
+    ]
+    path = tmp_path / "agent/sessions/run.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("\n".join(json.dumps(event) for event in events))
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_prompt_tokens": 20,
+        "total_cached_tokens": 0,
+        "total_completion_tokens": 7,
+    }
+
+
+def test_per_call_usage_fills_null_final_metrics_without_summing_both(tmp_path):
+    """Sealed totals take precedence over an overlapping per-call breakdown."""
+    payload = {
+        "final_metrics": {"total_prompt_tokens": 30},
+        "steps": [
+            {
+                "source": "agent",
+                "metrics": {"prompt_tokens": 10, "completion_tokens": 3},
+            },
+            {
+                "source": "agent",
+                "metrics": {"prompt_tokens": 10, "completion_tokens": 4},
+            },
+        ],
+    }
+    _write(tmp_path / "agent/trajectory.json", payload)
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_prompt_tokens": 30,
+        "total_completion_tokens": 7,
+    }
+
+
+async def test_split_regrade_metrics_come_from_agent_execution(session, users):
+    """Grader context and gateway counters cannot replace source agent usage."""
+    from uuid import uuid4
+
+    from test_transcript_projection_rows import _result
+
+    from ge_api.db.tables import Trial
+    from ge_core.models.trial import CostMeasurementSource
+
+    trial_id = uuid4()
+    payload = _result(trial_id)
+    payload["agent_result"] = {
+        "n_input_tokens": 900,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 900,
+        "cost_usd": 9.0,
+    }
+    source = {
+        **payload,
+        "agent_result": {
+            "n_input_tokens": 100,
+            "n_cache_tokens": 10,
+            "n_output_tokens": 20,
+            "cost_usd": 0.5,
+        },
+    }
+    await results.ingest_trial_result(
+        session,
+        payload,
+        submitted_by="dev-admin",
+        _evidence=results._TrialEvidence(
+            authority="host_attested", agent_record=source
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert (
+        trial.n_input_tokens,
+        trial.n_cache_tokens,
+        trial.n_output_tokens,
+        trial.cost_usd,
+    ) == (100, 10, 20, 0.5)
+    assert trial.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+
+
+def test_resumed_codex_session_snapshots_are_not_added_twice(tmp_path):
+    """Copied rollouts of a resumed session describe one cumulative total."""
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "codex"}, "final_metrics": None},
+    )
+    for name, tokens in [("first", 10), ("second", 20)]:
+        events = [
+            {"type": "session_meta", "payload": {"id": "same-session"}},
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {
+                            "input_tokens": tokens,
+                            "output_tokens": 3,
+                        }
+                    },
+                },
+            },
+        ]
+        path = tmp_path / "agent/sessions" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(event) for event in events))
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_prompt_tokens": 20,
+        "total_completion_tokens": 3,
+    }
+
+
+async def test_partial_retained_usage_is_exposed_without_a_complete_trial_total(
+    session, users
+):
+    """An eight-step trial reports the known six-step subtotal with its coverage."""
+    from uuid import uuid4
+
+    from test_transcript_projection_rows import _result
+
+    from ge_api.db.tables import Trial
+    from ge_api.schemas import TrialRead
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    trial_id = uuid4()
+    payload = _result(trial_id)
+    context = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+        "cost_usd": 0,
+    }
+    payload.update(
+        agent_result=None, step_results=[{"agent_result": context} for _ in range(8)]
+    )
+    metrics = [
+        {"total_prompt_tokens": 100, "total_completion_tokens": 10} for _ in range(6)
+    ] + [{}, {}]
+    retained = summarize_trajectories([{} for _ in range(8)], metrics)
+    await results.ingest_trial_result(
+        session,
+        payload,
+        submitted_by="dev-admin",
+        _evidence=results._TrialEvidence(
+            authority="host_attested", retained_metrics=retained
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    read = TrialRead.model_validate(trial)
+    assert read.cost_usd is None
+    assert read.n_input_tokens is None
+    assert read.n_output_tokens is None
+    assert read.retained_metrics.total_trajectories == 8
+    assert read.retained_metrics.prompt_tokens_covered_trajectories == 6
+    assert read.retained_metrics.known_prompt_tokens == 600

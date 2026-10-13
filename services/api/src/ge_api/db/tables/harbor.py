@@ -40,6 +40,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
@@ -286,6 +287,11 @@ class Trial(Base):
         JSONB, nullable=False, default=dict
     )
     ingested_at: Mapped[datetime] = created_at()
+
+    @property
+    def retained_metrics(self) -> dict[str, Any] | None:
+        """Retained usage coverage, absent when no projection was ingested."""
+        return self.harbor_payload.get(RETAINED_METRICS_KEY)
 
 
 class TrialAnalysis(Base):
