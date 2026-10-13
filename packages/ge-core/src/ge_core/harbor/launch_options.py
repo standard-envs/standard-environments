@@ -112,7 +112,8 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "workflow_package",
         }
     ),
-    denied_prefixes=("continue_",),
+    # `dangerously_*` disables an agent safeguard (codex hook trust in 0.24).
+    denied_prefixes=("continue_", "dangerously_"),
 )
 
 

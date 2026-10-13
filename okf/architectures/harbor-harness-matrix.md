@@ -370,7 +370,12 @@ GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `bbc54537`
   extra keys) instead of `__init__` parameters. `launch_options` reads its fields
   next to `CLI_FLAGS` / `ENV_VARS`, and harness-release digests and hermes'
   `agent_settings` are looked up there. Built-in agents now refuse an unknown kwarg,
-  and Harbor no longer defaults reasoning effort to `high`.
+  and Harbor no longer defaults reasoning effort to `high`. Newly user-facing at
+  0.24: claude-code `thinking_display`, goose `context_limit`, `max_tokens` and
+  `reasoning_effort`, hermes `max_turns`, pi `thinking` up to `max`, and the new
+  agents' step caps and effort. `LAUNCH_OPTION_POLICY` denies the `dangerously_`
+  prefix, so codex's new `dangerously_bypass_hook_trust` (hooks run without trust)
+  stays hidden as it was at 0.22.
 - claude-code's `reasoning_effort` no longer offers `ultracode` (upstream #3073):
   Claude Code never accepted it. Older runs recorded with it show no effort label.
 - Four new upstream agents have provider rows and live profiles: code-puppy

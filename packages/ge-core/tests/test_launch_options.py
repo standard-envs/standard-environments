@@ -242,3 +242,10 @@ def test_gateway_effort_is_admitted_against_provider_and_harness() -> None:
                 catalog_choices={"efforts": efforts},
                 gateway_provider=provider,
             )
+
+
+def test_a_dangerously_named_option_is_never_user_facing() -> None:
+    """codex's `dangerously_bypass_hook_trust`, new in 0.24, stays hidden."""
+    names = {option.name for option in user_facing_launch_options("codex")}
+
+    assert "dangerously_bypass_hook_trust" not in names
