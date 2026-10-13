@@ -306,7 +306,8 @@ analysis launches do not take a comparison slot. Authentication itself can open 
 so it remains inside the bound; a 401 releases its slot without entering launch.
 
 Criterion charts group recorded dimension/criterion IDs and keep display names
-separate. Both indexed and saved projections carry those identities; old scores
+separate. Since Harbor 0.24, `ra_metrics.criterion_scores` walks RewardKit 0.2's
+`kind: group` components and keeps each criterion under its dimension. Both indexed and saved projections carry those identities; old scores
 without them remain readable but are excluded from aggregation with an availability
 count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
 so uploaded reports cannot replace its master or enable unsupported comparisons.

@@ -30,6 +30,7 @@ OPAQUE = {
     "eve",
     "langgraph",
     "rovodev-cli",
+    "strands",
 }
 OFFERED = sorted(
     {name.value for name in AgentFactory._AGENT_MAP}

@@ -56,7 +56,7 @@ checks that `HEAD` is the pinned commit, builds both wheels with
 
 ```json
 {"schema_version": 1, "url": "<fork>", "commit": "<pin>",
- "wheels": [{"filename": "harbor-0.22.0-py3-none-any.whl", "digest": "sha256:<hex>"}, …]}
+ "wheels": [{"filename": "harbor-0.24.0-py3-none-any.whl", "digest": "sha256:<hex>"}, …]}
 ```
 
 Both image builders call it: `build_batch_runner_image.stage()` for the
@@ -125,7 +125,9 @@ To change the pin:
    `agent_settings` mapping and merge it into the settings file their agent reads),
    and the 2026-10-09 move to `056edc7f`, harbor-patches#27 (a failed Claude CLI judge
    names the reason in its stdout envelope's `result`, such as "Prompt is too long",
-   instead of the envelope's first 200 characters).)
+   instead of the envelope's first 200 characters), and the 2026-10-13 move to
+   `bbc54537`, the first `patched/v0.24.0` stack (upstream Harbor 0.24.0 and RewardKit
+   0.2.1; see "Harbor 0.24 pin" in harbor-harness-matrix.md).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

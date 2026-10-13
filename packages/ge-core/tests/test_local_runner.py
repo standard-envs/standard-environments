@@ -3245,7 +3245,7 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
 ) -> None:
     """Exercise RewardKit's real selector lookup, not our spelling alone."""
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    from rewardkit.models import AgentJudge
+    from rewardkit.models import AgentJudge, JudgeConfig
     from rewardkit.runner import _build_judge_from_toml
 
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
@@ -3262,8 +3262,9 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
     assert child_env["REWARDKIT_MODEL"] == "gpt-5.2"
     monkeypatch.setenv("REWARDKIT_JUDGE", child_env["REWARDKIT_JUDGE"])
     monkeypatch.setenv("REWARDKIT_MODEL", child_env["REWARDKIT_MODEL"])
+    # RewardKit 0.2 validates a judge TOML into JudgeConfig before building it.
     judge = _build_judge_from_toml(
-        {"judge": "codex", "model": "rubric/model-that-must-be-overridden"}
+        JudgeConfig(judge="codex", model="rubric/model-that-must-be-overridden")
     )
 
     assert isinstance(judge, AgentJudge)

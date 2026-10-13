@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.3 -- Harbor 0.24 / RewardKit 0.2.1 at fork bbc54537 (patched/v0.24.0). RewardKit
+#   registers fx, which GE does not offer: UNOFFERED_JUDGES lets the parity check expect it.
 # TAG 0.4.2 -- LiteLLM is pinned to the version uv.lock resolves (AIKIDO-2026-775316
 #   fixed in 1.100.4); 0.4.1 let rewardkit's [all] extra float it.
 #
@@ -209,14 +211,19 @@ print('pin agreement ok:', declared.identity)"
 # the API accepts and the container cannot run is 3990fc52 again, and a judge the
 # container registers that the API will not accept is a capability nobody can
 # reach, which is how the first one hid for as long as it did.
+# `UNOFFERED_JUDGES` (`UNOFFERED_REWARDKIT_JUDGES`) is the reviewed exception: judges
+# RewardKit registers that GE does not offer (fx). The container must hold exactly both.
 ARG HOST_JUDGES
+ARG UNOFFERED_JUDGES=
 RUN test -n "${HOST_JUDGES}" && python -c "\
 import os;\
 from rewardkit.agents import known_agents;\
 container = sorted(known_agents());\
 host = sorted(v for v in os.environ['HOST_JUDGES'].split(',') if v);\
-assert container == host, f'judge registry parity: container={container} host={host}';\
-missing = [j for j in container if not __import__('shutil').which(\
+unoffered = sorted(v for v in os.environ.get('UNOFFERED_JUDGES', '').split(',') if v);\
+assert container == sorted(host + unoffered), \
+    f'judge registry parity: container={container} host={host} unoffered={unoffered}';\
+missing = [j for j in host if not __import__('shutil').which(\
     {'claude-code': 'claude'}.get(j, j))];\
 assert not missing, f'registered judges with no CLI in the image: {missing}';\
 print('judge parity ok:', container)"
@@ -224,7 +231,7 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.2
+ARG IMAGE_VERSION=0.4.3
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\

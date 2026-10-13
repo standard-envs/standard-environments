@@ -15,7 +15,7 @@ constrain, or join on.
 """
 
 from ge_core.models.agent_roster import (
-    HARBOR_0_22_NATIVE_AGENT_NAMES,
+    HARBOR_PINNED_NATIVE_AGENT_NAMES,
     AgentAvailability,
     ModelCatalogState,
     NativeAgentDefinition,
@@ -96,7 +96,7 @@ __all__ = [
     "GateOutcome",
     "GateRung",
     "GtGrade",
-    "HARBOR_0_22_NATIVE_AGENT_NAMES",
+    "HARBOR_PINNED_NATIVE_AGENT_NAMES",
     "Identity",
     "LedgerEntry",
     "LedgerEntryKind",

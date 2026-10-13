@@ -1065,7 +1065,8 @@ type = "binary"
 
 
 def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
-    """`rewardkit tests/rubric` reads tests/rubric/reward.toml for its aggregation."""
+    """`rewardkit tests/rubric` reads tests/rubric/reward.toml's one unnamed
+    `[[reward]]` table (RewardKit 0.2) for its aggregation."""
     from ge_api.services.authoring_criteria import project_criteria_sources
 
     rubric = (
@@ -1074,12 +1075,93 @@ def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
     )
     projection = project_criteria_sources(
         [
-            ("tests/rubric/reward.toml", '[scoring]\naggregation = "all_pass"\n'),
+            ("tests/rubric/reward.toml", '[[reward]]\naggregation = "all_pass"\n'),
             ("tests/rubric/recall/judge.toml", rubric),
         ]
     )
 
     assert projection.aggregation == "all_pass"
+
+
+def test_a_judge_toml_typo_is_refused_like_rewardkit_refuses_it() -> None:
+    """RewardKit 0.2 validates judge TOMLs strictly; an unknown key fails here too."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/rubric/recall/judge.toml", rubric)])
+
+
+def test_a_judge_toml_kebab_case_aggregation_is_read() -> None:
+    """A judge TOML's `[scoring]` takes RewardKit 0.2's kebab-case spelling too."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n\n'
+        '[scoring]\naggregation = "all-pass"\n'
+    )
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", rubric)])
+
+    assert [item.dimension for item in projection.criteria] == ["recall"]
+
+
+def test_rewardkit_kebab_case_aggregations_are_read() -> None:
+    """RewardKit 0.2 spells aggregations in kebab case; snake case still works."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    nested = project_criteria_sources(
+        [("tests/reward.toml", '[[reward]]\naggregation = "all-pass"\n')]
+    )
+    named = project_criteria_sources(
+        [
+            (
+                "tests/reward.toml",
+                '[[reward]]\nname = "reward"\naggregation = "required-pass"\n',
+            )
+        ]
+    )
+
+    assert nested.aggregation == "all_pass"
+    assert named.aggregation == "required_pass"
+
+
+def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:
+    """RewardKit 0.2's `[scoring.<file>]` scores one criteria file, not the folder."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    projection = project_criteria_sources(
+        [("tests/reward.toml", '[scoring.files]\naggregation = "all_pass"\n')]
+    )
+
+    assert projection.aggregation == "weighted_mean"
+
+
+def test_the_removed_directory_wide_scoring_table_is_refused() -> None:
+    """RewardKit 0.2 fails `[scoring] aggregation = ...` in reward.toml at discovery,
+    so the editor refuses it too instead of showing it as valid."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources(
+            [("tests/reward.toml", '[scoring]\naggregation = "all_pass"\n')]
+        )
+
+
+@pytest.mark.parametrize("source", ["weight = 2.0\n", '"$checks" = ["files"]\n'])
+def test_the_other_removed_directory_wide_keys_are_refused(source: str) -> None:
+    """RewardKit 0.2's reward.toml model forbids unknown keys: a leftover `weight`
+    or `$checks` fails at discovery, so the editor refuses it too."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/reward.toml", source)])
 
 
 def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:

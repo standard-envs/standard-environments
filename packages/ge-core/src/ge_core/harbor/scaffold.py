@@ -4,7 +4,7 @@ The CLI and API both consume this byte model.  Keeping one renderer matters:
 the first API revision must be the same bundle a contributor gets from
 ``ge task init``, including modes, canary, task identity, and RewardKit layout.
 
-This is a deliberately small supported subset of Harbor 0.22.0's single-step
+This is a deliberately small supported subset of Harbor 0.24.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
 ambiguous.  A Harbor pin bump does not block it; its TaskConfig tests are the check.
@@ -18,20 +18,20 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
-from ge_core.harbor.pin import pinned_harbor_version
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION, pinned_harbor_version
 from ge_core.harbor.task_instruction import declared_instruction_paths
 from ge_core.task_tree import TaskPath
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
-#: `HarborRecord(version=...)`; the fork builds 0.22.0 like upstream does.
-SUPPORTED_HARBOR_VERSION = "0.22.0"
+#: `HarborRecord(version=...)`; one fact, kept in `ge_core.harbor.pin`.
+SUPPORTED_HARBOR_VERSION = HARBOR_PINNED_VERSION
 
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 # Published with its environment_images row before this moved: verifier tags are pushed
 # by hand from beast (build_verifier_image.py, push_task_image.py), never by CI.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.2"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.3"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"

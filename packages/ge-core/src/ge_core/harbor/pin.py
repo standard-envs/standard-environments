@@ -241,6 +241,11 @@ def _requirement_name(spec: str) -> str | None:
     return re.sub(r"[-_.]+", "-", match["name"]).lower()
 
 
+#: The Harbor release the provider table, scaffold stamp and quality checks assume;
+#: here, not in provider_support, so the worker's workflow sandbox can import it.
+HARBOR_PINNED_VERSION = "0.24.0"
+
+
 def pinned_harbor_version() -> str:
     """The Harbor version this checkout runs, e.g. `"0.21.0"`.
 

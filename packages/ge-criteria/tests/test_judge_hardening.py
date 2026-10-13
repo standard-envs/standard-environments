@@ -34,25 +34,13 @@ def _judge_reward(
     )
 
 
-def test_local_flat_aggregation_replaces_removed_rewardkit_helpers() -> None:
-    def passed() -> bool:
-        return True
+def _layout_of(*rewards: Reward):
+    """A RewardKit 0.2 layout with one dimension per reward."""
+    from rewardkit.runner import _RewardLayout
 
-    first = Reward(criteria=[passed], name="rubric", reward_weight=1.0)
-    first.scores = [Score(name="correct", value=0.2, raw="partial")]
-    second = Reward(criteria=[passed], name="rubric", reward_weight=3.0)
-    second.scores = [Score(name="correct", value=1.0, raw="yes")]
-    guard = Reward(criteria=[passed], name="guard", reward_weight=2.0)
-    guard.scores = [Score(name="correct", value=0.4, raw="partial")]
-
-    by_name, flat = verifier._group_scores([first, second, guard])
-    result = verifier._apply_specs(
-        flat,
-        by_name,
-        [{"name": "reward", "aggregation": "weighted_mean"}],
+    return _RewardLayout(
+        dimensions={reward.name: reward for reward in rewards}, specs=[]
     )
-
-    assert result == {"rubric": 0.8, "guard": 0.4, "reward": 0.6667}
 
 
 @pytest.mark.asyncio
@@ -100,7 +88,9 @@ def test_terminal_judge_error_does_not_void_programmatic_dimensions(
     passed._criterion_name = "programmatic-pass"
     programmatic = Reward(criteria=[passed], name="programmatic")
     monkeypatch.setattr(
-        verifier, "discover", lambda *_args, **_kwargs: [programmatic, judged]
+        verifier,
+        "_discover_layout",
+        lambda *_args, **_kwargs: _layout_of(programmatic, judged),
     )
     output = tmp_path / "reward.json"
 
@@ -126,7 +116,11 @@ def test_programmatic_criterion_error_does_not_void_sibling_dimension(
     crashed._criterion_name = "programmatic-crash"
     good = Reward(criteria=[passed], name="good-programmatic")
     bad = Reward(criteria=[crashed], name="bad-programmatic")
-    monkeypatch.setattr(verifier, "discover", lambda *_args, **_kwargs: [bad, good])
+    monkeypatch.setattr(
+        verifier,
+        "_discover_layout",
+        lambda *_args, **_kwargs: _layout_of(bad, good),
+    )
     output = tmp_path / "reward.json"
 
     rewards = verifier.run(tmp_path, workspace=tmp_path, output=output)
@@ -595,7 +589,9 @@ async def test_hung_programmatic_dimension_does_not_block_sibling_progress(
     snapshots: list[tuple[dict[str, float], dict[str, object]]] = []
 
     def publish(done: list[verifier.RewardExecution], pending: set[str]) -> None:
-        main, details, errors = verifier._output_state(done, None, pending)
+        main, details, errors = verifier._layout_output_state(
+            _layout_of(blocked, good), done, pending
+        )
         verifier._write_outputs(output, main, details, errors, secrets=())
         snapshots.append(
             (
@@ -763,7 +759,11 @@ def test_judge_output_is_scrubbed_before_any_sidecar_write(
         )
     ]
     judged.arun = AsyncMock(side_effect=ValueError(f"provider echoed {secret}"))
-    monkeypatch.setattr(verifier, "discover", lambda *_args, **_kwargs: [judged])
+    monkeypatch.setattr(
+        verifier,
+        "_discover_layout",
+        lambda *_args, **_kwargs: _layout_of(judged),
+    )
     output = tmp_path / "reward.json"
 
     verifier.run(tmp_path, workspace=tmp_path, output=output, redaction_file=redactions)
@@ -832,7 +832,9 @@ def test_programmatic_dimension_is_durable_before_judge_retry(
         return verifier.RewardExecution(reward=reward, attempts=2)
 
     monkeypatch.setattr(
-        verifier, "discover", lambda *_args, **_kwargs: [programmatic, judged]
+        verifier,
+        "_discover_layout",
+        lambda *_args, **_kwargs: _layout_of(programmatic, judged),
     )
     monkeypatch.setattr(verifier, "run_reward_resilient", controlled)
 
@@ -854,24 +856,13 @@ def test_preflight_failure_replaces_stale_numeric_output_before_raising(
     (tmp_path / "reward-errors.json").write_text("{}")
 
     if preflight == "discover":
-        monkeypatch.setattr(
-            verifier, "discover", Mock(side_effect=RuntimeError("bad tests tree"))
-        )
-        expected = RuntimeError
+        failure: Exception = RuntimeError("bad tests tree")
+        expected: type[Exception] = RuntimeError
     else:
-
-        def passed() -> bool:
-            return True
-
-        passed._criterion_name = "programmatic-pass"
-        reward = Reward(criteria=[passed], name="programmatic")
-        monkeypatch.setattr(verifier, "discover", lambda *_args, **_kwargs: [reward])
-        monkeypatch.setattr(
-            verifier,
-            "_load_reward_specs",
-            Mock(side_effect=ValueError("invalid aggregate spec")),
-        )
+        # RewardKit 0.2 validates reward.toml specs while building the layout.
+        failure = ValueError("invalid aggregate spec")
         expected = ValueError
+    monkeypatch.setattr(verifier, "_discover_layout", Mock(side_effect=failure))
 
     with pytest.raises(expected):
         verifier.run(tmp_path, workspace=tmp_path, output=output)
@@ -887,3 +878,121 @@ def test_preflight_failure_replaces_stale_numeric_output_before_raising(
             "attempts": 0,
         }
     }
+
+
+def _write_tests(root: Path, files: dict[str, str]) -> Path:
+    """Write a tests/ tree from relative paths to source text."""
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+_EXISTS = (
+    'import rewardkit as rk\nrk.file_exists("a.txt")\nrk.file_exists("missing.txt")\n'
+)
+_CONTAINS = 'import rewardkit as rk\nrk.file_contains("a.txt", "hello")\n'
+_BOOM = (
+    "import rewardkit as rk\n\n"
+    "@rk.criterion\n"
+    "def boom(workspace) -> bool:\n"
+    '    raise RuntimeError("criterion broke")\n\n'
+    "rk.boom()\n"
+)
+
+
+def _workspace(tmp_path: Path) -> Path:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.txt").write_text("hello\n")
+    return workspace
+
+
+def test_the_scaffold_shape_scores_under_reward_like_rewardkit(tmp_path: Path) -> None:
+    """RewardKit 0.2 names a root-level criteria file's score `reward`; so do we."""
+    import rewardkit
+
+    tests = _write_tests(tmp_path / "tests", {"criteria.py": _EXISTS})
+    workspace = _workspace(tmp_path)
+
+    ours = verifier.run(tests, workspace=workspace, output=tmp_path / "ge/reward.json")
+    theirs = rewardkit.run(
+        tests, workspace=workspace, output=tmp_path / "rk/reward.json"
+    )
+
+    assert ours == theirs == {"reward": 0.5}
+
+
+def test_grouped_dimensions_and_root_aggregates_match_rewardkit(tmp_path: Path) -> None:
+    """Files grouped in a dimension and a root [[reward]] score as RewardKit's do."""
+    import rewardkit
+
+    tests = _write_tests(
+        tmp_path / "tests",
+        {
+            "quality/files.py": _EXISTS,
+            "quality/content.py": _CONTAINS,
+            "format/only.py": _CONTAINS,
+            "reward.toml": '[[reward]]\nname = "overall"\naggregation = "all-pass"\n',
+        },
+    )
+    workspace = _workspace(tmp_path)
+
+    ours = verifier.run(tests, workspace=workspace, output=tmp_path / "ge/reward.json")
+    theirs = rewardkit.run(
+        tests, workspace=workspace, output=tmp_path / "rk/reward.json"
+    )
+
+    assert ours == theirs
+    details = json.loads((tmp_path / "ge/reward-details.json").read_text())
+    assert details["quality"]["kind"] == "group"
+    leaves = [c["detail"] for c in details["quality"]["components"]]
+    assert {leaf["status"] for leaf in leaves} == {"scored"}
+
+
+def test_a_broken_file_errors_only_its_own_dimension(tmp_path: Path) -> None:
+    """A raising criterion voids its dimension and the root aggregate only."""
+    tests = _write_tests(
+        tmp_path / "tests",
+        {
+            "quality/files.py": _EXISTS,
+            "quality/broken.py": _BOOM,
+            "format/only.py": _CONTAINS,
+        },
+    )
+    workspace = _workspace(tmp_path)
+
+    main = verifier.run(tests, workspace=workspace, output=tmp_path / "reward.json")
+
+    assert main == {"format": 1.0}
+    errors = json.loads((tmp_path / "reward-errors.json").read_text())
+    assert set(errors) == {"quality"}
+    assert "criterion broke" in errors["quality"]["error"]
+
+
+def test_a_dimension_whose_only_input_is_a_folder_matches_rewardkit(
+    tmp_path: Path,
+) -> None:
+    """A one-input group folds into its child, even when that child is a group."""
+    import rewardkit
+
+    tests = _write_tests(
+        tmp_path / "tests",
+        {
+            "quality/sub/files.py": _EXISTS,
+            "quality/sub/content.py": _CONTAINS,
+            "format/only.py": _CONTAINS,
+        },
+    )
+    workspace = _workspace(tmp_path)
+
+    ours = verifier.run(tests, workspace=workspace, output=tmp_path / "ge/reward.json")
+    theirs = rewardkit.run(
+        tests, workspace=workspace, output=tmp_path / "rk/reward.json"
+    )
+
+    assert ours == theirs
+    details = json.loads((tmp_path / "ge/reward-details.json").read_text())
+    leaves = [c["detail"] for c in details["quality"]["components"]]
+    assert [leaf["status"] for leaf in leaves] == ["scored", "scored"]

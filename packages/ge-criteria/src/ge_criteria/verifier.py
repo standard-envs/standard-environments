@@ -22,7 +22,6 @@ import random
 import stat
 import tempfile
 import time
-import tomllib
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -31,8 +30,16 @@ from pathlib import Path
 from typing import Any
 
 from rewardkit.models import AgentJudge, Criterion, LLMJudge, Score
-from rewardkit.reward import Reward, aggregate_scores
-from rewardkit.runner import discover
+from rewardkit.reward import Reward
+from rewardkit.runner import (
+    _discover_layout,
+    _evaluate_layout,
+    _evaluate_node,
+    _flatten_layout,
+    _flatten_node,
+    _RewardLayout,
+    _RewardNode,
+)
 
 from ge_criteria._scrub import load_redaction_values, scrub_value
 
@@ -42,86 +49,6 @@ PER_ATTEMPT_TIMEOUT_SECONDS = 180.0
 BACKOFF_BASE_SECONDS = 1.0
 BACKOFF_MAX_SECONDS = 8.0
 BACKOFF_JITTER_FRACTION = 0.25
-
-
-def _load_reward_specs(tests_dir: str | Path) -> list[dict[str, Any]] | None:
-    """Load GE's flat aggregate declarations without RewardKit internals."""
-    path = Path(tests_dir) / "reward.toml"
-    if not path.is_file():
-        return None
-    return tomllib.loads(path.read_text()).get("reward", [])
-
-
-def _validate_reward_specs(
-    specs: list[dict[str, Any]], dimension_names: set[str]
-) -> None:
-    """Reject aggregate names that would make ``reward.json`` ambiguous."""
-    seen: set[str] = set()
-    for spec in specs:
-        name = spec.get("name")
-        if not name:
-            raise ValueError("Each [[reward]] table in reward.toml requires a 'name'.")
-        if name in dimension_names:
-            raise ValueError(
-                f"[[reward]] name {name!r} collides with a dimension of the same "
-                "name; pick a distinct name."
-            )
-        if name in seen:
-            raise ValueError(f"Duplicate [[reward]] name in reward.toml: {name!r}.")
-        seen.add(name)
-
-
-def _group_scores(
-    rewards: list[Reward],
-) -> tuple[dict[str, list[Reward]], dict[str, float]]:
-    """Collapse duplicate dimension inputs using their declared weights."""
-    by_name: dict[str, list[Reward]] = {}
-    for reward in rewards:
-        by_name.setdefault(reward.name, []).append(reward)
-    flat: dict[str, float] = {}
-    for name, grouped in by_name.items():
-        total_weight = sum(reward.reward_weight for reward in grouped)
-        flat[name] = (
-            0.0
-            if total_weight == 0
-            else round(
-                sum(reward.score * reward.reward_weight for reward in grouped)
-                / total_weight,
-                4,
-            )
-        )
-    return by_name, flat
-
-
-def _apply_specs(
-    flat: dict[str, float],
-    by_name: dict[str, list[Reward]],
-    specs: list[dict[str, Any]] | None,
-) -> dict[str, float]:
-    """Add root aggregate scores while retaining each dimension score."""
-    if not specs:
-        return dict(flat)
-    dimension_scores = [
-        Score(
-            name=name,
-            value=value,
-            raw=value,
-            weight=sum(reward.reward_weight for reward in by_name[name]),
-        )
-        for name, value in flat.items()
-    ]
-    aggregates = {
-        spec["name"]: round(
-            aggregate_scores(
-                dimension_scores,
-                spec.get("aggregation", "weighted_mean"),
-                spec.get("threshold", 0.5),
-            ),
-            4,
-        )
-        for spec in specs
-    }
-    return {**flat, **aggregates}
 
 
 _TRANSIENT_EXCEPTION_NAMES = frozenset(
@@ -723,58 +650,98 @@ def _atomic_write_json(path: Path, value: Any) -> None:
         raise
 
 
-def _output_state(
+def _annotate_leaves(
+    detail: dict[str, Any], node: _RewardNode, attempts: dict[int, int]
+) -> None:
+    """Mark each leaf of an evaluated RewardKit 0.2 detail tree scored, with its
+    attempts; folds a one-input group without a spec as `_evaluate_node` does."""
+    if isinstance(node, Reward):
+        detail["status"] = "scored"
+        detail["attempts"] = attempts.get(id(node), 1)
+        return
+    if node.spec is None and len(node.inputs) == 1:
+        (child,) = node.inputs.values()
+        _annotate_leaves(detail, child, attempts)
+        return
+    for component, child in zip(
+        detail["components"], node.inputs.values(), strict=True
+    ):
+        _annotate_leaves(component["detail"], child, attempts)
+
+
+def _layout_output_state(
+    layout: _RewardLayout,
     executions: list[RewardExecution],
-    specs: list[dict[str, Any]] | None,
     pending: set[str],
 ) -> tuple[dict[str, float], dict[str, Any], dict[str, dict[str, Any]]]:
-    failed_names = {
-        execution.reward.name for execution in executions if not execution.succeeded
+    """Outputs scored the way RewardKit 0.2 scores its layout, except that a file
+    that failed or has not finished voids only its own dimension."""
+    dimension_of = {
+        id(leaf): name
+        for name, node in layout.dimensions.items()
+        for leaf in _flatten_node(node)
     }
-    incomplete_names = failed_names | pending
-    successful = [
-        execution.reward
-        for execution in executions
-        if execution.succeeded and execution.reward.name not in incomplete_names
-    ]
-    by_name, flat = _group_scores(successful)
-    main = dict(flat) if incomplete_names else _apply_specs(flat, by_name, specs)
-
-    details: dict[str, Any] = {}
+    named = {
+        leaf.name: name
+        for name, node in layout.dimensions.items()
+        for leaf in _flatten_node(node)
+    }
+    by_dimension: dict[str, list[RewardExecution]] = {}
     for execution in executions:
-        item = _detail(execution)
-        existing = details.get(execution.reward.name)
-        if existing is None:
-            details[execution.reward.name] = item
-        elif isinstance(existing, list):
-            existing.append(item)
-        else:
-            details[execution.reward.name] = [existing, item]
-
-    errors = {
-        execution.reward.name: {
-            "status": "errored",
-            "kind": _judge_kind(execution.reward),
-            "error": execution.error,
-            "attempts": execution.attempts,
-        }
-        for execution in executions
-        if not execution.succeeded
+        by_dimension.setdefault(dimension_of[id(execution.reward)], []).append(
+            execution
+        )
+    attempts = {id(execution.reward): execution.attempts for execution in executions}
+    failed = {
+        dimension
+        for dimension, items in by_dimension.items()
+        if any(not item.succeeded for item in items)
     }
-    for name in pending:
+    waiting = {named[name] for name in pending}
+    incomplete = failed | waiting
+
+    if not incomplete:
+        scores, evaluated = _evaluate_layout(layout)
+        for name, node in layout.dimensions.items():
+            _annotate_leaves(evaluated[name], node, attempts)
+        return scores, evaluated, {}
+
+    main: dict[str, float] = {}
+    details: dict[str, Any] = {}
+    for name, node in layout.dimensions.items():
+        if name in incomplete:
+            items = [_detail(item) for item in by_dimension.get(name, [])]
+            if items:
+                details[name] = items[0] if len(items) == 1 else items
+            continue
+        score, detail = _evaluate_node(node)
+        assert isinstance(detail, dict)
+        _annotate_leaves(detail, node, attempts)
+        main[name], details[name] = score, detail
+
+    errors: dict[str, dict[str, Any]] = {}
+    for name in sorted(failed):
+        broken = [item for item in by_dimension[name] if not item.succeeded]
+        errors[name] = {
+            "status": "errored",
+            "kind": _judge_kind(broken[0].reward),
+            "error": "; ".join(f"{item.reward.name}: {item.error}" for item in broken),
+            "attempts": max(item.attempts for item in broken),
+        }
+    for name in sorted(waiting - failed):
         errors[name] = {
             "status": "errored",
             "kind": "pending",
             "error": "verifier did not complete this dimension",
             "attempts": 0,
         }
-    if specs and incomplete_names:
-        for spec in specs:
-            errors[spec["name"]] = {
+    for spec in layout.specs:
+        if spec.name is not None:
+            errors[spec.name] = {
                 "status": "errored",
                 "kind": "aggregate",
                 "error": "depends on incomplete dimension(s): "
-                + ", ".join(sorted(incomplete_names)),
+                + ", ".join(sorted(incomplete)),
                 "attempts": 0,
             }
     return main, details, errors
@@ -837,17 +804,15 @@ def run(
         secrets=(),
     )
     secrets = load_redaction_values(redaction_file)
-    rewards = discover(tests_dir, workspace=workspace)
+    # RewardKit 0.2 validates reward.toml and its weights while building the layout.
+    layout = _discover_layout(tests_dir, workspace=workspace)
+    rewards = _flatten_layout(layout)
     if not rewards:
         _write_outputs(out_path, {}, {}, {}, secrets=secrets)
         return {}
 
-    specs = _load_reward_specs(tests_dir)
-    if specs:
-        _validate_reward_specs(specs, {reward.name for reward in rewards})
-
     def publish(executions: list[RewardExecution], pending: set[str]) -> None:
-        main, details, errors = _output_state(executions, specs, pending)
+        main, details, errors = _layout_output_state(layout, executions, pending)
         _write_outputs(out_path, main, details, errors, secrets=secrets)
 
     # Replace the generic preflight marker with dimension-specific pending
@@ -863,6 +828,6 @@ def run(
             on_progress=publish,
         )
     )
-    main, details, errors = _output_state(executions, specs, set())
+    main, details, errors = _layout_output_state(layout, executions, set())
     _write_outputs(out_path, main, details, errors, secrets=secrets)
     return main

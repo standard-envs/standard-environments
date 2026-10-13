@@ -958,7 +958,7 @@ def test_manifest_sessions_use_lazy_indexed_subtree(tmp_path, overflow):
 @pytest.mark.parametrize(
     "harness,effort,expected",
     [
-        ("claude-code", "ultracode", ("ultracode",)),
+        ("claude-code", "max", ("max",)),
         ("codex", "ultracode", ()),
         ("claude-code", "private-value", ()),
     ],

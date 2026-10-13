@@ -85,14 +85,27 @@ def _optional_string(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _detail_items(value: object) -> list[Mapping[str, Any]]:
-    if isinstance(value, Mapping):
-        return [value]
+def detail_leaves(value: object) -> list[Mapping[str, Any]]:
+    """The leaf details of one dimension: a 0.1 object or list, or a RewardKit 0.2
+    group whose `components[].detail` nest further groups or leaves."""
     if isinstance(value, list):
         if not all(isinstance(item, Mapping) for item in value):
             raise InvalidRewardDetails("reward component details must be objects")
-        return value
-    return []
+        return [leaf for item in value for leaf in detail_leaves(item)]
+    if not isinstance(value, Mapping):
+        return []
+    components = value.get("components")
+    if value.get("kind") != "group" or components is None:
+        return [value]
+    if not isinstance(components, list) or not all(
+        isinstance(component, Mapping) for component in components
+    ):
+        raise InvalidRewardDetails("reward group components must be objects")
+    return [
+        leaf
+        for component in components
+        for leaf in detail_leaves(component.get("detail"))
+    ]
 
 
 def parse_reward_details(
@@ -118,7 +131,7 @@ def parse_reward_details(
                 "refusing identity rewrite"
             )
 
-        for detail in _detail_items(raw_detail):
+        for detail in detail_leaves(raw_detail):
             criteria = detail.get("criteria")
             if criteria is None:
                 continue
@@ -237,6 +250,7 @@ def parse_reward_details(
 __all__ = [
     "CriterionResult",
     "InvalidRewardDetails",
+    "detail_leaves",
     "parse_reward_details",
     "bounded_reward_text",
     "merge_reward_detail_document",

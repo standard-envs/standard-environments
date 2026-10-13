@@ -192,6 +192,11 @@ def criterion_scores(details: Any) -> list[dict[str, Any]]:
             return
         if not isinstance(value, dict):
             return
+        if value.get("kind") == "group" and isinstance(value.get("components"), list):
+            # RewardKit 0.2: a dimension's files nest under components[].detail.
+            for component in objects(value["components"]):
+                visit(component.get("detail"), dimension, depth + 1)
+            return
         if "criteria" not in value:
             for name, child in value.items():
                 visit(child, name if isinstance(name, str) and name else None, depth + 1)

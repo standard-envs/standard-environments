@@ -25,6 +25,7 @@ import pytest
 import ge_core.harbor_plugin_shim as shim
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 
@@ -304,7 +305,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert (
         Path(control.capture["interpreter"]).resolve() == Path(sys.executable).resolve()
     )
-    assert control.capture["harbor_version"] == "0.22.0"
+    assert control.capture["harbor_version"] == HARBOR_PINNED_VERSION
     assert (
         control.capture["source_sha256"]
         == "d669dc6d61b985e8d779f8d7663fcf7926bd33bdb03564eb8e5d4ab4c046bf09"
