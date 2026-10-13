@@ -129,7 +129,7 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
 def test_restartable_fault_restarts_the_interpreter_after_backoff(
     monkeypatch, fault
 ) -> None:
-    """A schema or control-lease fault reloads code with the original launch arguments."""
+    """A schema or control-lease fault reloads code with the original launch args."""
     sleeps: list[float] = []
     executions: list[tuple[str, list[str]]] = []
 
