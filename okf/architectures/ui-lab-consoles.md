@@ -264,15 +264,18 @@ precondition, and save the task's next private version. A new-task draft and a f
 draft (no base task) show "Save version" too, and their save mints version 1, private
 and the author's (#908); on another user's draft, which an admin may open, Save version is
 disabled, since only the author saves. A draft whose base is shared, collaborative or someone else's
-shows a disabled "Fork to edit": such a task is edited through a fork, which is the
+shows "Fork to edit": such a task is edited through a fork, which is the
 editor's own private copy. Only a draft of a public task (`rfq_submitted`, `benchmark`,
 `listed`) keeps Submit, since review is the way to public. Until the base task has
 loaded the slot shows a disabled "Checking…", so Submit never flashes on private
 work. The saved version is `draft`, and no version of the owner's private task
 offers Submit, superseded ones included, since private work is saved, not
 reviewed; only the current one offers Edit. The task page offers Submit only on a
-public task's version (`PUBLIC_VISIBILITIES`); a shared, collaborative or someone
-else's private task shows none (#908).
+public task's version (`REVIEWED_VISIBILITIES`); a shared, collaborative or someone
+else's private task shows "Fork to edit" instead (#908). That button, also on a draft
+whose base is such a task, forks it with the one-step `POST /forks` the benchmark
+table's Fork uses, opens a draft on the private copy and goes there; edits not yet
+saved in the old draft stay behind.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 

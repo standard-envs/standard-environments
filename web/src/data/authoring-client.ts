@@ -493,7 +493,7 @@ export async function openTaskDraft(taskId: string, signal?: AbortSignal): Promi
 }
 
 /** Visibilities only review reaches; an edit of a task holding one is submitted. */
-export const PUBLIC_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVisibility>([
+export const REVIEWED_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVisibility>([
   "rfq_submitted",
   "benchmark",
   "listed",

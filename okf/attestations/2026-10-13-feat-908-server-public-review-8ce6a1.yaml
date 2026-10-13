@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:14Z"
+  kind: reread
+  status: pass
+  method: "Read the new review-submission sentence against review.refuse_private_review and its calls in open_submission (review_only only) and _open_draft_submission; test_review_only_refuses_work_that_is_not_public and test_a_new_task_draft_cannot_be_submitted_for_review fail on origin/main and pass. The rest of the note was not re-read."
+  details: "#908 follow-up: POST /review/submissions refuses a review_only submission of non-public work; rfq and catalog are not refused."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves addition against review.refuse_private_review; the API refusal tests fail on origin/main and pass. The rest of the note was not re-read."
+  details: "#908 follow-up: the review API refuses review_only submissions of private, shared, collaborative or base-less drafts."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:16Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench paragraph against ForkToEditButton (components/fork-to-edit.tsx) and its use in both workbenches; 'forks a shared base into a private copy and opens a draft on it' and the task page's 'offers no Submit on %s, only a fork' cases fail on origin/main and pass. The rest of the note was not re-read."
+  details: "#908 follow-up: Fork to edit forks through POST /forks, opens a draft on the copy and navigates there, on the draft workbench and the task page."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because review.py or tasks/[id]/workbench.tsx changed (a review_only submission refusal and the Fork to edit button). Searched this note for review_only, submission, Submit and fork; none of its text describes either. The note was not re-read."
+  details: "No change: the #908 follow-up's rule is stated in run-submission.md, custom-benchmarks.md and ui-lab-consoles.md."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because review.py or tasks/[id]/workbench.tsx changed (a review_only submission refusal and the Fork to edit button). Searched this note for review_only, submission, Submit and fork; none of its text describes either. The note was not re-read."
+  details: "No change: the #908 follow-up's rule is stated in run-submission.md, custom-benchmarks.md and ui-lab-consoles.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because review.py or tasks/[id]/workbench.tsx changed (a review_only submission refusal and the Fork to edit button). Searched this note for review_only, submission, Submit and fork; none of its text describes either. The note was not re-read."
+  details: "No change: the #908 follow-up's rule is stated in run-submission.md, custom-benchmarks.md and ui-lab-consoles.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence: review_only submissions of non-public work are refused). Searched this note for review_only, submission and review; its mentions are Task QA proposal approvals, workflow review or the runtime image policy copy, none about this rule. The note was not re-read."
+  details: "No change: the rule is stated in run-submission.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence: review_only submissions of non-public work are refused). Searched this note for review_only, submission and review; its mentions are Task QA proposal approvals, workflow review or the runtime image policy copy, none about this rule. The note was not re-read."
+  details: "No change: the rule is stated in run-submission.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/908-server-public-review"
+  at: "2026-10-13T22:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence: review_only submissions of non-public work are refused). Searched this note for review_only, submission and review; its mentions are Task QA proposal approvals, workflow review or the runtime image policy copy, none about this rule. The note was not re-read."
+  details: "No change: the rule is stated in run-submission.md."

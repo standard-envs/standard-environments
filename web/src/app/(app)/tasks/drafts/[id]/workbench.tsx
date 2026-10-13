@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
   fetchDraftBase,
-  PUBLIC_VISIBILITIES,
+  REVIEWED_VISIBILITIES,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
@@ -328,7 +329,7 @@ function DraftRunControls({
   const savesPrivately =
     workspace.baseTaskId === null ||
     (base.data?.visibility === "private" && base.data.contributorId === identity.userId);
-  const reviewed = base.data !== undefined && PUBLIC_VISIBILITIES.has(base.data.visibility);
+  const reviewed = base.data !== undefined && REVIEWED_VISIBILITIES.has(base.data.visibility);
   // The save API answers only the draft's author; an admin reading it gets no save.
   const ownDraft = workspace.contributorId === identity.userId;
   // The base decides the button, so none is offered until it is known; a failed
@@ -426,13 +427,7 @@ function DraftRunControls({
             {save.isPending ? "Saving…" : "Save version"}
           </Button>
         ) : !reviewed ? (
-          <Button
-            variant="primary"
-            disabled
-            title="A shared task is edited through a fork: fork it, then edit your private copy"
-          >
-            Fork to edit
-          </Button>
+          <ForkToEditButton taskId={workspace.baseTaskId as string} />
         ) : (
           <Button
             variant="primary"

@@ -305,6 +305,8 @@ author's (#908); a fork draft keeps its parent's lineage, and since that lineage
 immutable on the draft, its next edit starts from the saved task. It is refused for a
 stale revision, an unedited draft ("nothing changed"), and a base the caller does not
 own or that is not private: a shared or collaborative task is edited through a fork.
+The review API refuses the same work: a `review_only` submission of a private, shared
+or collaborative task, or of a draft with no public base, answers 409.
 A refused new-task save names its cause: a taken name, the org's refusal, or a
 `task.toml` that no longer describes the draft's task.
 It is also refused (422) when a
