@@ -163,6 +163,7 @@ from ge_core.harbor.trajectory_metrics import (
     combine_summaries,
     complete_metrics,
     cost_is_estimated,
+    harness_estimate_total,
     summarize_trajectories,
     trajectory_metrics,
 )
@@ -1325,6 +1326,22 @@ async def ingest_job_result(
         if stats.get(column) is not None:
             values[column] = stats[column]
 
+    previous_cost = atif_number(
+        {
+            "cost": await session.scalar(
+                sa.select(Job.cost_usd).where(Job.job_id == job_id)
+            )
+        },
+        "cost",
+    )
+    reported_cost = atif_number(values, "cost_usd")
+    if (
+        previous_cost is not None
+        and previous_cost > 0
+        and (reported_cost is None or reported_cost < previous_cost)
+    ):
+        values["cost_usd"] = previous_cost
+
     await session.execute(
         pg_insert(Job)
         .values(**values)
@@ -1541,6 +1558,88 @@ async def ingest_job_result(
         ):
             summary = combine_summaries(retained_rows)
             if summary is not None:
+                recorded_cost = atif_number(
+                    {
+                        "cost": await session.scalar(
+                            sa.select(Job.cost_usd).where(Job.job_id == job_id)
+                        )
+                    },
+                    "cost",
+                )
+                copied_estimates = [
+                    harness_estimate_total(candidate.evidence.retained_metrics)
+                    if candidate.evidence.retained_metrics is not None
+                    else None
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_costs = [
+                    _token_cost_totals(
+                        dict(candidate.evidence.agent_record)
+                        if candidate.evidence.agent_record is not None
+                        else candidate.result
+                    )[3]
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_estimate = (
+                    reported_cost is not None
+                    and recorded_cost is not None
+                    and len(copied_costs) == n_trials
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                    and any(
+                        estimate is not None
+                        and cost is not None
+                        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
+                        for estimate, cost in zip(
+                            copied_estimates, copied_costs, strict=True
+                        )
+                    )
+                    and all(value is not None for value in copied_costs)
+                    and math.isclose(
+                        reported_cost,
+                        sum(value for value in copied_costs if value is not None),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                if copied_estimate and reported_cost is not None:
+                    recorded_cost = (
+                        previous_cost
+                        if previous_cost is not None
+                        and previous_cost > 0
+                        and not math.isclose(
+                            previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12
+                        )
+                        else None
+                    )
+                gateway_cost = (
+                    atif_number({"cost": gateway_usage.spend_usd}, "cost")
+                    if gateway_usage is not None
+                    else None
+                )
+                if (
+                    (recorded_cost is None or recorded_cost == 0)
+                    and gateway_cost is not None
+                    and gateway_cost > 0
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                ):
+                    recorded_cost = gateway_cost
+                if recorded_cost is not None and recorded_cost > 0:
+                    summary.update(
+                        known_cost_usd=recorded_cost,
+                        cost_usd_covered_trajectories=summary["total_trajectories"],
+                        recorded_cost_scope="job",
+                        estimated_cost_usd=None,
+                        estimated_trajectories=0,
+                        pricing_basis=None,
+                    )
                 aggregate_values: dict[str, Any] = {
                     "harbor_payload": {**payload, RETAINED_METRICS_KEY: summary}
                 }
@@ -1554,6 +1653,8 @@ async def ingest_job_result(
                         if all(value is not None for value in measurements)
                         else None
                     )
+                if summary.get("recorded_cost_scope") == "job":
+                    aggregate_values["cost_usd"] = recorded_cost
                 await session.execute(
                     sa.update(Job)
                     .where(Job.job_id == job_id)
@@ -1826,11 +1927,9 @@ async def ingest_trial_result(
     if (
         cost_source is CostMeasurementSource.HARBOR_CONTEXT
         and evidence.retained_metrics is not None
-        and any(
-            isinstance(trajectory.get("metrics"), Mapping)
-            and atif_number(trajectory["metrics"], "estimated_cost_usd") is not None
-            for trajectory in evidence.retained_metrics.get("trajectories", [])
-        )
+        and cost is not None
+        and (estimate := harness_estimate_total(evidence.retained_metrics)) is not None
+        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
     ):
         cost, cost_source = None, None
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
@@ -2176,12 +2275,24 @@ async def ingest_trial_result(
         if pinned == agent_info.get("version")
         else VersionCheck.UNVERIFIED
     )
-    existing_source = await session.scalar(
-        sa.select(Trial.credential_source)
-        .where(Trial.trial_id == trial_id)
-        .with_for_update()
+    previous_trial = (
+        await session.execute(
+            sa.select(
+                Trial.credential_source,
+                Trial.cost_usd,
+                Trial.cost_measurement_source,
+                CostAttribution.trial_id.label("ledger_trial_id"),
+            )
+            .outerjoin(CostAttribution, CostAttribution.trial_id == Trial.trial_id)
+            .where(Trial.trial_id == trial_id)
+            .with_for_update(of=Trial)
+        )
+    ).one_or_none()
+    configuration_source = (
+        previous_trial.credential_source
+        if previous_trial is not None
+        else effective_source
     )
-    configuration_source = existing_source or effective_source
     evaluated = (
         evaluation_config(
             scrubbed_trial,
@@ -2208,6 +2319,47 @@ async def ingest_trial_result(
         if evidence.retained_metrics is not None
         else None
     )
+    if (
+        retained is not None
+        and cost == 0
+        and cost_source is CostMeasurementSource.HARBOR_CONTEXT
+        and not retained.get("cost_usd_covered_trajectories")
+    ):
+        cost, cost_source = None, None
+    if previous_trial is not None:
+        previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
+        previous_trial_source = previous_trial.cost_measurement_source
+        copied_previous_estimate = (
+            retained is not None
+            and previous_trial_source != CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            and previous_trial_cost is not None
+            and (previous_estimate := harness_estimate_total(retained)) is not None
+            and math.isclose(
+                previous_trial_cost, previous_estimate, rel_tol=1e-12, abs_tol=1e-12
+            )
+        )
+        preserve_previous_cost = (
+            not copied_previous_estimate
+            and previous_trial_cost is not None
+            and (
+                previous_trial_cost > 0
+                or previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
+            )
+            and (
+                cost is None
+                or (
+                    previous_trial_source
+                    == CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                    and cost_source is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                )
+                or (
+                    previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
+                    and cost_source is CostMeasurementSource.HARBOR_CONTEXT
+                )
+            )
+        )
+        if preserve_previous_cost:
+            cost, cost_source = previous_trial_cost, previous_trial_source
     if retained is not None:
         harbor_totals = _token_cost_totals(usage_record)
         if retained.get("total_trajectories", 0) > 1:
@@ -2225,12 +2377,6 @@ async def ingest_trial_result(
                         n_cache = None
                     else:
                         n_output = None
-        if (
-            cost == 0
-            and cost_source is CostMeasurementSource.HARBOR_CONTEXT
-            and not retained.get("cost_usd_covered_trajectories")
-        ):
-            cost, cost_source = None, None
         if cost is not None:
             retained["known_cost_usd"] = cost
             retained["cost_usd_covered_trajectories"] = retained["total_trajectories"]
@@ -2404,7 +2550,9 @@ async def ingest_trial_result(
             )
 
     costed = False
-    if any(v is not None for v in (n_input, n_cache, n_output, cost)):
+    if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
+        previous_trial is not None and previous_trial.ledger_trial_id is not None
+    ):
         cost_values = {
             "trial_id": trial_id,
             "job_id": job_id,

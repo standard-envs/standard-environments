@@ -272,3 +272,19 @@ def test_missing_inventory_cannot_promote_a_known_subset_to_complete_metrics():
     )
     result = combine_summaries([known, {"missing_trajectory_inventory": True}])
     assert complete_metrics(result) == {}
+
+
+def test_harness_estimate_copy_requires_every_trajectory_cost():
+    """A partial price guess cannot identify a distinct aggregate cost as its copy."""
+    from ge_core.harbor.trajectory_metrics import harness_estimate_total
+
+    metrics = {"estimated_cost_usd": 0.13, "extra": {"cost_source": "litellm_estimate"}}
+    summary = {
+        "total_trajectories": 2,
+        "trajectories": [{"metrics": metrics}, {"metrics": {}}],
+    }
+    assert harness_estimate_total(summary) is None
+    summary["trajectories"][1]["metrics"] = {"total_cost_usd": 0.2}
+    assert harness_estimate_total(summary) == pytest.approx(0.33)
+    summary["missing_trajectory_inventory"] = True
+    assert harness_estimate_total(summary) is None

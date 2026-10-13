@@ -118,6 +118,8 @@ as zero. Both task inspectors preserve these labels, and the hero inspector's
 known-cost summary marks missing runs as partial. Retained playback names each
 source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
+Recorded job cost is labeled as an aggregate; it takes precedence over a competing
+estimate while missing token coverage remains partial.
 
 ### 5. Published Task Bundle Inspector
 

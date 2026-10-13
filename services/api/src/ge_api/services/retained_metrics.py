@@ -325,6 +325,14 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         sa.func.string_agg(
             sa.distinct(eligible.c.retained_metrics["pricing_basis"].astext), "; "
         ).label("retained_pricing_basis"),
+        sa.case(
+            (
+                sa.func.bool_or(
+                    eligible.c.retained_metrics["recorded_cost_scope"].astext == "job"
+                ),
+                "job",
+            )
+        ).label("retained_recorded_cost_scope"),
         (
             sa.func.count(eligible.c.retained_metrics["total_trajectories"].astext)
             < sa.func.count()

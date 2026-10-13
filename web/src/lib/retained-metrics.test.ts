@@ -35,3 +35,9 @@ it("keeps task inspector totals unknown or partial rather than imputing zero", (
   expect(retainedRunCostsLabel([{ costUsd: 0.25 }, { costUsd: null }])).toBe("$0.25 recorded · partial (1/2 runs)");
   expect(retainedRunCostsLabel([{ costUsd: null, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial (1/1 runs)");
 });
+
+it("identifies a recorded job aggregate without inventing complete token usage", () => {
+  const recorded = retainedMetricsSchema.parse({ ...partial, known_cost_usd: 1.5, cost_usd_covered_trajectories: 8, estimated_cost_usd: null, recorded_cost_scope: "job" });
+  expect(retainedCostLabel(1.5, recorded)).toBe("$1.50 recorded · aggregate");
+  expect(retainedTokenLabel(null, recorded, "prompt")).toBe("4,747,516 · partial (6/8 trajectories)");
+});

@@ -1428,6 +1428,15 @@ count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Run and run-group readers share the same bounded trial-cost query; existing job
 totals take precedence.
+Retained ingestion preserves a positive recorded job aggregate when trial amounts
+are missing or smaller, including on re-ingestion without fresh job cost stats.
+Its cost projection identifies the job scope without assigning dollars to individual
+trajectories or promoting token coverage. Explicit harness estimates clear a copied
+cost only when complete retained costs and the original contexts agree on the amount;
+agent evidence cannot identify a grader job's aggregate as that copy. Positive job
+gateway receipts remain at job scope when multiple trials prevent allocation.
+Re-ingestion preserves recorded trial costs over absent or weaker evidence and keeps
+CostAttribution consistent when an explicitly identified old estimate is cleared.
 All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the

@@ -14047,6 +14047,18 @@
             "title": "Prompt Tokens Covered Trajectories",
             "type": "integer"
           },
+          "recorded_cost_scope": {
+            "anyOf": [
+              {
+                "const": "job",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Cost Scope"
+          },
           "total_trajectories": {
             "minimum": 0.0,
             "title": "Total Trajectories",

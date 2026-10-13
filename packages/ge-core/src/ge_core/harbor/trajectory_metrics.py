@@ -137,11 +137,40 @@ def complete_metrics(summary: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
+    """Identify a complete copied cost total containing explicitly tagged estimates."""
+    trajectories = summary.get("trajectories")
+    if (
+        summary.get("missing_trajectory_inventory")
+        or not isinstance(trajectories, list)
+        or not trajectories
+        or len(trajectories) != summary.get("total_trajectories")
+    ):
+        return None
+    costs: list[int | float] = []
+    estimated = False
+    for trajectory in trajectories:
+        metrics = trajectory.get("metrics") if isinstance(trajectory, Mapping) else None
+        if not isinstance(metrics, Mapping):
+            return None
+        tagged = cost_is_estimated(metrics)
+        value = metric_number(
+            metrics.get("estimated_cost_usd" if tagged else "total_cost_usd")
+        )
+        if value is None:
+            return None
+        costs.append(value)
+        estimated |= tagged
+    return metric_number(sum(costs)) if estimated else None
+
+
 def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Combine trial coverage and estimates without upgrading partial measurements."""
     if not summaries:
         return None
     combined: dict[str, Any] = {}
+    if any(s.get("recorded_cost_scope") == "job" for s in summaries):
+        combined["recorded_cost_scope"] = "job"
     if any(s.get("missing_trajectory_inventory") for s in summaries):
         combined["missing_trajectory_inventory"] = True
     for field in (

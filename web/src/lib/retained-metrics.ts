@@ -10,6 +10,7 @@ export const retainedMetricsSchema = z.object({
   completion_tokens_covered_trajectories: z.number().int().default(0),
   known_cost_usd: z.number().nullable().default(null),
   cost_usd_covered_trajectories: z.number().int().default(0),
+  recorded_cost_scope: z.literal("job").nullable().optional(),
   estimated_cost_usd: z.number().nullable().default(null),
   estimated_trajectories: z.number().int().default(0),
   pricing_basis: z.string().nullable().default(null),
@@ -20,7 +21,7 @@ export type RetainedMetrics = z.infer<typeof retainedMetricsSchema>;
 /** Label estimates and known subtotals with their original trajectory coverage. */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded"): string {
   if (cost !== null && (!metrics || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory))) {
-    return `$${cost.toFixed(2)}`;
+    return `$${cost.toFixed(2)}${metrics?.recorded_cost_scope === "job" ? " recorded · aggregate" : ""}`;
   }
   if (metrics?.estimated_cost_usd != null) {
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;

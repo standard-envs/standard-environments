@@ -1390,6 +1390,7 @@ class RetainedMetricsRead(BaseModel):
     completion_tokens_covered_trajectories: int = 0
     known_cost_usd: float | None = None
     cost_usd_covered_trajectories: int = 0
+    recorded_cost_scope: Literal["job"] | None = None
     estimated_cost_usd: float | None = None
     estimated_trajectories: int = 0
     pricing_basis: str | None = None
