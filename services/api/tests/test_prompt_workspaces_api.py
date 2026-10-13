@@ -180,6 +180,18 @@ async def test_without_a_prompts_table_only_the_instructions_are_listed(
     assert len(body["tasks"]) == 2
 
 
+async def test_a_listing_without_a_root_manifest_reads_the_tree_once(
+    client, session, users, repo
+) -> None:
+    """Review (PR 893): the tree discovery read for a ge.toml is the one listed."""
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    reads = repo.tree_reads
+
+    assert (await _listing(client, benchmark_id)).status_code == 200
+
+    assert repo.tree_reads - reads == 1
+
+
 async def test_a_stranger_reads_no_listing(client, session, users, repo) -> None:
     """Another user's benchmark answers like a missing one."""
     benchmark_id, _ = await _linked(client, repo)

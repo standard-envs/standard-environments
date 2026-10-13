@@ -70,6 +70,7 @@ class FakeRepo:
         """Serve *folders* (repository path to local folder)."""
         self.folders = folders
         self.blob_reads = 0
+        self.tree_reads = 0
 
     @staticmethod
     def _blob_sha(data: bytes) -> str:
@@ -161,8 +162,9 @@ def repo(api_app, session, bundle_storage, tmp_path):
         handler = transport.handler
 
         def counting(request):
-            """Count blob reads, then answer as recorded."""
+            """Count blob and commit-tree reads, then answer as recorded."""
             fake.blob_reads += "/git/blobs/" in request.url.path
+            fake.tree_reads += request.url.path == f"{REPO}/git/trees/{COMMIT}"
             return handler(request)
 
         transport.handler = counting

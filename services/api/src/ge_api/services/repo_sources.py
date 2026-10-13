@@ -46,6 +46,7 @@ __all__ = [
     "delete_repo_source",
     "list_repo_sources",
     "load_repo_source",
+    "commit_tree",
     "manifest_at",
     "read_manifest",
 ]
@@ -310,6 +311,17 @@ async def manifest_at(
     return ManifestReport(
         status="found", commit=commit, manifest=manifest, path=path, tree=tree
     )
+
+
+async def commit_tree(
+    report: ManifestReport, github: GithubApp, token: str, full_name: str
+) -> list[TreeEntry]:
+    """The tree at the report's commit: the one discovery listed, or a fresh read
+    (`GithubFileMissing`, or ValueError when GitHub truncates it)."""
+    if report.tree is not None:
+        return report.tree
+    assert report.commit is not None
+    return await github.tree(token, full_name, report.commit)
 
 
 async def read_manifest(

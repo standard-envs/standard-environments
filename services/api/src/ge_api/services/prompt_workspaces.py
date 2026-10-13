@@ -77,6 +77,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
+    commit_tree,
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
@@ -205,7 +206,7 @@ async def open_repo(
     if report.status == "invalid":
         raise WorkspaceRefused(f"ge.toml at {commit[:7]}: {report.reason}")
     try:
-        tree = await github.tree(token, base.source.full_name, commit)
+        tree = await commit_tree(report, github, token, base.source.full_name)
     except (GithubFileMissing, ValueError) as exc:
         raise WorkspaceRefused(str(exc)) from exc
     picks = await session.scalar(

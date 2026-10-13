@@ -38,7 +38,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
-from ge_api.services.repo_sources import load_repo_source, read_manifest
+from ge_api.services.repo_sources import commit_tree, load_repo_source, read_manifest
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import LegacyTarballBundle
@@ -95,8 +95,7 @@ async def start_import(
         source.installation_id, source.github_repo_id
     )
     try:
-        # Discovery already listed this commit's tree when the root had no ge.toml.
-        tree = report.tree or await github.tree(token, source.full_name, report.commit)
+        tree = await commit_tree(report, github, token, source.full_name)
     except (GithubFileMissing, ValueError) as exc:
         raise RepoImportRefused(str(exc)) from exc
     # Review note (PR 804): no folder cap; GitHub truncates a listing past ~100,000
