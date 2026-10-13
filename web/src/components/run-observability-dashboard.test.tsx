@@ -199,6 +199,17 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
+it("shows review trends in Compare only when a selected run has an answer key", async () => {
+  const plain: ObservedRun = { id: "plainrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("p1", .5)] } };
+  const { unmount } = render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, { ...plain, id: "plainrun2" }]} baselineId="plainrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.queryByRole("heading", { name: /^Review accuracy · vs answer key/ })).not.toBeInTheDocument();
+  unmount();
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, teamRun()]} baselineId="plainrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
+});
+
 it("sums the review headline over trials with complete answer-key evidence only", () => {
   const run = teamRun();
   // judgeMetrics keeps `submitted_findings` when criterion evidence is missing, while known and matched stay unavailable.
