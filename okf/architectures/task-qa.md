@@ -86,7 +86,8 @@ messages; sequence numbers replay events without duplicating text. Stop interrup
 the native turn and preserves the conversation. A closed SSE transport reconnects
 from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
-Tasks need not be runnable to be discussed.
+Tasks need not be runnable to be discussed. Opening QA loads benchmark member
+choices on any tab; unopened Runs and Prompts views keep their lazy loading.
 
 Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;
@@ -95,13 +96,20 @@ SSE rechecks those scopes before every event batch and every 15 seconds while id
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
-evidence. Missing artifacts and unavailable cost remain unknown. Scalar rewards
+evidence. Each selected execution also freezes its task manifest, draft revision
+and injected skill-overlay identity. Task file tools accept `job_id` and require it
+when selected arms differ. Injected skills use the separate `skill_overlay` source;
+a changed or missing binding refuses the read instead of falling back to published
+bytes. Explicit task selections without runs continue to read the published bundle.
+Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
 Tools list files separately from reading them. Each read records its source IDs,
-path, digest and available step/session identity. Task citations open the read-only
+path, digest and available step/session identity. Trial outcome pages record each
+trial URL and a digest of its returned projection. Task-file citations retain their
+job, revision, manifest and source namespace; run links open the job workbench. Task citations open the read-only
 inspector at the file. Text reads are paginated, bounded to 32 MiB per artifact;
 ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
 large steps. There is no 20-report selection cap. The model receives selected IDs,
@@ -161,7 +169,8 @@ inspect the completed evaluations before using the existing manual PR flow.
 
 ## Deployment and validation
 
-Set `GE_WORKER_TASK_QA_API_URL` to the API address reachable from the Cloud Run job,
+Set `GE_WORKER_TASK_QA_API_URL` in `/etc/ge/control-plane.env` to the API address
+reachable from the Cloud Run job,
 with the same deployment and database as its control worker. Existing plugin-run
 project, job, service-account, CAS and Secret Manager configuration is required.
 No production runtime depends on a developer machine. Enabling Settings alone does

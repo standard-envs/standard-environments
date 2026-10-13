@@ -20,6 +20,7 @@ export function TaskQaWorkspace({
   benchmarkId,
   taskIds = [],
   availableTasks = [],
+  onOpen,
 }: TaskQaProps) {
   const { capabilities, identity } = useIdentity();
   const [open, setOpen] = useState(false);
@@ -84,7 +85,10 @@ export function TaskQaWorkspace({
       <button
         type="button"
         className="button-primary fixed bottom-5 right-5 z-30 shadow-lg"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOpen(true);
+          onOpen?.();
+        }}
       >
         Task QA
       </button>

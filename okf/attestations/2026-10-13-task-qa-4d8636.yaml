@@ -174,3 +174,24 @@
   status: unknown
   method: "Dependency-only: inspected test_jobs_api.py diff and searched this note for its test dependency; only a logger patch target moved from router to projection service. Did not reread WorkOS setup or auth adapters."
   details: "No sign-in, fixture identity, or WorkOS setup behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:13:46Z"
+  kind: reread
+  status: pass
+  method: "Read private Task QA passages and benchmark member-loading contract against custom-benchmark-detail, workspace onOpen and deep-link regressions. Unrelated page and dataset sections were not re-audited."
+  details: "Opening QA lazily loads member choices on Runs and Prompts; unopened tabs retain their no-members behavior."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:13:46Z"
+  kind: reread
+  status: pass
+  method: "Read private Task QA passages and benchmark member-loading contract against custom-benchmark-detail, workspace onOpen and deep-link regressions. Unrelated page and dataset sections were not re-audited."
+  details: "Opening QA lazily loads member choices on Runs and Prompts; unopened tabs retain their no-members behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:22:42Z"
+  kind: reread
+  status: pass
+  method: "Read exact task-source freezing, direct/group revision bindings, skill-overlay namespace and trial citations against the QA architecture and new regression tests; verified worker env-file placement against compose."
+  details: "Executed revisions and injected skills remain distinct from published tasks; citations retain source identity and unavailable bindings refuse fallback."

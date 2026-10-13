@@ -27,8 +27,17 @@ from ge_api.services.task_qa import (
     digest,
     record_evidence,
     selected_context,
+    task_sources,
 )
-from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
+from ge_api.services.task_tree import (
+    TaskFileNotFound,
+    TaskFileTooLarge,
+    TaskFileUnsupported,
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+    read_manifest,
+    read_manifest_file,
+)
 from ge_api.services.trial_artifacts import (
     list_run_files,
     open_run_file_download,
@@ -87,7 +96,16 @@ class QaTools:
         if name not in EVIDENCE_TOOLS:
             raise HTTPException(422, f"Unknown evidence tool: {name}")
         handler = getattr(self, name)
-        return jsonable_encoder(await handler(args))
+        try:
+            return jsonable_encoder(await handler(args))
+        except (TaskTreeNotFound, TaskFileNotFound) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except TaskFileUnsupported as exc:
+            raise HTTPException(415, str(exc)) from exc
+        except TaskFileTooLarge as exc:
+            raise HTTPException(413, str(exc)) from exc
+        except TaskTreeUnavailable as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     async def context(self, args: dict[str, Any]) -> dict[str, Any]:
         """The active scope is the user's selection, never inferred global access."""
@@ -95,6 +113,9 @@ class QaTools:
             "context_revision": self.turn.context_revision,
             **selected_context(self.turn.context),
             "available_task_ids": sorted(map(str, await self.task_ids())),
+            "task_sources": await task_sources(
+                self.db, self.principal, self.turn.context
+            ),
         }
 
     async def run(self, args: dict[str, Any]) -> Any:
@@ -137,40 +158,116 @@ class QaTools:
         ]
         return {
             "items": rows,
+            "sources": [
+                await self.cite(
+                    {
+                        "trial_id": str(row.trial_id),
+                        "job_id": str(row.job_id) if row.job_id else None,
+                        "task_id": str(row.task_id) if row.task_id else None,
+                        "digest": digest(
+                            json.dumps(
+                                row.model_dump(mode="json"), sort_keys=True
+                            ).encode()
+                        ),
+                        "url": f"/trials/{row.trial_id}",
+                    }
+                )
+                for row in rows
+            ],
             "next_offset": offset + PAGE_SIZE if len(ids) > PAGE_SIZE else None,
         }
 
     async def task_files(self, args: dict[str, Any]) -> Any:
         """List task files so multi-step prompts and rubrics remain discoverable."""
-        entries = await self._task_entries(UUID(args["task_id"]))
+        source = await self._task_source(args)
+        entries = await read_manifest(
+            self.reads.services.storage, source["manifest_digest"]
+        )
         offset = max(0, int(args.get("offset", 0)))
         return {
             "items": [asdict(entry) for entry in entries[offset : offset + PAGE_SIZE]],
+            "task_source": source,
             "next_offset": offset + PAGE_SIZE
             if len(entries) > offset + PAGE_SIZE
             else None,
         }
 
-    async def _task_entries(self, task_id: UUID) -> Any:
-        """Resolve only task versions attached to this turn."""
-        if task_id not in await self.task_ids():
-            raise HTTPException(404, "Task is outside this turn's selection")
-        return await read_visible_task_manifest(
-            self.db, self.reads.services.storage, self.principal, task_id
-        )
+    async def _task_source(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Choose an authorized manifest, refusing ambiguous comparison arms."""
+        task_id = str(UUID(args["task_id"]))
+        job_id = str(UUID(args["job_id"])) if args.get("job_id") else None
+        sources = [
+            source
+            for source in await task_sources(self.db, self.principal, self.turn.context)
+            if source["task_id"] == task_id
+            and (job_id is None or source["job_id"] == job_id)
+        ]
+        if not sources:
+            raise HTTPException(404, "Task execution is outside this turn's selection")
+        if (
+            len(
+                {
+                    (
+                        source["manifest_digest"],
+                        source["revision_id"],
+                        json.dumps(source.get("skill_overlay"), sort_keys=True),
+                        source.get("skill_overlay_unavailable"),
+                    )
+                    for source in sources
+                }
+            )
+            > 1
+        ):
+            raise HTTPException(
+                422, "Selected executions use different task sources; supply job_id"
+            )
+        source = {**sources[0], "namespace": args.get("source", "task")}
+        if source["namespace"] not in {"task", "skill_overlay"}:
+            raise HTTPException(422, "source must be task or skill_overlay")
+        overlay = source.get("skill_overlay")
+        if source["namespace"] == "skill_overlay":
+            if not overlay or source.get("skill_overlay_unavailable"):
+                raise HTTPException(
+                    404, "The executed skill overlay cannot be resolved exactly"
+                )
+            source.update(
+                task_manifest_digest=source["manifest_digest"],
+                manifest_digest=overlay["manifest_digest"],
+                overlay_id=overlay["overlay_id"],
+            )
+        elif overlay or source.get("skill_overlay_unavailable"):
+            parts = args.get("path", "").split("/")
+            if "skills" in parts or "SKILL.md" in parts:
+                raise HTTPException(
+                    422,
+                    "This execution injects skills; use source=skill_overlay "
+                    "and its listed paths",
+                )
+        if source["manifest_digest"] is None:
+            raise HTTPException(404, "The selected task manifest is unavailable")
+        return source
 
     async def task_file(self, args: dict[str, Any]) -> Any:
         """Read a task file with its immutable digest and an explicit text window."""
         task_id = UUID(args["task_id"])
+        identity = await self._task_source(args)
+        entries = await read_manifest(
+            self.reads.services.storage, identity["manifest_digest"]
+        )
         value = await read_manifest_file(
-            self.reads.services.storage, await self._task_entries(task_id), args["path"]
+            self.reads.services.storage, entries, args["path"]
         )
         source = await self.cite(
             {
+                **identity,
                 "task_id": str(task_id),
                 "path": value.path,
                 "digest": value.digest,
-                "url": f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}",
+                "url": f"/tasks/drafts/{identity['draft_id']}?job={identity['job_id']}"
+                if identity["draft_id"]
+                else f"/tasks/{task_id}?job={identity['job_id']}"
+                if identity["job_id"]
+                else f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}",
             }
         )
         return self._window(value.content, args, source)

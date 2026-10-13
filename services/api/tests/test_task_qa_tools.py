@@ -171,3 +171,18 @@ async def test_selected_private_trial_still_requires_principal_access(retained_t
     assert raised.value.status_code == 404
     assert "retained artifacts are unavailable" in raised.value.detail
     assert tools.turn.evidence == []
+
+
+async def test_trial_outcomes_retain_citable_projection_evidence(retained_tools):
+    """Outcome-only answers keep exact projection identity without reading a file."""
+    from ge_api.services.task_qa import digest
+
+    tools, trial = retained_tools
+    result = await tools.trials({})
+    source = result["sources"][0]
+    assert source["trial_id"] == str(trial.trial_id)
+    assert source["job_id"] == str(trial.job_id)
+    assert source["url"] == f"/trials/{trial.trial_id}"
+    projected = result["items"][0].model_dump(mode="json")
+    assert source["digest"] == digest(json.dumps(projected, sort_keys=True).encode())
+    assert tools.turn.evidence == [source]

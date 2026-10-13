@@ -20,7 +20,12 @@ TOOL_SPEC = [
         "description": (
             "Read explicitly selected GE evidence or prepare an isolated prompt "
             "proposal. Call context first. File tools take the matching task_id, "
-            "trial_id or analysis_id and path; listings accept offset or directory; "
+            "trial_id or analysis_id and path. task_file/task_files accept job_id "
+            "from context.task_sources to select exact executed task bytes; "
+            "required when selected arms have different revisions or overlays. "
+            "Use source=skill_overlay for the injected manifest's listed paths; "
+            "source=task reads the task bundle. "
+            "Listings accept offset or directory; "
             "text reads accept offset/search. prepare_proposal requires request_id "
             "UUID, rationale and changes containing path, base_digest and full "
             "content. No tool approves or launches changes. "

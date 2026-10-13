@@ -14,6 +14,7 @@ import type { BenchmarkSource } from "@/data/run-groups-client";
 import * as promptsApi from "@/data/prompt-workspaces-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
+import * as taskQaApi from "@/data/task-qa-client";
 
 import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -991,6 +992,58 @@ it("reads no members when it opens on the Runs view", async () => {
 
   expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
+});
+
+it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s deep link", async (view) => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  localStorage.clear();
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    value: vi.fn(),
+    configurable: true,
+  });
+  serve([member(1)]);
+  let session: taskQaApi.QaSession = {
+    session_id: "qa-session",
+    title: "Task QA",
+    context: { task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: [] },
+    context_revision: 1,
+    status: "idle",
+    model: "codex",
+    error: null,
+    turns: [],
+    proposals: [],
+    cursor: 0,
+    artifacts: [],
+  };
+  vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path, method, body) => {
+    if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
+    if (path.endsWith("/prompts"))
+      return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];
+    if (path.endsWith("/context") && method === "PUT") {
+      session = { ...session, context: (body as { context: taskQaApi.QaContext }).context, context_revision: 2 };
+    }
+    return session;
+  });
+  vi.spyOn(taskQaApi, "qaStream").mockImplementation((_id, _cursor, _event, connected) => {
+    connected(true);
+    return vi.fn();
+  });
+  const user = userEvent.setup();
+  renderDetail(view);
+  const open = await screen.findByRole("button", { name: "Task QA" });
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
+
+  await user.click(open);
+  await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.click(await screen.findByRole("checkbox", { name: "Task 1" }));
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await screen.findByText(/runs · 1 tasks/);
+  await user.click(screen.getByText(/^Evidence ·/));
+  await user.click(screen.getByText(/Allow prompt proposals/));
+  expect(await screen.findByRole("checkbox", { name: "instruction.md" })).toBeInTheDocument();
+  localStorage.clear();
 });
 
 it("follows a same-page link to the Runs view and a group", async () => {

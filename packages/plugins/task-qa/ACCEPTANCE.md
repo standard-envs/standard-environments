@@ -74,3 +74,13 @@ modules. The affected API suites passed 546 tests; the focused chat UI/client te
 passed six. Three ownership/polling regressions failed against the earlier code and
 passed after the changes. Real artifact tests cover selected reads, unselected trial
 refusal and private-principal refusal, including scrubbed content and provenance.
+
+
+Further review coverage verifies exact task manifests for direct draft runs and
+committed/edited group arms, refusal of ambiguous or removed source bindings, and
+separate injected skill reads. Trial projections retain source URLs and digests.
+The combined QA API, runtime and packaging checks passed 72 cases, including
+missing-file refusals and ordinary step paths that share an injected skill name. Benchmark deep-link and chat tests passed
+83 cases; deployment-template checks passed 29. The benchmark picker loads members
+when QA opens from Runs or Prompts, and the worker API URL belongs to the worker's
+control-plane environment section.

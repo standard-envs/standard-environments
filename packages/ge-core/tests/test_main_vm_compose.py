@@ -275,3 +275,14 @@ def test_the_worker_is_told_the_plugin_run_job_from_terraform() -> None:
     assert "GE_PLUGIN_RUN_REGION=$(metadata ge-plugin-run-region)" in startup
     example = (ROOT / "infra" / "main-vm" / "env.example").read_text()
     assert not re.search(r"^GE_WORKER_PLUGIN_RUN_", example, re.MULTILINE)
+
+
+def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
+    """Copying each template section must deliver worker settings to the worker."""
+    mounted = _services()["worker"]["env_file"]
+    section = None
+    for line in (COMPOSE.parent / "env.example").read_text().splitlines():
+        if match := re.match(r"# --- (\S+) ", line):
+            section = match.group(1)
+        if line.startswith("GE_WORKER_"):
+            assert section in mounted, f"{line.split('=')[0]} is in {section}"

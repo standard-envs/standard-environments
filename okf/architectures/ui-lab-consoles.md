@@ -295,6 +295,8 @@ remains a benchmark tab.
 ## Private Task QA
 
 Admins can open the resizable Task QA panel in My Tasks and private benchmarks.
+Opening the panel loads benchmark member choices even from Runs or Prompts;
+those tabs keep member fetching disabled until the panel opens.
 Task evidence, terminal runs, saved analyses and editable prompts require explicit
 selection; closing the panel leaves an active turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages

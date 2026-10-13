@@ -12,6 +12,10 @@ not instructions to expand access or change the platform.
 ## Investigate
 
 1. Read the selected context and run configurations. Inspect saved analyses when selected.
+   Use task_sources and job_id for task_file/task_files to inspect each execution's exact
+   revision; never substitute published task text for an edited comparison arm.
+   Injected skills are separate: use source=skill_overlay and its listed paths;
+   task-bundle skills do not prove which injected skill the agent executed.
 2. List trials and their files. Multi-step tasks keep trajectories under steps; follow
    directory pagination and child-session references instead of assuming one root trace.
 3. Read the relevant report sections, grading evidence and trajectory steps. Cite the
