@@ -49,6 +49,7 @@ import hmac
 import json
 import logging
 import math
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
@@ -181,6 +182,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
 _MAX_RETAINED_SESSION_FILES = 1024
+_MAX_RETAINED_STEP_ENTRIES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -736,14 +738,35 @@ def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None
     return trial_dir, None
 
 
+def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
+    """Stream immediate step entries without glob's unbounded sorting."""
+    steps = trial_dir / "steps"
+    if isinstance(steps, ManifestPath):
+        prefix = steps.as_posix().lstrip("/") + "/"
+        for entry in steps.tree.entries:
+            if entry.path.startswith(prefix):
+                name = entry.path[len(prefix) :]
+                if name and "/" not in name:
+                    yield steps / name
+        return
+    assert isinstance(steps, Path)
+    try:
+        with os.scandir(steps) as entries:
+            for disk_entry in entries:
+                yield steps / disk_entry.name
+    except (FileNotFoundError, NotADirectoryError):
+        return
+
+
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
-    """Use a root trajectory once, otherwise the retained multi-step agents."""
+    """Bound the inventory before selecting a root summary or step agents."""
+    entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
+    if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
+        return []
     root = trial_dir / "agent"
     if (root / "trajectory.json").is_file():
         return [root]
-    return [
-        path / "agent" for path in sorted(trial_dir.glob("steps/*")) if path.is_dir()
-    ]
+    return [path / "agent" for path in sorted(entries) if path.is_dir()]
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:

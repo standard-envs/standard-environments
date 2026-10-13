@@ -296,3 +296,47 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
         ("high", "low"),
         ("low",),
     ]
+
+
+@pytest.mark.parametrize("manifest", [False, True])
+def test_step_inventory_overflow_does_not_restore_root_total(tmp_path, manifest):
+    """Oversized inventories are unknown even when a root summary is retained."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    payload = {"final_metrics": {"total_cost_usd": 8.0}}
+    _write(tmp_path / "agent/trajectory.json", payload)
+    for index in range(1025):
+        (tmp_path / "steps" / str(index)).mkdir(parents=True)
+    trial = tmp_path
+    if manifest:
+        trial = ManifestTree(
+            tuple(tree_entries(tmp_path)),
+            {"agent/trajectory.json": json.dumps(payload).encode()},
+        ).root
+    assert results.collect_retained_agent_metadata(trial) == (None, ())
+
+
+def test_manifest_step_inventory_stops_before_materializing_all_entries(tmp_path):
+    """The manifest reader stops at overflow rather than sorting the full tree."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    for index in range(1026):
+        (tmp_path / "steps" / str(index)).mkdir(parents=True)
+    entries = tuple(tree_entries(tmp_path))
+    tree = ManifestTree(entries, {})
+    consumed = 0
+
+    def counted_entries():
+        """Track step entries reached by the ingestion reader."""
+        nonlocal consumed
+        for entry in entries:
+            if entry.path.startswith("steps/"):
+                consumed += 1
+                assert consumed <= 1025, "unbounded step inventory consumed"
+            yield entry
+
+    tree.entries = counted_entries()
+    assert results.collect_retained_agent_metadata(tree.root) == (None, ())
+    assert consumed == 1025

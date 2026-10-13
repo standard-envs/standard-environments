@@ -1427,6 +1427,9 @@ projection records available evidence without claiming every turn was readable.
 The session-file and byte budgets span all trials; exhaustion preserves each trial’s
 ATIF metrics and explicit effort.
 Ingest streams each trajectory once for its metric and effort projections.
+Local and manifest-backed trials enumerate at most 1,025 immediate step entries
+before sorting; more than 1,024 leaves retained metadata unknown, including a root
+summary that cannot establish the oversized inventory’s completeness.
 All step trajectories share one parsing byte limit. A multi-step ATIF cost is
 summed only when every retained step directory supplies a valid dollar total;
 a missing agent directory or an exceeded byte limit leaves the total unknown.
