@@ -12,7 +12,7 @@ from alembic.script import ScriptDirectory
 from harbor_dataset_test_support import create_second_database
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
-from ge_api.testing import API_ROOT, _rebuild, migrate_test_database
+from ge_api.testing import API_ROOT, _drop, _rebuild, migrate_test_database
 
 
 @contextmanager
@@ -30,9 +30,8 @@ def _sibling(migrated_database: str, suffix: str) -> Iterator[sa.Engine]:
             sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
         )
         with admin.connect() as connection:
-            connection.execute(
-                sa.text(f'DROP DATABASE IF EXISTS "{sync.database}" WITH (FORCE)')
-            )
+            assert sync.database is not None
+            _drop(connection, sync.database)
         admin.dispose()
 
 
@@ -106,10 +105,9 @@ def test_a_sibling_left_before_its_first_migration_is_migrated(
     admin = sa.create_engine(
         sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
     )
-    drop = sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
     try:
         with admin.connect() as connection:
-            connection.execute(drop)
+            _drop(connection, name)
             connection.execute(sa.text(f'CREATE DATABASE "{name}"'))
 
         with (
@@ -122,7 +120,7 @@ def test_a_sibling_left_before_its_first_migration_is_migrated(
     finally:
         # Also when the call under test fails, before `_sibling` can clean up.
         with admin.connect() as connection:
-            connection.execute(drop)
+            _drop(connection, name)
         admin.dispose()
     assert stamped == [ALEMBIC_HEAD]
 
