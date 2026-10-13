@@ -440,6 +440,27 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
   });
 
+  it("retries only the draft open after a fork succeeded, never forking twice", async () => {
+    privateForkServer({ visibility: "shared" });
+    const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({
+      forks: [{ id: SAVED_TASK_ID } as forkApi.ForkResult["forks"][number]],
+      benchmark: null,
+    });
+    const open = vi
+      .spyOn(authoringApi, "openTaskDraft")
+      .mockRejectedValueOnce(new Error("draft unavailable"))
+      .mockResolvedValue(DRAFT_ID);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Fork to edit" }));
+    expect(await screen.findByText(/Fork failed: draft unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+    await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`));
+    expect(fork).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   it("forks a shared base into a private copy and opens a draft on it", async () => {
     privateForkServer({ visibility: "shared" });
     const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({

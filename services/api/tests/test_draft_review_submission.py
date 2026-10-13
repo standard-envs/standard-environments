@@ -88,12 +88,28 @@ async def test_missing_pinned_submission_assets_are_private_no_store(
 
 
 async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
-    client, session, users
+    client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A draft of a public task reaches review, so its unpassed gate is the refusal
+    (#908 review: a base-less draft is now refused before the gate is read)."""
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.models.task import TaskVisibility
+    from ge_core.ports.identity import Principal, Role
+
+    base = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "public-base", name="review/unpassed-draft"),
+            layered=True,
+        )
+    ).task
+    assert base.visibility is TaskVisibility.BENCHMARK
+    await session.flush()
     draft = await client.post(
-        "/drafts",
-        headers=as_user(users["contributor"]),
-        json={"org": "review", "name": "unpassed-draft"},
+        f"/tasks/{base.task_id}/drafts", headers=as_user(users["contributor"])
     )
     assert draft.status_code == 200, draft.text
 
@@ -107,7 +123,12 @@ async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
     )
 
     assert response.status_code == 409
-    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+    assert "validity gate" in response.text
+    assert not await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.source_draft_revision_id == draft.json()["current"]["revision_id"]
+        )
+    )
 
 
 async def approved_draft(session, tmp_path, users):

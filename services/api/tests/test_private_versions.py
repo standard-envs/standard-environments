@@ -538,7 +538,8 @@ async def test_a_saved_revision_cannot_then_be_submitted_for_review(
         },
         headers=as_user(OWNER),
     )
-    # #908: a private task's revision is never reviewed, so this is refused first.
+    # #908 review: only a private base saves, and review refuses private work first,
+    # so a draft never reaches the already-minted check; this refusal is what stands.
     assert submitted.status_code == 409, submitted.text
     assert "only a public task" in submitted.text
 
