@@ -9,7 +9,7 @@ tags:
   - fork
   - pin
   - upstream
-timestamp: "2026-10-13T19:00:00Z"
+timestamp: "2026-10-13T16:25:00Z"
 status: stable
 sources:
   - "scripts/harbor_update.py"
@@ -48,7 +48,9 @@ Proof: tests/unit/agents/installed/test_antigravity_cli.py
 ```
 
 A later fix to the same patch reuses its `Patch:` slug. The next update folds
-commits that share a slug into one, under the first commit's message.
+it into that patch's commit, under the first commit's message. A fix that
+edits a file some patch in between also edits stays a separate commit in its
+original place, so the stack replays in the order it was written.
 
 ## Commands
 
@@ -60,9 +62,9 @@ unless `--fork <dir>` is given.
 | `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when either is behind. |
 | `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets an upstream commit instead; `--no-push` rehearses. |
 | `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
-| `mise run harbor:update --drop <slug> --reason "..."` | Leaves a patch out of the new stack, recording why. |
+| `mise run harbor:update --drop <slug> --reason "..."` | Leaves every queued commit of a patch out of the new stack, recording why. |
 | `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed. |
-| `mise run harbor:pin [<commit>]` | Moves this checkout's pin to a fork commit, by default the newest `patched/*` tip, and runs `uv lock`. |
+| `mise run harbor:pin [<commit>]` | Moves this checkout's pin to a fork commit, by default the newest `patched/*` tip, and runs `uv lock`. If the lock fails, the pin lines go back. |
 | `mise run harbor:checkout <path>` | Moves an editable Harbor checkout to the newest `patched/*` and runs `uv sync`. |
 
 ## What an update does
@@ -89,6 +91,10 @@ branch and name the pull request to merge.
 
 The command records the run in the fork checkout's git directory as
 `ge-harbor-update.json`, which is how `--continue` finds it in a new process.
+
+A red gate, a failed push or a failed `gh pr create` ends the command with exit
+code 1 and names the command that failed. The run stays recorded; fix the cause
+and run `--continue`.
 
 ## When a patch conflicts
 

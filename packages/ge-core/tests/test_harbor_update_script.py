@@ -736,3 +736,118 @@ def test_a_drop_on_a_first_run_records_it_and_does_not_finish_the_run(
     assert finished == []
     assert mod.load_state(clone)["phase"] == "replay"
     assert _git(origin, "for-each-ref", "--format=%(refname)") == ""
+
+
+def _layered_fork(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A fork whose `alpha` patch has a later fix that edits the file `beta` adds."""
+    upstream = _init(tmp_path / "upstream")
+    _commit(upstream, "base", a__txt="a\n")
+    _git(upstream, "tag", "v1.0.0")
+    _commit(upstream, "upstream moves", a__txt="a\nmore\n")
+    _git(upstream, "tag", "v1.1.0")
+    origin = _init(tmp_path / "origin.git", bare=True)
+    clone = _init(tmp_path / "harbor-patches")
+    _git(clone, "remote", "add", "origin", str(origin))
+    _git(clone, "fetch", "--quiet", str(upstream), "tag", "v1.0.0")
+    _git(clone, "switch", "--quiet", "-c", "patched/v1.0.0", "v1.0.0")
+    _commit(clone, _patch("add c", "alpha"), c__txt="c\n")
+    _commit(clone, _patch("add d", "beta"), d__txt="d\n")
+    _commit(clone, _patch("alpha uses d", "alpha"), d__txt="d\nfor alpha\n")
+    _commit(clone, _patch("more c", "alpha"), c__txt="c\nmore\n")
+    _git(clone, "push", "--quiet", "origin", "patched/v1.0.0", "v1.0.0")
+    _git(clone, "switch", "--quiet", "--detach")
+    return upstream, origin, clone
+
+
+def test_a_later_fix_that_builds_on_another_patch_replays_after_it(
+    tmp_path: Path,
+) -> None:
+    """Folding it under its slug's first commit would replay it before the patch it
+    edits, and conflict on a stack that applies cleanly in commit order."""
+    mod = _load()
+    upstream, origin, clone = _layered_fork(tmp_path)
+
+    state = mod.begin(clone, fork_url=str(origin), upstream_url=str(upstream))
+    assert [item["slug"] for item in state["queue"]] == ["alpha", "beta", "alpha"]
+    state = mod.advance(clone)
+
+    assert state["queue"] == []
+    assert state["kept"] == ["alpha", "beta"]
+    worktree = Path(state["worktree"])
+    subjects = _git(worktree, "log", "--reverse", "--format=%s", "v1.1.0..HEAD")
+    assert subjects.splitlines() == ["add c", "add d", "alpha uses d"]
+    assert (worktree / "d.txt").read_text() == "d\nfor alpha\n"
+    assert (worktree / "c.txt").read_text() == "c\nmore\n"
+
+
+def test_dropping_a_slug_drops_every_queued_part_of_it(tmp_path: Path) -> None:
+    """A slug split around another patch is still one patch to drop."""
+    mod = _load()
+    upstream, origin, clone = _layered_fork(tmp_path)
+    mod.begin(clone, fork_url=str(origin), upstream_url=str(upstream))
+
+    state = mod.drop(clone, "alpha", "upstream #2 covers it")
+
+    assert state["queue"] == []
+    assert state["kept"] == ["beta"]
+    assert state["dropped"] == [{"slug": "alpha", "reason": "upstream #2 covers it"}]
+    worktree = Path(state["worktree"])
+    assert _git(worktree, "log", "--format=%s", "v1.1.0..HEAD") == "add d"
+
+
+def test_a_failed_gate_is_a_refusal_not_a_traceback(
+    cli,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A red fork suite is the ordinary failure; the run stays resumable."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork]) == 2
+
+    def red_gate(worktree: Path, base: str) -> None:
+        """Stand in for a fork unit suite that fails."""
+        raise subprocess.CalledProcessError(1, ["uv", "run", "pytest", "tests/unit"])
+
+    monkeypatch.setattr(cli, "run_gate", red_gate)
+    capsys.readouterr()
+
+    assert cli.main(["update", *fork, "--drop", "beta", "--reason", "x"]) == 1
+
+    assert "refused: uv run pytest tests/unit exited 1" in capsys.readouterr().err
+    assert cli.load_state(world.clone)["queue"] == []
+    assert _git(world.origin, "branch", "--list", "patched/v1.1.0") == ""
+
+
+def test_the_pin_command_moves_every_pin_line_to_the_newest_patched_commit(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`pin` with no argument picks the newest `patched/*` tip and relocks once."""
+    mod = _load()
+    url = str(world.origin)
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0~1")
+    new = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    root = _ge_root(tmp_path / "ge")
+    manifests = [
+        root / "packages/ge-core/pyproject.toml",
+        root / "packages/ge-criteria/pyproject.toml",
+    ]
+    for path in manifests:
+        path.write_text(path.read_text().replace(_URL, url).replace(_OLD, old))
+    pin = mod.harbor_fork_pin().__class__(kind="git", version=None, url=url, commit=old)
+    locked: list[Path] = []
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "_uv_lock", locked.append)
+
+    assert mod.main(["pin", "--fork", str(world.clone)]) == 0
+
+    assert locked == [root]
+    for path in manifests:
+        assert new in path.read_text() and old not in path.read_text()
+    out = capsys.readouterr().out
+    assert "moved the pin in packages/ge-core/pyproject.toml" in out
+    assert "Breaking entries added:\n- (none)" in out

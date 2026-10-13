@@ -157,8 +157,8 @@ def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
 
 
 def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
-    """Our patches between `base` and `tip`, in first-appearance order; refuses a
-    commit that lacks any of the three trailers."""
+    """Our patches between `base` and `tip` in commit order, each needing all three
+    trailers; a slug's later commit joins it unless a patch in between shares a file."""
     raw = _out(
         repo,
         "log",
@@ -167,7 +167,7 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
         "--format=%H%x1f%s%x1f%(trailers:only,unfold)%x1e",
         f"{base}..{tip}",
     )
-    grouped: dict[str, tuple[str, str, list[str]]] = {}
+    patches: list[tuple[str, str, str, list[str], set[str]]] = []
     undescribed = []
     for record in filter(None, (chunk.strip("\n") for chunk in raw.split("\x1e"))):
         commit, subject, trailers = record.split("\x1f")
@@ -180,8 +180,18 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
         if missing:
             undescribed.append(f"{commit[:12]} {subject} (no {', '.join(missing)})")
             continue
-        described: tuple[str, str, list[str]] = (found["Why"], found["Proof"], [])
-        grouped.setdefault(found["Patch"], described)[2].append(commit)
+        slug = found["Patch"]
+        touched = set(
+            _out(
+                repo, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
+            ).splitlines()
+        )
+        last = max((i for i, row in enumerate(patches) if row[0] == slug), default=-1)
+        if last >= 0 and not any(touched & row[4] for row in patches[last + 1 :]):
+            patches[last][3].append(commit)
+            patches[last][4].update(touched)
+        else:
+            patches.append((slug, found["Why"], found["Proof"], [commit], touched))
     if undescribed:
         raise UpdateError(
             "every patch commit needs Patch, Why and Proof trailers:\n  "
@@ -189,7 +199,7 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
         )
     return [
         Patch(slug, why, proof, tuple(commits))
-        for slug, (why, proof, commits) in grouped.items()
+        for slug, why, proof, commits, _ in patches
     ]
 
 
@@ -354,7 +364,9 @@ def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
         if not _nothing_staged(worktree):
             _out(worktree, "commit", "--quiet", "-C", item["folding"])
         item["folding"] = None
-    state["rewritten" if item["conflicted"] else "kept"].append(item["slug"])
+    fate = state["rewritten" if item["conflicted"] else "kept"]
+    if item["slug"] not in fate:
+        fate.append(item["slug"])
 
 
 def advance(repo: Path) -> dict:
@@ -414,23 +426,22 @@ def resume(repo: Path) -> dict:
 
 
 def drop(repo: Path, slug: str, reason: str) -> dict:
-    """Leave a queued patch out of the new stack, recording why, and go on."""
+    """Leave every queued part of a patch out of the new stack, recording why, and
+    go on."""
     state = _require_state(repo)
     worktree = Path(state["worktree"])
-    index = next(
-        (i for i, item in enumerate(state["queue"]) if item["slug"] == slug), None
-    )
-    if index is None:
+    if not any(item["slug"] == slug for item in state["queue"]):
         if state["previous"] is not None:
             raise UpdateError(f"no queued patch is named {slug}")
         state["dropped"].append({"slug": slug, "reason": reason})
         _save(repo, state)
         return state
-    item = state["queue"].pop(index)
-    if index == 0 and item["start"] is not None:
+    current = state["queue"][0]
+    if current["slug"] == slug and current["start"] is not None:
         if _picking(worktree):
             _out(worktree, "cherry-pick", "--abort")
-        _out(worktree, "reset", "--quiet", "--hard", item["start"])
+        _out(worktree, "reset", "--quiet", "--hard", current["start"])
+    state["queue"] = [item for item in state["queue"] if item["slug"] != slug]
     state["dropped"].append({"slug": slug, "reason": reason})
     _save(repo, state)
     return advance(repo)
@@ -740,7 +751,8 @@ def _pin(args: argparse.Namespace) -> int:
             _uv_lock(REPO_ROOT)
         print(f"GE already pins {new}.")
         return 0
-    for path in move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new):
+    moved = move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new, lock=_uv_lock)
+    for path in moved:
         print(f"moved the pin in {path.relative_to(REPO_ROOT)}")
     new_base = base_of(args.fork, new)
     old_base = _out(args.fork, "merge-base", pin.commit, new_base)
@@ -801,6 +813,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except UpdateError as refused:
         print(f"refused: {refused}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as failed:
+        command = " ".join(map(str, failed.cmd))
+        print(f"refused: {command} exited {failed.returncode}", file=sys.stderr)
         return 1
 
 
