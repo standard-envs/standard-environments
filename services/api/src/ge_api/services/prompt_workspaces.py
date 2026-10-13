@@ -321,7 +321,7 @@ async def _workspace(
     return workspace
 
 
-async def _synced(
+async def synchronize_workspace(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -460,7 +460,7 @@ async def _task_rows(session: AsyncSession, base: WorkspaceBase):
     ).all()
 
 
-async def _draft_state(
+async def inspect_task_draft(
     session: AsyncSession, storage: ObjectStorage, task_id: UUID, draft_id: UUID
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision, and the files besides the instruction where its
@@ -495,7 +495,7 @@ async def list_prompts(
     by skill folder and by task, each marked when the workspace edited it."""
     base = await load_base(session, principal, benchmark_id)
     repo = await open_repo(session, base, github)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = {row.path: row for row in await _draft_rows(session, workspace)}
     skills = [
@@ -544,7 +544,7 @@ async def _task_read(
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
     revision_id, other_changes = (
-        await _draft_state(session, storage, task_id, row.draft_id)
+        await inspect_task_draft(session, storage, task_id, row.draft_id)
         if row is not None
         else (None, [])
     )
@@ -634,7 +634,7 @@ async def _set_instruction(
             text,
             expected_revision=current.revision_id,
         )
-    revision_id, other_changes = await _draft_state(
+    revision_id, other_changes = await inspect_task_draft(
         session, storage, task_id, draft.draft_id
     )
     root_text = await read_draft_file(
@@ -688,7 +688,9 @@ async def save_prompt_file(
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise WorkspaceInvalid(f"{path} is not UTF-8 text") from exc
-        workspace = await _synced(session, storage, principal, base, create=True)
+        workspace = await synchronize_workspace(
+            session, storage, principal, base, create=True
+        )
         assert workspace is not None
         with _authoring_refusals():
             row = await _set_instruction(
@@ -705,7 +707,9 @@ async def save_prompt_file(
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
     unchanged = _blob_sha(data) == entry.sha
-    workspace = await _synced(session, storage, principal, base, create=not unchanged)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=not unchanged
+    )
     if unchanged:
         await _forget_file(session, workspace, path)
         return PromptEditRead(path=path, edited=False, size=len(data))
@@ -752,7 +756,7 @@ async def discard_prompt_file(
     """Return *path* to its committed content: an instruction's draft is written back
     to the committed text, and any other file's edit is dropped."""
     base = await load_base(session, principal, benchmark_id, writable=True)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     task = await _instruction_folder(session, base, path)
     if task is None:
         await _forget_file(session, workspace, path)
@@ -796,14 +800,14 @@ async def read_prompt_file(
     base = await load_base(session, principal, benchmark_id)
     task = await _instruction_folder(session, base, path)
     if task is not None:
-        workspace = await _synced(session, storage, principal, base)
+        workspace = await synchronize_workspace(session, storage, principal, base)
         text = await instruction_text(session, storage, principal, workspace, *task)
         return _once(text.encode())
     repo = await open_repo(session, base, github)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
         return _stored(storage, edit.digest, edit.size_bytes)
@@ -938,7 +942,9 @@ async def build_overlays(
     if not folders:
         return PromptOverlaysRead()
     _refuse_links(repo.tree, list(folders))
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     in_skills = {e.path for files in folders.values() for e in files}
     edits = {
@@ -1060,7 +1066,9 @@ async def edit_instructions(
     unknown = [str(t) for t in dict.fromkeys(edit.task_ids) if t not in members]
     if unknown:
         raise WorkspaceInvalid("not tasks of this benchmark: " + ", ".join(unknown))
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     async with session.begin_nested():
         items = [
@@ -1136,7 +1144,9 @@ async def set_picks(
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
     chosen = _checked_picks(repo.tree, picks)
-    workspace = await _synced(session, storage, principal, base, create=True)
+    workspace = await synchronize_workspace(
+        session, storage, principal, base, create=True
+    )
     assert workspace is not None
     workspace.picked_skills = list(chosen.skills)
     workspace.picked_files = list(chosen.files)
@@ -1223,7 +1233,7 @@ async def push_pull_request(
     the user token for *code* is revoked before this returns (okf prompt-workspaces)."""
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
-    workspace = await _synced(session, storage, principal, base)
+    workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = await _draft_rows(session, workspace)
     if workspace is None or not (edits or drafts):

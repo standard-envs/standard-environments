@@ -255,7 +255,7 @@ async def approve_proposal(
         raise HTTPException(409, "This proposal is no longer awaiting approval")
     if benchmark_id is not None:
         base = await workspace.load_base(db, principal, benchmark_id, writable=True)
-        await workspace._synced(db, storage, principal, base, create=True)
+        await workspace.synchronize_workspace(db, storage, principal, base, create=True)
     available = {
         item["path"]: item
         for item in await editable_prompts(
@@ -409,7 +409,7 @@ async def prepare_experiment(
         drafts = {}
         for task_id in context.get("task_ids", []):
             draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
-            revision, other_changes = await workspace._draft_state(
+            revision, other_changes = await workspace.inspect_task_draft(
                 db, storage, UUID(task_id), draft.draft_id
             )
             if any(not workspace.is_instruction_path(path) for path in other_changes):

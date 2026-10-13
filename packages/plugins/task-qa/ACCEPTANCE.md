@@ -126,3 +126,8 @@ transport closes before the reply. Its completion callback now observes the
 exception and reports only its type; cancellation stays quiet. All 15 native
 conversation/session cases pass, including after extracting the remaining turn
 dispatch and failure-recovery blocks with checkpoint and masking order preserved.
+
+
+The workspace service-boundary cleanup passed 75 prompt-workspace, QA and
+terminal/proposal API cases. Both services now use the same public synchronization
+and draft-inspection operations, with no duplicate implementation.

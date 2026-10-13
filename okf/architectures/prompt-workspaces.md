@@ -190,3 +190,7 @@ Approved QA comparisons freeze the exact draft revisions and show every prompt
 delta in the arms; code, grading and unlisted changes refuse that comparison.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.
+
+Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
+operations for import rebasing and revision/change inspection. Workspace routes
+use those same operations; synchronization and file comparison remain in one place.

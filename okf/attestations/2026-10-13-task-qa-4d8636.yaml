@@ -237,3 +237,17 @@
   status: pass
   method: "Read runtime section against turn dispatch, failure recovery, checkpoint callbacks and detached task completion; confirmed the native test logs, without rereading unrelated sections."
   details: "Named turn and recovery phases retain lifecycle order; detached exceptions are observed without exposing their messages."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:14:08Z"
+  kind: reread
+  status: pass
+  method: "Read proposal approval and experiment preparation against synchronize_workspace and inspect_task_draft, and their existing workspace callers; inspected the relevant Task QA sections only."
+  details: "Shared synchronization and draft inspection are public service operations rather than private cross-service imports."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:14:08Z"
+  kind: reread
+  status: pass
+  method: "Read proposal approval and experiment preparation against synchronize_workspace and inspect_task_draft, and their existing workspace callers; inspected the relevant Task QA sections only."
+  details: "Shared synchronization and draft inspection are public service operations rather than private cross-service imports."
