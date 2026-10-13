@@ -21,16 +21,15 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
   // A fork that succeeded is kept for its task, so retrying a failed draft open forks
   // no second copy, and a button reused for another task never opens the first copy.
   const copy = useRef<{ readonly taskId: string; readonly id: string } | null>(null);
-  const [forked, setForked] = useState(false);
+  const [forkedFor, setForkedFor] = useState<string | null>(null);
   const fork = useMutation({
-    mutationFn: async () => {
-      if (copy.current?.taskId !== taskId) {
-        setForked(false);
-        const { forks } = await forkTasks([taskId], { kind: "none" });
+    mutationFn: async (forTask: string) => {
+      if (copy.current?.taskId !== forTask) {
+        const { forks } = await forkTasks([forTask], { kind: "none" });
         const made = forks[0];
         if (!made) throw new Error("The fork returned no task");
-        copy.current = { taskId, id: made.id };
-        setForked(true);
+        copy.current = { taskId: forTask, id: made.id };
+        setForkedFor(forTask);
       }
       return openTaskDraft(copy.current.id);
     },
@@ -50,13 +49,13 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
             ? "Fork this task into your own private copy and edit that; edits not yet saved here stay behind"
             : "Read-only identity"
         }
-        onClick={() => void fork.mutateAsync().catch(() => undefined)}
+        onClick={() => void fork.mutateAsync(taskId).catch(() => undefined)}
       >
         {fork.isPending ? "Forking…" : "Fork to edit"}
       </Button>
-      {fork.error ? (
+      {fork.error && fork.variables === taskId ? (
         <span role="alert" className="text-xs text-err">
-          {forked ? "Forked, but its draft did not open" : "Fork failed"}:{" "}
+          {forkedFor === taskId ? "Forked, but its draft did not open" : "Fork failed"}:{" "}
           {fork.error.message}
         </span>
       ) : null}

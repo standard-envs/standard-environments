@@ -46,6 +46,7 @@ it("forks the new task, not the old one's copy, after its task changes", async (
   expect(await screen.findByText(/draft did not open/)).toBeInTheDocument();
 
   rerender(<ForkToEditButton taskId={TASK_B} />);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
 
   await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/drafts/draft-b"));
