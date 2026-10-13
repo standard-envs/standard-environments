@@ -12,3 +12,10 @@
   status: pass
   method: "Read every section of the runbook against scripts/harbor_update.py (read_stack, newest_patched, begin, advance, resume, _settle, drop, report, finish, abort, run_gate, move_pin, _pin, checkout, status, _update, main) and the four harbor:* tasks in mise.toml, after the last edit to the note; ran the 43 tests in test_harbor_update_script.py. Not checked against a real pushed run: no update has been pushed to the fork yet."
   details: "New runbook for the update, pin and checkout commands. Reads on this branch also recorded: a rehearsal stays one across --continue and --drop; --at needs a commit on an upstream branch; status compares the patched base with the newest release; the push is atomic and an empty stack opens no pull request; the gate syncs with --locked; an existing local sync branch stops the start; --drop keeps a split patch's already replayed commits and says so; --abort refuses a pushed run."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/feat-harbor-update-command"
+  at: "2026-10-13T18:53:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read every section against the final scripts/harbor_update.py (finish, _save, open_pull_request, _update, abort, resume, run_gate, _pin, checkout, status) and its 54 tests at this head."
+  details: "Runbook names the untracked-file refusal before the gate, the gh check before a pushing run, and that a pushed --continue neither re-pushes nor opens a second PR when one is open or merged; the earlier stamp predated these and the last review round (54 tests now)."

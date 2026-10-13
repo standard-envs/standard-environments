@@ -1191,3 +1191,101 @@ def test_an_open_pull_request_for_the_stack_is_not_opened_twice(
     )
 
     assert not any("create" in command for command in ran)
+
+
+def test_an_untracked_file_in_the_stack_refuses_the_gate(world: World) -> None:
+    """A file the gate would test but the push would leave out stops the run."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    (_worktree(mod, world) / "forgotten.py").write_text("x = 1\n")
+    gated: list[str] = []
+
+    with pytest.raises(mod.UpdateError, match="forgotten.py"):
+        mod.finish(
+            world.clone, push=True, gate=lambda w, b: gated.append(b), open_pr=None
+        )
+    assert gated == []
+
+
+def test_a_pushed_run_whose_pull_request_merged_finishes_without_repushing(
+    world: World,
+) -> None:
+    """`--continue` after the PR merged must not rewind the fork's patched branch."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+
+    def no_gh(**request: str) -> None:
+        """Stand in for a `gh pr create` that is not signed in."""
+        raise subprocess.CalledProcessError(1, ["gh", "pr", "create"])
+
+    gate = lambda worktree, base: None  # noqa: E731
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.finish(world.clone, push=True, gate=gate, open_pr=no_gh)
+    # A rebase merge on GitHub moves patched/v1.1.0 past the base the run pushed.
+    merger = world.clone.parent / "merger"
+    _git(world.clone.parent, "clone", "--quiet", str(world.origin), str(merger))
+    _git(merger, "switch", "--quiet", "patched/v1.1.0")
+    _git(merger, "config", "user.email", "m@example.com")
+    _git(merger, "config", "user.name", "merger")
+    _commit(merger, "rebased alpha", c__txt="c\nmore\n")
+    _git(merger, "push", "--quiet", "origin", "patched/v1.1.0")
+    merged = _git(merger, "rev-parse", "HEAD")
+
+    mod.finish(world.clone, push=True, gate=gate, open_pr=lambda **r: None)
+
+    assert _git(world.origin, "rev-parse", "refs/heads/patched/v1.1.0") == merged
+    assert mod.load_state(world.clone) is None
+
+
+def test_the_pull_request_lookup_counts_a_merged_one(monkeypatch) -> None:
+    """A PR that already merged is found, so a second one is never opened."""
+    mod = _load()
+    commands: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        """Answer `gh pr list` with a PR only when it searches every state."""
+        commands.append(command)
+        found = "https://x/pull/1\n" if "all" in command else ""
+        return subprocess.CompletedProcess(command, 0, stdout=found, stderr="")
+
+    monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    create = mod.open_pull_request("https://github.com/o/harbor-patches.git")
+    create(base="patched/v1", head="sync/v1", title="t", body="b")
+
+    assert [c[:3] for c in commands] == [["gh", "pr", "list"]]
+
+
+def test_a_missing_gh_is_refused_before_anything_is_pushed(monkeypatch) -> None:
+    """Without `gh` the run stops before the push, not after it as a traceback."""
+    mod = _load()
+    monkeypatch.setattr(mod.shutil, "which", lambda name: None)
+
+    with pytest.raises(mod.UpdateError, match="gh"):
+        mod.open_pull_request("https://github.com/o/harbor-patches.git")
+
+
+def test_state_is_never_left_half_written(world: World, monkeypatch) -> None:
+    """A write cut off midway leaves the previous state readable."""
+    mod = _load()
+    _begin(mod, world)
+    before = mod.load_state(world.clone)
+    original = Path.write_text
+
+    def torn(self: Path, data: str, *args, **kwargs) -> int:
+        """Write half the text, then fail like a full disk."""
+        original(self, data[: len(data) // 2], *args, **kwargs)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", torn)
+    with pytest.raises(OSError):
+        mod._save(world.clone, {**before, "phase": "ready"})
+    monkeypatch.undo()
+
+    assert mod.load_state(world.clone) == before

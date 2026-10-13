@@ -216,8 +216,11 @@ def load_state(repo: Path) -> dict | None:
 
 
 def _save(repo: Path, state: dict) -> None:
-    """Record the run so `--continue` can pick it up in another process."""
-    _state_path(repo).write_text(json.dumps(state, indent=2) + "\n")
+    """Record the run for `--continue`; a torn write leaves the previous record."""
+    path = _state_path(repo)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(json.dumps(state, indent=2) + "\n")
+    os.replace(partial, path)
 
 
 def _require_state(repo: Path) -> dict:
@@ -506,7 +509,8 @@ def finish(
     if state["queue"]:
         raise UpdateError("patches are still queued; --continue or --drop them first")
     worktree = Path(state["worktree"])
-    uncommitted = _out(worktree, "status", "--porcelain", "--untracked-files=no")
+    # Untracked files count: the gate would test them but the push would leave them out.
+    uncommitted = _out(worktree, "status", "--porcelain")
     if uncommitted:
         raise UpdateError(f"{worktree} has uncommitted changes:\n{uncommitted}")
     stack = read_stack(worktree, state["target"], "HEAD")
@@ -518,13 +522,15 @@ def finish(
         state["phase"] = "unpushed"
         _save(repo, state)
         return state
-    remote = fork_remote(repo, state["fork_url"])
-    refs = [f"refs/heads/patched/{name}", f"refs/heads/sync/{name}"]
-    if state["tag"] is not None:
-        refs.append(f"refs/tags/{state['tag']}")
-    _out(repo, "push", "--quiet", "--atomic", remote, *refs)
-    state["phase"] = "pushed"
-    _save(repo, state)
+    if state["phase"] != "pushed":
+        # Once pushed, the fork may have merged the PR, so a re-push would rewind it.
+        remote = fork_remote(repo, state["fork_url"])
+        refs = [f"refs/heads/patched/{name}", f"refs/heads/sync/{name}"]
+        if state["tag"] is not None:
+            refs.append(f"refs/tags/{state['tag']}")
+        _out(repo, "push", "--quiet", "--atomic", remote, *refs)
+        state["phase"] = "pushed"
+        _save(repo, state)
     if open_pr is not None and stack:
         open_pr(
             base=f"patched/{name}",
@@ -576,18 +582,20 @@ def run_gate(worktree: Path, base: str) -> None:
 
 
 def open_pull_request(fork_url: str) -> Callable[..., None]:
-    """A `gh pr create` bound to the fork, for `finish` to call."""
+    """A `gh pr create` bound to the fork for `finish`; refused without `gh`."""
+    if shutil.which("gh") is None:
+        raise UpdateError("gh is not on PATH; install it before a pushing run")
     repository = _GITHUB.sub("", fork_url).removesuffix(".git")
 
     def create(*, base: str, head: str, title: str, body: str) -> None:
-        """Open the pull request whose diff is exactly our patch stack, unless a
-        run interrupted after opening it left one open already."""
+        """Open the pull request whose diff is exactly our patch stack, unless an
+        interrupted run already opened one, open or merged."""
         listed = ["gh", "pr", "list", "--repo", repository, "--base", base]
         listed += [
             "--head",
             head,
             "--state",
-            "open",
+            "all",
             "--json",
             "url",
             "--jq",
@@ -794,7 +802,8 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
             return 0
         advance(fork)
     push = _require_state(fork).get("push", True)
-    state = finish(fork, push=push, gate=run_gate, open_pr=open_pull_request(fork_url))
+    opener = open_pull_request(fork_url) if push else None
+    state = finish(fork, push=push, gate=run_gate, open_pr=opener)
     outcome = "pushed" if push else "ready, unpushed"
     print(f"sync/{state['name']} is {outcome}.")
     return 0

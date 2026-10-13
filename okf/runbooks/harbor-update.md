@@ -75,7 +75,9 @@ unless `--fork <dir>` is given.
    when a local `sync/<tag>` already exists, and leaves that branch alone.
 3. Replays the previous stack with `git cherry-pick`, patch by patch. A patch
    whose every commit replays empty is dropped as already in upstream.
-4. Runs the fork gate in the worktree: `uv sync --locked` (a patch that changes
+4. Refuses a worktree with uncommitted changes, untracked files included: the gate
+   would test them but the push would leave them out. Then runs the fork gate in
+   the worktree: `uv sync --locked` (a patch that changes
    dependencies must commit its `uv.lock`), the unit suites under
    `tests/unit` and `packages/rewardkit/tests`, ruff on the Python files the
    stack changes, and both wheels built by `build_harbor_wheels`, the function
@@ -95,9 +97,11 @@ branch and name the pull request to merge.
 The command records the run in the fork checkout's git directory as
 `ge-harbor-update.json`, which is how `--continue` finds it in a new process.
 
-A red gate, a failed push or a failed `gh pr create` ends the command with exit
-code 1 and names the command that failed. The run stays recorded; fix the cause
-and run `--continue`.
+A pushing run refuses to start without `gh` on PATH. A red gate, a failed push or
+a failed `gh pr create` ends the command with exit code 1 and names the command
+that failed. The run stays recorded; fix the cause and run `--continue`. After the
+push, `--continue` does not push again and opens no second pull request when one
+from `sync/<tag>` is already open or merged.
 
 ## When a patch conflicts
 
