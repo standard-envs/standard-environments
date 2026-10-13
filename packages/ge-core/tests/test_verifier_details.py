@@ -561,3 +561,19 @@ def test_a_score_maps_note_is_bounded_across_the_criteria_it_is_copied_to(
     assert len(details["reward"]["criteria"]) == 200
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(refused, task_dir=None)
+
+
+def test_rewardkit_0_2_grouped_details_yield_every_criterion() -> None:
+    """RewardKit 0.2 nests a dimension's criteria files as group components."""
+    # Written by rewardkit.run (0.2.1) on two files in `quality/` and one in `format/`.
+    fixture = (
+        Path(__file__).parent / "fixtures/rewardkit_0_2/grouped-reward-details.json"
+    )
+    rows = parse_reward_details(json.loads(fixture.read_text()))
+
+    assert sorted((row.dimension, row.criterion_id, row.score) for row in rows) == [
+        ("format", "file_exists:a.txt", 1.0),
+        ("quality", "file_contains:a.txt", 1.0),
+        ("quality", "file_exists:a.txt", 1.0),
+        ("quality", "file_exists:missing.txt", 0.0),
+    ]
