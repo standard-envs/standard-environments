@@ -272,3 +272,10 @@
   status: pass
   method: "Read Task QA note against checkpoint staging, session argv, settings launch normalization and focused tests; hosted deployment not verified."
   details: "Added saved Everyone to Admins only settings normalization; all seven settings cases, TypeScript and scoped ESLint pass."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:52:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA note against startup interrupt and worker cancellation checks, bidirectional task-run selection, retained prompt CAS sources and authorized source rendering; inspected the focused before/after test outputs. Hosted deployment was not verified."
+  details: "Stop retires startup capabilities; runs can be paged backward; prompt citations retain exact read bytes across edits and approval."

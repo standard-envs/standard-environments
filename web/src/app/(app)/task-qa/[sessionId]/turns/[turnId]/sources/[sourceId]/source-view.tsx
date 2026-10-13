@@ -7,7 +7,7 @@ import { useIdentity } from "@/lib/identity";
 type SourceFile = {
   content: string;
   next_offset: number | null;
-  source: { path: string; revision_id: string | null; manifest_digest: string; digest: string; job_id: string | null };
+  source: { path: string; revision_id?: string | null; manifest_digest?: string; digest: string; job_id?: string | null; namespace?: string; kind?: string; commit?: string };
 };
 
 /** Display immutable cited bytes without opening the mutable draft editor. */
@@ -33,7 +33,10 @@ export function QaSourceView({ sessionId, turnId, sourceId }: {
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 break-all text-sm">
         {source.revision_id ? <><dt>Draft revision</dt><dd>{source.revision_id}</dd></> : null}
         {source.job_id ? <><dt>Run</dt><dd>{source.job_id}</dd></> : null}
-        <dt>Manifest</dt><dd>{source.manifest_digest}</dd>
+        {source.namespace === "prompt_snapshot" ? <><dt>Source</dt><dd>Prompt snapshot</dd></> : null}
+        {source.kind ? <><dt>Prompt kind</dt><dd>{source.kind}</dd></> : null}
+        {source.commit ? <><dt>Repository commit</dt><dd>{source.commit}</dd></> : null}
+        {source.manifest_digest ? <><dt>Manifest</dt><dd>{source.manifest_digest}</dd></> : null}
         <dt>File digest</dt><dd>{source.digest}</dd>
       </dl>
       <pre className="whitespace-pre-wrap rounded border border-border-soft p-4 text-sm">{file.data?.pages.map((page) => page.content).join("")}</pre>

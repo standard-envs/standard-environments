@@ -275,7 +275,7 @@ class QaTools:
             ),
         )
         source = await self.cite(source)
-        return self._window(value.content, args, source)
+        return self.text_window(value.content, args, source)
 
     async def _analysis(self, args: dict[str, Any]) -> Analysis:
         """Resolve only an explicitly attached report at its frozen manifest."""
@@ -314,7 +314,7 @@ class QaTools:
                 "url": f"/benchmarks/analyses/{row.analysis_id}",
             }
         )
-        return self._window(value.content, args, source)
+        return self.text_window(value.content, args, source)
 
     async def _trial(self, args: dict[str, Any]) -> Any:
         """Authorize retained artifacts independently of their indexed score rows."""
@@ -379,7 +379,7 @@ class QaTools:
                 if index < 0 or index >= len(steps):
                     raise HTTPException(422, "Invalid trajectory step index")
                 source["step_ids"] = [steps[index].get("step_id")]
-                return self._window(
+                return self.text_window(
                     json.dumps(steps[index]),
                     {"offset": args.get("text_offset", 0)},
                     await self.cite(source),
@@ -415,7 +415,7 @@ class QaTools:
                 "next_offset": end if len(steps) > end else None,
             }
         try:
-            return self._window(raw.decode("utf-8"), args, await self.cite(source))
+            return self.text_window(raw.decode("utf-8"), args, await self.cite(source))
         except UnicodeDecodeError:
             return {
                 "source": await self.cite(source),
@@ -423,7 +423,7 @@ class QaTools:
             }
 
     @staticmethod
-    def _window(
+    def text_window(
         content: str, args: dict[str, Any], source: dict[str, Any]
     ) -> dict[str, Any]:
         """A text window explicitly reports remaining content and search positions."""

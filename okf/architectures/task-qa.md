@@ -94,7 +94,8 @@ each turn. Changing the task, run, report or editable-file selection requires Ap
 Tasks need not be runnable to be discussed. Opening QA loads benchmark member
 choices on any tab; unopened Runs and Prompts views keep their lazy loading.
 Blocked browser storage does not prevent creating or selecting a conversation;
-only restoring the last selected conversation requires local storage.
+only restoring the last selected conversation requires local storage. Task-run
+pages support both directions and preserve checked runs across pages.
 
 Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;
@@ -121,7 +122,10 @@ trial URL and a digest of its returned projection. Task-file citations retain th
 job, revision, manifest and source namespace. Executed task-file citations open a
 read-only source view bound to the turn and exact file identity; advancing the draft
 does not change the displayed bytes. The view reauthorizes the owner and frozen
-source before each page. Published task citations open the read-only inspector at
+source before each page. Prompt reads also retain exact bytes in shared CAS,
+including reads without a proposal. Their turn-bound source view preserves path,
+kind, digest, size and repository commit where available, and scrubs displayed text.
+Later approval or workspace edits cannot change those cited bytes. Published task citations open the read-only inspector at
 the file. Text reads are paginated, bounded to 32 MiB per artifact;
 ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
 large steps. There is no 20-report selection cap. The model receives selected IDs,
@@ -145,7 +149,8 @@ A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
 on completion. Lost launch responses recover the saved execution handle. Each turn
 has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
-for the native interrupt before failing the stalled turn. Evidence reads release
+for the native interrupt before failing the stalled turn. Stop during startup
+invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release
 the session lock during storage I/O and check the lease and Stop state again
 before returning. Refreshed credentials are retained on idle and error exits.
 Command setup, restoration, streaming and checkpoint publication have named helpers;

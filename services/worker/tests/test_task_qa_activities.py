@@ -357,3 +357,59 @@ async def test_workflow_always_retires_generation(monkeypatch):
         await task_qa.TaskQaWorkflow().run("session", 1)
         assert execute.call_args.args == ("task_qa_finish",)
         assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]
+
+
+async def test_stop_racing_with_launch_cancels_the_returned_execution(
+    sessions, store, tmp_path, monkeypatch
+):
+    """An execution returned after Stop is cancelled instead of stored as active."""
+    session_id = await seed_conversation(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    run = jobs.run
+
+    async def stop_during_run(env, *, timeout_seconds):
+        """Commit the API's stopped-startup state while Cloud Run is launching."""
+        execution = await run(env, timeout_seconds=timeout_seconds)
+        async with sessions() as db, db.begin():
+            row = await db.get(TaskQaSession, session_id)
+            row.status, row.token_hash = "idle", None
+        return execution
+
+    monkeypatch.setattr(jobs, "run", stop_during_run)
+    assert await activities.launch(str(session_id), 1) == ""
+    assert len(jobs.cancelled) == 1
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        assert row.status == "idle" and row.execution is None
+    await activities.finish(str(session_id), 1, "", "")
+    assert secrets.deleted == [f"ge-task-qa-{session_id}-1"]
+
+
+async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path):
+    """Stop fences a starting container even after its execution was persisted."""
+    session_id = await seed_conversation(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    execution = await activities.launch(str(session_id), 1)
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.status, row.token_hash = "idle", None
+    await activities.poll(str(session_id), 1, execution)
+    assert jobs.cancelled == [execution]
+    assert await activities.launch(str(session_id), 1) == ""
+    assert len(jobs.runs) == 1

@@ -162,7 +162,10 @@ class TaskQaActivities:
                 row = await db.get_one(
                     TaskQaSession, UUID(session_id), with_for_update=True
                 )
-                if row.generation != generation:
+                if row.generation != generation or row.status not in (
+                    "starting",
+                    "running",
+                ):
                     await deps.jobs.cancel(execution)
                     return ""
                 row.execution = execution
@@ -178,7 +181,11 @@ class TaskQaActivities:
         stop = False
         async with self.deps.sessions() as db:
             row = await db.get(TaskQaSession, UUID(session_id))
-            if row is None or row.generation != generation:
+            if (
+                row is None
+                or row.generation != generation
+                or row.status not in ("starting", "running")
+            ):
                 stop = True
             else:
                 principal = await DatabasePrincipalRepository.read_principal(

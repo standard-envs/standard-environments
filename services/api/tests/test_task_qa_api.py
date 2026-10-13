@@ -890,3 +890,20 @@ async def test_idle_stream_rechecks_on_interval_and_before_delivery(
     assert await anext(response.body_iterator) == "event: unavailable\ndata: {}\n\n"
     assert authorize.await_count == 3
     await response.body_iterator.aclose()
+
+
+async def test_stop_during_startup_retires_the_runtime_capability(client, session, qa):
+    """A queued turn stopped after dispatch cannot wake an idle container."""
+    row, _ = qa
+    await message(client, row)
+    path, headers = await runtime(session, row)
+    stopped = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/interrupt", headers=as_user(ADMIN)
+    )
+    assert stopped.status_code == 200
+    saved = await client.get(
+        f"/task-qa/sessions/{row['session_id']}", headers=as_user(ADMIN)
+    )
+    assert saved.json()["status"] == "idle"
+    assert saved.json()["turns"][0]["status"] == "interrupted"
+    assert (await client.post(path + "/next", headers=headers)).status_code == 401

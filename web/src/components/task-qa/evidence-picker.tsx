@@ -200,13 +200,22 @@ export function EvidencePicker({
                 {run.created_at} · {run.status} · {run.job_id.slice(0, 8)}
               </label>
             ))}
-            <button
-              className="button-secondary"
-              disabled={!taskRuns.data?.next_offset}
-              onClick={() => setOffset(taskRuns.data?.next_offset ?? 0)}
-            >
-              More task runs
-            </button>
+            <div className="flex gap-2">
+              <button
+                className="button-secondary"
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(0, offset - 50))}
+              >
+                Previous task runs
+              </button>
+              <button
+                className="button-secondary"
+                disabled={!taskRuns.data?.next_offset}
+                onClick={() => setOffset(taskRuns.data?.next_offset ?? 0)}
+              >
+                More task runs
+              </button>
+            </div>
           </>
         )}
         {analyses.data?.map((analysis) => (

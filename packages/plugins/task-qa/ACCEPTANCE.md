@@ -154,3 +154,15 @@ preserving the root and remaining step edits on the new draft.
 The plugin-settings regression reproduces Admins only being displayed while Everyone
 was submitted. Conversational settings now normalize that saved value; all seven
 settings UI tests pass, with TypeScript and scoped ESLint clean.
+
+
+Startup Stop coverage reproduces the idle session and Cloud Run launch races before
+the fix. The affected QA API and worker suites pass 22 and 11 cases afterward.
+A 51-run UI case selects across pages, returns to the first page, deselects an
+earlier run and verifies the final evidence selection; all eight chat tests pass.
+
+Prompt snapshots cover draft root/step instructions and repository instructions/skills.
+Restoring the former mutable-link implementation fails all four cases; the fix
+passes all four and the combined API suites pass 67. The source-view UI test passes.
+These cases retain cited bytes across edits, approvals and later selection changes,
+check owner/turn/source authorization, and preserve scrubbed display.

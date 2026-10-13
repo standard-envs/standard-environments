@@ -301,3 +301,41 @@ it("loads older conversations and opens a session beyond the first history page"
   ));
   expect(screen.queryByRole("button", { name: "Load older conversations" })).not.toBeInTheDocument();
 });
+
+it("returns to earlier task runs to revise selections across more than fifty runs", async () => {
+  row = { ...row, turns: [] };
+  const runs = Array.from({ length: 51 }, (_, index) => ({
+    job_id: `run-${String(index).padStart(4, "0")}`,
+    task_id: "task",
+    status: "succeeded",
+    created_at: "2026-10-13",
+  }));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.includes("/task-runs")) {
+      const offset = Number(new URL(path, "http://localhost").searchParams.get("offset"));
+      return { items: runs.slice(offset, offset + 50), next_offset: offset === 0 ? 50 : null };
+    }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.click(await screen.findByRole("checkbox", { name: /run-0000/ }));
+  await user.click(screen.getByRole("button", { name: "More task runs" }));
+  await user.click(await screen.findByRole("checkbox", { name: /run-0050/ }));
+  expect(screen.getByRole("button", { name: "More task runs" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Previous task runs" }));
+  const first = await screen.findByRole("checkbox", { name: /run-0000/ });
+  expect(first).toBeChecked();
+  expect(screen.getByRole("button", { name: "Previous task runs" })).toBeDisabled();
+  await user.click(first);
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/context", "PUT", {
+      expected_revision: 1,
+      context: { ...context, job_ids: ["run-0050"] },
+    },
+  ));
+});

@@ -47,6 +47,7 @@ from ge_api.services.task_qa import (
     submit_message,
 )
 from ge_api.services.task_qa_tools import QaTools
+from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaContextUpdate,
     QaCreate,
@@ -57,6 +58,8 @@ from ge_api.task_qa_schemas import (
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_core.layer_manifest import LayerEntry
+from ge_core.scrubber import scrub
 
 
 class QaRoute(APIRoute):
@@ -296,8 +299,8 @@ async def interrupt(
         if turn.status == "queued":
             turn.status = "interrupted"
             await append_event(db, row, "interrupted", {}, turn_id=turn.turn_id)
-    if row.status == "queued":
-        row.status = "idle"
+    if row.status in ("queued", "starting"):
+        row.status, row.token_hash = "idle", None
     return {"requested": True}
 
 
@@ -670,6 +673,26 @@ async def read_cited_source(
     )
     if source is None:
         raise HTTPException(404, "Conversation source not found")
+    if source.get("namespace") == "prompt_snapshot":
+        if source["path"] not in turn.context.get("editable_paths", []):
+            raise HTTPException(404, "Conversation source not found")
+        try:
+            value = await read_manifest_file(
+                services.storage,
+                (
+                    LayerEntry(
+                        source["path"],
+                        source["digest"],
+                        source["size_bytes"],
+                        mode=0o644,
+                    ),
+                ),
+                source["path"],
+                subject="prompt snapshot",
+            )
+        except TaskTreeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return QaTools.text_window(scrub(value.content), {"offset": offset}, source)
     db.expunge(turn)
     result = await QaTools(db, principal, row, turn, run_reads(services, config)).call(
         "task_file",

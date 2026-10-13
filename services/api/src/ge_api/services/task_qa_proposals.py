@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from difflib import unified_diff
 from typing import Any
@@ -81,6 +82,7 @@ async def editable_prompts(
                         "task_id": str(task_id),
                         "relative_path": entry.path,
                         "kind": "instruction",
+                        **({"commit": listing.commit} if benchmark_id else {}),
                     }
                 )
     return items
@@ -146,17 +148,25 @@ async def prompt_tool(
         if item is None:
             raise HTTPException(422, "This prompt was not selected for editing")
         data = await prompt_bytes(db, storage, principal, github, row, item)
-        source = record_evidence(
-            turn,
-            {
-                **item,
-                "digest": digest(data),
-                "state": "current prompt draft",
-                "url": f"/benchmarks/custom/{benchmark_id}?view=prompts"
-                if benchmark_id
-                else f"/tasks/{item['task_id']}",
-            },
+        retained = await storage.put_bytes(
+            data, content_type="text/plain; charset=utf-8"
         )
+        source = {
+            **item,
+            "namespace": "prompt_snapshot",
+            "digest": retained.digest,
+            "size_bytes": retained.size_bytes,
+            "state": "prompt snapshot",
+            "benchmark_id": str(benchmark_id) if benchmark_id else None,
+        }
+        source_id = digest(json.dumps(source, sort_keys=True).encode()).removeprefix(
+            "sha256:"
+        )
+        source.update(
+            source_id=source_id,
+            url=f"/task-qa/{row.session_id}/turns/{turn.turn_id}/sources/{source_id}",
+        )
+        source = record_evidence(turn, source)
         return {
             **item,
             "content": data.decode(),
