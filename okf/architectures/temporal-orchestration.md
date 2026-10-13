@@ -351,7 +351,8 @@ takes a Postgres session advisory lock keyed by `ge-control:<deployment>`
 (`ge_worker.control_lease`) on its own connection, named
 `ge-control:<host>:<pid>` in `pg_stat_activity`. A second holder on any host
 refuses before it touches Temporal and names the first; a dropped lease
-connection stops the worker through `fail_fast`.
+connection drains the worker through `fail_fast`, and it restarts with the schema
+faults' backoff, waiting out a lease its old session still holds.
 
 The control holder publishes `runner_preparation_policies` before serving activities and before admission. Publication uses that same lease connection, checks that its backend still holds the lock, and serializes writes with heartbeat and release. Shared workers read the selection and cannot publish their local configuration over it.
 
@@ -400,8 +401,8 @@ housekeeping Schedule no row names, so a sweep the settings turn off stops.
 The activity boundary raises `ApplicationError` with a scrubbed message and the
 exception's type and no cause chain, so provider text with a credential never
 reaches history; a `StaleRun` is non-retryable. A `WorkerFailFast` inside an
-activity drains the worker. Schema faults restart its interpreter with bounded
-backoff; other fatal faults exit 1. No queue is polled with a mismatched schema. Payloads
+activity drains the worker. Schema faults and a lost or still-held control lease
+restart its interpreter with bounded backoff; other fatal faults exit 1. No queue is polled with a mismatched schema. Payloads
 carry identities and non-secret facts only. A recorded history
 (`tests/data/job_workflow_history.json`) is replayed on every test run.
 
