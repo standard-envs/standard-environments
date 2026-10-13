@@ -1,7 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Run } from "@/data/runs-client";
+import * as skill2env from "@/data/skill2env-client";
 
 import {
   CompletedRunsTable,
@@ -204,9 +208,22 @@ describe("runSkillOverlayLabel", () => {
   });
 });
 
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** Renders under a query client, as every page holding the table does. */
+function renderTable(table: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const reread = vi.spyOn(client, "invalidateQueries");
+  render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
+  return { reread };
+}
+
 /** Unknown cost remains distinct from an explicitly measured free run. */
 it("renders missing cost separately from measured zero", () => {
-  render(<CompletedRunsTable ariaLabel="Completed costs" runs={[
+  renderTable(<CompletedRunsTable ariaLabel="Completed costs" runs={[
     run({ jobId: "missing-cost", model: "missing-cost-model", reasoningEfforts: ["high"], costUsd: null }),
     run({ jobId: "zero-cost", model: "zero-cost-model", reasoningEfforts: ["high"], costUsd: 0 }),
   ]} />);
@@ -214,4 +231,81 @@ it("renders missing cost separately from measured zero", () => {
   const zero = screen.getByText("zero-cost-model").closest("tr")!;
   expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeInTheDocument();
   expect(within(zero).getByRole("cell", { name: "$0.00" })).toBeInTheDocument();
+});
+
+describe("run row menu", () => {
+  const own = run({ jobId: "aaaabbbb-0000-4000-8000-000000000001" });
+  const theirs = run({ jobId: "ccccdddd-0000-4000-8000-000000000002", submittedBy: "someone-else" });
+
+  /** Opens the own run's menu and picks Delete run…. */
+  async function openDelete(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Actions for run aaaabbbb" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete run…" }));
+  }
+
+  it("offers Delete run on the viewer's own run and nothing on another user's", () => {
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own, theirs]} />);
+    expect(screen.getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).toBeNull();
+  });
+
+  it("previews the one run, confirms, deletes it and rereads the run lists", async () => {
+    const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    const remove = vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+      purge_id: "p", deleted_job_ids: [own.jobId], failed_job_ids: [],
+    });
+    const user = userEvent.setup();
+    const { reread } = renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
+
+    await openDelete(user);
+    expect(preview).toHaveBeenCalledWith([own.jobId]);
+    expect(screen.getByText("Delete this run and its 0 trials?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+
+    expect(remove).toHaveBeenCalledWith("tok");
+    expect(reread).toHaveBeenCalledWith({ queryKey: ["runs"] });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the run when Keep is pressed", async () => {
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    const remove = vi.spyOn(skill2env, "deleteOwnerRuns");
+    const user = userEvent.setup();
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
+
+    await openDelete(user);
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
+  });
+
+  it("says so when the server will not delete the run yet", async () => {
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [], expires_at: "2099-01-01T00:00:00Z",
+    });
+    const user = userEvent.setup();
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
+
+    await openDelete(user);
+    expect(screen.getByRole("alert")).toHaveTextContent("This run cannot be deleted yet.");
+  });
+
+  it("reports a run the server failed to delete", async () => {
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+      purge_id: "p", deleted_job_ids: [], failed_job_ids: [own.jobId],
+    });
+    const user = userEvent.setup();
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
+
+    await openDelete(user);
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("failed to delete");
+  });
 });
