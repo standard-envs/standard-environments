@@ -228,6 +228,12 @@ def job_executions(
     executions = []
     for trial in trials or [None]:
         facts = {**job, **(trial or {})}
+        promoted = {**(target or {}), "agent_version": (target or {}).get("harness_version")}
+        configuration = {
+            **promoted,
+            **{k: v for k, v in job.items() if v is not None},
+            **{k: v for k, v in (trial or {}).items() if v is not None},
+        }
         outcome = outcome_of(trial, job["status"])
         execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
         executions.append(
@@ -256,9 +262,10 @@ def job_executions(
                 "cost_usd": facts.get("cost_usd"),
                 "cost_measurement_source": facts.get("cost_measurement_source"),
                 "configuration": {
-                    key: facts.get(key)
+                    key: configuration.get(key)
                     for key in (
                         "agent_name",
+                        "reasoning_effort",
                         "agent_version",
                         "reported_agent_version",
                         "model_provider",

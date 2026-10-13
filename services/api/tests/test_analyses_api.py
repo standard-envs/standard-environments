@@ -615,6 +615,13 @@ async def public_metric_reports(session, users, api_app, two_publications):  # n
     entries = []
     for name, raw in {
         "SUMMARY.md": b"# Public summary",
+        "sections/review/analysis.md": b"# Public narrative",
+        "run.json": b'{"executions":[{"model":"private-model"}]}',
+        "results.csv": b"task_id,reward\nprivate-task,0.5",
+        "ledger.tsv": b"trial_id\nprivate-trial",
+        "raw/trial.json": b'{"prompt":"private-prompt"}',
+        "facts/trial.md": b"Private trial facts",
+        "briefs/trial.md": b"Private analyst input",
         "metrics.json": (
             b'{"schema":1,"extractor_version":1,"executions":[],"hidden":"rubric-hint"}'
         ),
@@ -664,10 +671,24 @@ async def test_public_round_metrics_retain_owner_privacy(
         url + "/files/content?path=SUMMARY.md", headers=as_user(viewer)
     )
     assert summary.status_code == 200
-    metrics = await client.get(
-        url + "/files/content?path=metrics.json", headers=as_user(viewer)
+    for path in (
+        "metrics.json",
+        "run.json",
+        "results.csv",
+        "ledger.tsv",
+        "raw/trial.json",
+        "facts/trial.md",
+        "briefs/trial.md",
+    ):
+        assert (path in [entry["path"] for entry in detail.json()["files"]]) is allowed
+        evidence = await client.get(
+            url + "/files/content", params={"path": path}, headers=as_user(viewer)
+        )
+        assert evidence.status_code == (200 if allowed else 404), path
+    narrative = await client.get(
+        url + "/files/content?path=sections/review/analysis.md", headers=as_user(viewer)
     )
-    assert metrics.status_code == (200 if allowed else 404)
+    assert narrative.status_code == 200
 
 
 async def test_public_round_metrics_cannot_be_synthesized_by_another_viewer(

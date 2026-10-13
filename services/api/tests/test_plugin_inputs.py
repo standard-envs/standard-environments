@@ -582,7 +582,7 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     assert late == []
 
 
-@pytest.mark.parametrize("budget", [None, 1])
+@pytest.mark.parametrize("budget", [None, 1, 1500])
 async def test_comparison_stages_exact_source_reports_and_rechecks_access(
     session, users, api_app, monkeypatch, budget
 ) -> None:
@@ -600,7 +600,7 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
     storage = api_app.state.services.storage
     entries = []
     for name, content in {
-        "SUMMARY.md": "# Master report\n",
+        "SUMMARY.md": '"' * 300 if budget == 1500 else "# Master report\n",
         "metrics.json": '{"schema":1,"extractor_version":1,"executions":[]}',
         "recommendations.json": '{"schema":1,"suggestions":[],"verdicts":[]}',
     }.items():
@@ -645,7 +645,11 @@ async def test_comparison_stages_exact_source_reports_and_rechecks_access(
             await comparison_inputs(
                 session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
             )
-        read.assert_not_awaited()
+        if budget == 1:
+            read.assert_not_awaited()
+        else:
+            assert 2 * sum(entry.size for entry in entries) < budget
+            assert read.await_count > 0
         return
     staged = await comparison_inputs(
         session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
@@ -702,8 +706,9 @@ async def test_comparison_staging_slots_bound_parallel_materialization(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+@pytest.mark.parametrize("target_kind", ["run_group", "jobs", "round", "comparison"])
 async def test_previous_recommendations_reach_published_skill_input(
-    session, users, api_app, tmp_path, monkeypatch
+    session, users, api_app, tmp_path, monkeypatch, target_kind
 ) -> None:
     """The staged skill contains prior suggestions and their exact report identity."""
     from unittest.mock import AsyncMock
@@ -751,13 +756,26 @@ async def test_previous_recommendations_reach_published_skill_input(
     session.add(prior)
     await session.flush()
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    target = plugin_inputs.StagingTarget(_jobs(uuid4()), principal, prior.analysis_id)
+    target = plugin_inputs.StagingTarget(
+        AnalysisTargetSpec(
+            kind=AnalysisTarget(target_kind),
+            group_id=uuid4() if target_kind == "run_group" else None,
+        ),
+        principal,
+        prior.analysis_id,
+    )
     monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=[]))
     sessions = async_sessionmaker(
         bind=await session.connection(),
         expire_on_commit=False,
         join_transaction_mode="create_savepoint",
     )
+    if target_kind != "run_group":
+        with pytest.raises(ValueError, match="distinct run groups"):
+            await plugin_inputs.stage_plugin_run(
+                target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
+            )
+        return
     reference, _ = await plugin_inputs.stage_plugin_run(
         target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
     )
@@ -771,3 +789,24 @@ async def test_previous_recommendations_reach_published_skill_input(
         **recommendations,
         "source_analysis_id": str(prior.analysis_id),
     }
+
+
+def test_comparison_encoding_budget_includes_escaping_and_metadata():
+    """Admission and staging share the exact serialized-byte boundary."""
+    from ge_api.comparison_limits import encode_comparison_snapshot
+
+    sources = [
+        {
+            "analysis_id": "source",
+            "manifest_digest": "sha256:abc",
+            "round_revision": 1,
+            "membership_digest": "sha256:def",
+            "files": {"SUMMARY.md": '"\n\t漢' * 20},
+        }
+    ]
+    body = encode_comparison_snapshot("baseline", sources)
+    assert json.loads(body)["sources"] == sources
+    assert len(body) > len(sources[0]["files"]["SUMMARY.md"].encode())
+    assert encode_comparison_snapshot("baseline", sources, max_bytes=len(body)) == body
+    with pytest.raises(ValueError, match="comparison inputs exceed"):
+        encode_comparison_snapshot("baseline", sources, max_bytes=len(body) - 1)

@@ -17,7 +17,7 @@ function row(id: string, reward: number | null, outcome = "scored"): ExecutionMe
 /** Mount with independent query caches for each test. */
 function mount(criteria: ExecutionMetrics["criteria"] = [], rewards?: number[]) {
   const runs: ObservedRun[] = [
-    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => row(`reward-${i}`, reward)) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => ({ ...row(`reward-${i}`, reward), metrics: { cost_usd: { value: i + 1, source: "indexed", covered: 1, eligible: 1 }, wall_seconds: { value: i + 10, source: "timestamps", covered: 1, eligible: 1 } } })) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
     { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
   ];
   return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
@@ -74,4 +74,25 @@ it("includes rewards outside the unit interval in the distribution", () => {
   expect(screen.getByRole("button", { name: "Below 0 1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Above 1 2" })).toBeInTheDocument();
   expect(screen.getByText(/6 scored executions · raw reward/, { selector: "p" })).toBeInTheDocument();
+});
+
+
+it.each([[-3, -1, 0, 2], [-2, -2], [0, 0]])("keeps raw reward points inside both scatter plots for %j", (...rewards) => {
+  mount([], rewards);
+  for (const label of ["Score versus Reported cost ($)", "Score versus Trial duration (seconds)"]) {
+    const chart = screen.getByRole("img", { name: label });
+    const points = [...chart.querySelectorAll("circle")];
+    expect(points).toHaveLength(rewards.length);
+    points.forEach((point) => {
+      const cy = Number(point.getAttribute("cy"));
+      expect(Number.isFinite(cy)).toBe(true);
+      expect(cy).toBeGreaterThanOrEqual(25);
+      expect(cy).toBeLessThanOrEqual(200);
+    });
+    if (rewards.includes(-3)) {
+      expect(points[0].getAttribute("cy")).toBe("200");
+      expect(points[3].getAttribute("cy")).toBe("25");
+      expect(chart.textContent).toContain("-3");
+    }
+  }
 });

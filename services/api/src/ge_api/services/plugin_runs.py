@@ -3,6 +3,7 @@ an analysis for the worker to run in a pinned CLI's own container, with no Harbo
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.comparison_limits import (
     COMPARISON_FILES,
     MAX_COMPARISON_INPUT_BYTES,
+    encode_comparison_snapshot,
 )
 from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
@@ -34,8 +36,10 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_cancel,
     place_round,
+    read_analysis_file,
     read_analysis_tree,
     read_recommendations,
+    recommendation_followup_error,
     require_comparison_metrics,
     resolve_target,
 )
@@ -51,6 +55,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     validate_models_for_selected_credential,
 )
+from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -259,7 +264,9 @@ async def save_settings(
     return row
 
 
-async def _validate_comparison(storage: ObjectStorage, sources: list[Analysis]) -> None:
+async def _validate_comparison(
+    storage: ObjectStorage, sources: list[Analysis], baseline_analysis_id: UUID
+) -> None:
     """Check source byte budgets inside the route admission slot."""
     declared = 0
     for source in sources:
@@ -276,8 +283,42 @@ async def _validate_comparison(storage: ObjectStorage, sources: list[Analysis]) 
             raise AnalysisRefused(
                 "comparison inputs exceed 32 MiB; select fewer reports"
             )
+    snapshots = []
+    actual = 0
     for source in sources:
         await require_comparison_metrics(storage, source)
+        if source.status != AnalysisStatus.READY:
+            continue
+        files = {}
+        for path in COMPARISON_FILES:
+            try:
+                content = (await read_analysis_file(storage, source, path)).content
+            except TaskFileNotFound as exc:
+                raise AnalysisRefused(f"comparison source is missing {path}") from exc
+            actual += len(content.encode("utf-8"))
+            if actual > MAX_COMPARISON_INPUT_BYTES:
+                raise AnalysisRefused(
+                    "comparison inputs exceed 32 MiB; select fewer reports"
+                )
+            files[path] = content
+        snapshots.append(
+            {
+                "analysis_id": str(source.analysis_id),
+                "manifest_digest": source.manifest_digest,
+                "round_revision": source.round_revision,
+                "membership_digest": source.membership_digest,
+                "files": files,
+            }
+        )
+    try:
+        await asyncio.to_thread(
+            encode_comparison_snapshot,
+            str(baseline_analysis_id),
+            snapshots,
+            max_bytes=MAX_COMPARISON_INPUT_BYTES,
+        )
+    except ValueError as exc:
+        raise AnalysisRefused(str(exc)) from exc
 
 
 async def launch_plugin_run(
@@ -339,15 +380,10 @@ async def launch_plugin_run(
             raise PluginRunRefused(
                 "previous analysis is unavailable", code="target_missing"
             )
-    if (
-        previous is not None
-        and spec.group_id is not None
-        and previous.group_id == spec.group_id
+    if previous is not None and (
+        error := recommendation_followup_error(spec, previous)
     ):
-        raise PluginRunRefused(
-            "earlier recommendations need a different run group to evaluate changes",
-            code="same_run",
-        )
+        raise PluginRunRefused(error, code="same_run")
     active = await _active_launch(
         session, spec, principal, found.name, previous_analysis_id
     )
@@ -359,8 +395,11 @@ async def launch_plugin_run(
         for source in target:
             assert isinstance(source, Analysis)
             sources.append(source)
+        assert spec.baseline_analysis_id is not None
         try:
-            await _validate_comparison(services.storage, sources)
+            await _validate_comparison(
+                services.storage, sources, spec.baseline_analysis_id
+            )
         except AnalysisRefused as exc:
             raise PluginRunRefused(str(exc), code="target_missing") from exc
     if previous is not None:

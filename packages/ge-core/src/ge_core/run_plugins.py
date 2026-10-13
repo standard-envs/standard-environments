@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ge_core.bundle import skill_reference
 from ge_core.layer_manifest import (
@@ -85,6 +85,18 @@ class ReportSpec(_Strict):
     #: The plugin's own completeness check, run from a fresh skill copy after the agent
     #: exits; `{skill_dir}` and `{out}` are filled in, and a non-zero exit fails it.
     check: tuple[str, ...] = ()
+    prepare_check: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def valid_preparation(self) -> ReportSpec:
+        """Preparation requires a final check and nonempty argv elements."""
+        if self.prepare_check and (
+            not self.check or any(not part.strip() for part in self.prepare_check)
+        ):
+            raise ValueError(
+                "prepare_check requires a check and nonempty argv elements"
+            )
+        return self
 
 
 class InstructionSpec(_Strict):

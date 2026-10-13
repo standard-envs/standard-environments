@@ -1732,3 +1732,162 @@ async def test_comparison_auth_refusals_release_slots_before_launch(
         await asyncio.wait_for(slots.acquire(), 2)
     slots.release()
     slots.release()
+
+
+@pytest.mark.parametrize(
+    "source_kind,target_kind",
+    [
+        ("jobs", "jobs"),
+        ("round", "round"),
+        ("run_group", "jobs"),
+        ("jobs", "run_group"),
+    ],
+)
+async def test_recommendation_followups_refuse_unsupported_target_aliases(
+    client,
+    session,
+    users,
+    api_app,
+    two_publications,  # noqa: F811
+    source_kind,
+    target_kind,
+) -> None:
+    """Only distinct run groups can supply and evaluate recommendation context."""
+    from test_dataset_reads_api import _stored_round
+
+    from ge_api.db.tables import AnalysisJob
+
+    await _set_up(client)
+    group = await _custom_run_group(session, OWNER)
+    job = await _job(session, OWNER)
+    stored = await _stored_round(session, two_publications["alpha"])
+    previous = Analysis(
+        target_kind=source_kind,
+        group_id=group.group_id if source_kind == "run_group" else None,
+        round_id=stored.round_id if source_kind == "round" else None,
+        round_revision=stored.revision if source_kind == "round" else None,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="ready",
+        manifest_digest=await _recommendations_manifest(api_app),
+        file_count=1,
+        unpacked_bytes=10,
+    )
+    session.add(previous)
+    await session.flush()
+    if source_kind == "jobs":
+        session.add(AnalysisJob(analysis_id=previous.analysis_id, job_id=job.job_id))
+    await session.commit()
+    target = {
+        "jobs": {"job_ids": [job.job_id]},
+        "round": {"round_id": stored.round_id},
+        "run_group": {"group_id": group.group_id},
+    }[target_kind]
+    before = await _counts(session)
+    response = await _launch(
+        client, previous_analysis_id=previous.analysis_id, **target
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "same_run"
+    assert "distinct run groups" in response.json()["detail"]["message"]
+    assert await _counts(session) == before
+
+
+async def test_comparison_admission_counts_encoded_snapshot_and_metadata(
+    client, session, users, api_app, monkeypatch
+):
+    """Escaping and metadata count against the admission budget."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    await _set_up(client)
+    storage = api_app.state.services.storage
+    entries = []
+    for path, content in {
+        "SUMMARY.md": '"' * 300,
+        "metrics.json": '{"schema":1,"extractor_version":1,"executions":[]}',
+        "recommendations.json": '{"suggestions":[]}',
+    }.items():
+        raw = content.encode()
+        stored = await storage.put_bytes(raw)
+        entries.append(LayerEntry(path, stored.digest, len(raw)))
+    manifest = await storage.put_bytes(encode_layer_manifest(entries))
+    sources = []
+    for _ in range(2):
+        row = Analysis(
+            target_kind="run_group",
+            group_id=(await _custom_run_group(session, OWNER)).group_id,
+            submitted_by=OWNER,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=3,
+            unpacked_bytes=sum(e.size for e in entries),
+        )
+        session.add(row)
+        await session.flush()
+        sources.append(str(row.analysis_id))
+    await session.commit()
+    assert 2 * sum(e.size for e in entries) < 1500
+    monkeypatch.setattr(plugin_runs, "MAX_COMPARISON_INPUT_BYTES", 1500)
+    before = await _counts(session)
+    response = await _launch(
+        client, analysis_ids=sources, baseline_analysis_id=sources[0]
+    )
+    assert response.status_code == 404, response.text
+    assert "comparison inputs exceed" in response.json()["detail"]["message"]
+    assert await _counts(session) == before
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        '{"schema":',
+        '{"schema":2,"extractor_version":1,"executions":[]}',
+        '{"schema":1,"extractor_version":2,"executions":[]}',
+        '{"schema":1,"extractor_version":1,"executions":{}}',
+    ],
+)
+async def test_comparison_rejects_invalid_metrics_before_queueing(
+    client, session, users, api_app, metrics
+):
+    """Malformed and unsupported retained reports cannot create a comparison launch."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    await _set_up(client)
+    storage = api_app.state.services.storage
+    sources = []
+    for content in ('{"schema":1,"extractor_version":1,"executions":[]}', metrics):
+        entries = []
+        for path, text in {
+            "SUMMARY.md": "# Analysis",
+            "metrics.json": content,
+            "recommendations.json": '{"suggestions":[]}',
+        }.items():
+            raw = text.encode()
+            blob = await storage.put_bytes(raw)
+            entries.append(LayerEntry(path, blob.digest, len(raw)))
+        manifest = await storage.put_bytes(encode_layer_manifest(entries))
+        source = Analysis(
+            target_kind="run_group",
+            group_id=(await _custom_run_group(session, OWNER)).group_id,
+            submitted_by=OWNER,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=3,
+            unpacked_bytes=sum(entry.size for entry in entries),
+        )
+        session.add(source)
+        await session.flush()
+        sources.append(str(source.analysis_id))
+    await session.commit()
+    before = await _counts(session)
+    response = await _launch(
+        client, analysis_ids=sources, baseline_analysis_id=sources[0]
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["code"] == "target_missing"
+    assert "unsupported comparison metrics" in response.json()["detail"]["message"]
+    assert await _counts(session) == before

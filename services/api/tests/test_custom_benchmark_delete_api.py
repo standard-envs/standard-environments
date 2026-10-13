@@ -648,3 +648,62 @@ async def test_a_retry_recorded_only_as_an_attempt_execution_goes_too(
     done = (await _confirm(client, benchmark, preview["preview_token"])).json()
 
     assert retry_id in done["deleted_job_ids"]
+
+
+@pytest.mark.parametrize("after_preview", [False, True])
+@pytest.mark.parametrize("reference", ["baseline", "source"])
+async def test_saved_comparisons_block_benchmark_deletion_before_purge(
+    client, session, users, after_preview, reference
+) -> None:
+    """Preview and confirm preserve a benchmark whose reports feed a comparison."""
+    from ge_api.db.tables import Analysis, AnalysisSource
+
+    benchmark, group, jobs = await _seeded(session)
+    token = (
+        (await _preview(client, benchmark)).json()["preview_token"]
+        if after_preview
+        else None
+    )
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group.group_id,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.flush()
+    comparison = Analysis(
+        target_kind="comparison",
+        baseline_analysis_id=source.analysis_id if reference == "baseline" else None,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(comparison)
+    await session.flush()
+    if reference == "source":
+        session.add(
+            AnalysisSource(
+                analysis_id=comparison.analysis_id,
+                source_analysis_id=source.analysis_id,
+            )
+        )
+    await session.commit()
+    response = (
+        await _confirm(client, benchmark, token)
+        if after_preview
+        else await _preview(client, benchmark)
+    )
+    assert response.status_code == 409, response.text
+    assert "saved analysis comparisons" in response.json()["detail"]
+    assert await session.get(CustomBenchmark, benchmark.benchmark_id) is not None
+    assert await session.get(RunGroup, group.group_id) is not None
+    for job in jobs:
+        assert (
+            await _column(
+                session, JobSubmission.purged_at, JobSubmission.job_id == job.job_id
+            )
+            is None
+        )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RunPurge)) == 0

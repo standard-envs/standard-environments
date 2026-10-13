@@ -6,13 +6,49 @@ import csv
 import hashlib
 import io
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
 import ra_common
 
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+MAX_CONFIGURATION_PAIRS = 1024
+MAX_MATCHED_TASK_ROWS = 10_000
+MAX_METRICS_BYTES = 16 * 1024 * 1024
+MAX_CSV_BYTES = 2 * 1024 * 1024
+
+
+def measured_size(value: Any) -> int:
+    """Conservatively charge nested JSON bytes before retaining generated output."""
+    size = 100
+    for chunk in json.JSONEncoder(indent=6).iterencode(value):
+        size += len(chunk)
+        if size > MAX_METRICS_BYTES:
+            raise ra_common.Fatal("comparison metrics exceed output byte budget; select fewer configurations or tasks")
+    return size
+
+
+def admitted_tasks(source_groups: dict[str, Any], baseline: str) -> dict[str, Any]:
+    """Bound configuration pairs and exact matched rows before constructing either."""
+    pairs = len(source_groups[baseline]) * sum(len(groups) for key, groups in source_groups.items() if key != baseline)
+    if pairs > MAX_CONFIGURATION_PAIRS:
+        raise ra_common.Fatal(
+            f"comparison exceeds {MAX_CONFIGURATION_PAIRS} configuration pairs; select fewer configurations"
+        )
+    tasks = {key: {config: means(rows) for config, rows in groups.items()} for key, groups in source_groups.items()}
+    counts = {key: Counter(task for rows in groups.values() for task in rows) for key, groups in tasks.items()}
+    matched = sum(
+        count * counts[baseline].get(task, 0)
+        for key, rows in counts.items()
+        if key != baseline
+        for task, count in rows.items()
+    )
+    if matched > MAX_MATCHED_TASK_ROWS:
+        raise ra_common.Fatal(
+            f"comparison exceeds {MAX_MATCHED_TASK_ROWS} matched task rows; select fewer configurations or tasks"
+        )
+    return tasks
 
 
 def configuration(entry: dict[str, Any]) -> str:
@@ -53,15 +89,18 @@ def calculate(snapshot: dict[str, Any]) -> dict[str, Any]:
     """A baseline-by-candidate configuration matrix using exact task-version matches."""
     source_groups = {s["analysis_id"]: groups(json.loads(s["files"]["metrics.json"])) for s in snapshot["sources"]}
     baseline = snapshot["baseline_analysis_id"]
+    source_tasks = admitted_tasks(source_groups, baseline)
     comparisons = []
+    byte_budget = MAX_METRICS_BYTES - 100
     for source_id, candidates in source_groups.items():
         if source_id == baseline:
             continue
-        for before_config, before in source_groups[baseline].items():
-            for after_config, after in candidates.items():
-                a, b = means(before), means(after)
-                matched = [
-                    {
+        for before_config in source_groups[baseline]:
+            for after_config in candidates:
+                a, b = source_tasks[baseline][before_config], source_tasks[source_id][after_config]
+                matched = []
+                for task_id in sorted(a.keys() & b.keys()):
+                    row = {
                         "task_id": task_id,
                         "task": a[task_id]["task"],
                         "capability": a[task_id]["capability"],
@@ -73,29 +112,46 @@ def calculate(snapshot: dict[str, Any]) -> dict[str, Any]:
                         "baseline_draft_revisions": a[task_id]["draft_revisions"],
                         "candidate_draft_revisions": b[task_id]["draft_revisions"],
                     }
-                    for task_id in sorted(a.keys() & b.keys())
-                ]
-                comparisons.append(
-                    {
-                        "baseline_analysis_id": baseline,
-                        "candidate_analysis_id": source_id,
-                        "baseline_configuration": json.loads(before_config),
-                        "candidate_configuration": json.loads(after_config),
-                        "matched_tasks": matched,
-                        "baseline_only": len(a.keys() - b.keys()),
-                        "candidate_only": len(b.keys() - a.keys()),
-                        "mean_paired_delta": sum(t["delta"] for t in matched) / len(matched) if matched else None,
-                        "improved": sum(t["delta"] > 0 for t in matched),
-                        "regressed": sum(t["delta"] < 0 for t in matched),
-                        "unchanged": sum(t["delta"] == 0 for t in matched),
-                    }
-                )
-    return {"schema": 1, "kind": "comparison", "extractor_version": 1, "comparisons": comparisons}
+                    byte_budget -= measured_size(row)
+                    if byte_budget < 0:
+                        raise ra_common.Fatal(
+                            "comparison metrics exceed output byte budget; select fewer configurations or tasks"
+                        )
+                    matched.append(row)
+                comparison = {
+                    "baseline_analysis_id": baseline,
+                    "candidate_analysis_id": source_id,
+                    "baseline_configuration": json.loads(before_config),
+                    "candidate_configuration": json.loads(after_config),
+                    "matched_tasks": matched,
+                    "baseline_only": len(a.keys() - b.keys()),
+                    "candidate_only": len(b.keys() - a.keys()),
+                    "mean_paired_delta": sum(t["delta"] for t in matched) / len(matched) if matched else None,
+                    "improved": sum(t["delta"] > 0 for t in matched),
+                    "regressed": sum(t["delta"] < 0 for t in matched),
+                    "unchanged": sum(t["delta"] == 0 for t in matched),
+                }
+                byte_budget -= measured_size({**comparison, "matched_tasks": []})
+                if byte_budget < 0:
+                    raise ra_common.Fatal(
+                        "comparison metrics exceed output byte budget; select fewer configurations or tasks"
+                    )
+                comparisons.append(comparison)
+    result = {"schema": 1, "kind": "comparison", "extractor_version": 1, "comparisons": comparisons}
+    size = 1
+    for chunk in json.JSONEncoder(indent=1).iterencode(result):
+        size += len(chunk)
+        if size > MAX_METRICS_BYTES:
+            raise ra_common.Fatal("comparison metrics exceed output byte budget; select fewer configurations or tasks")
+    return result
 
 
 def prepare(inputs: Path, out: Path) -> dict[str, Any]:
     """Stage source snapshots and a brief that separates measured changes from causal claims."""
-    raw = (inputs / "comparison.json").read_bytes()
+    with (inputs / "comparison.json").open("rb") as source:
+        raw = source.read(MAX_SNAPSHOT_BYTES + 1)
+    if len(raw) > MAX_SNAPSHOT_BYTES:
+        raise ra_common.Fatal("comparison snapshot exceeds 32 MiB")
     snapshot = json.loads(raw)
     (out / "raw").mkdir(parents=True, exist_ok=True)
     (out / "raw" / "comparison.json").write_bytes(raw)
@@ -140,7 +196,6 @@ def finish(out: Path, expected_sha256: str | None = None) -> dict[str, Any]:
         raise ra_common.Fatal("comparison snapshot differs from the trusted staged input")
     snapshot = json.loads(raw)
     metrics = calculate(snapshot)
-    ra_common.write_json(out / "metrics.json", metrics)
     buffer = io.StringIO()
     columns = (
         "baseline_analysis_id",
@@ -154,9 +209,11 @@ def finish(out: Path, expected_sha256: str | None = None) -> dict[str, Any]:
     )
     writer = csv.DictWriter(buffer, fieldnames=columns)
     writer.writeheader()
+    csv_bytes = len(buffer.getvalue().encode("utf-8"))
     for comparison in metrics["comparisons"]:
         for task in comparison["matched_tasks"]:
-            writer.writerow(
+            line = io.StringIO()
+            csv.DictWriter(line, fieldnames=columns).writerow(
                 {
                     key: json.dumps(comparison[key], sort_keys=True)
                     if key.endswith("configuration")
@@ -164,6 +221,12 @@ def finish(out: Path, expected_sha256: str | None = None) -> dict[str, Any]:
                     for key in columns
                 }
             )
+            text = line.getvalue()
+            csv_bytes += len(text.encode("utf-8"))
+            if csv_bytes > MAX_CSV_BYTES:
+                raise ra_common.Fatal("comparison CSV exceeds output byte budget; select fewer configurations or tasks")
+            buffer.write(text)
+    ra_common.write_json(out / "metrics.json", metrics)
     ra_common.write_text(out / "results.csv", buffer.getvalue())
     ra_common.write_text(
         out / "ledger.tsv",

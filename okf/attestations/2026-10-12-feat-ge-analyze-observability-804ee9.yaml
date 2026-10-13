@@ -313,3 +313,45 @@
   status: pass
   method: "Read the conflicted plugin dispatch and launch identity sections against both merge parents and the combined code; reviewed both additive analysis migrations and their no-op merge. Other note sections were not re-read."
   details: "Retain deployment ownership and comparison source/baseline/predecessor deduplication together; join existing migration heads without changing their history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:15:44Z"
+  kind: reread
+  status: pass
+  method: "Read changed comparison admission/staging, public-round artifact permission and recommendation follow-up paragraphs against analyses.py, plugin_runs.py, plugin_inputs.py and router tests. Other paragraphs not re-read in this pass."
+  details: "Exact encoded snapshot budget checked off-thread; public round shares narrative files only; prior recommendation context requires distinct run groups at launch and staging."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:15:44Z"
+  kind: reread
+  status: pass
+  method: "Read changed comparison admission/staging, public-round artifact permission and recommendation follow-up paragraphs against analyses.py, plugin_runs.py, plugin_inputs.py and router tests. Other paragraphs not re-read in this pass."
+  details: "Exact encoded snapshot budget checked off-thread; public round shares narrative files only; prior recommendation context requires distinct run groups at launch and staging."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:21:49Z"
+  kind: reread
+  status: pass
+  method: "Read trusted final-validation changes in plugin_exec.py, ReportSpec.prepare_check, run-analysis plugin.toml and ra_restore.py against storage and analysis-integrity paragraphs. Checked bounded report copying, original CAS input restoration, shared check deadline and cleanup. Other paragraphs not re-read."
+  details: "Run-analysis recomputes deterministic evidence and metrics in isolated final-check HOME; only checked output is published. Optional preparation hook leaves other plugins unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:21:49Z"
+  kind: reread
+  status: pass
+  method: "Read trusted final-validation changes in plugin_exec.py, ReportSpec.prepare_check, run-analysis plugin.toml and ra_restore.py against storage and analysis-integrity paragraphs. Checked bounded report copying, original CAS input restoration, shared check deadline and cleanup. Other paragraphs not re-read."
+  details: "Run-analysis recomputes deterministic evidence and metrics in isolated final-check HOME; only checked output is published. Optional preparation hook leaves other plugins unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:25:41Z"
+  kind: reread
+  status: pass
+  method: "Read benchmark-deletion cascade/refusal logic, saved configuration fallback, signed scatter range and comparison expansion limits against changed source and focused regressions. Other note sections not re-read."
+  details: "Benchmark preview/confirm/final cascade preserve pinned reports; artifact-free effort retained; negative scatter points visible; bounded comparison matrix and output."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:25:41Z"
+  kind: reread
+  status: pass
+  method: "Read benchmark-deletion cascade/refusal logic, saved configuration fallback, signed scatter range and comparison expansion limits against changed source and focused regressions. Other note sections not re-read."
+  details: "Benchmark preview/confirm/final cascade preserve pinned reports; artifact-free effort retained; negative scatter points visible; bounded comparison matrix and output."

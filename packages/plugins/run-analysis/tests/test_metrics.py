@@ -303,3 +303,46 @@ def test_repeated_explicit_criterion_identity_is_unavailable():
         )
         == []
     )
+
+
+def test_platform_effort_survives_missing_artifacts(tmp_path):
+    """Saved configuration separates effort variants even with no retained result.json."""
+    import ra_compare
+    import ra_fetch
+
+    class Api:
+        """Only trial metadata is available; there are no retained artifact files."""
+
+        def json(self, path):
+            """Return the trial promoted metadata for the requested effort arm."""
+            return {
+                "trial_id": path.rsplit("/", 1)[-1],
+                "status": "succeeded",
+                "reward": 1,
+                "agent_name": "codex",
+                "model_name": "m",
+                "reasoning_effort": self.effort,
+            }
+
+    api = Api()
+    rows = []
+    for effort in ("low", "high"):
+        api.effort = effort
+        execution = ra_fetch.job_executions(
+            api,
+            {
+                "job_id": "j",
+                "task_id": "t",
+                "status": "succeeded",
+                "trial_ids": ["a4af93f9-2c41-4558-b7ae-13764f3b526b"],
+            },
+            None,
+            target={"harness_version": "1.2", "model_provider": "openai", "judge": {"model": "judge"}},
+        )[0]
+        saved = ra_metrics.execution(tmp_path, execution)
+        assert saved["configuration"]["reasoning_effort"] == effort
+        assert saved["configuration"]["agent_version"] == "1.2"
+        assert saved["configuration"]["model_provider"] == "openai"
+        assert saved["configuration"]["judge"] == {"model": "judge"}
+        rows.append(saved)
+    assert len(ra_compare.groups({"schema": 1, "extractor_version": 1, "executions": rows})) == 2

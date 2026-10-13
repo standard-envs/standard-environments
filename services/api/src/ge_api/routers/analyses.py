@@ -40,7 +40,7 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     list_analyses,
-    may_read_analysis_metrics,
+    may_read_analysis_file,
     read_analysis_file,
     read_analysis_tree,
     resolve_target,
@@ -462,8 +462,9 @@ async def read_analysis(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    if not may_read_analysis_metrics(row, principal):
-        entries = tuple(entry for entry in entries if entry.path != "metrics.json")
+    entries = tuple(
+        entry for entry in entries if may_read_analysis_file(row, principal, entry.path)
+    )
     read = analysis_read(row, await _author(session, row), facts)
     context = (
         await session.get(Analysis, row.baseline_analysis_id)
@@ -537,7 +538,7 @@ async def read_analysis_content(
 ) -> TaskFileRead:
     """One bounded, verified UTF-8 file of the analysis."""
     row, _ = await _analysis(session, analysis_id, principal)
-    if path == "metrics.json" and not may_read_analysis_metrics(row, principal):
+    if not may_read_analysis_file(row, principal, path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="no analysis file"
         )

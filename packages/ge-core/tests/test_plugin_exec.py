@@ -152,9 +152,18 @@ REAL_CHECK = (sys.executable, "-E", "-s", "{skill_dir}/scripts/ra_report.py", "f
 REAL_CHECK += ("--out", "{out}")
 
 
-def _with_check(found: Plugin, check: tuple[str, ...]) -> Plugin:
+def _with_check(
+    found: Plugin, check: tuple[str, ...], *, prepare: bool = False
+) -> Plugin:
     """*found* with its report check replaced by *check*."""
-    report = found.manifest.report.model_copy(update={"check": check})
+    report = found.manifest.report.model_copy(
+        update={
+            "check": check,
+            "prepare_check": (
+                (sys.executable, *found.report.prepare_check[1:]) if prepare else ()
+            ),
+        }
+    )
     manifest = found.manifest.model_copy(update={"report": report})
     return dataclasses.replace(found, manifest=manifest)
 
@@ -1585,13 +1594,14 @@ async def test_large_metrics_file_is_published_within_its_own_limit(
     assert await storage.get_bytes(metrics.digest) == expected
 
 
+@pytest.mark.parametrize("prepare", [False, True])
 @pytest.mark.parametrize("tamper", ["none", "snapshot", "mode"])
 async def test_comparison_final_check_pins_pre_agent_snapshot(
-    tmp_path: Path, tamper: str
+    tmp_path: Path, tamper: str, prepare: bool
 ) -> None:
     """Writable evidence and matching markers cannot replace the trusted snapshot."""
     storage = LocalFileStorage(tmp_path / "cas")
-    found = _with_check(_shipped(), REAL_CHECK)
+    found = _with_check(_shipped(), REAL_CHECK, prepare=prepare)
     sources = []
     for identifier, reward in (("a", 0), ("b", 1)):
         sources.append(
@@ -1673,7 +1683,7 @@ async def test_comparison_final_check_pins_pre_agent_snapshot(
         binary=binary,
         launcher=_fake_sandbox(tmp_path),
     )
-    if tamper != "none":
+    if tamper == "snapshot" or (tamper == "mode" and not prepare):
         assert result.report is None
         assert result.error and "snapshot" in result.error
     else:
@@ -1696,3 +1706,228 @@ def test_trusted_comparison_snapshot_capture_is_bounded(
     monkeypatch.setattr(plugin_exec, "MAX_COMPARISON_SNAPSHOT_BYTES", 16)
     with pytest.raises(ValueError, match="snapshot exceeds"):
         plugin_exec.comparison_snapshot_digest(path)
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
+    tmp_path: Path, tamper: bool
+) -> None:
+    """Forged metadata and raw evidence cannot change published metrics."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found = _with_check(_shipped(), REAL_CHECK, prepare=True)
+    world = json.loads((found.folder / "tests/fixtures/world.json").read_text())
+    job_id = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2"
+    trial_id = "a4af93f9-2c41-4558-b7ae-13764f3b526b"
+    task_id = "681cbeea-edb0-49bd-998a-230ae711a6c8"
+    responses = {
+        path: world[path]
+        for path in (f"/jobs/{job_id}", f"/trials/{trial_id}", f"/tasks/{task_id}")
+    }
+    responses[f"/trials/{trial_id}"].update(
+        n_input_tokens=10, n_output_tokens=2, cost_usd=1
+    )
+    files = {
+        "trial/result.json": {"agent_result": {"n_input_tokens": 10, "cost_usd": 1}},
+        "trial/agent/trajectory.json": {
+            "steps": [
+                {
+                    "source": "agent",
+                    "tool_calls": [{"function_name": "shell", "arguments": {}}],
+                }
+            ]
+        },
+        "trial/verifier/reward.json": {"recall": 0.5, "findings": 2},
+        "trial/verifier/reward-details.json": {
+            "recall": {"criteria": [{"id": "a", "value": 1}, {"id": "b", "value": 0}]}
+        },
+    }
+    entries = []
+    listing = []
+    for path, value in files.items():
+        raw = json.dumps(value).encode()
+        blob = await storage.put_bytes(raw)
+        entries.append(
+            LayerEntry(
+                f"files/{trial_id}/{path}", blob.digest, len(raw), mode=REGULAR_MODE
+            )
+        )
+        listing.append({"path": path, "size_bytes": len(raw), "downloadable": True})
+    responses[f"/trials/{trial_id}/files"] = {
+        "files": listing,
+        "truncated": False,
+        "directories": [],
+    }
+    for path, raw in (
+        ("responses.json", json.dumps(responses).encode()),
+        ("recorded/round.json", b'{"round": "r1"}'),
+        (
+            "previous-recommendations.json",
+            b'{"source_analysis_id": "original", "suggestions": []}',
+        ),
+    ):
+        blob = await storage.put_bytes(raw)
+        entries.append(LayerEntry(path, blob.digest, len(raw), mode=REGULAR_MODE))
+    skill = await publish_skill(found, storage, entries)
+    then = (
+        "sys.path.insert(0, str(skill / 'scripts'))\n"
+        "import ra_fetch, ra_common, ra_report\n"
+        f"assert ra_fetch.main(['--job', {job_id!r}, '--recorded', "
+        f"str(skill / 'inputs'), '--out', str(out)]) == 0\n"
+        "index = ra_common.load_index(out)\n"
+        "execution = index['executions'][0]\n"
+        "block = {'task_id': execution['task_id'], "
+        "'executions': [{'execution_id': execution['execution_id'], "
+        "'error_type': None, 'error_reason': '', 'failure_mode': '', "
+        "'strengths': [], 'weaknesses': []}], 'what_changed': '', 'improvement': ''}\n"
+        "ra_common.write_text(out / ra_common.analysis_path(index, "
+        "execution['task_id']), "
+        "'# Analysis\\n```json\\n' + json.dumps(block) + '\\n```\\n')\n"
+        + (
+            "execution.update(reward=0, tokens_in=999, cost_usd=999)\n"
+            "ra_common.write_json(out / 'run.json', index)\n"
+            "raw = out / execution['files']['dir'] / 'trial'\n"
+            "ra_common.write_json(raw / 'result.json', "
+            "{'agent_result': {'n_input_tokens': 999, 'cost_usd': 999}})\n"
+            "ra_common.write_json(raw / 'agent/trajectory.json', {'steps': []})\n"
+            "ra_common.write_json(raw / 'verifier/reward.json', {'recall': 1, "
+            "'findings': 1})\n"
+            "ra_common.write_json(raw / 'verifier/reward-details.json', "
+            "{'recall': {'criteria': [{'id': 'forged', 'value': 1}]}})\n"
+            "(skill / 'inputs/responses.json').write_text('{}')\n"
+            if tamper
+            else ""
+        )
+        + "assert ra_report.main(['finish', '--out', str(out)]) == 0\n"
+        + (
+            "(skill / 'scripts/ra_restore.py').write_text('raise SystemExit(99)')\n"
+            if tamper
+            else ""
+        )
+    )
+    binary, _ = _fake_codex(tmp_path, report=False, then=then)
+    result = await run_plugin(
+        _order(skill, CredentialKind.SIGNIN).model_copy(
+            update={"target": "jobs", "target_ids": (job_id,)}
+        ),
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+    )
+    assert result.error is None, result.error
+    assert result.report is not None
+    report_entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    metrics_entry = next(
+        entry for entry in report_entries if entry.path == "metrics.json"
+    )
+    metrics = json.loads(await storage.get_bytes(metrics_entry.digest))["executions"][0]
+    previous_entry = next(
+        entry for entry in report_entries if entry.path == "recommendations.json"
+    )
+    recommendations = json.loads(await storage.get_bytes(previous_entry.digest))
+    assert recommendations["previous_analysis_id"] == "original"
+    assert metrics["reward"] == 1
+    assert metrics["metrics"]["input_tokens"]["value"] == 10
+    assert metrics["metrics"]["cost_usd"]["value"] == 1
+    assert metrics["metrics"]["tool_calls"]["value"] == 1
+    assert metrics["metrics"]["key_precision"]["value"] == 0.5
+
+
+async def test_failed_trusted_preparation_never_publishes(tmp_path: Path) -> None:
+    """A successful analyst and final check cannot override failed preparation."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    report = found.report.model_copy(
+        update={
+            "check": (sys.executable, "-c", "pass"),
+            "prepare_check": (sys.executable, "-c", "raise SystemExit(3)"),
+        }
+    )
+    found = dataclasses.replace(
+        found, manifest=found.manifest.model_copy(update={"report": report})
+    )
+    binary, _ = _fake_codex(tmp_path)
+    result = await run_plugin(
+        _order(skill, CredentialKind.SIGNIN),
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+    )
+    assert result.report is None
+    assert "trusted preparation refused" in (result.error or "")
+    assert not list((tmp_path / "work").glob("ge-plugin-verified-*"))
+
+
+def test_trusted_report_copy_breaks_hardlinks_and_ignores_symlinks(
+    tmp_path: Path,
+) -> None:
+    """Copied narratives cannot alias an analyst or external file."""
+    from ge_core.plugin_exec import copy_check_report
+
+    source = tmp_path / "source"
+    source.mkdir()
+    outside = tmp_path / "outside"
+    outside.write_text("original")
+    (source / "SUMMARY.md").hardlink_to(outside)
+    (source / "run.json").symlink_to(outside)
+    (source / "sections").symlink_to(tmp_path, target_is_directory=True)
+    destination = tmp_path / "verified"
+    copy_check_report(_shipped(), source, destination, ())
+    assert (destination / "SUMMARY.md").read_text() == "original"
+    outside.write_text("changed")
+    assert (destination / "SUMMARY.md").read_text() == "original"
+    assert not (destination / "run.json").exists()
+    assert not (destination / "sections").exists()
+
+
+async def test_cancelled_preparation_stops_process_before_cleanup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Cancelling trusted preparation kills and reaps its sandbox process."""
+    from ge_core import plugin_exec
+
+    entered = asyncio.Event()
+    stopped = asyncio.Event()
+
+    class Process:
+        """A blocked process whose wait completes only after it is killed."""
+
+        def kill(self) -> None:
+            """Release the process wait."""
+            stopped.set()
+
+        async def wait(self) -> int:
+            """Notify the test after process creation, then await termination."""
+            entered.set()
+            await stopped.wait()
+            return -9
+
+    async def spawn(*args, **kwargs):
+        """Replace only the subprocess boundary."""
+        return Process()
+
+    monkeypatch.setattr(plugin_exec.asyncio, "create_subprocess_exec", spawn)
+    home = tmp_path / "home"
+    home.mkdir()
+    task = asyncio.create_task(
+        plugin_exec.final_check(
+            _with_check(_shipped(), REAL_CHECK, prepare=True),
+            skill=("unused", "analyze-runs"),
+            home=home,
+            out=home / "analysis",
+            env={},
+            launcher=Path("unused"),
+            logs=tmp_path,
+            preparation_fields={"order": "unused", "inputs": "unused"},
+        )
+    )
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stopped.is_set()

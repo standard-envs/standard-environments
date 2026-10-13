@@ -114,3 +114,75 @@ def test_final_check_refuses_oversized_snapshot_before_writing_metrics(tmp_path,
     with pytest.raises(ra_common.Fatal, match="snapshot exceeds"):
         ra_compare.finish(tmp_path, expected_sha256="0" * 64)
     assert (tmp_path / "metrics.json").read_text() == "unchanged"
+
+
+def test_configuration_explosion_refused_before_task_aggregation(monkeypatch):
+    """A small source snapshot cannot expand into thousands of configuration pairs."""
+
+    def no_means(rows):
+        """Cardinality admission must happen before any pair task work."""
+        pytest.fail("task aggregation ran before pair admission")
+
+    snapshot = {
+        "baseline_analysis_id": "a",
+        "sources": [source(key, [entry("one", 1, f"model-{i}") for i in range(33)]) for key in ("a", "b")],
+    }
+    monkeypatch.setattr(ra_compare, "means", no_means)
+    with pytest.raises(ra_common.Fatal, match="configuration pairs"):
+        ra_compare.calculate(snapshot)
+
+
+def test_matched_task_explosion_is_refused(monkeypatch):
+    """Matching repeated suites must not materialize an unbounded cross product."""
+    rows = [entry(f"task-{task}", 1, f"model-{model}") for model in range(16) for task in range(40)]
+    snapshot = {"baseline_analysis_id": "a", "sources": [source(key, rows) for key in ("a", "b")]}
+
+    def no_output(value):
+        """Matched-row admission must precede constructing any output."""
+        pytest.fail("output construction ran before matched-row admission")
+
+    monkeypatch.setattr(ra_compare, "measured_size", no_output)
+    with pytest.raises(ra_common.Fatal, match="matched task rows"):
+        ra_compare.calculate(snapshot)
+
+
+def test_output_bytes_refused_without_publishing_partial_metrics(tmp_path, monkeypatch):
+    """Long retained labels exceed output limits even below the row cardinality caps."""
+    row = {**entry("one", 1), "task_name": "x" * 1000}
+    snapshot = {"baseline_analysis_id": "a", "sources": [source(key, [row]) for key in ("a", "b")]}
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw/comparison.json").write_text(json.dumps(snapshot))
+    (tmp_path / "metrics.json").write_text("unchanged")
+    monkeypatch.setattr(ra_compare, "MAX_METRICS_BYTES", 512, raising=False)
+    with pytest.raises(ra_common.Fatal, match="metrics.*budget"):
+        ra_compare.finish(tmp_path)
+    assert (tmp_path / "metrics.json").read_text() == "unchanged"
+
+
+def test_csv_bytes_refused_without_overwriting_outputs(tmp_path, monkeypatch):
+    """Repeated configuration text cannot grow CSV beyond the publication limit."""
+    snapshot = {
+        "baseline_analysis_id": "a",
+        "sources": [source(key, [entry("one", 1, "long-model-" * 100)]) for key in ("a", "b")],
+    }
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw/comparison.json").write_text(json.dumps(snapshot))
+    (tmp_path / "metrics.json").write_text("old metrics")
+    (tmp_path / "results.csv").write_text("old csv")
+    monkeypatch.setattr(ra_compare, "MAX_CSV_BYTES", 512)
+    with pytest.raises(ra_common.Fatal, match="CSV.*budget"):
+        ra_compare.finish(tmp_path)
+    assert (tmp_path / "metrics.json").read_text() == "old metrics"
+    assert (tmp_path / "results.csv").read_text() == "old csv"
+
+
+def test_limits_accept_complete_boundary_comparison(monkeypatch):
+    """A matrix exactly at both limits retains every pair and matched task."""
+    rows = [entry(task, 1, model) for model in ("m1", "m2") for task in ("t1", "t2")]
+    snapshot = {"baseline_analysis_id": "a", "sources": [source(key, rows) for key in ("a", "b")]}
+    monkeypatch.setattr(ra_compare, "MAX_CONFIGURATION_PAIRS", 4)
+    monkeypatch.setattr(ra_compare, "MAX_MATCHED_TASK_ROWS", 8)
+    metrics = ra_compare.calculate(snapshot)
+    assert len(metrics["comparisons"]) == 4
+    assert sum(len(row["matched_tasks"]) for row in metrics["comparisons"]) == 8
+    assert all(row["unchanged"] == 2 for row in metrics["comparisons"])

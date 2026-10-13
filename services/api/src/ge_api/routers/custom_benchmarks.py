@@ -297,7 +297,7 @@ async def preview_delete_benchmark(
     """Counts the runs one confirmation deletes; nothing changes until confirmed."""
     try:
         preview = await preview_benchmark_deletion(session, principal, benchmark_id)
-    except CustomBenchmarkNotFound as exc:
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     return BenchmarkDeletionPreviewRead(**asdict(preview))
 
@@ -326,7 +326,7 @@ async def confirm_delete_benchmark(
             live_relay_store=relays,
             data_root=services.settings.runner_work_dir,
         )
-    except CustomBenchmarkNotFound as exc:
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc

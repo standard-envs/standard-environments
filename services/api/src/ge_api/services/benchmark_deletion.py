@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
     CustomBenchmark,
     JobSubmission,
     RunGroup,
@@ -21,7 +23,10 @@ from ge_api.db.tables import (
     RunGroupJob,
     Trial,
 )
-from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+)
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
@@ -129,7 +134,40 @@ async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: 
     idle_since = await last_activity(session, benchmark)
     if not can_delete(principal, benchmark, idle_since):
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    await _refuse_pinned_reports(session, benchmark_id)
     return benchmark, idle_since
+
+
+async def _refuse_pinned_reports(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Lock cascade sources before checking references that must survive deletion."""
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
+    sources = sa.select(Analysis.analysis_id).where(
+        Analysis.group_id.in_(_group_ids(benchmark_id))
+    )
+    await session.execute(sources.order_by(Analysis.analysis_id).with_for_update())
+    comparisons = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            sa.or_(
+                Analysis.baseline_analysis_id.in_(sources),
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisSource.analysis_id).where(
+                        AnalysisSource.source_analysis_id.in_(sources)
+                    )
+                ),
+            )
+        )
+    )
+    if comparisons:
+        raise CustomBenchmarkConflict(
+            f"saved analysis comparisons ({comparisons}) prevent benchmark deletion"
+        )
 
 
 async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmission]:

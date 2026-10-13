@@ -18,7 +18,11 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.comparison_limits import COMPARISON_FILES, MAX_COMPARISON_INPUT_BYTES
+from ge_api.comparison_limits import (
+    COMPARISON_FILES,
+    MAX_COMPARISON_INPUT_BYTES,
+    encode_comparison_snapshot,
+)
 from ge_api.db.tables import Analysis, AnalysisJob, AnalysisSource, JobSubmission, User
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
@@ -35,6 +39,7 @@ from ge_api.services.analyses import (
     read_analysis_file,
     read_analysis_tree,
     read_recommendations,
+    recommendation_followup_error,
     require_comparison_metrics,
     resolve_target,
 )
@@ -479,6 +484,8 @@ async def stage_plugin_run(
             )
             if previous is None or previous.analysis_id not in facts.readable:
                 raise ValueError("previous analysis is no longer readable")
+            if error := recommendation_followup_error(target.spec, previous):
+                raise ValueError(error)
             recommendations = await read_recommendations(
                 reads.services.storage, previous
             )
@@ -553,12 +560,11 @@ async def _comparison_inputs(
                 "files": files,
             }
         )
-    body = json.dumps(
-        {
-            "schema": 1,
-            "baseline_analysis_id": str(spec.baseline_analysis_id),
-            "sources": snapshots,
-        }
-    ).encode()
+    body = await asyncio.to_thread(
+        encode_comparison_snapshot,
+        str(spec.baseline_analysis_id),
+        snapshots,
+        max_bytes=MAX_COMPARISON_INPUT_BYTES,
+    )
     stored = await reads.services.storage.put_bytes(body)
     return [LayerEntry("comparison.json", stored.digest, len(body))]

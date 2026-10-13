@@ -611,6 +611,35 @@ def comparison_snapshot_digest(path: Path) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def copy_check_report(
+    found: Plugin, source: Path, destination: Path, material: Sequence[str]
+) -> None:
+    """Copy bounded report bytes into an isolated tree without carrying links."""
+    destination.mkdir()
+    for entry in _report_files(found, source, material):
+        target = destination / entry.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+        with (
+            os.fdopen(os.open(source / entry.path, flags), "rb") as incoming,
+            target.open("xb") as outgoing,
+        ):
+            if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
+                raise ReportWithheld("report changed during trusted copy")
+            assert entry.size is not None
+            remaining = entry.size
+            while remaining:
+                chunk = incoming.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise ReportWithheld("report changed during trusted copy")
+                outgoing.write(chunk)
+                remaining -= len(chunk)
+            if incoming.read(1):
+                raise ReportWithheld("report changed during trusted copy")
+        if file_entry(entry.path, target).digest != entry.digest:
+            raise ReportWithheld("report changed during trusted copy")
+
+
 async def final_check(
     found: Plugin,
     *,
@@ -622,6 +651,7 @@ async def final_check(
     logs: Path,
     material: Sequence[str] = (),
     comparison_sha256: str | None = None,
+    preparation_fields: dict[str, str] | None = None,
 ) -> str | None:
     """Why the plugin's own check refuses the report, or None when it passes or there
     is none; run sandboxed without egress, from a fresh copy of the skill."""
@@ -631,9 +661,35 @@ async def final_check(
         )
     # The agent could edit the skill it ran; the check runs this image's untouched copy
     # of the skill, without the staged inputs, which may be gigabytes.
+    deadline = asyncio.get_running_loop().time() + CHECK_TIMEOUT_SEC
     fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
     copy_skill(found, fresh)
-    fields = {"skill_dir": str(fresh), "out": str(out)}
+    fields = {"skill_dir": str(fresh), "out": str(out), **(preparation_fields or {})}
+    if found.report.prepare_check:
+        preparation = [part.format(**fields) for part in found.report.prepare_check]
+        with (logs / "prepare.txt").open("wb") as output:
+            process = await asyncio.create_subprocess_exec(
+                *sandboxed(
+                    preparation, home=home, env=env, launcher=launcher, egress=False
+                ),
+                stdout=output,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            try:
+                code = await asyncio.wait_for(
+                    process.wait(), max(0, deadline - asyncio.get_running_loop().time())
+                )
+            except asyncio.CancelledError:
+                process.kill()
+                await process.wait()
+                raise
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                return "the plugin's trusted preparation did not finish"
+        if code != 0:
+            return "the plugin's trusted preparation refused the report"
+
     argv = [part.format(**fields) for part in found.report.check]
     if comparison_sha256 is not None:
         env = {**env, "GE_COMPARISON_SNAPSHOT_SHA256": comparison_sha256}
@@ -645,7 +701,13 @@ async def final_check(
             stderr=asyncio.subprocess.STDOUT,
         )
         try:
-            code = await asyncio.wait_for(process.wait(), CHECK_TIMEOUT_SEC)
+            code = await asyncio.wait_for(
+                process.wait(), max(0, deadline - asyncio.get_running_loop().time())
+            )
+        except asyncio.CancelledError:
+            process.kill()
+            await process.wait()
+            raise
         except TimeoutError:
             process.kill()
             await process.wait()
@@ -807,26 +869,63 @@ async def run_plugin(
                 return PluginResult(
                     exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
                 )
-            failed = await final_check(
-                found,
-                skill=skill,
-                home=home,
-                out=out,
-                env=env,
-                launcher=launcher,
-                logs=logs,
-                material=material,
-                comparison_sha256=comparison_sha256,
-            )
-            if failed is not None:
-                return PluginResult(exit_code=0, usage=usage, error=failed)
+            check_home, check_out, check_env = home, out, env
+            preparation_fields = None
+            isolated = None
             try:
-                report = await store_report(found, out, storage, material)
+                if found.report.prepare_check:
+                    isolated = tempfile.TemporaryDirectory(
+                        prefix="ge-plugin-verified-", dir=work.resolve()
+                    )
+                    check_home = Path(isolated.name)
+                    check_out = check_home / found.report.folder
+                    copy_check_report(found, out, check_out, material)
+                    inputs_root = check_home / "staged"
+                    prefix = f"{skill[1]}/{found.inputs.folder}/"
+                    await storage.materialise_dir(
+                        skill[0],
+                        inputs_root,
+                        select=lambda entry: entry.path.startswith(prefix),
+                    )
+                    order_path = check_home / "order.json"
+                    order_path.write_text(
+                        json.dumps(
+                            {"target": order.target, "target_ids": order.target_ids}
+                        )
+                    )
+                    preparation_fields = {
+                        "order": str(order_path),
+                        "inputs": str(inputs_root / skill[1] / found.inputs.folder),
+                    }
+                    check_env = {**child_env(row, check_home), "PATH": SANDBOX_PATH}
+                failed = await final_check(
+                    found,
+                    skill=skill,
+                    home=check_home,
+                    out=check_out,
+                    env=check_env,
+                    launcher=launcher,
+                    logs=logs,
+                    material=material,
+                    comparison_sha256=comparison_sha256,
+                    preparation_fields=preparation_fields,
+                )
+                if failed is not None:
+                    return PluginResult(exit_code=0, usage=usage, error=failed)
+                try:
+                    report = await store_report(found, check_out, storage, material)
+                except (ReportTooLarge, ReportWithheld) as exc:
+                    return PluginResult(exit_code=0, usage=usage, error=str(exc))
+                # An empty report uses the agent’s last message as its reason.
+                error = last_message(stdout_path, material) if report is None else None
+                return PluginResult(
+                    exit_code=0, report=report, usage=usage, error=error
+                )
             except (ReportTooLarge, ReportWithheld) as exc:
                 return PluginResult(exit_code=0, usage=usage, error=str(exc))
-            # A clean exit with nothing written: what the agent last said is the reason.
-            error = last_message(stdout_path, material) if report is None else None
-            return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+            finally:
+                if isolated is not None:
+                    isolated.cleanup()
 
         try:
             result = await ended()

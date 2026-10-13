@@ -249,3 +249,27 @@ def test_the_report_is_the_listed_files_and_dirs_without_drafts() -> None:
     assert not found.records("sections/draft-task-a.md")
     assert not found.records("raw/trial.json")
     assert not found.records("sections")
+
+
+@pytest.mark.parametrize("prepare", ["python3", [""], ["python3", " "]])
+def test_malformed_preparation_is_refused(prepare: object) -> None:
+    """The optional preparation command must be a nonempty argv tuple."""
+    from pydantic import ValidationError
+
+    from ge_core.run_plugins import ReportSpec
+
+    with pytest.raises(ValidationError):
+        ReportSpec.model_validate(
+            {"folder": "out", "files": [], "check": ["true"], "prepare_check": prepare}
+        )
+
+
+def test_preparation_requires_check_and_defaults_absent() -> None:
+    """Other plugins keep their existing behavior without the opt-in hook."""
+    from pydantic import ValidationError
+
+    from ge_core.run_plugins import ReportSpec
+
+    assert ReportSpec(folder="out", files=()).prepare_check == ()
+    with pytest.raises(ValidationError):
+        ReportSpec(folder="out", files=(), prepare_check=("true",))

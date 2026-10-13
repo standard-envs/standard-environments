@@ -50,12 +50,14 @@ function Scatter({ rows, metric, label }: { rows: ExecutionMetrics[]; metric: st
   const points = rows.filter((e) => e.outcome === "scored" && e.reward != null && e.metrics[metric]?.value != null);
   if (!points.length) return <p className="flex min-h-52 items-center justify-center text-sm text-muted">Score and {label.toLowerCase()} must both be recorded.</p>;
   const maxX = Math.max(1e-6, ...points.map((e) => e.metrics[metric].value!));
-  const maxY = Math.max(1, ...points.map((e) => e.reward!));
+  const minY = Math.min(0, ...points.map((e) => e.reward!));
+  const maxY = Math.max(0, ...points.map((e) => e.reward!));
+  const spanY = maxY - minY || 1;
   return <svg viewBox="0 0 560 240" role="img" aria-label={`Score versus ${label}`} className="w-full text-muted">
-    {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="42" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="32" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="10">{format(v * maxY)}</text></g>)}
+    {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="42" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="32" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="10">{format(minY + v * spanY)}</text></g>)}
     {[0, .25, .5, .75, 1].map((v) => <text key={v} x={42 + v * 496} y="219" textAnchor="middle" fill="currentColor" fontSize="10">{format(v * maxX, metric === "cost_usd")}</text>)}
     <text x="290" y="239" textAnchor="middle" fill="currentColor" fontSize="11">{label}</text>
-    {points.map((e) => <a key={e.execution_id} href={e.trial_id ? `/trials/${e.trial_id}` : undefined} aria-label={`${e.task_name ?? e.task_id}: score ${e.reward}, ${label} ${e.metrics[metric].value}`}><circle cx={42 + e.metrics[metric].value! / maxX * 496} cy={200 - e.reward! / maxY * 175} r="5.5" fill={COLORS[0]} fillOpacity=".7" stroke="var(--panel)"><title>{`${e.task_name ?? e.task_id}\nScore: ${e.reward}\n${label}: ${e.metrics[metric].value}`}</title></circle></a>)}
+    {points.map((e) => <a key={e.execution_id} href={e.trial_id ? `/trials/${e.trial_id}` : undefined} aria-label={`${e.task_name ?? e.task_id}: score ${e.reward}, ${label} ${e.metrics[metric].value}`}><circle cx={42 + e.metrics[metric].value! / maxX * 496} cy={200 - (e.reward! - minY) / spanY * 175} r="5.5" fill={COLORS[0]} fillOpacity=".7" stroke="var(--panel)"><title>{`${e.task_name ?? e.task_id}\nScore: ${e.reward}\n${label}: ${e.metrics[metric].value}`}</title></circle></a>)}
   </svg>;
 }
 

@@ -1785,6 +1785,10 @@ The import records that store's scope beside its private snapshot digest; the co
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
   report manifests and copy their summary, metrics and recommendations into the
   staged CAS layer. Previous recommendations are staged alongside ordinary inputs.
+  Run-analysis final validation uses a separate temporary HOME, outside the analyst's
+  mount. It copies bounded regular report files, restores original inputs from their
+  CAS reference, and rebuilds run.json and raw evidence before recomputing metrics.
+  Only this checked output is published; the temporary tree is removed on exit.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
   (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
@@ -2276,7 +2280,9 @@ Comparison launch accepts at most 20 hosted GE Analyze sources. Ready sources ne
 supported structured metrics; uploaded reports remain readable but cannot establish
 verified comparison metrics. `GET /analyses?comparisons=true` lists comparisons using
 the named target, and each response identifies its sources and baseline. A follow-up
-cannot reuse its source run group as evidence of changes. Structured `metrics.json`
+only accepts a run-group source and a distinct run-group target. Round, jobs and
+comparison targets cannot supply or evaluate prior recommendations; launch and staging
+enforce this boundary so alternate target aliases cannot reuse the original evidence. Structured `metrics.json`
 uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
 whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
 source-file budget, checked from verified manifests before decoding metrics. API
@@ -2285,16 +2291,27 @@ or request-session SQL and holds it through session cleanup. Metrics decode on a
 worker thread; an authorized identical queued launch returns before rereading artifacts. Staging rechecks actual UTF-8
 bytes and shares two materialization slots per worker. Missing or non-object previous
 recommendations are refused at launch and revalidated at staging. A task-deletion preview names saved comparisons that pin
-reports in a sole-member group before deleting any of that task's runs.
+reports in a sole-member group before deleting any of that task's runs. Benchmark
+delete preview and confirm also refuse saved comparisons that pin a group report,
+before purging runs; the final deletion rechecks after cleanup. Group and source-report
+locks prevent a new comparison reference from racing that final cascade.
 The trusted plugin entrypoint captures the staged comparison snapshot SHA-256 before
 starting the analyst and keeps it outside the writable sandbox. The fresh final check
 requires the original bytes before calculating or publishing comparison numbers; changing
 the staged input, raw copy, summary marker or report mode cannot replace that authority.
-The serialized snapshot also has a 32 MiB cap, including JSON escaping.
+Run-analysis opts into the optional `report.prepare_check` command to restore
+ordinary round, group and jobs evidence before the final check; other plugins keep
+their existing behavior when this option is absent.
+The serialized snapshot also has a 32 MiB cap, including JSON escaping. Admission
+and staging use the same bounded UTF-8 JSON encoder off the event loop; ready
+sources that exceed the encoded limit are refused before queueing. Queued sources
+are rechecked once their reports are available.
 
 A public round report's summary remains readable to signed-in viewers, but its
-`metrics.json` is listed and served only to its launcher and admins, including on
-legacy `/round-analyses` routes. Comparison launch, staging and saved-report reads
+only `SUMMARY.md`, `recommendations.json` and Markdown under `sections/` are public.
+Execution artifacts (including `run.json`, `metrics.json`, CSV, ledger and raw/facts
+files) are listed and served only to its launcher and admins, including on legacy
+`/round-analyses` routes. Comparison launch, staging and saved-report reads
 require that same access to every round source's metrics. Run-group and jobs reports
 retain their existing target permissions; a group owner can still read a report
 published by an admin when those permissions allow it.

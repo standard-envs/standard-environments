@@ -100,6 +100,22 @@ class AnalysisTargetSpec:
     baseline_analysis_id: UUID | None = None
 
 
+def recommendation_followup_error(
+    spec: AnalysisTargetSpec, previous: Analysis
+) -> str | None:
+    """Recommendation verdicts require new evidence from a distinct run group."""
+    if (
+        spec.kind != AnalysisTarget.RUN_GROUP
+        or previous.target_kind != AnalysisTarget.RUN_GROUP
+    ):
+        return (
+            "earlier recommendations can only be evaluated across distinct run groups"
+        )
+    if spec.group_id == previous.group_id:
+        return "earlier recommendations need a different run group to evaluate changes"
+    return None
+
+
 def target_spec(
     *,
     round_id: UUID | None,
@@ -327,6 +343,14 @@ def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
     return analysis.target_kind != AnalysisTarget.ROUND or may_cancel(
         analysis, principal
     )
+
+
+def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) -> bool:
+    """Public narratives stay readable; round execution evidence requires ownership."""
+    narrative = path in ("SUMMARY.md", "recommendations.json") or (
+        path.startswith("sections/") and path.endswith(".md")
+    )
+    return may_read_analysis_metrics(analysis, principal) or narrative
 
 
 async def analysis_facts(
