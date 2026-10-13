@@ -219,7 +219,7 @@ function renderTable(table: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
   render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
-  return { reread };
+  return { client, reread };
 }
 
 /** Recorded effort takes precedence when the launch configuration left it unresolved. */
@@ -273,6 +273,30 @@ describe("run row menu", () => {
     expect(remove).toHaveBeenCalledWith("tok");
     expect(reread).toHaveBeenCalledWith({ queryKey: ["runs"] });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("forgets the deleted run's cached job, logs and trial reads", async () => {
+    const withTrial = { ...own, trialIds: ["trial-own-1"] };
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+      purge_id: "p", deleted_job_ids: [own.jobId], failed_job_ids: [],
+    });
+    const user = userEvent.setup();
+    const { client } = renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[withTrial]} />);
+    client.setQueryData(["job", own.jobId, "dev-contributor"], { id: own.jobId, trialIds: ["trial-own-1"], liveTrialIds: [] });
+    client.setQueryData(["job-logs", "dev-contributor", own.jobId], "log text");
+    client.setQueryData(["trial", "trial-own-1", "dev-contributor"], { transcript: "purged" });
+    client.setQueryData(["trial", "trial-other", "dev-contributor"], { transcript: "kept" });
+
+    await openDelete(user);
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+
+    expect(client.getQueryData(["job", own.jobId, "dev-contributor"])).toBeUndefined();
+    expect(client.getQueryData(["job-logs", "dev-contributor", own.jobId])).toBeUndefined();
+    expect(client.getQueryData(["trial", "trial-own-1", "dev-contributor"])).toBeUndefined();
+    expect(client.getQueryData(["trial", "trial-other", "dev-contributor"])).toEqual({ transcript: "kept" });
   });
 
   it("keeps the run when Keep is pressed", async () => {

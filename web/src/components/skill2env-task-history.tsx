@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { queryKeys } from "@/data/hooks";
-import type { PlatformJob } from "@/data/client";
+import { forgetDeletedRuns } from "@/data/delete-reread";
 import { Skill2EnvTaskActions } from "./skill2env-task-actions";
 import {
   deleteOwnerRuns,
@@ -113,49 +113,9 @@ function TaskHistoryScope({
             "The deletion preview expired. Keep runs, then preview your selection again.",
           );
         const result = await deleteOwnerRuns(preview!.preview_token);
-        const deletedJobs = new Set(result.deleted_job_ids);
-        const deletedTrials = new Set<string>();
-        for (const [key, job] of client.getQueriesData<PlatformJob>({
-          queryKey: ["job"],
-        })) {
-          if (key[2] === userId && job && deletedJobs.has(job.id)) {
-            for (const trial of [...job.trialIds, ...job.liveTrialIds]) {
-              deletedTrials.add(trial);
-            }
-          }
-        }
-        for (const [key, state] of client.getQueriesData<{
-          active?: PlatformJob;
-          latestSeen?: PlatformJob;
-          trackedJobId?: string;
-        }>({ queryKey: ["active-run"] })) {
-          if (key[2] !== userId || !state) continue;
-          for (const job of [state.active, state.latestSeen]) {
-            if (job && deletedJobs.has(job.id)) {
-              for (const trial of [...job.trialIds, ...job.liveTrialIds]) {
-                deletedTrials.add(trial);
-              }
-            }
-          }
-          if (
-            deletedJobs.has(state.trackedJobId ?? "") ||
-            (state.active && deletedJobs.has(state.active.id))
-          ) {
-            client.removeQueries({ queryKey: key, exact: true });
-          }
-        }
-        if (mounted.current && deletedJobs.size)
+        await forgetDeletedRuns(client, userId, result.deleted_job_ids);
+        if (mounted.current && result.deleted_job_ids.length)
           onRunsDeleted?.(result.deleted_job_ids);
-        /** Match only the selected owner's deleted job and retained-trial cache entries. */
-        const removedQuery = ({ queryKey: key }: { queryKey: readonly unknown[] }) =>
-          (key[0] === "job" && key[2] === userId &&
-            deletedJobs.has(String(key[1]))) ||
-          (key[0] === "job-logs" && key[1] === userId &&
-            deletedJobs.has(String(key[2]))) ||
-          (key[0] === "trial" && deletedTrials.has(String(key[1])) &&
-            (key[2] === userId || key.at(-1) === userId));
-        await client.cancelQueries({ predicate: removedQuery });
-        client.removeQueries({ predicate: removedQuery });
         if (mounted.current) {
           setNotice(
             `Deleted ${result.deleted_job_ids.length} selected runs.${result.failed_job_ids.length ? ` ${result.failed_job_ids.length} could not be deleted.` : ""}`,

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
-import { rereadAfterDelete } from "@/data/delete-reread";
+import { forgetDeletedRuns, rereadAfterDelete } from "@/data/delete-reread";
 import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
 import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-client";
 import { useIdentity } from "@/lib/identity";
@@ -36,12 +36,13 @@ export function RunDeleteMenu({ run }: { run: Run }) {
     }
   }
 
-  /** Deletes the previewed run, then rereads the lists it appeared in. */
+  /** Deletes the previewed run, drops its cached job and trial reads, then rereads the lists. */
   async function confirm() {
     if (!token) return;
     setBusy(true);
     try {
       const result = await deleteOwnerRuns(token);
+      await forgetDeletedRuns(queryClient, identity.userId, result.deleted_job_ids, run.trialIds);
       if (result.failed_job_ids.includes(run.jobId))
         setError("The run failed to delete; Delete again to retry.");
     } catch (failure) {
