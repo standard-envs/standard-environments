@@ -373,12 +373,14 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     # fetch during import. Force its pinned local backup before importing it.
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from rewardkit.agents import CodexBackend, get_agent, known_agents
-    from rewardkit.models import AgentJudge
+    from rewardkit.models import AgentJudge, JudgeConfig
     from rewardkit.runner import _build_judge_from_toml
 
-    # CLI judge names still mirror the pinned registry exactly; provider
-    # LLM-judge routes ride on top by shape and are exercised elsewhere.
-    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] == known_agents()
+    # Every CLI judge GE offers exists in the pinned registry; `fx` (RewardKit 0.2)
+    # needs Vercel AI Gateway credentials GE does not hold, so it is not offered.
+    offered = JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
+    assert offered <= known_agents()
+    assert known_agents() - offered == {"fx"}
     # The enumerable model surface is the per-backend reviewed sets; codex
     # values are shape-admitted since 128 (the account catalog is queryable,
     # and the frozen gpt-5.2 rotted into an account-side 400). The value this
@@ -409,7 +411,7 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     for name, value in verifier_env.items():
         monkeypatch.setenv(name, value)
 
-    judge = _build_judge_from_toml(rubric["judge"])
+    judge = _build_judge_from_toml(JudgeConfig.model_validate(rubric["judge"]))
 
     assert isinstance(judge, AgentJudge)
     assert judge.model == selectors["REWARDKIT_MODEL"]
@@ -435,11 +437,14 @@ def test_pinned_rewardkit_empty_model_selector_preserves_the_rubric_model(
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
     monkeypatch.setenv("REWARDKIT_MODEL", "")
-    from rewardkit.models import AgentJudge
+    from rewardkit.models import AgentJudge, JudgeConfig
     from rewardkit.runner import _build_judge_from_toml
 
+    # RewardKit 0.2 builds a judge from its validated `JudgeConfig`, not a dict.
     judge = _build_judge_from_toml(
-        {"judge": "codex", "model": "rubric-owned-model", "mode": "batched"}
+        JudgeConfig.model_validate(
+            {"judge": "codex", "model": "rubric-owned-model", "mode": "batched"}
+        )
     )
 
     assert isinstance(judge, AgentJudge)
