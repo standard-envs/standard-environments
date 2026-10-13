@@ -693,7 +693,10 @@ def _update(args: argparse.Namespace, fork_url: str) -> int:
     if args.drop:
         if not args.reason:
             raise UpdateError("--drop needs --reason")
-        drop(fork, args.drop, args.reason)
+        dropped = drop(fork, args.drop, args.reason)
+        if dropped["previous"] is None:
+            print("Recorded. Finish the first stack, then run `update --continue`.")
+            return 0
     elif args.resume:
         resume(fork)
     else:

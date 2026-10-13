@@ -705,3 +705,34 @@ def test_status_on_the_command_line_exits_3_while_behind(
     """Exit 3 lets a scheduled check start an update without parsing output."""
     assert cli.main(["status", "--fork", str(world.clone)]) == 3
     assert json.loads(capsys.readouterr().out)["upstream_tag"] == "v1.1.0"
+
+
+def test_a_drop_on_a_first_run_records_it_and_does_not_finish_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first stack is still being built by hand when its drops are recorded,
+    so recording one must not gate, push or open the pull request."""
+    mod = _load()
+    upstream = _init(tmp_path / "upstream")
+    _commit(upstream, "base", a__txt="one\n")
+    _git(upstream, "tag", "v1.0.0")
+    origin = _init(tmp_path / "origin.git", bare=True)
+    clone = _init(tmp_path / "harbor-patches")
+    _git(clone, "remote", "add", "origin", str(origin))
+    pin = mod.harbor_fork_pin().__class__(
+        kind="git", version=None, url=str(origin), commit="0" * 40
+    )
+    finished: list[str] = []
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(upstream))
+    monkeypatch.setattr(mod, "run_gate", lambda worktree, base: finished.append("gate"))
+    monkeypatch.setattr(mod, "open_pull_request", lambda fork_url: None)
+    fork = ["--fork", str(clone)]
+    assert mod.main(["update", *fork]) == 0
+
+    drop = ["update", *fork, "--drop", "docker-gpu", "--reason", "upstream has it"]
+    assert mod.main(drop) == 0
+
+    assert finished == []
+    assert mod.load_state(clone)["phase"] == "replay"
+    assert _git(origin, "for-each-ref", "--format=%(refname)") == ""

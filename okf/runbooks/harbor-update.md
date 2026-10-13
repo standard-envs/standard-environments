@@ -133,4 +133,6 @@ files and leaves it where it is.
 
 With no `patched/*` branch on the fork there is nothing to replay. The command
 creates the branch and the worktree and stops. Build the stack there by hand;
-`--continue` then checks the trailers, runs the gate and pushes.
+`--continue` then checks the trailers, runs the gate and pushes. A patch left out of
+the first stack is recorded with `--drop <slug> --reason "..."`, which on a first
+run only records it.
