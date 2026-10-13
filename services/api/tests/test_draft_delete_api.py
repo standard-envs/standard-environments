@@ -300,6 +300,44 @@ async def test_a_shared_version_published_from_the_draft_refuses_the_delete(
     assert "shared" in refused.json()["detail"]
 
 
+async def test_an_accepted_shared_version_still_refuses_and_keeps_its_review(
+    client, session, users, bundle_storage
+) -> None:
+    """Acceptance never lifts the visibility refusal: a non-private version and its
+    accepted review stay, and so does the draft."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.contributor_id = OWNER
+    published.visibility = TaskVisibility.SHARED
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
+    )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "shared" in refused.json()["detail"]
+    for table, match in (
+        (Task, Task.task_id == published.task_id),
+        (Submission, Submission.submission_id == submission.submission_id),
+        (Review, Review.review_id == review.review_id),
+        (TaskDraft, TaskDraft.draft_id == revision.draft_id),
+    ):
+        assert not await _gone(session, table, match)
+
+
 async def test_the_drafts_gate_history_goes_with_it(
     client, session, users, bundle_storage
 ) -> None:
