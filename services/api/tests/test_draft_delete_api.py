@@ -812,3 +812,41 @@ async def test_a_draft_approved_through_review_goes_whole(
     assert await _gone(session, TaskDraft, TaskDraft.draft_id == draft_id)
     await session.refresh(contributor)
     assert contributor.accepted_task_count == 0
+
+
+async def test_an_accepted_submission_of_a_published_version_is_uncounted_too(
+    client, session, users, bundle_storage
+) -> None:
+    """A submission made against a private published version, not the revision, goes
+    with the draft and takes its approval off the contributor's count."""
+    _, revision = await _draft(session, bundle_storage)
+    published = await gates._promoted_task(session, revision)
+    published.org, published.contributor_id = OWNER, OWNER
+    submission = Submission(
+        task_id=published.task_id,
+        contributor_id=OWNER,
+        state=ReviewState.ACCEPTED,
+        assigned_reviewer_id=users["reviewer"],
+    )
+    session.add(submission)
+    await session.flush()
+    review = Review(
+        submission_id=submission.submission_id,
+        reviewer_id=users["reviewer"],
+        decision=ReviewDecision.APPROVE,
+    )
+    session.add(review)
+    contributor = await _contributor(session, accepted=2)
+    await session.commit()
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, Review, Review.review_id == review.review_id)
+    assert await _gone(
+        session, Submission, Submission.submission_id == submission.submission_id
+    )
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 1
