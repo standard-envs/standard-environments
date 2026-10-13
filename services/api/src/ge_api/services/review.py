@@ -92,9 +92,13 @@ class IllegalTransition(ValueError):
     support ticket.
     """
 
-    def __init__(self, source: ReviewState, target: ReviewState) -> None:
+    def __init__(
+        self, source: ReviewState, target: ReviewState, *, reason: str | None = None
+    ) -> None:
         self.source = source
         self.target = target
+        # Why a mint refused, in the author's words, when the cause is theirs to fix.
+        self.reason = reason
         self.allowed = sorted(s.value for s in ALLOWED_TRANSITIONS[source])
         super().__init__(
             f"cannot move a submission from {source.value!r} to {target.value!r}; "
@@ -487,15 +491,20 @@ async def mint_task_from_revision(
                 Task.org == draft.org, Task.name == draft.name
             )
         ):
-            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-        if await org_refusal(
+            raise IllegalTransition(
+                ReviewState.DRAFT,
+                ReviewState.ACCEPTED,
+                reason="this task name is taken; edit the saved task to change it",
+            )
+        refusal = await org_refusal(
             session,
             draft.contributor_id,
             draft.org,
             draft.name,
             fork=fork_parent is not None and fork_parent.org == draft.org,
-        ):
-            raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
+        )
+        if refusal is not None:
+            raise IllegalTransition(refused_from, ReviewState.ACCEPTED, reason=refusal)
         version = 1
     else:
         # Review note (PR 811): edit drafts keep `may_edit`, not the org guard. A

@@ -24,7 +24,6 @@ from ge_api.services.bundle_stream import UploadRefused
 # across modules (ingest and cli_run_artifacts import results._read_trial_results).
 from ge_api.services.bundles import _write_gate, lock_task_identity
 from ge_api.services.custom_benchmarks import repoint_members
-from ge_api.services.orgs import org_refusal
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.upload_secrets import check_written_files
@@ -186,7 +185,8 @@ async def save_private_version(
         raise AuthoringConflict(
             "the draft no longer matches its task"
             if base is not None
-            else await _new_task_refusal(session, draft, fork_parent)
+            else exc.reason
+            or f"task.toml must describe {draft.org}/{draft.name} as a valid task"
         ) from exc
     await _write_gate(session, task, metadata)
     if base is not None:
@@ -205,27 +205,6 @@ async def save_private_version(
         draft.base_task_id = task.task_id
     await session.flush()
     return task
-
-
-async def _new_task_refusal(
-    session: AsyncSession, draft: TaskDraft, fork_parent: Task | None
-) -> str:
-    """Why a draft with no base task could not mint: a taken name, the org's refusal,
-    or files that no longer describe the draft's task."""
-    if await session.scalar(
-        sa.select(Task.task_id).where(Task.org == draft.org, Task.name == draft.name)
-    ):
-        return "this task name is taken; edit the saved task to change it further"
-    refusal = await org_refusal(
-        session,
-        draft.contributor_id,
-        draft.org,
-        draft.name,
-        fork=fork_parent is not None and fork_parent.org == draft.org,
-    )
-    if refusal is not None:
-        return refusal
-    return f"task.toml must describe {draft.org}/{draft.name} as a valid task"
 
 
 async def _changed_files(

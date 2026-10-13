@@ -229,10 +229,8 @@ async def test_a_new_task_draft_refused_by_its_org_is_told_why(
         """The org's answer once the author has left it."""
         return "you are no longer a member of this org"
 
+    # Only the mint's own check: the save reports the reason the mint refused with.
     monkeypatch.setattr("ge_api.services.review.org_refusal", refused)
-    monkeypatch.setattr(
-        "ge_api.services.private_versions.org_refusal", refused, raising=False
-    )
     saved = await _save(client, created.json())
     assert saved.status_code == 409
     assert saved.json()["detail"] == "you are no longer a member of this org"

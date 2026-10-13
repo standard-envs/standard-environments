@@ -438,14 +438,17 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
   });
 
-  it("keeps Submit for an edit of a public task", async () => {
-    privateForkServer({ visibility: "benchmark" });
+  it.each(["rfq_submitted", "benchmark", "listed"])(
+    "keeps Submit for an edit of a %s task",
+    async (visibility) => {
+    privateForkServer({ visibility });
 
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
     expect(await screen.findByRole("button", { name: "Submit" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
-  });
+    },
+  );
 
   it("saves a fork draft, which has no base task, without review", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
