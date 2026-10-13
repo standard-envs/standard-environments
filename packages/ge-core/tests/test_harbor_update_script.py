@@ -1071,6 +1071,10 @@ def test_a_pushed_run_cannot_be_aborted_out_from_under_its_refs(world: World) ->
     assert mod.load_state(world.clone)["phase"] == "pushed"
     with pytest.raises(mod.UpdateError, match="--continue"):
         mod.abort(world.clone)
+    # `--continue` passes through the replay step again; it must not forget the push.
+    assert mod.resume(world.clone)["phase"] == "pushed"
+    with pytest.raises(mod.UpdateError, match="--continue"):
+        mod.abort(world.clone)
     assert _git(world.clone, "branch", "--list", "sync/v1.1.0") != ""
     opened: list[dict] = []
     mod.finish(world.clone, push=True, gate=gate, open_pr=lambda **r: opened.append(r))

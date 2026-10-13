@@ -409,8 +409,9 @@ def advance(repo: Path) -> dict:
         _settle(repo, state, worktree, item)
         state["queue"].pop(0)
         _save(repo, state)
-    state["phase"] = "ready"
-    _save(repo, state)
+    if state["phase"] == "replay":
+        state["phase"] = "ready"
+        _save(repo, state)
     return state
 
 
