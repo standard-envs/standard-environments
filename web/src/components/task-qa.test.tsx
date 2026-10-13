@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
 import { TaskQa } from "./task-qa";
 
@@ -38,6 +38,8 @@ const context = {
 let row: qa.QaSession;
 let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
+
+afterEach(() => vi.restoreAllMocks());
 
 /** Render real assistant-ui primitives against retained server state. */
 function mount() {
@@ -241,4 +243,38 @@ it("resets comparison selection when configuring another proposal", async () => 
   expect(
     screen.queryByRole("checkbox", { name: "task-a" }),
   ).not.toBeInTheDocument();
+});
+
+it("creates and selects a conversation when storage writes are blocked", async () => {
+  localStorage.clear();
+  row.turns = [];
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) =>
+    path === "/sessions" && method === "POST"
+      ? row
+      : previous(path, method, ...args),
+  );
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Conversation history" })).toHaveValue("session"),
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("clears the conversation selection when storage removal is blocked", async () => {
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "");
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeInTheDocument();
 });

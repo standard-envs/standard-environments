@@ -88,6 +88,8 @@ from the last delivered event; older history responses cannot rewind streamed te
 each turn. Changing the task, run, report or editable-file selection requires Apply.
 Tasks need not be runnable to be discussed. Opening QA loads benchmark member
 choices on any tab; unopened Runs and Prompts views keep their lazy loading.
+Blocked browser storage does not prevent creating or selecting a conversation;
+only restoring the last selected conversation requires local storage.
 
 Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;

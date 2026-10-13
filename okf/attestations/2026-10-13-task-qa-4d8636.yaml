@@ -195,3 +195,10 @@
   status: pass
   method: "Read exact task-source freezing, direct/group revision bindings, skill-overlay namespace and trial citations against the QA architecture and new regression tests; verified worker env-file placement against compose."
   details: "Executed revisions and injected skills remain distinct from published tasks; citations retain source identity and unavailable bindings refuse fallback."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:30:24Z"
+  kind: reread
+  status: pass
+  method: "Read the conversation section against workspace selection and its blocked-storage regressions; other sections were not reverified in this follow-up."
+  details: "Conversation creation and selection work when browser storage is blocked; restoring selection remains best-effort."

@@ -57,8 +57,12 @@ export function TaskQaWorkspace({
   function select(id: string | null) {
     setSessionId(id);
     const key = `ge.task-qa:${identity.userId}:${scope}`;
-    if (id) localStorage.setItem(key, id);
-    else localStorage.removeItem(key);
+    try {
+      if (id) localStorage.setItem(key, id);
+      else localStorage.removeItem(key);
+    } catch {
+      // Storage only restores the last conversation; selection still works without it.
+    }
   }
 
   /** Compute starts on the first message, after the user selects evidence. */
