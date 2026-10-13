@@ -435,15 +435,21 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
         return "weighted_mean"
     raw = tomllib.loads(source)
     rewards = raw.get("reward")
+    scoring = raw.get("scoring", {})
+    # RewardKit 0.2 keys `[scoring]` by criteria file; a directory-wide table fails.
+    if not isinstance(scoring, Mapping) or not all(
+        isinstance(table, Mapping) for table in scoring.values()
+    ):
+        raise ValueError("reward aggregation is invalid")
     if rewards is None:
-        scoring = raw.get("scoring", {})
-        if not isinstance(scoring, Mapping):
-            raise ValueError("reward aggregation is invalid")
-        return _aggregation(scoring.get("aggregation", "weighted_mean"))
+        return "weighted_mean"
     if not isinstance(rewards, list) or any(
         not isinstance(item, Mapping) for item in rewards
     ):
         raise ValueError("reward aggregation is invalid")
+    if len(rewards) == 1 and "name" not in rewards[0]:
+        # A nested folder's one unnamed aggregation.
+        return _aggregation(rewards[0].get("aggregation", "weighted_mean"))
     projected: dict[str, Aggregation] = {}
     for item in rewards:
         assert isinstance(item, Mapping)

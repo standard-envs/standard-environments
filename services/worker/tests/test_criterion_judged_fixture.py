@@ -18,7 +18,7 @@ from reference_receipt_stager import (
     stage_reference_run,
 )
 
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION, harbor_pin
 
 BASE_SHA = "f327d14c20f290c4fa50ca3f763250587904caf9"
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"
@@ -61,7 +61,13 @@ def test_g2_manifest_binds_exact_source_lock_and_dependencies() -> None:
     # the current runtime is independently pinned and must not rewrite history.
     assert importlib.metadata.version("harbor") == HARBOR_PINNED_VERSION
     assert importlib.metadata.version("litellm") == "1.100.4"
-    # harbor-rewardkit ships from the same fork commit as harbor, so it moves with it.
+    # harbor-rewardkit ships from the same fork commit as harbor, so it moves with it:
+    # the runtime install must be the commit ge-core pins, whatever its version reads.
+    installed = json.loads(
+        importlib.metadata.distribution("harbor-rewardkit").read_text("direct_url.json")
+        or "{}"
+    )
+    assert installed.get("vcs_info", {}).get("commit_id") == harbor_pin().commit
     for package, expected in manifest["versions"].items():
         if package in {"harbor", "harbor-rewardkit", "litellm"}:
             continue

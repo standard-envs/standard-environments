@@ -24,7 +24,7 @@ from ge_core.task_tree import TaskPath
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
-#: `HarborRecord(version=...)`; one fact, kept beside the provider-support table.
+#: `HarborRecord(version=...)`; one fact, kept in `ge_core.harbor.pin`.
 SUPPORTED_HARBOR_VERSION = HARBOR_PINNED_VERSION
 
 HARBOR_SCHEMA_VERSION = "1.4"

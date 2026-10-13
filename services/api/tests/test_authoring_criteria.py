@@ -1065,7 +1065,8 @@ type = "binary"
 
 
 def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
-    """`rewardkit tests/rubric` reads tests/rubric/reward.toml for its aggregation."""
+    """`rewardkit tests/rubric` reads tests/rubric/reward.toml's one unnamed
+    `[[reward]]` table (RewardKit 0.2) for its aggregation."""
     from ge_api.services.authoring_criteria import project_criteria_sources
 
     rubric = (
@@ -1074,12 +1075,35 @@ def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
     )
     projection = project_criteria_sources(
         [
-            ("tests/rubric/reward.toml", '[scoring]\naggregation = "all_pass"\n'),
+            ("tests/rubric/reward.toml", '[[reward]]\naggregation = "all_pass"\n'),
             ("tests/rubric/recall/judge.toml", rubric),
         ]
     )
 
     assert projection.aggregation == "all_pass"
+
+
+def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:
+    """RewardKit 0.2's `[scoring.<file>]` scores one criteria file, not the folder."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    projection = project_criteria_sources(
+        [("tests/reward.toml", '[scoring.files]\naggregation = "all_pass"\n')]
+    )
+
+    assert projection.aggregation == "weighted_mean"
+
+
+def test_the_removed_directory_wide_scoring_table_is_refused() -> None:
+    """RewardKit 0.2 fails `[scoring] aggregation = ...` in reward.toml at discovery,
+    so the editor refuses it too instead of showing it as valid."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources(
+            [("tests/reward.toml", '[scoring]\naggregation = "all_pass"\n')]
+        )
 
 
 def test_a_crlf_rubric_is_listed_and_split_by_the_editor() -> None:
