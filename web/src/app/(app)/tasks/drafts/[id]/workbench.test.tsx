@@ -9,7 +9,7 @@ import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as forkApi from "@/data/custom-benchmarks-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import { apiUrl } from "@/data/test-support";
+import { apiUrl, forkedCopy } from "@/data/test-support";
 
 import { DraftWorkbench } from "./workbench";
 
@@ -443,7 +443,7 @@ describe("DraftWorkbench saving a private fork", () => {
   it("retries only the draft open after a fork succeeded, never forking twice", async () => {
     privateForkServer({ visibility: "shared" });
     const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({
-      forks: [{ id: SAVED_TASK_ID } as forkApi.ForkResult["forks"][number]],
+      forks: [forkedCopy(SAVED_TASK_ID)],
       benchmark: null,
     });
     const open = vi
@@ -466,7 +466,7 @@ describe("DraftWorkbench saving a private fork", () => {
   it("forks a shared base into a private copy and opens a draft on it", async () => {
     privateForkServer({ visibility: "shared" });
     const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({
-      forks: [{ id: SAVED_TASK_ID } as forkApi.ForkResult["forks"][number]],
+      forks: [forkedCopy(SAVED_TASK_ID)],
       benchmark: null,
     });
     const open = vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(DRAFT_ID);
