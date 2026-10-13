@@ -69,6 +69,8 @@ from ge_api.schemas import (
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    explicit_reasoning_effort,
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
@@ -94,6 +96,7 @@ from ge_core.models.load_settings import (
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -151,6 +154,7 @@ class RunRow:
     model_sampling: SamplingValues | None = None
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
+    retained_cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,7 +448,11 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         replaced_by_job_id=row.replaced_by_job_id,
         replaced_by_job_status=row.replaced_by_job_status,
         estimated_usd=job.estimated_usd,
-        cost_usd=row.stats.cost_usd if row.stats else None,
+        cost_usd=(
+            row.stats.cost_usd
+            if row.stats and row.stats.cost_usd is not None
+            else row.retained_cost_usd
+        ),
         n_total_trials=row.stats.n_total_trials if row.stats else None,
         n_completed_trials=row.stats.n_completed_trials if row.stats else None,
         n_errored_trials=row.stats.n_errored_trials if row.stats else None,
@@ -850,6 +858,7 @@ async def _hydrate_run_rows(
         evaluation_configs,
         unresolved_configs,
         observed_efforts,
+        retained_costs,
     ) = await _trial_evidence_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
@@ -865,6 +874,7 @@ async def _hydrate_run_rows(
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
             ),
+            retained_cost_usd=retained_costs.get(row.job.job_id),
             reasoning_efforts=(
                 observed_efforts[row.job.job_id]
                 if row.job.job_id in observed_efforts
@@ -934,6 +944,36 @@ async def _self_hosted_models_by_job(
     }
 
 
+async def retained_trial_cost_totals(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, float]:
+    """Measured spend from every trial in a complete per-job execution inventory."""
+    if not job_ids:
+        return {}
+    measured = sa.case(
+        (
+            sa.or_(
+                Trial.cost_usd > 0,
+                Trial.cost_measurement_source
+                == CostMeasurementSource.ATIF_FINAL_METRICS,
+            ),
+            Trial.cost_usd,
+        ),
+        else_=None,
+    )
+    rows = await session.execute(
+        sa.select(Trial.job_id, sa.func.sum(measured))
+        .join(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(job_ids))
+        .group_by(Trial.job_id, Job.n_total_trials)
+        .having(
+            sa.func.count(Trial.trial_id) == Job.n_total_trials,
+            sa.func.count(measured) == sa.func.count(Trial.trial_id),
+        )
+    )
+    return {job_id: float(cost) for job_id, cost in rows.all()}
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> tuple[
@@ -941,6 +981,7 @@ async def _trial_evidence_by_job(
     dict[UUID, tuple[EvaluationConfigurationRead, ...]],
     dict[UUID, int],
     dict[UUID, tuple[str, ...]],
+    dict[UUID, float],
 ]:
     """Ingested trial ids and public configuration identities for a run page.
 
@@ -951,12 +992,15 @@ async def _trial_evidence_by_job(
     nothing that requires touching a disk.
     """
     if not job_ids:
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
             Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
+                "trajectory_efforts"
+            ),
             Trial.harbor_payload["config"]["agent"]["kwargs"].label(
                 "observed_agent_kwargs"
             ),
@@ -969,9 +1013,31 @@ async def _trial_evidence_by_job(
     )
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
-    for job_id, trial_id, observed_harness, observed_agent_kwargs in trial_rows.all():
+    for (
+        job_id,
+        trial_id,
+        observed_harness,
+        trajectory_efforts,
+        observed_agent_kwargs,
+    ) in trial_rows.all():
         if job_id is not None:
             trials.setdefault(job_id, []).append(trial_id)
+            if isinstance(trajectory_efforts, list):
+                retained = [
+                    accepted
+                    for value in trajectory_efforts
+                    if (
+                        accepted := explicit_reasoning_effort(
+                            harness=observed_harness, value=value
+                        )
+                    )
+                    is not None
+                ]
+                if retained:
+                    for value in retained:
+                        if value not in observed_efforts.setdefault(job_id, []):
+                            observed_efforts[job_id].append(value)
+                    continue
             effort = public_reasoning_effort(
                 harness=observed_harness,
                 kwargs=observed_agent_kwargs,
@@ -1041,6 +1107,7 @@ async def _trial_evidence_by_job(
             for job_id, efforts in observed_efforts.items()
             if efforts
         },
+        await retained_trial_cost_totals(session, job_ids),
     )
 
 

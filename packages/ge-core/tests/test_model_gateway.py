@@ -893,3 +893,31 @@ async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() ->
             SpendCeiling(user_id="contributor", max_job_usd=10),
         )
     assert transport.calls == 0, "a refused target must not fetch the catalog"
+
+
+@pytest.mark.parametrize(
+    "parameters", [["reasoning_effort", "reasoning"], ["reasoning"], []]
+)
+def test_openrouter_efforts_require_an_advertised_effort_parameter(parameters) -> None:
+    """Only advertised effort support exposes levels the gateway carries unchanged."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    row = _minimal_row("anthropic/claude-haiku-5.5")
+    row["supported_parameters"] = parameters
+    row["reasoning"] = {"supported_efforts": ["high", "medium", "low", "max"]}
+    model = _catalog_model(row, datetime.now(UTC))
+    assert model.efforts == (
+        ("high", "medium", "low") if "reasoning_effort" in parameters else ()
+    )
+    assert model.default_effort is None
+
+
+@pytest.mark.parametrize("reasoning", [None, {}, {"supported_efforts": []}])
+def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
+    """An advertised parameter alone does not prove which effort values work."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    row = _minimal_row("stepfun/step-5-preview")
+    row["supported_parameters"] = ["reasoning_effort"]
+    row["reasoning"] = reasoning
+    assert _catalog_model(row, datetime.now(UTC)).efforts == ()

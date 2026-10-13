@@ -251,6 +251,7 @@ def _with_gateway_registry(
     api_app, *, smoke_proven: bool, smoke_harness: str = "goose"
 ) -> None:
     smoke_model = {
+        "codex": "openrouter/openai/gpt-4.1",
         "goose": "openrouter/openai/gpt-4.1",
         "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
         "terminus-2": "openrouter/openai/gpt-4.1",
@@ -9445,3 +9446,292 @@ async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(
     assert {job.gateway_route.deployment_alias for job in jobs} == {
         login_deployment_alias(credential.credential_id, "deepseek/deepseek-flash")
     }
+
+
+@pytest.mark.parametrize("effort", ["low", "high"])
+async def test_openrouter_effort_reaches_harbor_and_survives_replay(
+    client,
+    api_app,
+    session,
+    task,
+    tmp_path,
+    fake_catalogs,
+    effort,
+) -> None:
+    """A gateway launch admits the full provider catalog and freezes its effort."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(
+        openrouter=[
+            *(f"vendor/model-{i}" for i in range(250)),
+            ("anthropic/claude-haiku-5.5", ["low", "high"]),
+        ]
+    )
+    body = {
+        "task_id": str(task.task_id),
+        "agents": ["codex"],
+        "models": ["openrouter/anthropic/claude-haiku-5.5"],
+        "gateway": "litellm",
+        "agent_options": {"reasoning_effort": effort},
+    }
+    first = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == effort
+    replay = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    changed = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "agent_options": {"reasoning_effort": "high" if effort == "low" else "low"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert changed.status_code == 409, changed.text
+    job.status = RunStatus.FAILED
+    job.failure_stage = "agent"
+    job.failure_reason = "runner_transport"
+    job.failure_retryable = True
+    job.finished_at = datetime.now(UTC)
+    await session.flush()
+    retry = await client.post(
+        f"/jobs/{job.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retry.status_code == 202, retry.text
+    replacement = await session.get(JobSubmission, UUID(retry.json()["job_id"]))
+    assert (
+        replacement.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"]
+        == effort
+    )
+
+
+@pytest.mark.parametrize(
+    "efforts,value", [([], "high"), (["low"], "high"), (["high"], "turbo")]
+)
+async def test_openrouter_refuses_unavailable_effort(
+    client,
+    api_app,
+    task,
+    tmp_path,
+    fake_catalogs,
+    efforts,
+    value,
+) -> None:
+    """The server checks provider capabilities even when the browser is bypassed."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("openai/gpt-4.1", efforts)])
+    result = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert result.status_code == 409, result.text
+    assert "not offered" in result.text
+
+
+async def test_openrouter_run_group_keeps_effort_in_replayable_intent(
+    client,
+    api_app,
+    session,
+    users,
+    tmp_path,
+    fake_catalogs,
+) -> None:
+    """Benchmark children and replayable intent retain the selected gateway effort."""
+    from run_groups_api_support import _benchmark, _children, _request
+
+    from ge_api.schemas import RunGroupSubmitRequest
+    from ge_api.services.run_groups import _canonical_run_intent
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("anthropic/claude-haiku-5.5", ["low", "high"])])
+    dataset_id, tasks = await _benchmark(session, count=2)
+    body = _request(dataset_id, tasks, key="openrouter-effort")
+    body["run"].update(
+        agents=["codex"],
+        models=["openrouter/anthropic/claude-haiku-5.5"],
+        gateway="litellm",
+        agent_options={"reasoning_effort": "high"},
+    )
+    intent = _canonical_run_intent(RunGroupSubmitRequest.model_validate(body))
+    assert RunGroupSubmitRequest.model_validate(intent).run.agent_options == {
+        "reasoning_effort": "high"
+    }
+    response = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    children = await _children(session, response)
+    assert len(children) == 2
+    assert all(
+        job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
+        for job in children
+    )
+    replay = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == response.json()["group_id"]
+
+
+async def test_gateway_effort_admission_uses_the_option_provider_registry(
+    client, api_app, session, task, tmp_path, fake_catalogs, monkeypatch
+) -> None:
+    """A provider added to the option registry needs no second admission gate."""
+    from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
+
+    monkeypatch.setitem(
+        GATEWAY_OPTION_PROVIDERS, "reasoning_effort", ("openrouter", "cheaperinference")
+    )
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(cheaperinference=[("gpt-5.4-mini", ["high"])])
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["cheaperinference/gpt-5.4-mini"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize(
+    "failure_name", ["ImportError", "ValueError", "LaunchOptionRefused"]
+)
+async def test_gateway_option_discovery_failure_is_submission_refusal(
+    client, api_app, task, tmp_path, fake_catalogs, monkeypatch, failure_name
+):
+    """Unavailable Harbor option discovery returns a refusal instead of HTTP 500."""
+    from ge_api.services import jobs
+    from ge_core.harbor.launch_options import LaunchOptionRefused
+
+    failure = {
+        "ImportError": ImportError,
+        "ValueError": ValueError,
+        "LaunchOptionRefused": LaunchOptionRefused,
+    }[failure_name]
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("openai/gpt-4.1", ["high"])])
+
+    def unavailable(_agent):
+        """Model a failed pinned Harbor import or option descriptor."""
+        raise failure("option discovery unavailable")
+
+    monkeypatch.setattr(jobs, "user_facing_launch_options", unavailable)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["openrouter/openai/gpt-4.1"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 409, response.text
+    expected = (
+        "option discovery unavailable"
+        if failure is LaunchOptionRefused
+        else "launch options are unavailable for codex"
+    )
+    assert expected in response.text
+
+
+@pytest.mark.parametrize(
+    "catalog_state", ["stale", "unavailable", "removed", "disabled"]
+)
+async def test_gateway_effort_refuses_changed_catalog_before_creating_job(
+    client, api_app, session, task, tmp_path, fake_catalogs, monkeypatch, catalog_state
+):
+    """Require fresh capabilities and a model still offered at admission."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    catalogs = fake_catalogs(openrouter=[("openai/gpt-4.1", ["high"])])
+    original_catalog = catalogs.catalog
+
+    async def changed_catalog(provider_id, **kwargs):
+        """Return the provider's changed capability state at admission."""
+        catalog = await original_catalog(provider_id, **kwargs)
+        if catalog_state in {"stale", "unavailable"}:
+            return replace(catalog, freshness=CatalogFreshness(catalog_state))
+        models = (
+            ()
+            if catalog_state == "removed"
+            else tuple(
+                replace(
+                    model,
+                    availability_reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+                )
+                for model in catalog.models
+            )
+        )
+        return replace(catalog, models=models)
+
+    monkeypatch.setattr(catalogs, "catalog", changed_catalog)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["openrouter/openai/gpt-4.1"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 409, response.text
+    expected = (
+        "Gateway capabilities are unavailable"
+        if catalog_state in {"stale", "unavailable"}
+        else "no longer offered"
+    )
+    assert expected in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == before
+    )

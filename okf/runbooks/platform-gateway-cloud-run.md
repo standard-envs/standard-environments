@@ -57,6 +57,30 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
 
+An edit to `infra/litellm/config.yaml` creates a config secret version and changes
+the gateway service template to that version. Apply rolls a new revision so
+LiteLLM loads the changed configuration at startup. Before the response checks in
+section 3, inspect the serving revision and its mounted secret version:
+
+```bash
+GATEWAY_SERVICE=ge-litellm-poc  # use the service for the applied environment
+GATEWAY_PROJECT=general-envs-poc-20260824
+GATEWAY_REGION=us-east1
+gcloud run services describe "$GATEWAY_SERVICE" --project "$GATEWAY_PROJECT" \
+  --region "$GATEWAY_REGION" --format='yaml(status.traffic,status.latestReadyRevisionName)'
+# For every revision receiving traffic, substitute its name from the output above.
+GATEWAY_REVISION="<serving-revision>"
+gcloud run revisions describe "$GATEWAY_REVISION" --project "$GATEWAY_PROJECT" \
+  --region "$GATEWAY_REGION" --format='yaml(metadata.name,spec.volumes)'
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" console <<'EOF'
+google_secret_manager_secret_version.config.version
+EOF
+```
+
+The traffic-serving revision must mount the numeric config secret version from
+the applied Terraform state; a `latest` mount or traffic on an older config
+version does not verify this rollout. Then use section 3 to check responses.
+
 Management isolation is a two-stage cutover. First plan/apply with
 `TF_VAR_legacy_public_management_enabled=true` to create and verify the runtime
 facade without removing the old invocation grant. Point and restart the API and

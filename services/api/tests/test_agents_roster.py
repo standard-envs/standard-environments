@@ -3688,6 +3688,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     assert codex["reasoning_effort"]["kind"] == "enum"
     assert codex["reasoning_effort"]["catalog_field"] == "efforts"
     assert codex["reasoning_effort"]["required"] is False
+    assert codex["reasoning_effort"]["gateway_providers"] == ["openrouter"]
     assert {"low", "xhigh"} <= set(codex["reasoning_effort"]["choices"])
     assert codex["web_search"] == {
         "name": "web_search",
@@ -3697,9 +3698,11 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
         "source": "cli_flag",
         "catalog_field": None,
         "required": False,
+        "gateway_providers": [],
     }
     claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
     assert claude["reasoning_effort"]["catalog_field"] is None
+    assert claude["reasoning_effort"]["gateway_providers"] == ["openrouter"]
     assert "ultracode" in claude["reasoning_effort"]["choices"]
     assert claude["max_turns"]["kind"] == "int"
     assert by_name["oracle"]["launch_options"] == []

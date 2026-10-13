@@ -325,3 +325,59 @@ describe("the compaction switch", () => {
     });
   });
 });
+
+/** Gateway effort follows the model catalog and harness capability intersection. */
+describe("OpenRouter reasoning", () => {
+  const model: AgentCatalogModel = {
+    ...catalogModel("anthropic/claude-haiku-5.5"),
+    provider: "openrouter",
+    supportedParameters: ["reasoning", "reasoning_effort"],
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  };
+  const agent = { ...codex, launchOptions: [
+    { ...effort, gatewayProviders: ["openrouter"] }, webSearch,
+  ] };
+  const pick = { harness: "codex", providerModelId: model.providerModelId, gateway: "litellm" as const };
+
+  /** Only mutually supported effort values can be selected. */
+  it("offers only the effort values shared by the model and harness", () => {
+    const options = offeredLaunchOptions(agent, pick, model);
+    expect(options).toHaveLength(1);
+    expect(launchOptionChoices(options[0], model)).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(launchOptionDefault(options[0], model)).toBeUndefined();
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "high" } }, model)).toBeNull();
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "max" } }, model)).not.toBeNull();
+  });
+
+  /** Unadvertised capabilities never become gateway options. */
+  it("refuses unsupported models and unrelated gateway options", () => {
+    expect(offeredLaunchOptions(agent, pick, { ...model, efforts: [] })).toEqual([]);
+    expect(offeredLaunchOptions(agent, pick, { ...model, provider: "cheaperinference" })).toEqual([]);
+    expect(launchOptionRefusal(agent, { ...pick, options: { web_search: "live" } }, model)).not.toBeNull();
+  });
+
+  /** Fresh capabilities remove a previously valid effort selection. */
+  it("uses refreshed metadata and drops an effort the model no longer offers", () => {
+    const previous = { ...pick, gatewayCatalogModel: model, options: { reasoning_effort: "high" } };
+    const fresh = { ...model, efforts: ["low"] };
+    const rebuilt = carryLaunchOptions(agent, previous, { ...pick, gatewayCatalogModel: fresh });
+    expect(rebuilt.gatewayCatalogModel).toEqual(fresh);
+    expect(rebuilt.options).toBeUndefined();
+  });
+
+  /** Catalog refresh preserves a valid selection and new available choices. */
+  it("keeps valid effort while retaining newly advertised choices", () => {
+    const previous = { ...pick, gatewayCatalogModel: { ...model, efforts: ["high"] }, options: { reasoning_effort: "high" } };
+    const rebuilt = carryLaunchOptions(agent, previous, { ...pick, gatewayCatalogModel: model });
+    expect(rebuilt.gatewayCatalogModel).toEqual(model);
+    expect(rebuilt.options).toEqual(previous.options);
+  });
+
+  /** Carry effort only while model and route identity stay unchanged. */
+  it("keeps an unchanged gateway selection but resets effort across model or route changes", () => {
+    const chosen = { ...pick, options: { reasoning_effort: "high" } };
+    expect(carryLaunchOptions(agent, chosen, pick).options).toEqual(chosen.options);
+    expect(carryLaunchOptions(agent, chosen, { ...pick, providerModelId: "another/model" }).options).toBeUndefined();
+    expect(carryLaunchOptions(agent, chosen, { ...pick, gateway: undefined }).options).toBeUndefined();
+  });
+});

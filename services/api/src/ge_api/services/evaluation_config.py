@@ -62,6 +62,7 @@ GRADING_KEYS = frozenset({"judge"})
 #: The `agent_options` label naming the skill overlay a run injected, by digest.
 SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
+RETAINED_REASONING_EFFORTS_KEY = "_ge_reasoning_efforts"
 TASK_DEFAULT = "task_default"
 PUBLIC_REASONING_EFFORTS = frozenset(
     effort for provider in MODEL_PROVIDERS.values() for effort in provider.effort_values
@@ -1023,6 +1024,14 @@ def round_identity_digest(document: Mapping[str, object]) -> str | None:
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 
+def reasoning_effort_kwarg(harness: str) -> str:
+    """The registry's effort key, or Harbor's default key for other harnesses."""
+    provider = provider_row_for_harness(harness)
+    return (
+        provider.effort_agent_kwarg if provider is not None else None
+    ) or "reasoning_effort"
+
+
 def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
     """Return one public-safe effort without claiming comparable identity."""
     harness = _text(harness)
@@ -1032,13 +1041,19 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
         return PROVIDER_DEFAULT
     if not isinstance(kwargs, Mapping):
         return None
-    provider = provider_row_for_harness(harness)
-    effort_key = (
-        provider.effort_agent_kwarg if provider is not None else None
-    ) or "reasoning_effort"
+    effort_key = reasoning_effort_kwarg(harness)
     effort = kwargs.get(effort_key)
     if effort is None:
         return PROVIDER_DEFAULT
+    return explicit_reasoning_effort(harness=harness, value=effort)
+
+
+def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
+    """Validate recorded effort with the same registry vocabulary as launch metadata."""
+    harness = _text(harness)
+    if harness is None or not isinstance(value, str):
+        return None
+    effort_key = reasoning_effort_kwarg(harness)
     accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
     try:
         launch_option = next(
@@ -1053,9 +1068,9 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
         launch_option = None
     if launch_option is not None:
         accepted_efforts.update(launch_option.choices)
-    if not isinstance(effort, str) or effort not in accepted_efforts:
+    if value not in accepted_efforts:
         return None
-    return effort
+    return value
 
 
 def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:

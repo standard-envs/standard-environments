@@ -1,0 +1,199 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-option and gateway passages against launch_options.py, direct_openrouter_gateway.py, schemas.py, agents.py, jobs.py, run_groups.py, the shared web controls and infra/litellm/config.yaml. Verified capability admission, option serialization, retries and protocol translation in focused tests. Other sections were not re-read."
+  details: "OpenRouter effort is offered where both catalog and harness accept it, sent as agent_options, and retained across retries; the gateway preserves effort for newly listed models. max remains hidden because the pinned transport translates it to xhigh."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T00:56:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read deployment and config passages against the config secret resource, Cloud Run volume version, and Terraform mock test. Other runbook sections were not re-read."
+  details: "The gateway template pins the generated config secret version so applying an effort config edit creates a new revision. Terraform regression failed with latest and passed with the version reference."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read deployment and config passages against the config secret resource, Cloud Run volume version, and Terraform mock test. Other runbook sections were not re-read."
+  details: "The gateway template pins the generated config secret version so applying an effort config edit creates a new revision. Terraform regression failed with latest and passed with the version reference."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run evidence and gateway metadata sections against results.py, runs.py, and completed-runs-table.tsx; inspected the affected retained multi-step ATIF and Codex session records. Other sections were not re-read."
+  details: "Recorded effort is ingested from root or step evidence; complete ATIF costs and trial totals fill missing summaries. Unknown reasoning and cost are labeled Not recorded. Serial focused metadata and run-surface tests passed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run evidence and gateway metadata sections against results.py, runs.py, and completed-runs-table.tsx; inspected the affected retained multi-step ATIF and Codex session records. Other sections were not re-read."
+  details: "Recorded effort is ingested from root or step evidence; complete ATIF costs and trial totals fill missing summaries. Unknown reasoning and cost are labeled Not recorded. Serial focused metadata and run-surface tests passed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the outcome model-call and gateway-cost rules and the dataset selected-source binding paragraphs; searched ingestion and result references. The remaining sections were not re-read. This change projects recorded reasoning and complete cost totals without changing execution classification, grading, source selection or identity checks."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the outcome model-call and gateway-cost rules and the dataset selected-source binding paragraphs; searched ingestion and result references. The remaining sections were not re-read. This change projects recorded reasoning and complete cost totals without changing execution classification, grading, source selection or identity checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T02:54:44Z"
+  kind: reread
+  status: pass
+  method: "Read the retained run metadata paragraphs against results.py collectors and runs.py trial fallback. Other sections were not reread. Inspected launch schema predicate extraction against both validators; schema behavior is unchanged."
+  details: "Retained cost fallback excludes default Harbor and gateway zero counters while preserving explicit ATIF zero totals. Session limits and malformed events preserve known reasoning effort. Regression baseline had four assertion failures; all 116 focused tests passed after the fixes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T02:54:44Z"
+  kind: reread
+  status: pass
+  method: "Read the retained run metadata paragraphs against results.py collectors and runs.py trial fallback. Other sections were not reread. Inspected launch schema predicate extraction against both validators; schema behavior is unchanged."
+  details: "Retained cost fallback excludes default Harbor and gateway zero counters while preserving explicit ATIF zero totals. Session limits and malformed events preserve known reasoning effort. Regression baseline had four assertion failures; all 116 focused tests passed after the fixes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T03:32:37Z"
+  kind: reread
+  status: pass
+  method: "Read retained metadata text against results.py aggregate trajectory size preflight and retained step-directory enumeration. Read jobs.py gateway option discovery exception translation against launch_option_kwargs. Other sections were not reread."
+  details: "Both retained collectors reject an aggregate trajectory byte overrun before parsing, and missing agent output in a retained step prevents a partial cost total. Gateway option discovery failures return submission refusals. Five regressions failed against the previous commit; 29 focused tests passed after fixes."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T03:32:38Z"
+  kind: reread
+  status: pass
+  method: "Read rollout verification paragraph against infra/litellm/gcp/main.tf config-secret resource and gateway volume version pin. Reviewed the added gcloud traffic and revision-volume inspection commands and Terraform console reference. No live rollout or command execution was performed; other sections were not reread."
+  details: "Operators identify every serving revision and compare its numeric mounted config version with applied Terraform state before response checks."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T04:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read OpenRouter launch-effort and retained-run metadata paragraphs against direct_openrouter_gateway.py, schemas.py, launch-options.ts, runs.py and run_groups.py. Verified StepFun supported_efforts from the live OpenRouter model catalog. Other sections were not reread."
+  details: "Per-model supported effort lists and refreshed selection metadata now bound admission. Schemas derive option names from the registry. Runs and groups share complete authoritative measured trial-cost fallback. Eight Python and two web regressions failed before fixes; 176 Python and 25 web tests passed afterward, with touched static checks clean."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T04:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read OpenRouter launch-effort and retained-run metadata paragraphs against direct_openrouter_gateway.py, schemas.py, launch-options.ts, runs.py and run_groups.py. Verified StepFun supported_efforts from the live OpenRouter model catalog. Other sections were not reread."
+  details: "Per-model supported effort lists and refreshed selection metadata now bound admission. Schemas derive option names from the registry. Runs and groups share complete authoritative measured trial-cost fallback. Eight Python and two web regressions failed before fixes; 176 Python and 25 web tests passed afterward, with touched static checks clean."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T04:28:45Z"
+  kind: reread
+  status: pass
+  method: "Read retained reasoning projection paragraph against collect_reasoning_efforts and its bounded islice enumeration. Other sections were not reread."
+  details: "A shared 1024-session-file trial cap is checked before sorting or opening session files. Existing ATIF and earlier session evidence survives overflow. Two regressions failed before the fix; all 12 retained-metadata tests passed afterward, with touched Ruff and mypy clean."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T06:10:00Z"
+  kind: reread
+  status: pass
+  method: "Read retained projection paragraph against the shared streaming collector and existing byte/file budgets. Other sections were not reread. The ingestion read-count regression failed on the baseline four reads versus two, then all 13 retained-metadata tests and 35 web tests passed."
+  details: "Ingestion computes metric and effort projections from one trajectory stream, retaining only metric projections after each effort read. Read-count and null-versus-zero cost-cell regressions verify the shared stream and rendered distinction."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T06:20:00Z"
+  kind: reread
+  status: pass
+  method: "Read retained projection paragraph against the reader-scoped session file and byte budget. Other sections were not reread. Both count and byte regressions failed at three session opens versus two on the baseline; all 15 retained-metadata tests passed after the fix, with scoped Ruff and mypy clean."
+  details: "Session limits now span the whole ingestion. Exhaustion preserves earlier session effort and every trial's ATIF metrics and explicit effort; ATIF trajectory bounds and dollar-cost policy do not change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T08:02:00Z"
+  kind: reread
+  status: pass
+  method: "Read the retained-cost paragraph against the all-trial measured-cost query and source-agent group deduplication. Other sections were not reread. Two cost regressions and one empty-capability UI regression failed before fixes; 257 Python and 161 web tests passed afterward, with scoped Ruff, mypy, ESLint and tsc clean."
+  details: "Spend survives result supersession while grader-only retries share one agent cost. Grade/configuration authority and incomplete-cost refusal are unchanged. Refreshed empty effort lists replace stale picker metadata; effort-key lookup is shared with group projection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T08:12:15Z"
+  kind: reread
+  status: pass
+  method: "Read the retained projection paragraph against local and manifest step enumeration and root-summary precedence; other sections were not reread. Two overflow regressions failed before the fix; all 18 retained-metadata tests passed afterward, including a sentinel proving enumeration stops at 1,025 entries. Scoped Ruff and mypy passed."
+  details: "Cap step inventory before sorting or allocating agent paths. Overflow leaves retained metadata unknown and cannot revive a root total; bounded inventories preserve existing root precedence and all expected step directories."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/openrouter-reasoning"
+  at: "2026-10-13T14:23:43Z"
+  kind: reread
+  status: pass
+  method: "Read retained-reader paragraphs against shared entry/file/byte bounds, nonblocking regular-file session opens and malformed-event handling. Four baseline regressions failed; fourteen focused reader/session cases passed, with scoped Ruff and mypy. Other sections not reverified."

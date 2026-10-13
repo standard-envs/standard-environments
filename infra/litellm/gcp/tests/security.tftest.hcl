@@ -164,3 +164,15 @@ run "database_transport_and_deletion_protection" {
     error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql), or every plan shows them swapping."
   }
 }
+
+run "config_updates_roll_the_gateway_revision" {
+  command = apply
+
+  assert {
+    condition = one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      volume.secret[0].items[0].version if volume.name == "config"
+    ]) == google_secret_manager_secret_version.config.version
+    error_message = "The gateway revision must pin its config version so config edits restart LiteLLM."
+  }
+}

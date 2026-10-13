@@ -181,6 +181,13 @@ names = ["runner_work_dir"]
 host = "EH"
 reason = "a purge frees local-lane run folders; remote lanes keep none (SN-U11)"
 
+[[allow]]
+module = "services/api/src/ge_api/routers/custom_benchmarks.py"
+function = "confirm_delete_benchmark"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "benchmark deletion delegates to the same local-lane run purge; remote lanes keep none"
+
 # -- build host ----------------------------------------------------------------
 
 [[allow]]

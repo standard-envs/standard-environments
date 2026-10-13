@@ -883,6 +883,25 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["evaluation_configuration_unresolved_count"] == 1
 
 
+@pytest.mark.parametrize(
+    "harness,effort", [("codex", "high"), ("claude-code", "ultracode")]
+)
+async def test_run_uses_recorded_trajectory_effort_instead_of_launch_default(
+    client, corpus, harness, effort
+):
+    """Persisted trajectory facts are shown even without a comparable configuration."""
+    trial = corpus["succeeded_trial"]
+    trial.evaluation_config = None
+    trial.evaluation_config_digest = None
+    trial.harbor_payload = {
+        "agent_info": {"name": harness},
+        "config": {"agent": {"kwargs": {}}},
+        "_ge_reasoning_efforts": [effort],
+    }
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["reasoning_efforts"] == [effort]
+
+
 async def test_the_row_names_its_task(client, corpus) -> None:
     """A runs table with no task column is a list of opaque ids."""
     row = _row(await _page(client, RUNNER), corpus["own_failed"])
@@ -2196,3 +2215,94 @@ async def test_asking_for_several_versions_reads_the_family_once(
         assert page["has_more"] is True
         assert len(page["items"]) == 3
         assert {row["job_id"] for row in page["items"]} <= family
+
+
+async def test_run_cost_falls_back_to_retained_trial_total(client, corpus, session):
+    """A missing job total does not hide a measured trial cost."""
+    from ge_core.models.trial import CostMeasurementSource
+
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = 0.73
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] == 0.73
+
+
+async def test_run_does_not_present_partial_trial_cost_as_total(
+    client, corpus, session
+):
+    """An unindexed sibling prevents one known trial cost becoming the job total."""
+    from ge_core.models.trial import CostMeasurementSource
+
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    stats.n_total_trials = 2
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = 0.73
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] is None
+
+
+@pytest.mark.parametrize(
+    ("source", "cost", "expected"),
+    [
+        ("harbor_context", 0.0, None),
+        ("model_gateway_snapshot", 0.0, None),
+        ("atif_final_metrics", 0.0, 0.0),
+        ("harbor_context", 0.3, 0.3),
+        ("model_gateway_snapshot", 0.3, 0.3),
+    ],
+)
+async def test_run_trial_cost_fallback_requires_measured_zero(
+    client, corpus, session, source, cost, expected
+):
+    """Default zero counters stay unknown while explicit free ATIF totals survive."""
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.cost_usd = None
+    trial = corpus["succeeded_trial"]
+    trial.cost_usd = cost
+    trial.cost_measurement_source = source
+    row = _row(await _page(client, RUNNER), job)
+    assert row["cost_usd"] == expected
+
+
+async def test_superseded_attempt_keeps_its_measured_spend(client, session, corpus):
+    """A replacement changes result authority without erasing the original bill."""
+    source = corpus["private_succeeded"]
+    source_trial = corpus["succeeded_trial"]
+    source_stats = await session.get(Job, source.job_id)
+    source_stats.cost_usd = None
+    source_trial.cost_usd = 0.7
+    source_trial.cost_measurement_source = "atif_final_metrics"
+    task = corpus["private_task"]
+    replacement = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await _stats(session, replacement, cost_usd=None)
+    replacement_trial = await _trial(
+        session,
+        job=replacement,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.3},
+    )
+    replacement_trial.cost_usd = 0.2
+    replacement_trial.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    page = await _page(client, RUNNER)
+    source_row = _row(page, source)
+    assert source_row["cost_usd"] == 0.7
+    assert source_row["best_reward"] is None
+    assert source_row["trial_ids"] == []
+    assert _row(page, replacement)["cost_usd"] == 0.2

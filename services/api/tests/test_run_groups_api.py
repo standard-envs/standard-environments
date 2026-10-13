@@ -2619,3 +2619,43 @@ def test_lane_registry_owns_docker_source_image_scope():
 
     assert "source_build_images" in lane_for("docker").per_task_kwargs
     assert "source_build_images" not in lane_for("gcpbatch").per_task_kwargs
+
+
+@pytest.mark.parametrize(
+    ("source", "cost", "expected_count", "job_cost", "expected"),
+    [
+        ("atif_final_metrics", 0.7, 1, None, 0.7),
+        ("atif_final_metrics", 0.0, 1, None, 0.0),
+        ("harbor_context", 0.0, 1, None, None),
+        ("atif_final_metrics", 0.7, 2, None, None),
+        ("atif_final_metrics", 0.7, 1, 0.9, 0.9),
+    ],
+)
+async def test_run_group_uses_complete_retained_trial_cost(
+    client, session, users, source, cost, expected_count, job_cost, expected
+):
+    """Run-group costs share the run table's provenance and completeness rules."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    body = _request(dataset_id, tasks, key="retained-cost-parity")
+    body["run"]["n_attempts"] = 1
+    created = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    job_id = UUID(created.json()["children"][0]["job_id"])
+    session.add(
+        Job(
+            job_id=job_id,
+            n_total_trials=expected_count,
+            cost_usd=job_cost,
+            harbor_payload={},
+        )
+    )
+    trial = _void_grading_trial(job_id, tasks[0])
+    trial.cost_usd = cost
+    trial.cost_measurement_source = source
+    session.add(trial)
+    await session.flush()
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["cost_usd"] == expected

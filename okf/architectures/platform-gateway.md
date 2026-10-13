@@ -611,3 +611,32 @@ no earlier live copy exists, so its saved-not-live answer still raises.
 ## Skill2Env integration (2026-10-01)
 
 The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose with an owner-selected native credential. It does not allocate a gateway route or virtual key. Ordinary benchmark gateway admission, runtime origins, and cleanup retain their existing paths.
+
+
+## OpenRouter launch effort (2026-10-12)
+
+The catalog exposes each model's `reasoning.supported_efforts` only when
+OpenRouter advertises `reasoning_effort`; an absent effort list offers no choices.
+The launch form intersects that list with the harness's declared choices. The
+pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it can be transmitted
+unchanged. No explicit effort preserves the harness default. Reselecting a model
+after search keeps its refreshed catalog metadata and clears any effort it no
+longer offers.
+
+The OpenRouter wildcard deployment allows `reasoning_effort` through even for
+models absent from LiteLLM's bundled catalog. Other unsupported parameters are
+still dropped. This also forwards harness-supplied default effort on that route;
+OpenRouter handles model support. The gateway config must deploy with the API
+and web change. Terraform pins the config secret version in the service template,
+so a config edit creates a revision that reloads LiteLLM. Job and run-group admission use the fresh full OpenRouter catalog;
+self-hosted and other gateway providers retain their existing option restrictions.
+
+
+## Retained run metadata (2026-10-12)
+
+Completed run tables read recorded effort from retained agent metadata, including
+multi-step Codex sessions. Explicit ATIF dollar totals can fill missing cost;
+all step totals must be present before they form a trial total. A gateway usage
+snapshot with tokens but zero spend does not establish the missing provider
+charge. The table leaves that cost `Not recorded` unless another retained source
+supplies it; current catalog prices are not substituted for historical charges.

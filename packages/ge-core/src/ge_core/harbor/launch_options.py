@@ -31,6 +31,8 @@ Scalar = str | int | bool
 
 #: The catalog field a bound option's choices come from (the only one today).
 CATALOG_EFFORTS = "efforts"
+#: Gateway providers accepting each harness-declared launch option.
+GATEWAY_OPTION_PROVIDERS = {"reasoning_effort": ("openrouter",)}
 _INT_SPELLING = re.compile(r"-?[0-9]+")
 
 
@@ -51,6 +53,15 @@ class LaunchOption:
     catalog_field: str | None = None
     #: The row runs a tiered model only with a value (agy's base takes `--effort`).
     required: bool = False
+
+    @property
+    def gateway_providers(self) -> tuple[str, ...]:
+        """Providers accepting this bounded option through the harness's own flag."""
+        return (
+            GATEWAY_OPTION_PROVIDERS.get(self.name, ())
+            if self.kind == "enum" and self.choices
+            else ()
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +245,7 @@ def admit_launch_options(
     *,
     catalog_choices: Mapping[str, Sequence[str]] | None = None,
     policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY,
+    gateway_provider: str | None = None,
 ) -> dict[str, Scalar]:
     """Admit ``agents[].kwargs`` for one harness or refuse. ``catalog_choices`` narrows
     a bound option to the picked model's tiers: empty = none, absent = unknown."""
@@ -243,6 +255,16 @@ def admit_launch_options(
         option = offered.get(name)
         if option is None:
             raise LaunchOptionRefused(f"{harness} does not accept launch option {name}")
+        if gateway_provider is not None:
+            if gateway_provider not in option.gateway_providers:
+                raise LaunchOptionRefused(
+                    f"{harness} does not accept launch option {name} "
+                    "on this gateway route"
+                )
+            if value not in (catalog_choices or {}).get(CATALOG_EFFORTS, ()):
+                raise LaunchOptionRefused(
+                    f"launch option {name} is not offered for the picked model"
+                )
         coerced = _coerce(option, value, policy)
         if (
             option.catalog_field is not None

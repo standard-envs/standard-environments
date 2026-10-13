@@ -194,3 +194,17 @@ describe("configuredRunRequest for a gateway pick past the roster's embedded pag
     expect(sent).not.toHaveProperty("model");
   });
 });
+
+
+/** Gateway effort survives conversion to the shared submission request. */
+it("serializes selected gateway effort for both benchmark and task submissions", () => {
+  const agent: AgentRosterEntry = {
+    name: "codex", state: "available", credentialKinds: [],
+    routing: { classification: "shared-routing", acceptedProviders: ["openai"], credentialChannel: "model_connection", evidenceFreshness: "fresh", gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/model" },
+    modelCatalog: { state: "unknown", choices: [] },
+    gatewayModels: { state: "gateway_proven", freshness: "fresh", choices: ["vendor/model"] },
+  };
+  const picked: RunTargetSelection = { harness: "codex", providerModelId: "vendor/model", gateway: "litellm", options: { reasoning_effort: "high" } };
+  const request = configuredRunRequest({ roster: [agent], selectedTargets: [picked], judgeSources: [], judgeBackend: "", judgeModel: "", judgeEffort: "", judgeCredentialId: "", sandboxProvider: "docker" });
+  expect(request).toMatchObject({ gateway: "litellm", agentOptions: { reasoning_effort: "high" } });
+});

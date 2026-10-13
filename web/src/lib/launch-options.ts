@@ -29,6 +29,7 @@ export function launchOptionRequired(
   );
 }
 
+/** Use the model default for catalog-bound native options. */
 export function launchOptionDefault(
   option: LaunchOption,
   model?: AgentCatalogModel,
@@ -37,14 +38,20 @@ export function launchOptionDefault(
   return option.default;
 }
 
-/** Controls for one target: none on a gateway route (PR 384 rule); a bound
- *  option only once the picked model lists a vocabulary. */
+/** Gateway controls require provider support and values shared by the model and harness. */
 export function offeredLaunchOptions(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   model?: AgentCatalogModel,
 ): readonly LaunchOption[] {
-  if (target.gateway) return [];
+  if (target.gateway) {
+    if (!model?.provider) return [];
+    return (agent.launchOptions ?? []).flatMap((option) => {
+      if (!option.gatewayProviders?.includes(model.provider!)) return [];
+      const choices = model.efforts.filter((value) => option.choices.includes(value));
+      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: false }] : [];
+    });
+  }
   return (agent.launchOptions ?? []).filter(
     (option) =>
       !option.catalogField || launchOptionChoices(option, model).length > 0,
@@ -93,14 +100,27 @@ export function withCompaction(
 }
 
 /** A rebuilt target keeps the previous options and a switched-off compaction;
- *  catalog-bound options reset with the model, and a gateway route carries none. */
+ *  model-bound options reset when either the model or route changes. */
 export function carryLaunchOptions(
   agent: AgentRosterEntry,
   previous: RunTargetSelection,
   rebuilt: RunTargetSelection,
 ): RunTargetSelection {
   const next = previous.compaction === false ? withCompaction(rebuilt, false) : rebuilt;
-  if (!previous.options || next.gateway) return next;
+  if (!previous.options || previous.gateway !== next.gateway) return next;
+  if (next.gateway) {
+    if (previous.providerModelId !== next.providerModelId) return next;
+    const model = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
+    const options = model ? offeredLaunchOptions(agent, next, model) :
+      (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
+    const kept = Object.fromEntries(
+      Object.entries(previous.options).filter(([name, value]) =>
+        options.some((option) => option.name === name && option.choices.includes(String(value))),
+      ),
+    );
+    const selection = model ? { ...next, gatewayCatalogModel: model } : next;
+    return Object.keys(kept).length ? { ...selection, options: kept } : selection;
+  }
   const sameModel = previous.providerModelId === next.providerModelId;
   const bound = new Set(
     (agent.launchOptions ?? [])
@@ -133,7 +153,15 @@ export function launchOptionRefusal(
     return `${model.providerModelId} needs a ${missing.name.replaceAll("_", " ")}; pick one of its tiers.`;
   }
   if (entries.length === 0) return null;
-  if (gatewayRouted) return "Launch options apply to the native route only.";
+  if (gatewayRouted) {
+    const offered = offeredLaunchOptions(agent, { ...target, gateway: "litellm" }, model);
+    for (const [name, value] of entries) {
+      const option = offered.find((candidate) => candidate.name === name);
+      if (!option) return "Launch options apply to the native route only.";
+      if (!option.choices.includes(String(value))) return `Launch option ${name} does not accept ${String(value)}.`;
+    }
+    return null;
+  }
   const declared = new Map(
     (agent.launchOptions ?? []).map((option) => [option.name, option] as const),
   );

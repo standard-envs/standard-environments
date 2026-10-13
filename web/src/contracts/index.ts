@@ -478,6 +478,7 @@ export interface LaunchOption {
   readonly catalogField?: string;
   /** A tiered model runs only with a value (agy's base takes `--effort`). */
   readonly required?: boolean;
+  readonly gatewayProviders?: readonly string[];
 }
 
 /** One ordered browser intent. Credential fields are metadata identity only. */
@@ -487,12 +488,14 @@ export interface RunTargetSelection {
   readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
-  /** Launch options for the native route, keyed by Harbor kwarg; absent means
+  /** Launch options for the selected route, keyed by Harbor kwarg; absent means
    *  the agent's defaults. Offered from the roster's `launchOptions`. */
   readonly options?: LaunchOptions;
   /** The pick's own source freshness (PR 236, Greptile P1): lets launch
    *  validation trust a live-fresh pick over a stale embedded snapshot. */
   readonly modelFreshness?: CatalogFreshness;
+  /** Selected gateway catalog row retained when live search exceeds the roster page. */
+  readonly gatewayCatalogModel?: AgentCatalogModel;
   /** The picked harness CLI release; absent freezes the newest at launch. */
   readonly harnessVersion?: string;
   /** False switches compaction off for this card's agent alone; absent is on. */

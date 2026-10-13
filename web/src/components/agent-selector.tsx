@@ -494,6 +494,8 @@ function targetForSelectedOption(
       ? nativeCredential(agent, target, gatewayRouted)
       : {}),
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
+    ...(gatewayRouted && option.efforts !== undefined
+      ? { gatewayCatalogModel: liveModelFromOption(option) } : {}),
   });
 }
 
@@ -1244,7 +1246,7 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
-          const selectedModel =
+          const selectedModel = target.gatewayCatalogModel ??
             [...(models ?? []), ...(gatewayModels ?? [])].find(
               (model) => model.providerModelId === target.providerModelId,
             ) ?? liveModels[target.providerModelId ?? ""];

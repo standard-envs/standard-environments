@@ -76,8 +76,9 @@ from ge_api.services.custom_benchmarks import (
     member_rows_query,
     require_live,
 )
+from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
-from ge_api.services.runs import skill_overlay_read
+from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -220,6 +221,7 @@ class RetainedJobProjection:
     started_at: datetime | None
     finished_at: datetime | None
     harbor_evals: object
+    source_agent_job_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +318,11 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     options = {name: spelled_scalar(value) for name, value in options.items()}
     row = provider_row_for_harness(harness) if harness is not None else None
     kwarg = row.effort_agent_kwarg if row is not None else None
-    if kwarg in options and run.get("model_effort") in (None, options[kwarg]):
+    if (
+        body.run.gateway is None
+        and kwarg in options
+        and run.get("model_effort") in (None, options[kwarg])
+    ):
         run["model_effort"] = options.pop(kwarg)
     if options:
         run["agent_options"] = options
@@ -1758,12 +1764,14 @@ async def _run_group_reads(
             lineage_jobs.c.task_id,
             lineage_jobs.c.job_id,
             Job.cost_usd,
+            JobSubmission.source_agent_job_id,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
         .outerjoin(
             metric_jobs,
             sa.and_(
@@ -1941,15 +1949,22 @@ async def _run_group_reads(
                 judge=judge_by_job_id.get(job_id) if job_id is not None else None,
             )
         )
-    for row in retained_jobs:
+    retained_job_rows = retained_jobs.all()
+    retained_costs = await retained_trial_cost_totals(
+        session, [row.job_id for row in retained_job_rows if row.cost_usd is None]
+    )
+    for row in retained_job_rows:
         retained = RetainedJobProjection(
             group_id=row.group_id,
             task_id=row.task_id,
             job_id=row.job_id,
-            cost_usd=row.cost_usd,
+            cost_usd=row.cost_usd
+            if row.cost_usd is not None
+            else retained_costs.get(row.job_id),
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
+            source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
@@ -2058,9 +2073,15 @@ def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
-    if not jobs or any(row.cost_usd is None for row in jobs):
+    """Count each agent execution's measured spend once across grading retries."""
+    by_agent: dict[UUID, float | None] = {}
+    for row in jobs:
+        source = row.source_agent_job_id or row.job_id
+        if source not in by_agent or by_agent[source] is None:
+            by_agent[source] = row.cost_usd
+    if not by_agent or any(cost is None for cost in by_agent.values()):
         return None
-    return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
+    return sum(cost for cost in by_agent.values() if cost is not None)
 
 
 def _harbor_aggregates(
@@ -2101,10 +2122,7 @@ def _target_reasoning_effort(
     entry = entries[index]
     if entry.get("name") != harness:
         return None
-    row = provider_row_for_harness(harness)
-    if row is None or row.effort_agent_kwarg is None:
-        return None
-    value = (entry.get("kwargs") or {}).get(row.effort_agent_kwarg)
+    value = (entry.get("kwargs") or {}).get(reasoning_effort_kwarg(harness))
     return str(value) if value is not None else None
 
 

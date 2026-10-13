@@ -1,8 +1,10 @@
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 
 import {
+  CompletedRunsTable,
   runContinuationLabel,
   runSkillOverlayLabel,
   runSamplingLabel,
@@ -68,8 +70,8 @@ describe("runReasoningLabel", () => {
       "model default (reasoning)",
     );
     expect(label({ supports: null, defaultEffort: null })).toBe("model default");
-    // A non-self-hosted run keeps the provider wording.
-    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("provider default");
+    // An absent effort is unknown, not evidence of a provider default.
+    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("Not recorded");
   });
 
   it("labels a resolved configuration's effort the same way as the run's", () => {
@@ -200,4 +202,16 @@ describe("runSkillOverlayLabel", () => {
       ),
     ).toBe("prompts: review-security");
   });
+});
+
+/** Unknown cost remains distinct from an explicitly measured free run. */
+it("renders missing cost separately from measured zero", () => {
+  render(<CompletedRunsTable ariaLabel="Completed costs" runs={[
+    run({ jobId: "missing-cost", model: "missing-cost-model", reasoningEfforts: ["high"], costUsd: null }),
+    run({ jobId: "zero-cost", model: "zero-cost-model", reasoningEfforts: ["high"], costUsd: 0 }),
+  ]} />);
+  const missing = screen.getByText("missing-cost-model").closest("tr")!;
+  const zero = screen.getByText("zero-cost-model").closest("tr")!;
+  expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeInTheDocument();
+  expect(within(zero).getByRole("cell", { name: "$0.00" })).toBeInTheDocument();
 });

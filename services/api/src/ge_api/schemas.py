@@ -64,6 +64,7 @@ from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
+from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -761,6 +762,7 @@ class JobSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
+        """Validate task selection and the shared launch-option routing policy."""
         draft_selector = (
             self.draft_id is not None or self.expected_revision_id is not None
         )
@@ -778,17 +780,7 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
-        if (self.model_effort is not None or self.agent_options) and (
-            self.gateway is not None
-            or (
-                len(self.targets or []) != 1
-                and (len(self.agents) != 1 or len(self.models or []) > 1)
-            )
-        ):
-            raise ValueError(
-                "launch options apply to one agent with at most one model, "
-                "or one exact target, never a gateway route"
-            )
+        require_valid_launch_options(self)
         return self
 
 
@@ -1109,6 +1101,7 @@ class RunGroupLaunchRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
+        """Validate target selection and the shared launch-option routing policy."""
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -1116,18 +1109,36 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
-        if (self.model_effort is not None or self.agent_options) and (
-            self.gateway is not None
-            or (
-                len(self.targets or []) != 1
-                and (len(self.agents) != 1 or len(self.models or []) > 1)
-            )
-        ):
-            raise ValueError(
-                "launch options apply to one agent with at most one model, "
-                "or one exact target, never a gateway route"
-            )
+        require_valid_launch_options(self)
         return self
+
+
+def require_valid_launch_options(
+    request: JobSubmitRequest | RunGroupLaunchRequest,
+) -> None:
+    """Apply one route and target-selection policy to both launch request kinds."""
+    if (request.model_effort is not None or request.agent_options) and (
+        (
+            request.gateway is not None
+            and (
+                request.model_effort is not None
+                or set(request.agent_options)
+                - {
+                    name
+                    for name, providers in GATEWAY_OPTION_PROVIDERS.items()
+                    if providers
+                }
+            )
+        )
+        or (
+            len(request.targets or []) != 1
+            and (len(request.agents) != 1 or len(request.models or []) > 1)
+        )
+    ):
+        raise ValueError(
+            "launch options apply to one agent with at most one model, "
+            "or one exact target; gateway routes accept registered options only"
+        )
 
 
 def require_one_task_source(
@@ -3134,6 +3145,7 @@ class LaunchOptionRead(BaseModel):
     catalog_field: str | None = None
     #: A tiered model runs only with a value; the catalog names no default for it.
     required: bool = False
+    gateway_providers: list[str] = Field(default_factory=list)
 
 
 class HarnessVersionsRead(BaseModel):

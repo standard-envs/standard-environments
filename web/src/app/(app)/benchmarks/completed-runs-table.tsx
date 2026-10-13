@@ -40,7 +40,7 @@ function effortLabel(value: string, run: Run): string {
   if (value !== "provider_default") return value;
   const frozen = run.modelSampling?.[REASONING];
   if (typeof frozen === "string") return frozen;
-  return run.modelReasoning ? modelDefaultLabel(run.modelReasoning) : "provider default";
+  return run.modelReasoning ? modelDefaultLabel(run.modelReasoning) : "Not recorded";
 }
 
 /** Old self-hosted aliases end in a digest; the frozen quant names the build. */
@@ -226,7 +226,7 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2">
-                  {run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}
+                  {run.costUsd === null ? "Not recorded" : `$${run.costUsd.toFixed(2)}`}
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap gap-2">

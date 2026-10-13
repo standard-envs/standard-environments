@@ -668,8 +668,10 @@ strings coerce by the one `spelled_scalar` rule: unpadded `true`/`false`,
 every picked catalog model (a present model with no tiers offers none). The
 options ride one agent with at most one model, or exactly one exact target
 (an OpenRouter-routed harness such as junie submits that way; PR 388's
-browser walkthrough found the gap), never a gateway route: 422 from the
-schema, 409 from the service. An exact target carries no catalog row into
+browser walkthrough found the gap). Gateway routes accept only explicit
+`agent_options.reasoning_effort` for OpenRouter models whose fresh catalog offers
+it and harnesses whose declared enum accepts the value (2026-10-12). Other gateway
+options and the legacy `model_effort` alias remain refused. An exact target carries no catalog row into
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
@@ -709,7 +711,8 @@ canonical intent (`_canonical_run_intent`): the single harness comes from
 `spelled_scalar` rule admission uses (`"12"` and `12`, `"false"` and `false`
 hash alike; `" false "` and `"--5"` stay strings, never raise; independent of
 which Harbor agents are importable), a generic effort option folds back into the
-PR 384 `model_effort` digest key, and empty `agent_options` / absent
+PR 384 `model_effort` digest key on native routes; gateway effort stays in
+`agent_options` so stored intent remains replayable. Empty `agent_options` / absent
 `model_effort` stay absent, so a replay in either syntax returns the original
 group and pre-existing groups still match. `sandbox.disk_gb` (ticket 415)
 sizes the gcpbatch boot disk per launch on jobs and run groups; the lane
@@ -722,13 +725,18 @@ Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
 bool as a select with the default first (`model default (x)` for a
 catalog-bound row, taken from the picked model's `efforts`/`default_effort`),
-int as a number input, str as text. Controls are hidden on a gateway route and
-a catalog-bound control until the picked model lists a vocabulary (a
+int as a number input, str as text. On a gateway route, only options whose
+`gateway_providers` includes the model's provider are shown, with the intersection
+of the harness's choices and the model's efforts. An unsupported harness displays
+an explanation when the model offers effort. Unset gateway effort is labelled
+"Harness default" and sends no override; native catalog-bound controls remain
+hidden until the picked model lists a vocabulary (a
 live-search pick beyond the embedded page keeps its tiers on the option, so
 the bound control still renders). A rebuilt target carries its options across
-credential changes in both the launcher and the workbench (`carryLaunchOptions`,
-`carryOptionsIntoPick`); a model change resets only catalog-bound options. `launchOptionRefusal`
-mirrors the server before launch: undeclared name, gateway route, declared
+credential changes in both the launcher and the workbench (`carryLaunchOptions`);
+a model or route change resets gateway effort. A live-search pick retains its
+catalog metadata beyond the embedded page; admission reads the full catalog. `launchOptionRefusal`
+mirrors the server before launch: undeclared name, unsupported gateway option, declared
 enum choice, whole-number int, boolean bool, and a bound value the picked
 model does not offer. The same component sits in `AgentSelector` and the task
 workbench's `EmptyRun`; the request carries `agentOptions` -> `agent_options`
@@ -1460,6 +1468,40 @@ reasoning effort and judge identity come from retained evidence rather than a
 new launch default. When that strict identity is unresolved, the table still shows
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
+
+Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
+reasoning effort or Codex session `turn_context.effort` as a public-safe retained
+projection. Collection and run projection validate explicit efforts against the same
+harness launch-option registry, including harness-specific choices.
+Run tables prefer those recorded efforts over omitted launch options;
+an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
+Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
+observed effort; the
+projection records available evidence without claiming every turn was readable.
+The session-file, byte, and 4,096-entry traversal budgets span all trials; every
+visited local or manifest session entry consumes traversal allowance, including
+nonmatching files and directories. Exhaustion preserves each trial’s ATIF metrics
+and explicit effort. Local session reads reject symlinks and special files without
+blocking; unreadable step inventories leave optional metadata unknown. Malformed
+JSON integers are skipped like other malformed session events.
+Ingest streams each trajectory once for its metric and effort projections.
+Manifest step and session discovery traverses the existing parent-to-child index
+lazily, without per-trial full-phase scans or eager descendant sorting.
+Local and manifest-backed trials enumerate at most 1,025 immediate step entries
+before sorting; more than 1,024 leaves retained metadata unknown, including a root
+summary that cannot establish the oversized inventory’s completeness.
+All step trajectories share one parsing byte limit. A multi-step ATIF cost is
+summed only when every retained step directory supplies a valid dollar total;
+a missing agent directory or an exceeded byte limit leaves the total unknown.
+Missing job cost can fall back to retained trial costs only when
+the expected trial count is complete and every trial has a measured cost; zero
+is accepted only from explicit ATIF totals, not default Harbor or gateway counters.
+Run and run-group tables share this trial-cost fallback; an existing job total
+takes precedence. Spend includes superseded execution attempts; run-group totals
+count an agent execution once when grader-only retries reuse its output. The table labels missing cost `Not recorded`; it does not price
+historical tokens using
+today's catalog or treat a missing measurement as free usage.
+
 
 A task row tracks its task across versions (2026-10-12): the graded-run count
 (`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`

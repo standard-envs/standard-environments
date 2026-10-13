@@ -488,6 +488,14 @@ class ManifestPath:
         for child in sorted(self._tree._children.get(self._relative, ())):
             yield ManifestPath(self._tree, child)
 
+    def iterdir_unordered(self) -> Iterator[ManifestPath]:
+        """Stream indexed direct children without allocating a sorted inventory."""
+        if not self.is_dir():
+            missing = not self.is_file()
+            raise (FileNotFoundError if missing else NotADirectoryError)(self._relative)
+        for child in self._tree._children.get(self._relative, ()):
+            yield ManifestPath(self._tree, child)
+
     def _descendants(self) -> Iterator[str]:
         """Every entry path below this directory."""
         prefix = f"{self._relative}/" if self._relative else ""
