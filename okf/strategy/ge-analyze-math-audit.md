@@ -43,3 +43,9 @@ criteria use numeric `value`, under the `rubric.recall` wrapper. Four criteria s
 reproduces precision 4/6, count recall 4/13, conventional key F1 8/19, and the
 weighted-recall harmonic score 0.461503253. These figures do not describe the broken
 prototype runs. No new judge call or evaluation was launched for this audit.
+
+Configuration cohorts now include the frozen job fields exposed by the existing
+API, separating execution lane from observed Harbor environment. Saved and indexed
+projections share field-difference tests; nested map ordering does not create a
+new cohort, while array order remains significant. The recorded cost and token
+arithmetic above is unchanged; these checks do not establish provider billing.
