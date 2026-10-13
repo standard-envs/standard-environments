@@ -70,6 +70,12 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
         {manifest.data ? (
           <span title={manifest.data.reason ?? undefined}>
             {MANIFEST_TEXT[manifest.data.status]}
+            {/* Found away from the root (a plugin's ge.toml), so the row says where. */}
+            {manifest.data.status === "found" && manifest.data.path && manifest.data.path !== source.manifest_path ? (
+              <span className="block font-mono text-[10.5px] text-muted">
+                {manifest.data.path}
+              </span>
+            ) : null}
             {manifest.data.reason && manifest.data.status === "invalid" ? (
               <span className="block font-mono text-[10.5px] text-warn">
                 {manifest.data.reason}

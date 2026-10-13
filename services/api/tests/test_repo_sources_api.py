@@ -38,6 +38,17 @@ def recorded(name: str) -> dict:
 
 
 PERMISSION = "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission"
+#: GitHub's recursive tree at the recorded head, in the 2026-10-10 recording's shape.
+TREE_ROUTE = f"GET /repos/davidbzyk/Ollama/git/trees/{recorded('commit_head')['sha']}"
+TREE = json.loads(
+    (FIXTURES.parent / "github-app-2026-10-10/git_tree_folder.json").read_text()
+)
+
+
+def tree_with(*paths: str) -> dict:
+    """The recorded tree with a blob at each of *paths*, listed as GitHub lists one."""
+    blob = next(entry for entry in TREE["tree"] if entry["type"] == "blob")
+    return {**TREE, "tree": TREE["tree"] + [{**blob, "path": p} for p in paths]}
 
 
 def github_app(overrides: dict | None = None) -> GithubApp:
@@ -68,6 +79,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
             404,
             recorded("contents_not_found"),
         ),
+        TREE_ROUTE: (200, TREE),
     } | (overrides or {})
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -264,6 +276,74 @@ async def test_the_manifest_reads_at_the_default_branch_head(
         assert reason in body["reason"]
     if status == "found":
         assert body["manifest"]["generate"]["output"] == "build/tasks"
+
+
+async def _manifest(client, source_id: str) -> dict:
+    """The source's manifest read as its owner."""
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+    assert read.status_code == 200, read.text
+    return read.json()
+
+
+async def test_a_source_with_no_root_manifest_reads_the_one_in_its_tree(
+    client, session, users, api_app
+) -> None:
+    """A monorepo's one `ge.toml` is found and read, so no path has to be set."""
+    await session.commit()
+    nested = "packages/plugins/code-review/ge.toml"
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with(nested, "README.md.ge.toml")),
+            f"GET /repos/davidbzyk/Ollama/contents/{nested}": (200, VALID_MANIFEST),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert (body["status"], body["path"]) == ("found", nested)
+    assert body["manifest"]["generate"]["output"] == "build/tasks"
+
+
+async def test_several_manifests_in_the_tree_read_none_and_name_them(
+    client, session, users, api_app
+) -> None:
+    """With no choice made none is read (evals/, as before); the reason lists them."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml"))}
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert (body["status"], body["path"]) == ("missing", None)
+    assert "a/ge.toml, b/ge.toml" in body["reason"]
+
+
+async def test_a_named_manifest_path_is_never_searched_for(
+    client, session, users, api_app
+) -> None:
+    """A path the owner set is read as named; a missing one stays missing."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("other/ge.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/config/ge.toml": (
+                404,
+                recorded("contents_not_found"),
+            ),
+            "GET /repos/davidbzyk/Ollama/contents/other/ge.toml": (200, VALID_MANIFEST),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client, manifest_path="config/ge.toml")).json()["source_id"]
+
+    assert (await _manifest(client, source_id))["status"] == "missing"
 
 
 async def test_a_removed_installation_reads_as_disconnected(
@@ -684,6 +764,7 @@ async def test_a_manifest_read_names_the_repository_as_now_stored(
                 404,
                 recorded("contents_not_found"),
             ),
+            TREE_ROUTE.replace("/Ollama/", "/ollama-v2/"): (200, TREE),
         }
     )
 

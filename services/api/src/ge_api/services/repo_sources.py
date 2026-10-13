@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
 
@@ -198,6 +199,8 @@ class ManifestReport:
     commit: str | None = None
     reason: str | None = None
     manifest: RepoManifest | None = None
+    #: Where the manifest was read: the source's path, or the one the tree holds.
+    path: str | None = None
 
 
 class SourceUnavailable(RuntimeError):
@@ -239,16 +242,54 @@ async def authorize_source(
     return token
 
 
+async def _manifests_in_tree(
+    github: GithubApp, token: str, full_name: str, commit: str
+) -> list[str]:
+    """Every `ge.toml` in the tree at *commit*, or none when GitHub truncates the tree
+    (an import refuses that tree anyway)."""
+    try:
+        entries = await github.tree(token, full_name, commit)
+    except (GithubFileMissing, ValueError):
+        return []
+    return sorted(
+        entry.path
+        for entry in entries
+        if entry.kind == "blob"
+        and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
+    )
+
+
 async def manifest_at(
     source: RepoSource, github: GithubApp, token: str, ref: str
 ) -> ManifestReport:
-    """The manifest *token* reads at *ref* of *source*."""
+    """The manifest *token* reads at *ref* of *source*; a source left at the default
+    path with no root `ge.toml` reads the one `ge.toml` anywhere in its tree."""
     commit: str | None = None
+    path = source.manifest_path
     try:
         commit = await github.head_commit(token, source.full_name, ref)
-        raw = await github.read_file(
-            token, source.full_name, source.manifest_path, commit, MAX_MANIFEST_BYTES
-        )
+        try:
+            raw = await github.read_file(
+                token, source.full_name, path, commit, MAX_MANIFEST_BYTES
+            )
+        except GithubFileMissing:
+            if path != DEFAULT_MANIFEST_PATH:
+                raise
+            found = await _manifests_in_tree(github, token, source.full_name, commit)
+            if not found:
+                raise
+            # Several mean no choice was made, so none is read, as before discovery.
+            if len(found) > 1:
+                return ManifestReport(
+                    status="missing",
+                    commit=commit,
+                    reason="several ge.toml files, so none is read: "
+                    + ", ".join(found),
+                )
+            path = found[0]
+            raw = await github.read_file(
+                token, source.full_name, path, commit, MAX_MANIFEST_BYTES
+            )
     except GithubFileMissing as exc:
         return ManifestReport(status="missing", commit=commit, reason=str(exc))
     # Review note (PR 797): the one ValueError expected here is read_file's size cap.
@@ -259,7 +300,7 @@ async def manifest_at(
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
         return ManifestReport(status="invalid", commit=commit, reason=str(exc))
-    return ManifestReport(status="found", commit=commit, manifest=manifest)
+    return ManifestReport(status="found", commit=commit, manifest=manifest, path=path)
 
 
 async def read_manifest(

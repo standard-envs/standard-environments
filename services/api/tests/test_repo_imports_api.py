@@ -837,6 +837,37 @@ async def test_a_manifest_names_where_the_tasks_are(
     assert [row["path"] for row in started.json()["tasks"]] == ["build/tasks/alpha"]
 
 
+async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """A plugin's `ge.toml` away from the root is found, and its output is imported."""
+    nested = "packages/plugins/review/ge.toml"
+    fake = FakeRepo(
+        {
+            "packages/plugins/review/evals/alpha": task_folder(
+                tmp_path / "alpha", "alpha"
+            ),
+            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta"),
+        }
+    )
+    routes = fake.routes()
+    status, tree = routes[f"GET {REPO}/git/trees/{COMMIT}"]
+    blob = next(entry for entry in tree["tree"] if entry["type"] == "blob")
+    tree["tree"].append({**blob, "path": nested})
+    manifest = VALID_MANIFEST.replace(
+        b'output = "build/tasks"', b'output = "packages/plugins/review/evals"'
+    )
+    github = github_app({**routes, f"GET {REPO}/contents/{nested}": (200, manifest)})
+    api_app.state.github_app = github
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+    assert [row["path"] for row in started.json()["tasks"]] == [
+        "packages/plugins/review/evals/alpha"
+    ]
+
+
 async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
     client, session, users, repo
 ) -> None:
