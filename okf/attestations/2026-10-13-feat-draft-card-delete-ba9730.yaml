@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-draft-card-delete"
+  at: "2026-10-13T01:34:11Z"
+  kind: reread
+  status: pass
+  method: "Drafts card (2026-10-12): read the new UI sentence against draft-delete.tsx (DraftCard, useDraftDeletion, DraftDeleteConfirm), delete-notes.ts, authoring-client previewDraftDeletion/deleteDraft and draft-delete.test.tsx; checked in a browser on worktree servers (preview then delete of a throwaway draft). The rest of the note was not re-read."
+  details: "My tasks' draft cards gain a \u22ef menu with Delete draft\u2026."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-draft-card-delete"
+  at: "2026-10-13T01:34:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence saying where a writer finds Delete draft\u2026 on My tasks; run deletion itself is unchanged. Searched this note's body for delete, draft card, My tasks and web/src: its sentences cover owner run deletion and secret cleanup, which still hold. Not re-read otherwise."
+  details: "Attestation only: run-submission.md names the Drafts card's delete menu; no claim in this note changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-draft-card-delete"
+  at: "2026-10-13T01:34:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence saying where a writer finds Delete draft\u2026 on My tasks; run deletion itself is unchanged. Searched this note's body for delete, draft card, My tasks and web/src: its sentences cover owner run deletion and secret cleanup, which still hold. Not re-read otherwise."
+  details: "Attestation only: run-submission.md names the Drafts card's delete menu; no claim in this note changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-draft-card-delete"
+  at: "2026-10-13T01:34:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The stores-nothing allowlist gains entries for custom_benchmarks.confirm_delete_benchmark and draft_deletion.confirm_draft_delete (runner_work_dir). Searched this note's body for custom_benchmarks, draft_deletion, confirm_delete, confirm_draft_delete and runner_work_dir: none appear. Not re-read otherwise."
+  details: "Attestation only: two delete routes join the control-plane allowlist; Skill2Env entries are unchanged."

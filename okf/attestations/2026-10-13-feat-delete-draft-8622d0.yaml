@@ -47,10 +47,3 @@
   status: pass
   method: "Draft delete review round 3 (2026-10-12): re-read the 'Deleting a draft' section against delete_draft (lock_versions, then _admit with populate_existing, then the remaining count) and test_draft_delete_api.py's 20 tests. The rest of the note was not re-read."
   details: "Draft delete locks versions before the draft row and counts live work under the locks."
-- note: "okf/architectures/run-submission.md"
-  by: "claude/feat-delete-draft"
-  at: "2026-10-13T01:08:52Z"
-  kind: reread
-  status: pass
-  method: "Drafts card (2026-10-12): read the new UI sentence against draft-delete.tsx (DraftCard, useDraftDeletion, DraftDeleteConfirm), authoring-client previewDraftDeletion/deleteDraft and draft-delete.test.tsx; checked in a browser on worktree servers (preview then delete of a throwaway draft). The rest of the note was not re-read."
-  details: "My tasks' draft cards gain a \u22ef menu with Delete draft\u2026."
