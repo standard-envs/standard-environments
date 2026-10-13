@@ -597,12 +597,12 @@ def open_pull_request(fork_url: str) -> Callable[..., None]:
             "--state",
             "all",
             "--json",
-            "url",
-            "--jq",
-            ".[].url",
+            "url,state",
         ]
         found = subprocess.run(listed, check=True, capture_output=True, text=True)
-        if found.stdout.strip():
+        # A PR closed without merging never landed the stack, so it does not count.
+        states = {pr["state"] for pr in json.loads(found.stdout or "[]")}
+        if states & {"OPEN", "MERGED"}:
             return
         command = ["gh", "pr", "create", "--repo", repository, "--base", base]
         command += ["--head", head, "--title", title, "--body", body]
@@ -828,11 +828,12 @@ def _pin(args: argparse.Namespace) -> int:
             _uv_lock(REPO_ROOT)
         print(f"GE already pins {new}.")
         return 0
+    # Bases first: a commit on unrelated history is refused before any file moves.
+    new_base = base_of(args.fork, new)
+    old_base = _out(args.fork, "merge-base", pin.commit, new_base)
     moved = move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new, lock=_uv_lock)
     for path in moved:
         print(f"moved the pin in {path.relative_to(REPO_ROOT)}")
-    new_base = base_of(args.fork, new)
-    old_base = _out(args.fork, "merge-base", pin.commit, new_base)
     print(
         f"\nUpstream moved {old_base[:12]} -> {new_base[:12]}. Breaking entries added:"
     )

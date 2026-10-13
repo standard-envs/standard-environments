@@ -128,7 +128,8 @@ mise run harbor:pin
 It rewrites every `pyproject.toml` line that pins the fork at the old commit,
 runs `uv lock`, and prints the breaking entries upstream's `CHANGELOG.md` gained
 between the two bases. Put those entries in the pull request's "Rules this sets
-for users" box. The rest is "Changing the pin" in the
+for users" box. A commit that shares no history with the current pin is refused
+before any file changes. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.
 

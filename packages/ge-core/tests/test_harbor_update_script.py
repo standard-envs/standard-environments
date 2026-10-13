@@ -1181,10 +1181,12 @@ def test_an_open_pull_request_for_the_stack_is_not_opened_twice(
     def gh(command, *args, **kwargs):
         """Answer `gh pr list` with an existing pull request; record everything."""
         ran.append(list(command))
-        out = "https://github.com/o/r/pull/7\n" if "list" in command else ""
+        listed = '[{"url": "https://github.com/o/r/pull/7", "state": "OPEN"}]'
+        out = listed if "list" in command else ""
         return subprocess.CompletedProcess(command, 0, stdout=out)
 
     monkeypatch.setattr(subprocess, "run", gh)
+    monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
 
     mod.open_pull_request("https://github.com/o/r")(
         base="patched/v1", head="sync/v1", title="t", body="b"
@@ -1249,9 +1251,10 @@ def test_the_pull_request_lookup_counts_a_merged_one(monkeypatch) -> None:
     commands: list[list[str]] = []
 
     def fake_run(command, **kwargs):
-        """Answer `gh pr list` with a PR only when it searches every state."""
+        """Answer `gh pr list` with a merged PR only when it searches every state."""
         commands.append(command)
-        found = "https://x/pull/1\n" if "all" in command else ""
+        merged = '[{"url": "https://x/pull/1", "state": "MERGED"}]'
+        found = merged if "all" in command else "[]"
         return subprocess.CompletedProcess(command, 0, stdout=found, stderr="")
 
     monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
@@ -1289,3 +1292,54 @@ def test_state_is_never_left_half_written(world: World, monkeypatch) -> None:
     monkeypatch.undo()
 
     assert mod.load_state(world.clone) == before
+
+
+def test_a_closed_unmerged_pull_request_does_not_count_as_done(monkeypatch) -> None:
+    """A PR closed without merging leaves the stack off patched/*, so open a new one."""
+    mod = _load()
+    commands: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        """List one closed, unmerged PR; accept the create that follows."""
+        commands.append(command)
+        closed = '[{"url": "https://x/pull/1", "state": "CLOSED"}]'
+        found = closed if command[:3] == ["gh", "pr", "list"] else ""
+        return subprocess.CompletedProcess(command, 0, stdout=found, stderr="")
+
+    monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    create = mod.open_pull_request("https://github.com/o/harbor-patches.git")
+    create(base="patched/v1", head="sync/v1", title="t", body="b")
+
+    assert [c[:3] for c in commands] == [["gh", "pr", "list"], ["gh", "pr", "create"]]
+
+
+def test_a_pin_on_unrelated_history_is_refused_before_any_file_changes(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fork commit with no common ancestor is refused and leaves every pin line."""
+    mod = _load()
+    url = str(world.origin)
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    _git(world.clone, "switch", "--quiet", "--orphan", "unrelated")
+    stranger = _commit(world.clone, "unrelated history", z__txt="z\n")
+    root = _ge_root(tmp_path / "ge")
+    manifests = [
+        root / "packages/ge-core/pyproject.toml",
+        root / "packages/ge-criteria/pyproject.toml",
+    ]
+    for path in manifests:
+        path.write_text(path.read_text().replace(_URL, url).replace(_OLD, old))
+    before = [path.read_text() for path in manifests]
+    pin = mod.harbor_fork_pin().__class__(kind="git", version=None, url=url, commit=old)
+    locked: list[Path] = []
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "_uv_lock", locked.append)
+
+    assert mod.main(["pin", "--fork", str(world.clone), stranger]) == 1
+
+    assert locked == []
+    assert [path.read_text() for path in manifests] == before
