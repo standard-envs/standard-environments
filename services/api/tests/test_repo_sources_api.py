@@ -325,6 +325,21 @@ async def test_several_manifests_in_the_tree_read_none_and_name_them(
     assert "a/ge.toml, b/ge.toml" in body["reason"]
 
 
+async def test_a_truncated_tree_finds_no_manifest(
+    client, session, users, api_app
+) -> None:
+    """Review: GitHub truncating a huge tree reads as missing, never as an error."""
+    await session.commit()
+    truncated = {**tree_with("deep/ge.toml"), "truncated": True}
+    api_app.state.github_app = github_app({TREE_ROUTE: (200, truncated)})
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert (body["status"], body["path"]) == ("missing", None)
+
+
 async def test_a_named_manifest_path_is_never_searched_for(
     client, session, users, api_app
 ) -> None:

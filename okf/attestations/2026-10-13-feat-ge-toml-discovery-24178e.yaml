@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
   details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:25:50Z"
+  kind: reread
+  status: pass
+  method: "ge.toml discovery review fix (2026-10-12): re-read the import paragraph against repo_imports.start_import (the no-folder refusal now carries the manifest's missing reason) and test_an_import_refused_for_several_manifests_names_them. The rest of the note was not re-read."
+  details: "The no-folder 409 names why no manifest was read."

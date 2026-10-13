@@ -103,8 +103,14 @@ async def start_import(
     # time on the worker. A cap is a new refusal, which the principal decides.
     folders = task_folders(tree, root)
     if not folders:
+        # Why no manifest was read (several found, say) is the likelier cause here.
+        why = (
+            f" ({report.reason})"
+            if report.status == "missing" and report.reason
+            else ""
+        )
         raise RepoImportRefused(
-            f"no folder under {root}/ holds a task.toml at {report.commit[:7]}"
+            f"no folder under {root}/ holds a task.toml at {report.commit[:7]}{why}"
         )
     evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
     # Trust was judged on one gate file, so a reused row must have been read with it.

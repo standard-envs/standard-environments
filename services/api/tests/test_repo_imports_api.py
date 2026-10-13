@@ -868,6 +868,25 @@ async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
     ]
 
 
+async def test_an_import_refused_for_several_manifests_names_them(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """Review: with several ge.toml files none is read, and the 409 says why."""
+    fake = FakeRepo({"tools/tasks/alpha": task_folder(tmp_path / "alpha", "alpha")})
+    routes = fake.routes()
+    tree = routes[f"GET {REPO}/git/trees/{COMMIT}"][1]
+    blob = next(entry for entry in tree["tree"] if entry["type"] == "blob")
+    tree["tree"] += [{**blob, "path": "a/ge.toml"}, {**blob, "path": "b/ge.toml"}]
+    api_app.state.github_app = github_app(routes)
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+
+    refused = await _import(client, source_id)
+
+    assert refused.status_code == 409
+    assert "a/ge.toml, b/ge.toml" in refused.json()["detail"]
+
+
 async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
     client, session, users, repo
 ) -> None:
