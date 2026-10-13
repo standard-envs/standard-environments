@@ -53,7 +53,9 @@ export function RowMenu({
     const height = menu.current?.offsetHeight || items.length * 28 + 8;
     const below = box.bottom + 4;
     const flip = below + height > window.innerHeight && box.top - 4 - height >= 0;
-    setPlace({ top: flip ? box.top - 4 - height : below, right: window.innerWidth - box.right });
+    // clientWidth, not innerWidth: a fixed `right` is measured inside a classic scrollbar.
+    const right = document.documentElement.clientWidth - box.right;
+    setPlace({ top: flip ? box.top - 4 - height : below, right });
   }
 
   /** Opens the menu under the button. */

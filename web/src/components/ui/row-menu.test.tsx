@@ -1,8 +1,13 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { RowMenu } from "./row-menu";
+
+// jsdom lays nothing out, so the viewport is as wide as the window unless a test says not.
+beforeEach(() => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth);
+});
 
 /** A menu with one plain and one danger action, then a control after it, as a row has. */
 function renderMenu() {
@@ -206,4 +211,20 @@ it("opens above its button when the space below is too short", async () => {
 
   // One item assumed at 28px plus 8px of padding: 36px tall, 4px above the button.
   expect(screen.getByRole("menu")).toHaveStyle({ top: `${window.innerHeight - 30 - 4 - 36}px` });
+});
+
+it("lines up with its button beside a classic scrollbar", async () => {
+  // Review (Graphite, PR 890): innerWidth counts a 15px scrollbar that a fixed `right` does not.
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth - 15);
+  render(<RowMenu label="Actions for ge-d02" items={[{ label: "Delete…", onSelect: vi.fn() }]} />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+    bottom: 100,
+    right: window.innerWidth - 15 - 20,
+  } as DOMRect);
+
+  await user.click(trigger);
+
+  expect(screen.getByRole("menu")).toHaveStyle({ right: "20px" });
 });
