@@ -12,3 +12,38 @@
   status: pass
   method: "Read the workbench paragraph against DraftWorkbench (savesPrivately, reviewed, PUBLIC_VISIBILITIES) in workbench.tsx; the workbench tests for shared, collaborative and someone else's bases and for a fork draft fail on origin/main's workbench and pass. The rest of the note was not re-read."
   details: "#908: the workbench paragraph says new-task and fork drafts show Save version, a shared, collaborative or someone else's base shows a disabled Fork to edit, and only a public base keeps Submit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:07Z"
+  kind: reread
+  status: pass
+  method: "Read the draft-approval sentence against review._seal_draft_submission and private_versions.save_private_version; test_approving_a_new_task_draft_locks_its_identity_before_the_draft fails on the previous order (17 < 13) and passes after. The rest of the note was not re-read."
+  details: "#908 review: approving a new-task draft takes the identity lock before the draft row, the order its private save uses."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves section against private_versions._new_task_refusal; test_a_new_task_draft_refused_by_its_org_is_told_why fails before the change and passes after. The rest of the note was not re-read."
+  details: "#908 review: a refused new-task save names its cause (taken name, org refusal, or a task.toml that no longer describes the task)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."

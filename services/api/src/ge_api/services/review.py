@@ -639,6 +639,9 @@ async def _seal_draft_submission(
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
         # A fork draft's resume locks the parent, then the identity: the same here.
         await lock_task_identity(session, draft_subject.org, draft_subject.name)
+    else:
+        # A new draft's private save locks the identity before the draft: the same here.
+        await lock_task_identity(session, draft_subject.org, draft_subject.name)
     draft = await session.scalar(
         sa.select(TaskDraft)
         .where(TaskDraft.draft_id == draft_subject.draft_id)

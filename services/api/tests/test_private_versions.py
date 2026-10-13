@@ -213,6 +213,31 @@ async def test_a_new_task_draft_saves_as_its_first_private_version(
     assert again.json()["version"] == 2
 
 
+async def test_a_new_task_draft_refused_by_its_org_is_told_why(
+    client, users, monkeypatch
+) -> None:
+    """Review (#908): a new draft whose org now refuses its author gets the org's
+    reason, not a taken name."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "left-org", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    async def refused(*_args, **_kwargs) -> str:
+        """The org's answer once the author has left it."""
+        return "you are no longer a member of this org"
+
+    monkeypatch.setattr("ge_api.services.review.org_refusal", refused)
+    monkeypatch.setattr(
+        "ge_api.services.private_versions.org_refusal", refused, raising=False
+    )
+    saved = await _save(client, created.json())
+    assert saved.status_code == 409
+    assert saved.json()["detail"] == "you are no longer a member of this org"
+
+
 async def test_a_fork_draft_saves_as_a_private_fork_of_its_parent(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
