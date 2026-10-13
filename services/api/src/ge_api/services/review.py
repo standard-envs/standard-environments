@@ -497,7 +497,7 @@ async def mint_task_from_revision(
             raise IllegalTransition(
                 ReviewState.DRAFT,
                 ReviewState.ACCEPTED,
-                reason="this task name is taken; edit the saved task to change it",
+                reason=f"{draft.org}/{draft.name} already exists; edit the saved task",
             )
         refusal = await org_refusal(
             session,
