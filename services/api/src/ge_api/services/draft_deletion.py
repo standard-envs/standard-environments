@@ -98,7 +98,7 @@ def _published(draft_id: UUID) -> sa.Select[tuple[UUID]]:
     )
 
 
-def _published_job_ids(draft_id: UUID) -> sa.Select[tuple[UUID]]:
+def _published_job_ids(draft_id: UUID) -> sa.CompoundSelect[tuple[UUID]]:
     """The jobs that ran one of the draft's published versions."""
     published = _published(draft_id)
     return sa.union(
