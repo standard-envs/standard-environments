@@ -1480,7 +1480,8 @@ The estimator preserves recorded costs and cache rates and matches canonical mod
 identity. Catalog reads, including failures, are reused only within one job or import
 transaction and only for the same anonymous or platform provider source.
 Frozen target and route reads are also cached within ingestion; configured API
-catalog keys are passed to worker catalog lookup. Unknown cache-write attribution
+catalog keys are passed to worker and CLI ingestion catalog lookup; CLI
+constructors also use the configured refresh interval. Unknown cache-write attribution
 prevents token pricing when its rate differs from ordinary input pricing.
 A list or page read never requests a provider catalog. An explicit OpenRouter route
 prefix selects its catalog; otherwise retained model-provider evidence supplies the

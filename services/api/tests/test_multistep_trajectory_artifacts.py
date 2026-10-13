@@ -481,3 +481,73 @@ def test_combined_read_admission_is_nonblocking_and_reusable(tmp_path, monkeypat
     assert read_sealed_trajectory(resolved) is not None
     assert slots.acquire(blocking=False)
     slots.release()
+
+
+@pytest.mark.parametrize("encoded", [json.dumps([{}] * 200), "[" * 65 + "0" + "]" * 65])
+def test_encoded_observation_is_bounded_before_parsing(tmp_path, monkeypatch, encoded):
+    """Encoded observations obey structure and depth caps before nested allocation."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial/steps/first/agent/trajectory.json"
+    document = json.loads(path.read_text())
+    document["steps"][0]["observation"] = encoded
+    path.write_text(json.dumps(document))
+    loads = json.loads
+
+    def guarded_loads(value, *args, **kwargs):
+        """Catch a nested allocation that must be rejected by the budget first."""
+        assert value != encoded, "nested observation parsed before structure check"
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 150)
+    monkeypatch.setattr(trial_artifacts.json, "loads", guarded_loads)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    assert read_sealed_trajectory(resolved) is None
+
+
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize(
+    "name", ["steps/first/agent/trajectory.json", "agent/root-trajectory.json"]
+)
+async def test_direct_trajectory_download_masks_boundary_credentials(
+    tmp_path, monkeypatch, stored, name
+):
+    """Direct step and original-root downloads preserve whole-value scrub context."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import scrub, scrub_structure
+
+    root = tmp_path / "source"
+    _trial(root)
+    secret = "sk-" + "aB3xY9" * 8
+    document = {
+        "message": "x" * 235 + " " + secret + " trailing" * 100,
+        "authorization": "opaque credential",
+    }
+    relative = "agent/trajectory.json" if name.startswith("agent/") else name
+    path = root / "trial" / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), root / "trial", root, "codex")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        resolved = ResolvedTrialArtifacts(
+            uuid4(),
+            PurePosixPath("trial"),
+            PurePosixPath("."),
+            "codex",
+            StoredTree(storage, {entry.path: entry for entry in entries}),
+        )
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    rendered = "".join(download.chunks)
+    assert secret not in rendered
+    assert "opaque credential" not in rendered
+    assert json.loads(rendered) == scrub_structure(document, scrub)

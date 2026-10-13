@@ -130,13 +130,17 @@ playback takes precedence over an incomplete `.ge-live` root snapshot.
 Combined playback budgets repeated source labels and call IDs before allocating
 rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
 combined aliases are unavailable; individual step artifacts remain downloadable.
-Combined downloads scrub complete JSON values before serialization, preserving
+All trajectory downloads, including direct step and original-root paths, scrub
+complete JSON values before serialization, preserving
 credential and sensitive-key context across output chunks. Preview tails keep at
 most 4 MiB of UTF-8 bytes on both local and stored-artifact lanes. Before parsing,
 retained combination caps containers and member separators at 100,000 across
 all sources and nesting at 64 levels. Two process-local admission slots bound
-concurrent retained parsing and combination; busy or oversized combined reads
-are unavailable while individual step downloads remain accessible.
+concurrent retained parsing and combination. Encoded observations consume the
+same structural budget before nested parsing. Direct downloads also enforce the
+64 MiB source limit and structural/depth bounds; malformed, busy or oversized
+JSON reads are refused. Safe individual steps remain available when only their
+combined projection exceeds its limits. JSON whitespace can change on download.
 The shared client contract preserves cached-token subtotals and their coverage.
 Custom benchmark rounds accept legacy token totals only with complete task
 coverage; otherwise the retained subtotal shows its trajectory coverage. Aggregate

@@ -1403,7 +1403,9 @@ def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     if len(documents) == 1 and entries[0].segments == ("agent",):
         return documents[0][1]
-    if not _combined_growth_fits(documents, MAX_AUTHORITATIVE_BYTES - remaining):
+    if not _combined_growth_fits(
+        documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
+    ):
         return None
     combined = combine_trajectories(documents)
     if combined is not None and _bounded_json_size(combined) is None:
@@ -1444,7 +1446,9 @@ def _bounded_json_size(value: Any) -> int | None:
 
 
 def _combined_growth_fits(
-    documents: list[tuple[str, dict[str, Any] | None]], source_bytes: int
+    documents: list[tuple[str, dict[str, Any] | None]],
+    source_bytes: int,
+    structure_remaining: int,
 ) -> bool:
     """Budget repeated source labels and call IDs before playback duplicates them."""
     remaining = MAX_AUTHORITATIVE_BYTES - source_bytes
@@ -1465,6 +1469,12 @@ def _combined_growth_fits(
             observation = step.get("observation")
             encoded_observation = isinstance(observation, str)
             if isinstance(observation, str):
+                structure_remaining = _trajectory_structure_budget(
+                    observation.encode("utf-8", errors="surrogatepass"),
+                    structure_remaining,
+                )
+                if structure_remaining < 0:
+                    return False
                 try:
                     observation = json.loads(observation)
                 except (ValueError, RecursionError):
@@ -1633,6 +1643,17 @@ def open_artifact_download(
     opened = _open_entry(entry)
     if opened is None:
         return None
+    if entry.kind == "agent-trajectory":
+        document = _read_download_trajectory(opened)
+        if document is None:
+            return None
+        return ArtifactDownload(
+            name=entry.name,
+            kind=entry.kind,
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, entry.name),
+            chunks=_scrubbed_json_chunks(document),
+        )
     if entry.kind == "output-file":
         with opened:
             if opened.size > MAX_OUTPUT_MEMBER_BYTES:
@@ -1659,6 +1680,30 @@ def open_artifact_download(
         filename=download_filename(resolved.trial_id, entry.name),
         chunks=_scrubbed_chunks(opened),
     )
+
+
+def _read_download_trajectory(
+    opened: _Opened,
+) -> dict[str, Any] | None:
+    """Parse direct trajectory downloads within the shared byte and structure bounds."""
+    with opened:
+        if opened.size > MAX_AUTHORITATIVE_BYTES:
+            return None
+        if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
+            return None
+        try:
+            payload = opened.read_exact()
+            if (
+                payload is None
+                or _trajectory_structure_budget(payload, _MAX_TRAJECTORY_STRUCTURE) < 0
+            ):
+                return None
+            document = json.loads(payload)
+            return document if isinstance(document, dict) else None
+        except (OSError, ValueError, RecursionError):
+            return None
+        finally:
+            _TRAJECTORY_READ_SLOTS.release()
 
 
 # -- the run folder (451) -----------------------------------------------------
