@@ -273,7 +273,14 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
     if not summaries:
         return None
     combined: dict[str, Any] = {}
-    if any(s.get("recorded_cost_scope") == "job" for s in summaries):
+    if all(
+        metric_number(s.get("known_cost_usd")) is not None
+        and (
+            s.get("recorded_cost_scope") == "job"
+            or "total_cost_usd" in complete_metrics(s)
+        )
+        for s in summaries
+    ):
         combined["recorded_cost_scope"] = "job"
     if any(s.get("missing_trajectory_inventory") for s in summaries):
         combined["missing_trajectory_inventory"] = True

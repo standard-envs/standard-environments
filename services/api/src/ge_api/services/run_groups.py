@@ -129,6 +129,8 @@ from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     combine_summaries,
+    complete_metrics,
+    metric_number,
     with_recorded_job_cost,
 )
 from ge_core.layer_manifest import LayerEntry
@@ -2003,6 +2005,9 @@ async def _run_group_reads(
         attempts_by_group[group_id] = AttemptOutcomeCounts(
             scored, void, unscored, failed, no_answer
         )
+    agent_jobs_by_group = {
+        group_id: _agent_metric_jobs(jobs) for group_id, jobs in jobs_by_group.items()
+    }
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -2052,7 +2057,7 @@ async def _run_group_reads(
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
-            cost_usd=_cost_usd(jobs_by_group[group.group_id]),
+            cost_usd=_cost_usd(agent_jobs_by_group[group.group_id]),
             retained_metrics=retained_metrics_read(
                 combine_summaries(
                     [
@@ -2061,7 +2066,7 @@ async def _run_group_reads(
                             "missing_trajectory_inventory": True,
                             "known_cost_usd": job.cost_usd,
                         }
-                        for job in _agent_metric_jobs(jobs_by_group[group.group_id])
+                        for job in agent_jobs_by_group[group.group_id]
                     ]
                 )
             ),
@@ -2128,14 +2133,23 @@ def _agent_metric_jobs(
             row.retained_metrics is not None and previous.retained_metrics is None
         ):
             by_agent[source] = row
-    return [
-        replace(
-            row,
-            cost_usd=(recorded := _cost_usd(receipts[source])),
-            retained_metrics=with_recorded_job_cost(row.retained_metrics, recorded),
-        )
-        for source, row in by_agent.items()
-    ]
+    combined = []
+    for source, row in by_agent.items():
+        recorded = _cost_usd(receipts[source])
+        summary = row.retained_metrics
+        if recorded == 0:
+            recorded = (
+                metric_number(
+                    summary.get("known_cost_usd")
+                    if summary.get("recorded_cost_scope") == "job"
+                    else complete_metrics(summary).get("total_cost_usd")
+                )
+                if summary is not None
+                else None
+            )
+        summary = with_recorded_job_cost(summary, recorded)
+        combined.append(replace(row, cost_usd=recorded, retained_metrics=summary))
+    return combined
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
@@ -2143,7 +2157,11 @@ def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
     by_agent: dict[UUID, float | None] = {}
     for row in jobs:
         source = row.source_agent_job_id or row.job_id
-        if source not in by_agent or by_agent[source] is None:
+        if (
+            source not in by_agent
+            or by_agent[source] is None
+            or (by_agent[source] == 0 and row.cost_usd is not None and row.cost_usd > 0)
+        ):
             by_agent[source] = row.cost_usd
     if not by_agent or any(cost is None for cost in by_agent.values()):
         return None

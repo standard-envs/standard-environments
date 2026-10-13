@@ -302,11 +302,14 @@ def test_grader_only_retries_do_not_duplicate_agent_cost():
     assert _cost_usd(_agent_metric_jobs(rows)) == 0.75
 
 
+@pytest.mark.parametrize("original_cost,retry_cost", [(0.7, None), (0, 0.7)])
 @pytest.mark.parametrize("original_first", [False, True])
 def test_group_usage_and_recorded_money_have_independent_receipt_precedence(
     original_first,
+    original_cost,
+    retry_cost,
 ):
-    """A metadata-only regrade and original cost survive either receipt order."""
+    """Positive receipts and retained usage survive either grading-retry order."""
     from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
 
     group, task, source, alias = (uuid4() for _ in range(4))
@@ -314,12 +317,14 @@ def test_group_usage_and_recorded_money_have_independent_receipt_precedence(
         [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
     )
     summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
-    original = RetainedJobProjection(group, task, source, 0.7, None, None, None)
+    original = RetainedJobProjection(
+        group, task, source, original_cost, None, None, None
+    )
     retry = RetainedJobProjection(
         group,
         task,
         alias,
-        None,
+        retry_cost,
         None,
         None,
         None,
@@ -893,3 +898,90 @@ async def test_round_cost_scope_requires_every_receipt_authority(
         .one()
     )
     assert result["retained_recorded_cost_scope"] == expected
+
+
+@pytest.mark.parametrize("original_first", [False, True])
+def test_group_placeholder_zero_keeps_partial_estimate(original_first):
+    """A zero-cost receipt cannot erase partial estimates retained by a regrade."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    group, task, source, alias = (uuid4() for _ in range(4))
+    summary = summarize_trajectories(
+        [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
+    )
+    summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
+    original = RetainedJobProjection(group, task, source, 0, None, None, None)
+    regrade = RetainedJobProjection(
+        group,
+        task,
+        alias,
+        None,
+        None,
+        None,
+        None,
+        retained_metrics=summary,
+        source_agent_job_id=source,
+    )
+    [combined] = _agent_metric_jobs(
+        [original, regrade] if original_first else [regrade, original]
+    )
+    assert combined.retained_metrics["estimated_cost_usd"] == 0.5
+    assert combined.retained_metrics["estimated_trajectories"] == 6
+    assert combined.retained_metrics["known_cost_usd"] is None
+    assert combined.retained_metrics.get("recorded_cost_scope") is None
+    assert combined.retained_metrics["prompt_tokens_covered_trajectories"] == 6
+
+
+@pytest.mark.parametrize("job_scope", [False, True])
+def test_group_preserves_proven_recorded_zero(job_scope):
+    """Complete measured zero and explicit aggregate zero remain recorded free runs."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    summary = summarize_trajectories([{}], [{"total_cost_usd": 0}])
+    if job_scope:
+        summary.update(recorded_cost_scope="job", missing_trajectory_inventory=True)
+    row = RetainedJobProjection(
+        uuid4(), uuid4(), uuid4(), 0, None, None, None, retained_metrics=summary
+    )
+    [combined] = _agent_metric_jobs([row])
+    assert combined.retained_metrics["known_cost_usd"] == 0
+    assert combined.retained_metrics["recorded_cost_scope"] == "job"
+    assert combined.retained_metrics["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize("recorded_cost", [0, 0.7])
+def test_group_mixed_receipts_keep_partial_estimate(recorded_cost):
+    """A recorded sibling cannot turn another execution's placeholder into a receipt."""
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    measured = summarize_trajectories([{}], [{"total_cost_usd": recorded_cost}])
+    partial = summarize_trajectories([{}, {}], [{"total_prompt_tokens": 10}, {}])
+    partial.update(estimated_cost_usd=0.5, estimated_trajectories=1)
+    jobs = [
+        RetainedJobProjection(
+            uuid4(), uuid4(), uuid4(), cost, None, None, None, retained_metrics=summary
+        )
+        for cost, summary in [(recorded_cost, measured), (0, partial)]
+    ]
+    normalized = _agent_metric_jobs(jobs)
+    combined = combine_summaries([row.retained_metrics for row in normalized])
+    assert _cost_usd(normalized) is None
+    assert combined.get("recorded_cost_scope") is None
+    assert combined["estimated_cost_usd"] == recorded_cost + 0.5
+
+
+def test_group_placeholder_uses_complete_retained_receipt():
+    """A complete measured retained receipt supersedes an old scalar placeholder."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    summary = summarize_trajectories([{}], [{"total_cost_usd": 0.7}])
+    row = RetainedJobProjection(
+        uuid4(), uuid4(), uuid4(), 0, None, None, None, retained_metrics=summary
+    )
+    [combined] = _agent_metric_jobs([row])
+    assert combined.cost_usd == 0.7
+    assert combined.retained_metrics["known_cost_usd"] == 0.7

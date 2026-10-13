@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/run-group-placeholder-cost"
+  at: "2026-10-13T16:52:58Z"
+  kind: reread
+  status: pass
+  method: "Read the retained cost and run-group aggregation paragraphs against _agent_metric_jobs and run-groups-table.tsx retainedCostLabel. Two placeholder-zero baseline assertions failed; seven focused zero/positive/regrade tests passed. Other submission sections not reverified."

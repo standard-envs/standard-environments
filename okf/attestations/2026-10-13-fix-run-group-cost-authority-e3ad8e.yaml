@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-run-group-cost-authority"
+  at: "2026-10-13T17:43:08Z"
+  kind: reread
+  status: pass
+  method: "Read retained-cost reader contract against normalized group receipts and shared completeness predicate; three new baseline failures then eleven focused cases pass; scoped Ruff and mypy two files pass. No full suite or deployment validation."
+  details: "Placeholder zero requires measured retained proof; every constituent must establish aggregate recorded scope."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-run-group-cost-authority"
+  at: "2026-10-13T17:49:13Z"
+  kind: reread
+  status: pass
+  method: "Read retry receipt precedence against run-group retained-cost contract. New zero-before-positive case failed baseline (one failure, three controls passed); twelve focused cases passed after positive receipt precedence. Scoped Ruff/mypy passed; no full suite."
+  details: "Positive recorded retry receipt supersedes placeholder zero independently of query row order."
