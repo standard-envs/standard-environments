@@ -133,6 +133,7 @@ keeps the group's known money subtotal partial.
 Completed-run tables show input, output, cached input, and input-plus-output totals
 from the run response, with an expandable breakdown and no per-trajectory fetches.
 Each category keeps its own coverage; cached input and reasoning tokens are not added twice.
+Shared token labels use fixed en-US formatting so server and browser locale defaults agree.
 Run elapsed measures job start to completion, including setup, waits, and grading;
 queue time is submission to job start. Long durations show hours and days, and
 missing or reversed timestamps remain unknown rather than becoming zero.

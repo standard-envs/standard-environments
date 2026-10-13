@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { retainedCostLabel, retainedMetricsSchema, retainedTokenLabel, retainedRunCostsLabel } from "./retained-metrics";
 
 const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.498696, estimated_trajectories: 6, known_prompt_tokens: 4747516, prompt_tokens_covered_trajectories: 6 });
@@ -67,4 +67,19 @@ it("retains cached-token subtotals and coverage", () => {
 it("formats cached-token coverage independently", () => {
   const metrics = { ...partial, known_cached_tokens: 0, cached_tokens_covered_trajectories: 3, known_completion_tokens: 50, completion_tokens_covered_trajectories: 8 };
   expect(retainedTokenLabel(null, metrics, "cached")).toBe("0 · partial (3/8 trajectories)");
+});
+
+
+/** Server and browser defaults must not change complete or partial token labels. */
+it("uses the same token formatting with a different environment locale", () => {
+  const original = Number.prototype.toLocaleString;
+  const formatter = vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (this: number, locales, options) {
+    return original.call(this, locales ?? "de-DE", options);
+  });
+  try {
+    expect(retainedTokenLabel(1000, null, "prompt")).toBe("1,000");
+    expect(retainedTokenLabel(null, { ...partial, known_cached_tokens: 1000, cached_tokens_covered_trajectories: 3 }, "cached")).toBe("1,000 · partial (3/8 trajectories)");
+  } finally {
+    formatter.mockRestore();
+  }
 });
