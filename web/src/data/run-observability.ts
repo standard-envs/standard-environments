@@ -53,6 +53,9 @@ const taskSchema = z.object({ org: z.string(), name: z.string() });
 /** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
 async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal): Promise<void> {
   const unnamed = [...new Set(executions.flatMap((e) => !e.task_name && e.task_id ? [e.task_id] : []))];
+  // A failed task read only costs a label: the row keeps its task UUID, which shows the name is
+  // missing, while scores, costs and timings stay intact. Failing the whole Analyze load over
+  // one label would hide every measurement, so any non-abort error falls back here.
   const names = new Map((await boundedMap(unnamed, async (id) => {
     try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, `${task.org}/${task.name}`] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
   })));

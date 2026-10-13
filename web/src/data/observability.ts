@@ -159,7 +159,12 @@ export function meanTurns(executions: readonly ExecutionMetrics[]) {
 export function fiveNumber(values: readonly number[]): [number, number, number, number, number] | null {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  /** Interpolated quantile of the sorted values. */
-  const at = (q: number) => { const i = (sorted.length - 1) * q, lo = Math.floor(i); return sorted[lo] + (sorted[Math.ceil(i)] - sorted[lo]) * (i - lo); };
-  return [sorted[0], at(.25), at(.5), at(.75), sorted[sorted.length - 1]];
+  return [sorted[0], quantile(sorted, .25)!, quantile(sorted, .5)!, quantile(sorted, .75)!, sorted[sorted.length - 1]];
+}
+
+/** Quantile `q` by linear interpolation between sorted values; empty input is unknown. */
+export function quantile(values: readonly number[], q: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b), i = (sorted.length - 1) * q, lo = Math.floor(i);
+  return sorted[lo] + (sorted[Math.ceil(i)] - sorted[lo]) * (i - lo);
 }

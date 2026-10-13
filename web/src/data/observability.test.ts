@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheHitRate, executionTokens, fiveNumber, meanTurns, metricMean, tokenMix, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, executionTokens, fiveNumber, meanTurns, quantile, metricMean, tokenMix, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -109,5 +109,6 @@ describe("per-task resource summaries", () => {
     expect(meanTurns([traced, execution("b", 1)])).toEqual({ value: 3, covered: 1, eligible: 2 });
     expect(fiveNumber([4, 1, 3, 2])).toEqual([1, 1.75, 2.5, 3.25, 4]);
     expect(fiveNumber([])).toBeNull();
+    expect([quantile([4, 1, 3, 2], .5), quantile([10, 20], .95), quantile([], .5)]).toEqual([2.5, 19.5, null]);
   });
 });

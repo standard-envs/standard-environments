@@ -6,7 +6,7 @@ import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, completeValue, configurationKey, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ResourcePanels } from "./observability-resources";
 
@@ -14,10 +14,7 @@ export interface ObservedRun { id: string; label: string; date: string; revision
 
 /** Numeric quantiles ignore absent telemetry without turning it into zero. */
 function percentile(rows: ExecutionMetrics[], key: string, q: number): number | null {
-  const values = rows.flatMap((e) => e.metrics[key]?.value != null ? [e.metrics[key].value!] : []).sort((a, b) => a - b);
-  if (!values.length) return null;
-  const index = (values.length - 1) * q, lower = Math.floor(index);
-  return values[lower] + (values[Math.ceil(index)] - values[lower]) * (index - lower);
+  return quantile(rows.flatMap((e) => e.metrics[key]?.value != null ? [e.metrics[key].value!] : []), q);
 }
 
 /** Compare chronologically ordered runs without implying their task sets are identical. */
