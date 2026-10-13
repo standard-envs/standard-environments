@@ -491,6 +491,9 @@ async def mint_task_from_revision(
                 Task.org == draft.org, Task.name == draft.name
             )
         ):
+            # Review (#920): ingest refuses a push under an open new-task draft's name
+            # (TaskIdentityInAuthoring), so this is reached by a fork draft saved once;
+            # test_a_fork_draft_saves_as_a_private_fork_of_its_parent asserts it.
             raise IllegalTransition(
                 ReviewState.DRAFT,
                 ReviewState.ACCEPTED,
