@@ -38,7 +38,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
-from ge_api.services.repo_sources import load_repo_source, read_manifest
+from ge_api.services.repo_sources import commit_tree, load_repo_source, read_manifest
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import LegacyTarballBundle
@@ -95,7 +95,7 @@ async def start_import(
         source.installation_id, source.github_repo_id
     )
     try:
-        tree = await github.tree(token, source.full_name, report.commit)
+        tree = await commit_tree(report, github, token, source.full_name)
     except (GithubFileMissing, ValueError) as exc:
         raise RepoImportRefused(str(exc)) from exc
     # Review note (PR 804): no folder cap; GitHub truncates a listing past ~100,000
@@ -103,8 +103,14 @@ async def start_import(
     # time on the worker. A cap is a new refusal, which the principal decides.
     folders = task_folders(tree, root)
     if not folders:
+        # Why no manifest was read (several found, say) is the likelier cause here.
+        why = (
+            f" ({report.reason})"
+            if report.status == "missing" and report.reason
+            else ""
+        )
         raise RepoImportRefused(
-            f"no folder under {root}/ holds a task.toml at {report.commit[:7]}"
+            f"no folder under {root}/ holds a task.toml at {report.commit[:7]}{why}"
         )
     evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
     # Trust was judged on one gate file, so a reused row must have been read with it.

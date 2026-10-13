@@ -65,6 +65,8 @@ const manifestSchema = z.object({
   status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
   commit: z.string().nullable(),
   reason: z.string().nullable(),
+  // Where a found manifest was read: the source's path, or the one its tree holds.
+  path: z.string().nullish(),
   full_name: z.string(),
   default_branch: z.string(),
 });

@@ -1,0 +1,77 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:47Z"
+  kind: reread
+  status: pass
+  method: "ge.toml discovery (2026-10-12): read the manifest paragraph and the Settings sentence against repo_sources.manifest_at/_manifests_in_tree, the manifest route (path field), repositories.tsx and test_repo_sources_api.py (137 repo tests pass). The rest of the note was not re-read."
+  details: "A source at the default ge.toml with no root file reads the one ge.toml in its tree; several read none and are named; the answer carries path; the page shows it."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:47Z"
+  kind: reread
+  status: pass
+  method: "ge.toml discovery (2026-10-12): read the import paragraph against repo_imports.start_import (read_manifest, then [generate] output) and test_a_manifest_found_in_the_tree_names_where_the_tasks_are. The rest of the note was not re-read."
+  details: "The import's manifest read now finds a ge.toml away from the root."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:18:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (ge.toml discovery, 2026-10-12): openapi.json and schemas.py gain one optional field, RepoManifestRead.path. Searched the body for RepoManifestRead, manifest read, repo-sources and ge.toml; no claim names the manifest response. Not re-read otherwise."
+  details: "Attestation only: one optional field on the repository manifest response; no claim here changes."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/feat-ge-toml-discovery"
+  at: "2026-10-13T00:25:50Z"
+  kind: reread
+  status: pass
+  method: "ge.toml discovery review fix (2026-10-12): re-read the import paragraph against repo_imports.start_import (the no-folder refusal now carries the manifest's missing reason) and test_an_import_refused_for_several_manifests_names_them. The rest of the note was not re-read."
+  details: "The no-folder 409 names why no manifest was read."

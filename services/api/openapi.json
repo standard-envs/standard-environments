@@ -13731,6 +13731,17 @@
             ],
             "title": "Manifest"
           },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
           "reason": {
             "anyOf": [
               {

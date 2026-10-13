@@ -133,6 +133,28 @@ describe("Repositories", () => {
     ).toBe(true);
   });
 
+  it("names where a ge.toml found away from the root was read", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+          reason: null,
+          manifest: null,
+          path: "packages/plugins/code-review/ge.toml",
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("ge.toml found")).toBeInTheDocument();
+    expect(within(row).getByText("packages/plugins/code-review/ge.toml")).toBeInTheDocument();
+  });
+
   it("shows a lab user the newest import without an Import evals they cannot run", async () => {
     const before = identityStore.getSnapshot();
     identityStore.setIdentity(identityStore.PRESETS.lab);
