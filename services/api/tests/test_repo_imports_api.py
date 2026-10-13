@@ -858,6 +858,17 @@ async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
         b'output = "build/tasks"', b'output = "packages/plugins/review/evals"'
     )
     github = github_app({**routes, f"GET {REPO}/contents/{nested}": (200, manifest)})
+    transport = github._client._transport  # type: ignore[attr-defined]
+    handler, tree_reads = transport.handler, []
+
+    def counting(request):
+        """Count reads of the commit's tree, then answer as recorded."""
+        tree_reads.extend(
+            [1] if request.url.path == f"{REPO}/git/trees/{COMMIT}" else []
+        )
+        return handler(request)
+
+    transport.handler = counting
     api_app.state.github_app = github
     api_app.state.repo_import_starter = _never
     source_id = await _source(client)
@@ -866,6 +877,8 @@ async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
     assert [row["path"] for row in started.json()["tasks"]] == [
         "packages/plugins/review/evals/alpha"
     ]
+    # Review (PR 893): discovery's tree read is the one the import lists folders from.
+    assert len(tree_reads) == 1
 
 
 async def test_an_import_refused_for_several_manifests_names_them(

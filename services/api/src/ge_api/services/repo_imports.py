@@ -95,7 +95,8 @@ async def start_import(
         source.installation_id, source.github_repo_id
     )
     try:
-        tree = await github.tree(token, source.full_name, report.commit)
+        # Discovery already listed this commit's tree when the root had no ge.toml.
+        tree = report.tree or await github.tree(token, source.full_name, report.commit)
     except (GithubFileMissing, ValueError) as exc:
         raise RepoImportRefused(str(exc)) from exc
     # Review note (PR 804): no folder cap; GitHub truncates a listing past ~100,000

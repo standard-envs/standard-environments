@@ -24,6 +24,7 @@ from ge_core.github_app import (
     GithubFileMissing,
     GithubInstallationGone,
     GithubRepositoryUnavailable,
+    TreeEntry,
 )
 from ge_core.ports.identity import Principal
 from ge_core.repo_manifest import (
@@ -201,6 +202,8 @@ class ManifestReport:
     manifest: RepoManifest | None = None
     #: Where the manifest was read: the source's path, or the one the tree holds.
     path: str | None = None
+    #: The commit's tree when discovery listed it, so an import does not list it again.
+    tree: list[TreeEntry] | None = None
 
 
 class SourceUnavailable(RuntimeError):
@@ -242,24 +245,18 @@ async def authorize_source(
     return token
 
 
-async def _manifests_in_tree(
+async def _tree_or_none(
     github: GithubApp, token: str, full_name: str, commit: str
-) -> list[str]:
-    """Every `ge.toml` in the tree at *commit*, or none when GitHub truncates the tree
-    (an import refuses that tree anyway)."""
+) -> list[TreeEntry] | None:
+    """The tree at *commit*, or None when GitHub truncates it (an import refuses that
+    tree anyway)."""
     # Review note (PR 893): one tree read per manifest read, the same read every import
     # makes; no cache (in-memory caches are banned) and the session hold is PR 797's
     # accepted trade. Flooding it takes an invited user's own repository.
     try:
-        entries = await github.tree(token, full_name, commit)
+        return await github.tree(token, full_name, commit)
     except (GithubFileMissing, ValueError):
-        return []
-    return sorted(
-        entry.path
-        for entry in entries
-        if entry.kind == "blob"
-        and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
-    )
+        return None
 
 
 async def manifest_at(
@@ -269,25 +266,32 @@ async def manifest_at(
     path with no root `ge.toml` reads the one `ge.toml` anywhere in its tree."""
     commit: str | None = None
     path = source.manifest_path
+    tree: list[TreeEntry] | None = None
     try:
         commit = await github.head_commit(token, source.full_name, ref)
         try:
             raw = await github.read_file(
                 token, source.full_name, path, commit, MAX_MANIFEST_BYTES
             )
-        except GithubFileMissing:
+        except GithubFileMissing as missing:
             if path != DEFAULT_MANIFEST_PATH:
                 raise
-            found = await _manifests_in_tree(github, token, source.full_name, commit)
-            if not found:
-                raise
+            tree = await _tree_or_none(github, token, source.full_name, commit)
+            found = sorted(
+                entry.path
+                for entry in tree or []
+                if entry.kind == "blob"
+                and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
+            )
             # Several mean no choice was made, so none is read, as before discovery.
-            if len(found) > 1:
+            if len(found) != 1:
+                reason = (
+                    "several ge.toml files, so none is read: " + ", ".join(found)
+                    if found
+                    else str(missing)
+                )
                 return ManifestReport(
-                    status="missing",
-                    commit=commit,
-                    reason="several ge.toml files, so none is read: "
-                    + ", ".join(found),
+                    status="missing", commit=commit, reason=reason, tree=tree
                 )
             path = found[0]
             raw = await github.read_file(
@@ -303,7 +307,9 @@ async def manifest_at(
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
         return ManifestReport(status="invalid", commit=commit, reason=str(exc))
-    return ManifestReport(status="found", commit=commit, manifest=manifest, path=path)
+    return ManifestReport(
+        status="found", commit=commit, manifest=manifest, path=path, tree=tree
+    )
 
 
 async def read_manifest(
