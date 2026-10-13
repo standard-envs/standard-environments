@@ -1108,6 +1108,26 @@ def test_a_judge_toml_kebab_case_aggregation_is_read() -> None:
     projection = project_criteria_sources([("tests/rubric/recall/judge.toml", rubric)])
 
     assert [item.dimension for item in projection.criteria] == ["recall"]
+    assert [item.config["aggregation"] for item in projection.criteria] == ["all_pass"]
+
+
+def test_a_nested_reward_toml_is_validated_too() -> None:
+    """RewardKit reads every folder's reward.toml, so a removed key in a nested one
+    is refused even when the root reward.toml is valid."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources(
+            [
+                ("tests/reward.toml", '[[reward]]\nname = "overall"\n'),
+                ("tests/quality/reward.toml", "weight = 2.0\n"),
+                (
+                    "tests/quality/files.py",
+                    'import rewardkit as rk\nrk.file_exists("a")\n',
+                ),
+            ]
+        )
 
 
 def test_rewardkit_kebab_case_aggregations_are_read() -> None:

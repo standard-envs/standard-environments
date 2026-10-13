@@ -1,0 +1,14 @@
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/fix/rewardkit-024-followups"
+  at: "2026-10-13T23:25:16Z"
+  kind: reread
+  status: pass
+  method: "Read both bullets against authoring_criteria._validate_reward_toml, project_criteria_sources and _judge_criteria, and the tests test_a_nested_reward_toml_is_validated_too, test_the_other_removed_directory_wide_keys_are_refused and test_a_judge_toml_typo_is_refused_like_rewardkit_refuses_it."
+  details: "The RewardKit 0.2 section says the editor validates every reward.toml, nested ones included, through RewardTomlConfig, and judge TOMLs through JudgeTomlConfig."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/fix/rewardkit-024-followups"
+  at: "2026-10-13T23:25:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the verifier.py diff (comment-only); did not re-read the note's other sections."
+  details: "verifier.py changed only by a comment above the rewardkit.runner import; the note's descriptions of reward.json, reward-details.json and reward-errors.json are unaffected."

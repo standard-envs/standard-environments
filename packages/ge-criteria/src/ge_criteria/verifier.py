@@ -31,6 +31,11 @@ from typing import Any
 
 from rewardkit.models import AgentJudge, Criterion, LLMJudge, Score
 from rewardkit.reward import Reward
+
+# Private on purpose: RewardKit has no public layout API and the fork is pinned by
+# commit. Real-folder tests compare this runner with `rewardkit.run`; a pin move
+# changes uv.lock, which runs every Python suite in the pre-push gate, so a layout
+# change fails here before the pin merges (review finding on #919).
 from rewardkit.runner import (
     _discover_layout,
     _evaluate_layout,
