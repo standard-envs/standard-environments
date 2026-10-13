@@ -1421,9 +1421,13 @@ Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
 projection. Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
-Session byte limits, the 1,024-file trial cap, and malformed events keep already
-observed effort; the projection records available evidence without claiming every turn was readable.
-Ingest streams each trajectory once for its metric and effort projections.
+Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
+observed effort; the
+projection records available evidence without claiming every turn was readable.
+The session-file and byte budgets span all trials; exhaustion preserves each trial’s
+ATIF metrics and explicit effort.
+Ingest streams each trajectory and Codex session once for metrics, effort and agent
+identity; session limits also bound cost and token parsing across the job.
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
@@ -1444,7 +1448,7 @@ when a root summary also exists. Complete totals require every step to report th
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
 or the last cumulative Codex session usage can fill missing sealed totals without
 adding the overlapping sources or charging reasoning tokens again. Session usage
-shares the trial's byte and file-count limits; exceeding them preserves sealed totals
+shares the ingestion's byte and file-count limits; exceeding them preserves sealed totals
 and leaves missing usage unknown. Split Batch
 jobs read the source agent phase, never the grader's trajectory.
 

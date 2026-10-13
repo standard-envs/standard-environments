@@ -170,3 +170,10 @@
   status: pass
   method: "Read retained projection paragraph against the shared streaming collector and existing byte/file budgets. Other sections were not reread. The ingestion read-count regression failed on the baseline four reads versus two, then all 13 retained-metadata tests and 35 web tests passed."
   details: "Ingestion computes metric and effort projections from one trajectory stream, retaining only metric projections after each effort read. Read-count and null-versus-zero cost-cell regressions verify the shared stream and rendered distinction."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T06:20:00Z"
+  kind: reread
+  status: pass
+  method: "Read retained projection paragraph against the reader-scoped session file and byte budget. Other sections were not reread. Both count and byte regressions failed at three session opens versus two on the baseline; all 15 retained-metadata tests passed after the fix, with scoped Ruff and mypy clean."
+  details: "Session limits now span the whole ingestion. Exhaustion preserves earlier session effort and every trial's ATIF metrics and explicit effort; ATIF trajectory bounds and dollar-cost policy do not change."
