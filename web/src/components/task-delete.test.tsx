@@ -36,7 +36,7 @@ function renderMenu() {
       <TaskDeleteMenu task={ownTask()} />
     </QueryClientProvider>,
   );
-  return { reread };
+  return { client, reread };
 }
 
 /** Opens the row's menu and picks Delete task…. */
@@ -97,4 +97,22 @@ it("ignores a preview that lands after Keep", async () => {
 
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.queryByText(/with 9 runs/)).toBeNull();
+});
+
+it("forgets the deleted version's own reads, so going back to it never shows it cached", async () => {
+  vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValueOnce(preview("only"));
+  vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValueOnce(undefined as never);
+  const user = userEvent.setup();
+
+  const { client } = renderMenu();
+  client.setQueryData(["task", ownTask().id], { name: "page-zero" });
+  client.setQueryData(["task", ownTask().id, "dev-user", "inspection"], { files: [] });
+  client.setQueryData(["task", "another-task"], { name: "kept" });
+  await openDelete(user);
+  await user.click(await screen.findByRole("button", { name: "Delete task" }));
+
+  // Review (Codex, PR 890): `['tasks']` does not reach the singular `['task', id, ...]` reads.
+  await vi.waitFor(() => expect(client.getQueryData(["task", ownTask().id])).toBeUndefined());
+  expect(client.getQueryData(["task", ownTask().id, "dev-user", "inspection"])).toBeUndefined();
+  expect(client.getQueryData(["task", "another-task"])).toEqual({ name: "kept" });
 });

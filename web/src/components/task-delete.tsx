@@ -84,6 +84,13 @@ export type TaskDeletion = {
     `onDeleted` runs the caller's cleanup once a version is gone. */
 export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> | void) {
   const [deleting, setDeleting] = useState<TaskDeletion | null>(null);
+  const queryClient = useQueryClient();
+
+  /** Forgets the gone version's own reads (`['task', id, ...]`), then runs the caller's cleanup. */
+  function gone(taskId: string) {
+    queryClient.removeQueries({ queryKey: ["task", taskId] });
+    return onDeleted(taskId);
+  }
 
   /** Counts what deleting *taskId* removes; *failed* is a refused delete's message, kept beside it. */
   async function start(taskId: string, failed?: string) {
@@ -98,7 +105,7 @@ export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> 
       // A 404 after a failed delete means it committed and its answer was lost: the row goes.
       if (failed && failure instanceof CustomBenchmarkRequestError && failure.status === 404) {
         settle(null);
-        await onDeleted(taskId);
+        await gone(taskId);
       } else {
         settle({ taskId, error: failed ?? errorText(failure, "Delete preview failed"), busy: false });
       }
@@ -115,7 +122,7 @@ export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> 
       return;
     }
     setDeleting(null);
-    await onDeleted(taskId);
+    await gone(taskId);
   }
 
   return { deleting, start, confirm, keep: () => setDeleting(null) };
