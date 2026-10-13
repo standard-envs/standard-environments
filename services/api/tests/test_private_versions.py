@@ -378,6 +378,58 @@ async def test_a_saved_version_keeps_only_the_images_it_still_references(
     assert missing == ["acme/dropped:1"]
 
 
+async def test_a_saved_fork_draft_keeps_its_parents_image_bindings(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Review (#920): a fork draft's save binds the parent's pinned images it still
+    names, as a one-step fork does, so it runs the parent's digests."""
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    assert parent.runtime_image_references
+    pinned = parent.runtime_image_references[0]
+    image = EnvironmentImage(
+        reference=pinned,
+        repository=f"us-docker.pkg.dev/ge/central/{pinned.split(':')[0]}",
+        registry_host="us-docker.pkg.dev",
+        tag="1",
+        resolved_digest="sha256:" + "e" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.IMPORTED,
+    )
+    session.add(image)
+    await session.flush()
+    session.add(TaskEnvironmentImage(task_id=parent.task_id, image_id=image.image_id))
+    await session.flush()
+    forked = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        json={"name": "pinned-widget"},
+        headers=as_user(OWNER),
+    )
+    assert forked.status_code == 201, forked.text
+
+    saved = await _save(client, forked.json())
+    assert saved.status_code == 201, saved.text
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, [pinned], task_id=saved.json()["task_id"]
+    )
+    assert pinned in mapping
+    assert missing == []
+
+
 async def test_a_saved_version_resolves_its_declared_domain(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:

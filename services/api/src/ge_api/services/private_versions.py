@@ -191,6 +191,14 @@ async def save_private_version(
     await _write_gate(session, task, metadata)
     if base is not None:
         await _follow(session, principal, base, task)
+    elif fork_parent is not None:
+        # As a one-step fork does: the fork runs the parent's pinned images it names.
+        await inherit_image_bindings(
+            session,
+            fork_parent.task_id,
+            task.task_id,
+            references=task.runtime_image_references or [],
+        )
     # The draft follows its newest version, so a further save mints the one after. A
     # fork draft's lineage is immutable, so its next edit starts from the saved task.
     if fork_parent is None:

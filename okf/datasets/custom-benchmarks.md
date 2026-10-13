@@ -327,7 +327,7 @@ key-share check a launch's job row or a membership row makes never waits on it. 
 approval mints it. The reverse holds too: a revision already saved as a version is
 refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. It inherits the base's image bindings for the references
-it still uses. The draft's base moves to the new version (a fork draft's stays), so the
+it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version (a fork draft's stays), so the
 same draft saves again as the one after. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.

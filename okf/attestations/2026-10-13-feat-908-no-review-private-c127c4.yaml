@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
   details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:53:26Z"
+  kind: reread
+  status: pass
+  method: "Read the image-binding sentence against private_versions.save_private_version (inherit_image_bindings from fork_parent) and forks.fork_task; test_a_saved_fork_draft_keeps_its_parents_image_bindings fails before the change and passes after. The rest of the note was not re-read."
+  details: "#920 review: a fork draft's save binds its parent's pinned images it still names."
