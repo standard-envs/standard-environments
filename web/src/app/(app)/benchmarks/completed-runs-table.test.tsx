@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
+import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import {
   CompletedRunsTable,
@@ -218,4 +219,53 @@ it("renders missing cost separately from measured zero", () => {
   const zero = screen.getByText("zero-cost-model").closest("tr")!;
   expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeInTheDocument();
   expect(within(zero).getByRole("cell", { name: "$0.00" })).toBeInTheDocument();
+});
+
+/** Token totals use input plus output; cached input is already part of input. */
+it.each([false, true])("renders token totals with partial coverage %s", (partial) => {
+  const metrics = retainedMetricsSchema.parse({
+    total_trajectories: 8, observed_trajectories: partial ? 6 : 8,
+    known_prompt_tokens: 1000, prompt_tokens_covered_trajectories: partial ? 6 : 8,
+    known_completion_tokens: 50, completion_tokens_covered_trajectories: partial ? 6 : 8,
+    known_cached_tokens: 100, cached_tokens_covered_trajectories: partial ? 6 : 8,
+  });
+  render(<CompletedRunsTable ariaLabel="Token totals" runs={[run({ retainedMetrics: metrics })]} />);
+  expect(screen.getByRole("columnheader", { name: "Tokens" })).toBeInTheDocument();
+  expect(screen.getByText(`1,050 total${partial ? " · partial" : ""}`)).toBeInTheDocument();
+  const coverage = partial ? " · partial (6/8 trajectories)" : "";
+  expect(screen.getByText(`Input: 1,000${coverage}`)).toBeInTheDocument();
+  expect(screen.getByText(`Output: 50${coverage}`)).toBeInTheDocument();
+  expect(screen.getByText(`Cached input: 100${coverage}`)).toBeInTheDocument();
+});
+
+/** Unknown inventory prevents a complete total even when known counts match. */
+it("keeps unknown sibling inventory and missing token categories visible", () => {
+  const metrics = retainedMetricsSchema.parse({
+    total_trajectories: 1, observed_trajectories: 1, missing_trajectory_inventory: true,
+    known_prompt_tokens: 0, prompt_tokens_covered_trajectories: 1,
+    known_completion_tokens: null, completion_tokens_covered_trajectories: 0,
+  });
+  render(<CompletedRunsTable ariaLabel="Incomplete tokens" runs={[run({ retainedMetrics: metrics })]} />);
+  expect(screen.getByText("Total not recorded")).toBeInTheDocument();
+  expect(screen.getByText("Input: 0 · partial (1/1 trajectories + unreported usage)")).toBeInTheDocument();
+  expect(screen.getByText("Output: —")).toBeInTheDocument();
+  expect(screen.getByText("Cached input: —")).toBeInTheDocument();
+});
+
+/** Run elapsed includes orchestration; queue time is a separate preceding interval. */
+it("labels elapsed and queue time and formats long runs in hours", () => {
+  render(<CompletedRunsTable ariaLabel="Run timing" runs={[run({
+    submittedAt: "2026-10-12T21:03:00Z", startedAt: "2026-10-12T21:05:00Z",
+    finishedAt: "2026-10-13T06:47:06Z",
+  })]} />);
+  expect(screen.getByRole("columnheader", { name: "Run elapsed" })).toBeInTheDocument();
+  expect(screen.getByText("9h 42m 6s")).toBeInTheDocument();
+  expect(screen.getByText("Queued: 2m 0s")).toBeInTheDocument();
+  expect(screen.getByTitle("Run start to completion, including setup, waits, and grading.")).toBeInTheDocument();
+});
+
+/** Invalid or reversed timestamps do not masquerade as a zero-duration run. */
+it.each(["invalid", "2026-09-16T09:59:00Z"])("does not report elapsed time for %s", (finishedAt) => {
+  render(<CompletedRunsTable ariaLabel="Missing timing" runs={[run({ startedAt: "2026-09-16T10:00:00Z", finishedAt })]} />);
+  expect(screen.getByLabelText("Run elapsed not recorded")).toHaveTextContent("—");
 });

@@ -1176,7 +1176,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();
-    expect(within(table).getByRole("columnheader", { name: "Runtime" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Run elapsed" })).toBeInTheDocument();
     expect(within(table).getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
