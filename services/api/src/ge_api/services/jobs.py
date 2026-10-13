@@ -139,6 +139,7 @@ from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOptionRefused,
     admit_launch_options,
+    user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
     compaction_lands,
@@ -3243,7 +3244,10 @@ async def submit_task_job(
         if gateway_model is not None:
             gateway_provider, _, _ = gateway_model.partition("/")
             if (
-                gateway_provider != "openrouter"
+                not any(
+                    gateway_provider in option.gateway_providers
+                    for option in user_facing_launch_options(effective_agents[0])
+                )
                 or catalogs is None
                 or model_effort is not None
             ):
@@ -3256,7 +3260,7 @@ async def submit_task_job(
             )
             if gateway_catalog.freshness is not CatalogFreshness.FRESH:
                 raise JobSubmissionRefused(
-                    "OpenRouter capabilities are unavailable; refresh the model catalog"
+                    "Gateway capabilities are unavailable; refresh the model catalog"
                 )
             served_models = tuple(
                 model
@@ -3265,7 +3269,7 @@ async def submit_task_job(
             )
             if not served_models:
                 raise JobSubmissionRefused(
-                    "the selected OpenRouter model is no longer offered"
+                    "the selected gateway model is no longer offered"
                 )
         agent_kwargs = launch_option_kwargs(
             option_row,

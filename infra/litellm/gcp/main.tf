@@ -184,7 +184,7 @@ resource "google_cloud_run_v2_service" "gateway" {
       secret {
         secret = google_secret_manager_secret.gateway["config"].secret_id
         items {
-          version = "latest"
+          version = google_secret_manager_secret_version.config.version
           path    = "config.yaml"
         }
       }

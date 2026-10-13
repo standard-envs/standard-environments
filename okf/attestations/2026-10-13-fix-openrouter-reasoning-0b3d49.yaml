@@ -74,3 +74,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched body text for launch options, drop_params, reasoning_effort, native route and catalog_field. No claim changes: this diff adds OpenRouter effort admission and wildcard transport handling, not deployment topology, workers, identity or self-hosted sampling. These notes were not otherwise re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read deployment and config passages against the config secret resource, Cloud Run volume version, and Terraform mock test. Other runbook sections were not re-read."
+  details: "The gateway template pins the generated config secret version so applying an effort config edit creates a new revision. Terraform regression failed with latest and passed with the version reference."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T01:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read deployment and config passages against the config secret resource, Cloud Run volume version, and Terraform mock test. Other runbook sections were not re-read."
+  details: "The gateway template pins the generated config secret version so applying an effort config edit creates a new revision. Terraform regression failed with latest and passed with the version reference."

@@ -9593,3 +9593,35 @@ async def test_openrouter_run_group_keeps_effort_in_replayable_intent(
     )
     assert replay.status_code == 202, replay.text
     assert replay.json()["group_id"] == response.json()["group_id"]
+
+
+async def test_gateway_effort_admission_uses_the_option_provider_registry(
+    client, api_app, session, task, tmp_path, fake_catalogs, monkeypatch
+) -> None:
+    """A provider added to the option registry needs no second admission gate."""
+    from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
+
+    monkeypatch.setitem(
+        GATEWAY_OPTION_PROVIDERS, "reasoning_effort", ("openrouter", "cheaperinference")
+    )
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(cheaperinference=[("gpt-5.4-mini", ["high"])])
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "models": ["cheaperinference/gpt-5.4-mini"],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"

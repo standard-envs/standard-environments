@@ -624,5 +624,6 @@ The OpenRouter wildcard deployment allows `reasoning_effort` through even for
 models absent from LiteLLM's bundled catalog. Other unsupported parameters are
 still dropped. This also forwards harness-supplied default effort on that route;
 OpenRouter handles model support. The gateway config must deploy with the API
-and web change. Job and run-group admission use the fresh full OpenRouter catalog;
+and web change. Terraform pins the config secret version in the service template,
+so a config edit creates a revision that reloads LiteLLM. Job and run-group admission use the fresh full OpenRouter catalog;
 self-hosted and other gateway providers retain their existing option restrictions.

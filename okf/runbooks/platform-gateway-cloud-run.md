@@ -57,6 +57,10 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
 
+An edit to `infra/litellm/config.yaml` creates a config secret version and changes
+the gateway service template to that version. Apply rolls a new revision so
+LiteLLM loads the changed configuration at startup; verify that revision with section 3.
+
 Management isolation is a two-stage cutover. First plan/apply with
 `TF_VAR_legacy_public_management_enabled=true` to create and verify the runtime
 facade without removing the old invocation grant. Point and restart the API and

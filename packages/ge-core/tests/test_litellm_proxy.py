@@ -556,6 +556,7 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
             "litellm_params": {
                 "model": "openrouter/*",
                 "api_key": "os.environ/OPENROUTER_API_KEY",
+                "allowed_openai_params": ["reasoning_effort"],
             },
         }
     ]
