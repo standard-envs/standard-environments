@@ -299,12 +299,20 @@ benchmarks, most recently changed first. Every response under
 
 Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 `POST /drafts/{id}/versions` saves it as the task's next version with no gate,
-no submission and no review, because nothing private is published. It is refused
-for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
-and a base the caller does not own or that is not private. It is also refused (422) when a
+no submission and no review, because nothing private is published. A new-task draft
+and a fork draft (no base task) save the same way as version 1, private and the
+author's (#908); a fork draft keeps its parent's lineage, and since that lineage is
+immutable on the draft, its next edit starts from the saved task. It is refused for a
+stale revision, an unedited draft ("nothing changed"), and a base the caller does not
+own or that is not private: a shared or collaborative task is edited through a fork.
+A refused new-task save names its cause: a taken name, the org's refusal, or a
+`task.toml` that no longer describes the draft's task.
+It is also refused (422) when a
 file whose bytes differ from the base version's at that path holds what looks like a
 credential, by the upload credential check with no `allow` globs. Files inherited unchanged
-are not checked again, which rests on the base having passed the check; a base indexed
+from the base, or for a fork draft from its parent, are not checked again, which rests on
+that version having passed the check; a new task inherits nothing, so all of its files are
+checked. A base indexed
 before the check existed, or by a path that runs none, carries its files as they were. The
 new version lands
 as `draft`: docker and gcpbatch run it with no review, while source-image builds,
@@ -320,8 +328,9 @@ key-share check a launch's job row or a membership row makes never waits on it. 
 approval mints it. The reverse holds too: a revision already saved as a version is
 refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. It inherits the base's image bindings for the references
-it still uses. The draft's base moves to the new version, so the same draft saves
-again as the one after. Each of the owner's live benchmarks holding the old
+it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
+same draft saves again as the one after. A fork draft's lineage cannot change, so its next
+save answers 409 and the next version is edited from the saved task's own draft. Each of the owner's live benchmarks holding the old
 version moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
 A push of the owner's next version (`ge push`: an upload session's

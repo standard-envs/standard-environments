@@ -255,3 +255,29 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
     assert task.archive_digest == archive_digest
     assert task.runtime_image_policy == "on_demand"
     assert task.runtime_image_references == []
+
+
+async def test_approving_a_new_task_draft_locks_its_identity_before_the_draft(
+    session, tmp_path, users
+):
+    """Review (#908): a new draft's private save locks the identity, then the draft, so
+    approval takes them in that order too and the two never deadlock."""
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Every statement the approval sends, in order."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        await approved_draft(session, tmp_path, users)
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+
+    def first(test) -> int:
+        """Where the first statement matching `test` was sent."""
+        return next(index for index, sql in enumerate(statements) if test(sql))
+
+    identity = first(lambda sql: "pg_advisory_xact_lock" in sql)
+    draft = first(lambda sql: "FROM task_drafts" in sql and "FOR UPDATE" in sql)
+    assert identity < draft

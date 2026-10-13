@@ -440,7 +440,9 @@ silently picks different tasks when resumed.
 API services check access, credentials, harness/model eligibility, sandbox
 configuration, and lane readiness before accepting work. Draft approval copies
 the bundle's parsed `runtime_image_policy` into the accepted immutable Task,
-alongside its other runtime requirements. An on-demand source task can have an
+alongside its other runtime requirements. Approving a new-task draft takes the
+task-identity lock before the draft row, as that draft's private save does (#908), so
+the two never deadlock. An on-demand source task can have an
 empty image-reference list while retaining its `on_demand` policy. Each persisted submission
 is driven by its own Temporal `JobWorkflow` in the worker. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.

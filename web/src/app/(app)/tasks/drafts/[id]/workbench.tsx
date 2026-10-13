@@ -13,6 +13,7 @@ import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
   fetchDraftBase,
+  PUBLIC_VISIBILITIES,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
@@ -317,17 +318,21 @@ function DraftRunControls({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
       }),
   });
-  /* A draft of the caller's own private task saves its next version with no
-     review; everything else is published through Submit. */
+  /* A new task, a fork, or the caller's own private task saves with no review; an
+     edit of a public task goes through Submit, and a shared one is forked first. */
   const base = useQuery({
     queryKey: ["draft-base", workspace.baseTaskId ?? "", identity.userId],
     queryFn: ({ signal }) => fetchDraftBase(workspace.baseTaskId as string, signal),
     enabled: workspace.baseTaskId !== null,
   });
   const savesPrivately =
-    base.data?.visibility === "private" && base.data.contributorId === identity.userId;
-  // Submit is offered only once the base is known not to be the caller's private task;
-  // a failed refetch keeps the base it already read.
+    workspace.baseTaskId === null ||
+    (base.data?.visibility === "private" && base.data.contributorId === identity.userId);
+  const reviewed = base.data !== undefined && PUBLIC_VISIBILITIES.has(base.data.visibility);
+  // The save API answers only the draft's author; an admin reading it gets no save.
+  const ownDraft = workspace.contributorId === identity.userId;
+  // The base decides the button, so none is offered until it is known; a failed
+  // refetch keeps the base it already read.
   const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
   // Reviewed: the hook-level onSuccess outlives the page, so it navigates only while
   // mounted. The save is not aborted: aborting the POST would not stop the server
@@ -397,10 +402,17 @@ function DraftRunControls({
           <Button
             variant="primary"
             disabled={
-              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing || staged
+              !ownDraft ||
+              !capabilities.canWrite ||
+              workspace.state !== "draft" ||
+              save.isPending ||
+              writing ||
+              staged
             }
             title={
-              staged
+              !ownDraft
+                ? "Only this draft's author can save it"
+                : staged
                 ? "Save or discard the staged Harbor and app changes first"
                 : "Save this revision as your task's next private version; nothing private is reviewed"
             }
@@ -412,6 +424,14 @@ function DraftRunControls({
             }}
           >
             {save.isPending ? "Saving…" : "Save version"}
+          </Button>
+        ) : !reviewed ? (
+          <Button
+            variant="primary"
+            disabled
+            title="A shared task is edited through a fork: fork it, then edit your private copy"
+          >
+            Fork to edit
           </Button>
         ) : (
           <Button
