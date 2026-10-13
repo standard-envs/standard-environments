@@ -448,6 +448,10 @@ coverage. Cost estimates prefer frozen job rates, then explicitly current advert
 catalog rates, and remain separate from
 recorded cost and reward-per-dollar metrics; missing steps or prices stay partial.
 The public dataset round reader shares this aggregation with private rounds.
+Retained usage includes distinct agent jobs in each selected task's retry lineage,
+including superseded executions. Regrades do not add another agent execution, and
+other tasks in an ancestor job do not contribute to this task's round. Grade and
+scalar metric authority remain attached to the selected trial.
 When a historical sibling has no trajectory inventory, the known estimate remains
 visible with an additional unreported-usage marker; it is never labeled complete.
 

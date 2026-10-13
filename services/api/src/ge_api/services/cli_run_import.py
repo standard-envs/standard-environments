@@ -933,6 +933,7 @@ def _submission(
 async def _set_one_trial_stats(
     session: AsyncSession, job_id: UUID, status: RunStatus, trial_id: UUID
 ) -> None:
+    """Copy one imported trial's counters, cost and retained coverage to its job."""
     job = await session.get(Job, job_id)
     trial = await session.get(Trial, trial_id)
     if job is None or trial is None:
@@ -965,6 +966,7 @@ async def _create_run(
     model_catalogs: ModelCatalogService | None = None,
     catalog_cache: dict[str, ModelCatalog | None] | None = None,
 ) -> None:
+    """Import one planned run, sharing catalog pricing and its per-import cache."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
     status = _status(payload, evidence=artifact.trial_candidate.evidence)
@@ -989,6 +991,7 @@ async def _create_run(
 
 
 def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole):
+    """Apply the evidence policy and role while preserving retained usage coverage."""
     if policy == "full":
         return candidate
     payload = candidate.result

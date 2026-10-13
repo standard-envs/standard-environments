@@ -376,7 +376,8 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
 
   const times = raw.map((s) => ms(s.timestamp));
   const timedStarts = times.filter((time): time is number => time !== null);
-  const firstTime = timedStarts.length ? Math.min(...timedStarts) : null;
+  const firstTime = timedStarts.length ? timedStarts.reduce((earliest, time) => Math.min(earliest, time)) : null;
+  const lastTime = timedStarts.length ? timedStarts.reduce((latest, time) => Math.max(latest, time)) : null;
 
   // Gaps between consecutive *timed* steps, used only to size the threshold.
   const gaps: number[] = [];
@@ -512,7 +513,6 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     if (streak > longestRepeatStreak) longestRepeatStreak = streak;
   }
 
-  const timed = times.filter((t): t is number => t !== null);
   const lastTimestamp = [...raw].reverse().find((s) => s.timestamp)?.timestamp ?? null;
   const metrics = trajectory.final_metrics ?? null;
   const retained = retainedMetricsSchema.safeParse(trajectory.extra?._ge_retained_metrics);
@@ -527,7 +527,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       sessionId: trajectory.session_id ?? null,
       stepCount: steps.length,
       toolCallCount: steps.reduce((n, s) => n + s.toolCalls.length, 0),
-      wallMs: timed.length > 1 ? Math.max(...timed) - Math.min(...timed) : null,
+      wallMs: timedStarts.length > 1 && firstTime !== null && lastTime !== null ? lastTime - firstTime : null,
       startedAt: raw.find((s) => s.timestamp)?.timestamp ?? null,
       finishedAt: lastTimestamp,
       promptTokens: metrics?.total_prompt_tokens ?? null,

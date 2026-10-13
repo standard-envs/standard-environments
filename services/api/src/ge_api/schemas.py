@@ -1397,6 +1397,8 @@ class RetainedMetricsRead(BaseModel):
 
 
 class RunGroupRead(BaseModel):
+    """Run-group configuration, execution progress and retained usage coverage."""
+
     #: A user-set cap on concurrent trials for a subscription-routed run
     #: (429); the launcher composes "N of M running - capped at N" from this
     #: and `progress.running_count`.

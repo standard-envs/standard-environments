@@ -14,6 +14,44 @@ def _write(path, payload):
     path.write_text(json.dumps(payload))
 
 
+def test_review_retained_projection_excludes_arbitrary_metrics_and_identity(tmp_path):
+    """Persist bounded supported metrics and identity without changing artifacts."""
+    path = tmp_path / "agent/trajectory.json"
+    _write(
+        path,
+        {
+            "agent": {
+                "name": "codex",
+                "model_name": ["invalid"],
+                "extra": {"reasoning_effort": "high", "debug": "x" * 1_000_000},
+            },
+            "final_metrics": {
+                "total_prompt_tokens": 10,
+                "total_cached_tokens": 0,
+                "total_completion_tokens": 2,
+                "total_cost_usd": 0.2,
+                "debug": "x" * 1_000_000,
+                "extra": {
+                    "cost_source": "litellm_estimate",
+                    "total_cache_creation_input_tokens": 3,
+                    "debug": "x" * 1_000_000,
+                },
+            },
+        },
+    )
+    original = path.read_bytes()
+    summary = results.collect_retained_agent_metrics(tmp_path)
+    assert len(json.dumps(summary)) < 2_000
+    assert summary["known_prompt_tokens"] == 10
+    assert summary["estimated_cost_usd"] == 0.2
+    assert summary["trajectories"][0]["model_name"] is None
+    assert summary["trajectories"][0]["metrics"]["extra"] == {
+        "cost_source": "litellm_estimate",
+        "total_cache_creation_input_tokens": 3,
+    }
+    assert path.read_bytes() == original
+
+
 def test_multistep_cost_is_the_sum_of_complete_step_measurements(tmp_path):
     """A complete set of step totals contributes once to the trial cost."""
     for name, cost in [("first", 0.25), ("second", 0.75)]:
@@ -515,7 +553,6 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
     tmp_path, monkeypatch, limit
 ):
     """Later trials keep recorded metrics and ATIF effort after session I/O runs out."""
-    from pathlib import Path
 
     monkeypatch.setattr(
         retained_readers, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
@@ -550,7 +587,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
         session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
         monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 2 * session_bytes)
     opened = []
-    original = Path.open
+    original = retained_readers._open_retained_session
 
     def open_session(path, *args, **kwargs):
         """Count session objects actually opened, excluding trajectory metadata."""
@@ -558,7 +595,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
             opened.append(path)
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", open_session)
+    monkeypatch.setattr(retained_readers, "_open_retained_session", open_session)
     candidates = results._read_trial_results(tmp_path).candidates
     assert len(opened) == 2
     assert [candidate.evidence.atif_final_metrics for candidate in candidates] == [
@@ -663,16 +700,27 @@ def test_manifest_step_inventory_stops_before_materializing_all_entries(tmp_path
     tree = ManifestTree(entries, {})
     consumed = 0
 
-    def counted_entries():
-        """Track step entries reached by the ingestion reader."""
-        nonlocal consumed
-        for entry in entries:
-            if entry.path.startswith("steps/"):
+    class CountedChildren:
+        """Track indexed children and fail before an oversized inventory is consumed."""
+
+        def __iter__(self):
+            """Stop the test if discovery reads past its overflow sentinel."""
+            nonlocal consumed
+            for path in children:
                 consumed += 1
                 assert consumed <= 1025, "unbounded step inventory consumed"
-            yield entry
+                yield path
 
-    tree.entries = counted_entries()
+    class ForbiddenEntries:
+        """Reject any repeated scan of the phase-wide manifest."""
+
+        def __iter__(self):
+            """Index construction already consumed the phase manifest once."""
+            raise AssertionError("phase manifest rescanned")
+
+    children = tree._children["steps"]
+    tree._children["steps"] = CountedChildren()
+    tree.entries = ForbiddenEntries()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert consumed == 1025
 
@@ -706,3 +754,262 @@ def test_manifest_session_budget_does_not_materialize_glob(tmp_path, monkeypatch
         {"total_cost_usd": 0.5},
         ("high",),
     )
+
+
+@pytest.mark.parametrize("authority", ["host_attested", "batch_attested"])
+@pytest.mark.parametrize("conflict", [False, True])
+async def test_protected_replay_backfills_usage_without_rewriting_receipt(
+    session, users, authority, conflict
+):
+    """Matching receipts gain derived usage; conflicts preserve every existing field."""
+    from uuid import uuid4
+
+    import sqlalchemy as sa
+    from test_transcript_projection_rows import _result
+
+    from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
+    from ge_core.harbor.trajectory_metrics import (
+        RETAINED_METRICS_KEY,
+        summarize_trajectories,
+    )
+
+    job_id, trial_id = uuid4(), uuid4()
+    session.add(JobSubmission(job_id=job_id, submitted_by="dev-admin"))
+    await session.flush()
+    job_payload = {results._EVIDENCE_JOB_HMAC: "original"}
+    job = Job(job_id=job_id, n_total_trials=1, cost_usd=0, harbor_payload=job_payload)
+    session.add(job)
+    await session.flush()
+    payload = _result(trial_id)
+    await results.ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        _evidence=results._TrialEvidence(authority=authority),
+    )
+    await session.flush()
+    trial = await session.get(Trial, trial_id)
+    original_trial = dict(trial.harbor_payload)
+    original_fields = (
+        trial.cost_usd,
+        trial.n_input_tokens,
+        trial.ingested_at,
+        job.ingested_at,
+    )
+    original_rewards = list(
+        await session.scalars(
+            sa.select(TrialReward.value).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    retained = summarize_trajectories(
+        [
+            {
+                "final_metrics": {
+                    "total_prompt_tokens": 100,
+                    "total_completion_tokens": 10,
+                    "total_cost_usd": 0.25,
+                }
+            }
+        ]
+    )
+    candidate = results._TrialCandidate(
+        payload,
+        results._TrialEvidence(
+            authority=authority,
+            receipt_digest="sha256:" + "a" * 64,
+            retained_metrics=retained,
+            reasoning_efforts=("high",),
+        ),
+    )
+    for _ in range(2):
+        outcome = await results._receipt_replay_outcome(
+            session,
+            job_id=job_id,
+            job_payload=job_payload,
+            job_replay_hmac="changed" if conflict else "original",
+            candidates=[candidate],
+            n_unreadable=0,
+            scrub=lambda text: text,
+        )
+        assert outcome is not None
+        assert bool(outcome.quarantined) is conflict
+        await session.flush()
+    await session.refresh(trial)
+    await session.refresh(job)
+    if conflict:
+        assert trial.harbor_payload == original_trial
+        assert job.harbor_payload == job_payload
+    else:
+        assert trial.harbor_payload[RETAINED_METRICS_KEY]["known_prompt_tokens"] == 100
+        assert job.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 0.25
+        assert trial.harbor_payload["_ge_reasoning_efforts"] == ["high"]
+        assert {
+            key: value
+            for key, value in trial.harbor_payload.items()
+            if key not in {RETAINED_METRICS_KEY, "_ge_reasoning_efforts"}
+        } == original_trial
+    assert (
+        trial.cost_usd,
+        trial.n_input_tokens,
+        trial.ingested_at,
+        job.ingested_at,
+    ) == original_fields
+    assert (
+        list(
+            await session.scalars(
+                sa.select(TrialReward.value).where(TrialReward.trial_id == trial_id)
+            )
+        )
+        == original_rewards
+    )
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_manifest_sessions_use_lazy_indexed_subtree(tmp_path, overflow):
+    """Session discovery ignores unrelated phase entries and stops at file overflow."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    payload = {
+        "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
+        "final_metrics": {"total_cost_usd": 0.5},
+    }
+    _write(tmp_path / "trial/agent/trajectory.json", payload)
+    count = 1026 if overflow else 1
+    for index in range(count):
+        _write(
+            tmp_path / "trial/agent/sessions/nested" / f"{index}.jsonl",
+            {"type": "turn_context", "payload": {"effort": "low"}},
+        )
+    _write(tmp_path / "other/agent/sessions/irrelevant.jsonl", {})
+    files = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), files)
+    consumed = 0
+    children = tree._children["trial/agent/sessions/nested"]
+
+    class CountedChildren:
+        """Count only the selected trial's indexed session files."""
+
+        def __iter__(self):
+            """Refuse eager enumeration beyond the overflow sentinel."""
+            nonlocal consumed
+            for path in children:
+                consumed += 1
+                assert consumed <= 1025, "unbounded session inventory consumed"
+                yield path
+
+    class ForbiddenEntries:
+        """Reject session globbing or step scans across the whole phase."""
+
+        def __iter__(self):
+            """The existing parent index must satisfy all reader traversal."""
+            raise AssertionError("phase manifest rescanned")
+
+    tree._children["trial/agent/sessions/nested"] = CountedChildren()
+    tree.entries = ForbiddenEntries()
+    expected = ("high",) if overflow else ("high", "low")
+    assert results.collect_retained_agent_metadata(tree.root / "trial") == (
+        {"total_cost_usd": 0.5},
+        expected,
+    )
+    assert consumed == (1025 if overflow else 1)
+
+
+@pytest.mark.parametrize(
+    "harness,effort,expected",
+    [
+        ("claude-code", "ultracode", ("ultracode",)),
+        ("codex", "ultracode", ()),
+        ("claude-code", "private-value", ()),
+    ],
+)
+def test_retained_effort_uses_harness_registry(tmp_path, harness, effort, expected):
+    """Harness choices survive while arbitrary metadata stays private."""
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": harness, "extra": {"reasoning_effort": effort}}},
+    )
+    assert results.collect_reasoning_efforts(tmp_path) == expected
+
+
+def test_unreadable_step_inventory_is_optional(tmp_path, monkeypatch):
+    """Unreadable step inventory cannot abort ingestion or revive root totals."""
+    _write(tmp_path / "agent/trajectory.json", {"final_metrics": {"total_cost_usd": 1}})
+    original = retained_readers.os.scandir
+
+    def denied(path):
+        """Deny only the step inventory."""
+        if str(path).endswith("/steps"):
+            raise PermissionError("unreadable retained steps")
+        return original(path)
+
+    monkeypatch.setattr(retained_readers.os, "scandir", denied)
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ())
+
+
+def test_session_huge_integer_is_optional(tmp_path):
+    """A malformed JSON integer cannot hide later valid explicit effort."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    path = tmp_path / "agent/sessions/run.jsonl"
+    path.parent.mkdir()
+    path.write_text(
+        '{"bad":'
+        + "1" * 5000
+        + "}\n"
+        + json.dumps({"type": "turn_context", "payload": {"effort": "high"}})
+    )
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ("high",))
+
+
+def test_special_session_is_never_opened_blocking(tmp_path, monkeypatch):
+    """A retained FIFO must be rejected before any blocking text open."""
+    import os
+    from pathlib import Path
+
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    path = tmp_path / "agent/sessions/run.jsonl"
+    path.parent.mkdir()
+    os.mkfifo(path)
+    original = Path.open
+
+    def guarded(path, *args, **kwargs):
+        """Fail instead of hanging if the old blocking FIFO open is attempted."""
+        if path.name == "run.jsonl":
+            raise AssertionError("blocking FIFO open attempted")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded)
+    assert results.collect_retained_agent_metadata(tmp_path) == (None, ())
+
+
+def test_manifest_session_nonmatches_are_bounded(tmp_path):
+    """Nonmatching entries consume the same traversal allowance as JSONL files."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    _write(tmp_path / "agent/sessions/ignored.txt", {})
+    files = {"agent/trajectory.json": (tmp_path / "agent/trajectory.json").read_bytes()}
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), files)
+    children = tree._children["agent/sessions"]
+    count = 0
+
+    class ManyNonmatches:
+        """Represent a large directory without allocating a large fixture."""
+
+        def __iter__(self):
+            """Reject traversal beyond the entry allowance."""
+            nonlocal count
+            for _ in range(4097):
+                count += 1
+                assert count <= 4096, "unbounded nonmatching session traversal"
+                yield from children
+
+    tree._children["agent/sessions"] = ManyNonmatches()
+    assert results.collect_retained_agent_metadata(tree.root) == (None, ())
+    assert count == 4096

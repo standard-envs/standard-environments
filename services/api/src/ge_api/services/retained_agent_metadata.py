@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterable, Iterator, Mapping
+import stat
+from collections.abc import Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TextIO, cast
 
-from ge_api.services.evaluation_config import PUBLIC_REASONING_EFFORTS
+from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -24,6 +26,7 @@ from ge_core.task_tree import ManifestPath, TaskPath
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
 _MAX_RETAINED_SESSION_FILES = 1024
+_MAX_RETAINED_SESSION_ENTRIES = 4096
 _MAX_RETAINED_STEP_ENTRIES = 1024
 _RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
 
@@ -46,6 +49,7 @@ class _RetainedSessionBudget:
 
     remaining_files: int
     remaining_bytes: int
+    remaining_entries: int = _MAX_RETAINED_SESSION_ENTRIES
 
     @classmethod
     def create(cls) -> _RetainedSessionBudget:
@@ -57,12 +61,8 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
     """Stream immediate step entries without glob's unbounded sorting."""
     steps = trial_dir / "steps"
     if isinstance(steps, ManifestPath):
-        prefix = steps.as_posix().lstrip("/") + "/"
-        for entry in steps.tree.entries:
-            if entry.path.startswith(prefix):
-                name = entry.path[len(prefix) :]
-                if name and "/" not in name:
-                    yield steps / name
+        if steps.is_dir():
+            yield from steps.iterdir_unordered()
         return
     assert isinstance(steps, Path)
     try:
@@ -75,7 +75,10 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
 
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     """Bound expected step agents before choosing a single root fallback."""
-    entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
+    try:
+        entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
+    except OSError:
+        return []
     if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
         return []
     steps = [path for path in sorted(entries) if path.is_dir()]
@@ -85,15 +88,59 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     return [root] if root.is_dir() else []
 
 
-def _retained_session_paths(agent_dir: TaskPath) -> Iterator[TaskPath]:
-    """Stream retained manifest session names before applying the file budget."""
-    if isinstance(agent_dir, ManifestPath):
-        prefix = (agent_dir / "sessions").as_posix().lstrip("/") + "/"
-        for entry in agent_dir.tree.entries:
-            if entry.path.startswith(prefix) and entry.path.endswith(".jsonl"):
-                yield agent_dir.tree.root / entry.path
+def _session_children(directory: TaskPath) -> Generator[TaskPath, None, None]:
+    """Stream indexed or local children without following local directory symlinks."""
+    if isinstance(directory, ManifestPath):
+        if directory.is_dir():
+            yield from directory.iterdir_unordered()
         return
-    yield from agent_dir.glob("sessions/**/*.jsonl")
+    assert isinstance(directory, Path)
+    if directory.is_symlink():
+        return
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                yield directory / entry.name
+    except OSError:
+        return
+
+
+def _retained_session_paths(
+    agent_dir: TaskPath, budget: _RetainedSessionBudget
+) -> Iterator[TaskPath]:
+    """Charge every visited session entry against the shared ingestion budget."""
+    pending = [_session_children(agent_dir / "sessions")]
+    try:
+        while pending and budget.remaining_entries:
+            child = next(pending[-1], None)
+            if child is None:
+                pending.pop()
+                continue
+            budget.remaining_entries -= 1
+            if isinstance(child, Path) and child.is_symlink():
+                continue
+            if child.is_dir():
+                pending.append(_session_children(child))
+            elif child.name.endswith(".jsonl"):
+                yield child
+    finally:
+        for entries in pending:
+            entries.close()
+
+
+@contextmanager
+def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
+    """Reject local special files and symlinks without blocking on a raced FIFO."""
+    if isinstance(path, ManifestPath):
+        with path.open(encoding="utf-8") as stream:
+            yield stream
+        return
+    assert isinstance(path, Path)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("retained session is not a regular file")
+        yield stream
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
@@ -142,14 +189,16 @@ def _session_metrics(
         return {}
     if paths is None:
         paths = list(
-            islice(_retained_session_paths(agent_dir), budget.remaining_files + 1)
+            islice(
+                _retained_session_paths(agent_dir, budget), budget.remaining_files + 1
+            )
         )
     if len(paths) > budget.remaining_files:
         budget.remaining_files = 0
         return {}
     budget.remaining_files -= len(paths)
     sessions: dict[str, dict[str, Any]] = {}
-    invalid_usage = False
+    invalid_usage = budget.remaining_entries == 0
     for path in sorted(paths):
         latest = None
         session_id = path.name
@@ -160,11 +209,11 @@ def _session_metrics(
                 invalid_usage = True
                 break
             budget.remaining_bytes -= size
-            with path.open(encoding="utf-8") as session:
+            with _open_retained_session(path) as session:
                 for line in session:
                     try:
                         event = json.loads(line)
-                    except (json.JSONDecodeError, RecursionError):
+                    except (ValueError, RecursionError):
                         invalid_usage = True
                         continue
                     payload = (
@@ -178,8 +227,11 @@ def _session_metrics(
                         session_id = payload["id"]
                     if efforts is not None and event.get("type") == "turn_context":
                         value = payload.get("effort")
-                        if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
-                            efforts.add(value)
+                        accepted = explicit_reasoning_effort(
+                            harness="codex", value=value
+                        )
+                        if accepted is not None:
+                            efforts.add(accepted)
                     info = (
                         payload.get("info")
                         if payload.get("type") == "token_count"
@@ -243,14 +295,34 @@ def _collect_agent_metadata(
     for path, document in zip(agents, documents, strict=True):
         measured = trajectory_metrics(document)
         agent = document.get("agent") if document is not None else None
-        projections.append({"agent": agent} if document is not None else None)
+        identity = (
+            {
+                **{
+                    field: agent[field]
+                    for field, maximum in (
+                        ("name", 200),
+                        ("version", 64),
+                        ("provider", 200),
+                    )
+                    if isinstance(agent.get(field), str)
+                    and 0 < len(agent[field]) <= maximum
+                },
+                "model_name": _resolved_model_name(agent),
+            }
+            if isinstance(agent, Mapping)
+            else None
+        )
+        projections.append({"agent": identity} if document is not None else None)
         if isinstance(agent, Mapping):
             extra = agent.get("extra")
             effort = (
                 extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
             )
-            if isinstance(effort, str) and effort in PUBLIC_REASONING_EFFORTS:
-                efforts.add(effort)
+            accepted = explicit_reasoning_effort(
+                harness=agent.get("name"), value=effort
+            )
+            if accepted is not None:
+                efforts.add(accepted)
             if agent.get("name") == "codex":
                 usage = _session_metrics(path, session_budget=budget, efforts=efforts)
                 for field, value in usage.items():

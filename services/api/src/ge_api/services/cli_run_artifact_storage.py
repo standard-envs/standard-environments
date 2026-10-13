@@ -133,6 +133,7 @@ class _SnapshotBudget:
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
+    """Admit retained root evidence and each step's agent or verifier artifacts."""
     if any(
         relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
     ):

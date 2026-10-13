@@ -83,3 +83,17 @@ it("uses the same token formatting with a different environment locale", () => {
     formatter.mockRestore();
   }
 });
+
+/** Aggregate labels use the same recorded-cost authority as individual runs. */
+it("uses retained evidence instead of an unproven job amount", () => {
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial (1/1 runs)");
+  expect(retainedRunCostsLabel([{ costUsd: 0.25, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial (1/1 runs)");
+  const measured = { ...partial, estimated_cost_usd: null, known_cost_usd: 0.25, cost_usd_covered_trajectories: 6 };
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: measured }])).toBe("$0.25 recorded · partial (1/1 runs)");
+});
+
+/** Explicit aggregate scope and complete measurement preserve genuine free runs. */
+it("preserves authoritative recorded zero ahead of estimates", () => {
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, cost_usd_covered_trajectories: 8 } }])).toBe("$0.00 recorded");
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, recorded_cost_scope: "job", missing_trajectory_inventory: true } }])).toBe("$0.00 recorded");
+});

@@ -15838,6 +15838,7 @@
         "type": "object"
       },
       "RunGroupRead": {
+        "description": "Run-group configuration, execution progress and retained usage coverage.",
         "properties": {
           "attempts": {
             "$ref": "#/components/schemas/RunGroupAttemptsRead"

@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T12:56:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read only retained playback and time paragraphs against deriveRun timestamp reductions and serialized-observation artifact regression; no other UI console section re-verified."
+  details: "150000 timed steps failed baseline with RangeError at Math.min spread; reductions pass all68viewer tests and9artifact tests. Serialized observations retain string encoding, content and distinct trajectory-scoped call IDs. Production reader mypy,tsc,ESLint,Ruff pass; this is focused evidence, not a fresh full suite."

@@ -1,5 +1,6 @@
 """Frozen prices supply a separate estimate without inventing missing usage."""
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -24,6 +25,181 @@ class _Session:
     async def get(self, table, key):
         """Return the job's immutable pricing row."""
         return self.route
+
+
+@pytest.mark.parametrize("provider_id", ["openai", "claude-code", "google"])
+async def test_review_frozen_provider_prefix_matches_bare_retained_model(provider_id):
+    """A provider-scoped bare identity uses its own frozen registry-prefixed rate."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    entry = MODEL_PROVIDERS[provider_id]
+    name = f"{entry.harbor_model_prefix}/sample-model"
+    route = SimpleNamespace(
+        model=name,
+        deployment_alias=None,
+        upstream_model=name,
+        provider=entry.credential_provider,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=None,
+        cache_creation_input_token_cost=None,
+        catalog_observed_at=None,
+    )
+    metrics = {"total_prompt_tokens": 100, "total_completion_tokens": 10}
+    summary = summarize_trajectories([{}], [metrics])
+    summary["trajectories"] = [{"model_name": "sample-model", "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(route),
+        uuid4(),
+        "codex",
+        name,
+        summary,
+        provider=entry.credential_provider.value,
+    )
+    assert result["estimated_cost_usd"] == pytest.approx(0.13)
+    assert result["estimated_trajectories"] == 1
+
+
+@pytest.mark.parametrize(
+    "cache_rate,expected", [(None, 0.13), ("0.001", 0.13), ("0.0005", None)]
+)
+async def test_review_unknown_cache_requires_attribution_when_rate_differs(
+    cache_rate, expected
+):
+    """Unknown cache usage is harmless only when it cannot change the token rate."""
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=cache_rate,
+        cache_creation_input_token_cost=None,
+        catalog_observed_at=None,
+    )
+    metrics = {"total_prompt_tokens": 100, "total_completion_tokens": 10}
+    summary = summarize_trajectories([{}], [metrics])
+    summary["trajectories"] = [{"model_name": route.model, "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "codex", route.model, summary
+    )
+    assert result["estimated_cost_usd"] == expected
+    assert result["estimated_trajectories"] == (0 if expected is None else 1)
+    assert result["cached_tokens_covered_trajectories"] == 0
+
+
+@pytest.mark.parametrize("rejection", ["cache_write", "unknown_cache", "invalid_cache"])
+async def test_review_pricing_rejection_keeps_explicit_harness_estimate(rejection):
+    """A usable harness estimate survives any rejected token-price attribution."""
+    route = SimpleNamespace(
+        model="openrouter/vendor/model",
+        deployment_alias=None,
+        upstream_model=None,
+        input_cost_per_token=Decimal("0.001"),
+        output_cost_per_token=Decimal("0.003"),
+        cache_read_input_token_cost=Decimal("0.0005"),
+        cache_creation_input_token_cost=None,
+        catalog_observed_at=None,
+    )
+    metrics = {
+        "total_prompt_tokens": 100,
+        "total_completion_tokens": 10,
+        "total_cached_tokens": 0,
+        "estimated_cost_usd": 0.25,
+    }
+    if rejection == "cache_write":
+        metrics["extra"] = {"cache_write_input_tokens_incomplete": True}
+    elif rejection == "unknown_cache":
+        metrics.pop("total_cached_tokens")
+    else:
+        metrics["total_cached_tokens"] = 101
+    valid = {
+        "total_prompt_tokens": 100,
+        "total_completion_tokens": 10,
+        "total_cached_tokens": 0,
+    }
+    summary = summarize_trajectories([{}, {}], [metrics, valid])
+    summary["trajectories"] = [
+        {"model_name": route.model, "metrics": m} for m in (metrics, valid)
+    ]
+    result = await estimate_retained_cost(
+        _Session(route), uuid4(), "codex", route.model, summary
+    )
+    assert result["estimated_cost_usd"] == pytest.approx(0.38)
+    assert result["estimated_trajectories"] == 2
+    assert "Harness" in result["pricing_basis"]
+
+
+@pytest.mark.parametrize("identity", [["invalid"], {"invalid": True}, 42])
+@pytest.mark.parametrize("use_catalog", [False, True])
+async def test_review_malformed_optional_model_does_not_abort_pricing(
+    identity, use_catalog
+):
+    """Malformed optional model identity cannot invalidate readable usage evidence."""
+
+    class Catalogs:
+        """No catalog provider or network lookup is available for this fixture."""
+
+        providers = {}
+
+    metrics = {
+        "total_prompt_tokens": 100,
+        "total_completion_tokens": 10,
+        "estimated_cost_usd": 0.25,
+    }
+    summary = summarize_trajectories([{}], [metrics])
+    summary["trajectories"] = [{"model_name": identity, "metrics": metrics}]
+    result = await estimate_retained_cost(
+        _Session(None),
+        uuid4(),
+        "codex",
+        "unpriced",
+        summary,
+        catalogs=Catalogs() if use_catalog else None,
+    )
+    assert result["known_prompt_tokens"] == 100
+    assert result["estimated_cost_usd"] == 0.25
+    assert result["estimated_trajectories"] == 1
+
+
+@pytest.mark.parametrize("value", [1e308, "1e999", "1e-999", "Infinity", "invalid"])
+@pytest.mark.parametrize("field", ["estimated_cost_usd", "known_cost_usd"])
+async def test_review_retained_currency_cannot_abort_round_sql(session, value, field):
+    """Extreme or malformed retained currency cannot break a scored round read."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from ge_api.services.retained_metrics import (
+        retained_metric_columns,
+        retained_metrics_from_row,
+    )
+
+    summary = {
+        "total_trajectories": 1,
+        "observed_trajectories": 1,
+        "known_prompt_tokens": 11,
+        "prompt_tokens_covered_trajectories": 1,
+        field: value,
+        "estimated_trajectories": 1,
+        "cost_usd_covered_trajectories": 1,
+    }
+    row = sa.select(
+        sa.literal(summary, JSONB).label("retained_metrics"),
+        sa.literal(None, sa.Float).label("cost_usd"),
+    )
+    eligible = sa.union_all(row, row).subquery()
+    result = retained_metrics_from_row(
+        (await session.execute(sa.select(*retained_metric_columns(eligible))))
+        .mappings()
+        .one()
+    )
+    assert result is not None
+    assert result.estimated_cost_usd is None
+    assert result.estimated_trajectories == 0
+    assert result.known_cost_usd is None
+    assert result.cost_usd_covered_trajectories == 0
+    assert result.known_prompt_tokens == 22
+    assert result.prompt_tokens_covered_trajectories == 2
 
 
 def _summary():
@@ -284,6 +460,37 @@ def test_harness_estimated_cost_is_separate_from_measured_cost():
     assert summary["estimated_cost_usd"] == 0.13
     assert summary["estimated_trajectories"] == 1
     assert "Harness" in summary["pricing_basis"]
+
+
+@pytest.mark.parametrize("path", ["trajectory", "combined", "priced"])
+async def test_estimated_cost_sum_overflow_preserves_json_and_unknown_coverage(path):
+    """Finite cost inputs cannot produce non-JSON totals or fictitious coverage."""
+    metrics = {
+        "estimated_cost_usd": 1e308,
+        "total_prompt_tokens": 11,
+        "total_completion_tokens": 2,
+    }
+    measurements = [metrics, metrics, {"total_cost_usd": 0.5}]
+    if path == "combined":
+        result = combine_summaries(
+            [summarize_trajectories([{}], [value]) for value in measurements]
+        )
+    else:
+        result = summarize_trajectories([{}, {}, {}], measurements)
+        if path == "priced":
+            result["trajectories"] = [{"metrics": value} for value in measurements]
+            result = await estimate_retained_cost(
+                _Session(None), uuid4(), "codex", "unpriced-model", result
+            )
+    assert result is not None
+    assert result["estimated_cost_usd"] is None
+    assert result["estimated_trajectories"] == 0
+    assert result["known_cost_usd"] == 0.5
+    assert result["cost_usd_covered_trajectories"] == 1
+    assert result["known_prompt_tokens"] == 22
+    assert result["prompt_tokens_covered_trajectories"] == 2
+    assert result["known_completion_tokens"] == 4
+    json.dumps(result, allow_nan=False)
 
 
 def test_mixed_inventory_keeps_measured_siblings_without_complete_coverage():

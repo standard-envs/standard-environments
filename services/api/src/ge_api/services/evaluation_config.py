@@ -1045,6 +1045,15 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
     effort = kwargs.get(effort_key)
     if effort is None:
         return PROVIDER_DEFAULT
+    return explicit_reasoning_effort(harness=harness, value=effort)
+
+
+def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
+    """Validate recorded effort with the same registry vocabulary as launch metadata."""
+    harness = _text(harness)
+    if harness is None or not isinstance(value, str):
+        return None
+    effort_key = reasoning_effort_kwarg(harness)
     accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
     try:
         launch_option = next(
@@ -1059,9 +1068,9 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
         launch_option = None
     if launch_option is not None:
         accepted_efforts.update(launch_option.choices)
-    if not isinstance(effort, str) or effort not in accepted_efforts:
+    if value not in accepted_efforts:
         return None
-    return effort
+    return value
 
 
 def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:

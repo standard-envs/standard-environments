@@ -166,7 +166,10 @@ from ge_api.services.retained_job_metrics import (
 from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
 )
-from ge_api.services.retained_metrics import estimate_retained_cost
+from ge_api.services.retained_metrics import (
+    combine_trial_summaries,
+    estimate_retained_cost,
+)
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.transcript_projection import record_projection
 from ge_api.services.trial_artifacts import (
@@ -236,6 +239,7 @@ from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
+    with_recorded_job_cost,
 )
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
@@ -838,14 +842,11 @@ async def _receipt_replay_outcome(
     candidates: list[_TrialCandidate],
     n_unreadable: int,
     scrub: Callable[[str], str],
+    model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, Any] | None = None,
 ) -> IngestSummary | None:
-    """Return a no-write terminal outcome for canonical replay or conflict.
-
-    Receipt identity is a private typed value from deep reconciliation. Raw
-    mappings cannot select this policy. Exact replay returns existing counts
-    without touching rows or timestamps; any changed receipt-bound payload
-    reports one fixed conflict and leaves the prior transaction intact.
-    """
+    """Validate receipt identity before backfilling derived usage.
+    Conflicts preserve rows; matching receipts preserve grades, costs and timestamps."""
     protected = [
         candidate
         for candidate in candidates
@@ -867,12 +868,17 @@ async def _receipt_replay_outcome(
     elif job_replay_hmac is not None and isinstance(job_payload, Mapping):
         bootstrap_payload = dict(job_payload)
         bootstrap_payload.pop(_EVIDENCE_JOB_HMAC, None)
-        job_conflict = stored_job_payload != bootstrap_payload
+        stored_projection = dict(stored_job_payload)
+        stored_projection.pop(RETAINED_METRICS_KEY, None)
+        job_conflict = stored_projection != bootstrap_payload
         if not job_conflict:
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
             # the already-scrubbed projection prevents this repair from storing
             # bytes hidden by a changed credential set.
-            existing_job.harbor_payload = dict(job_payload)
+            existing_job.harbor_payload = {
+                **existing_job.harbor_payload,
+                _EVIDENCE_JOB_HMAC: job_replay_hmac,
+            }
     else:
         # Conflict evidence has no replay authenticator. The stored platform HMAC
         # keeps this fail-closed without comparing current raw credential bytes.
@@ -967,6 +973,9 @@ async def _receipt_replay_outcome(
             n_unreadable=n_unreadable,
             quarantined=tuple(conflicts),
         )
+    await _backfill_replayed_usage(
+        session, existing_job, protected, model_catalogs, catalog_cache
+    )
     reward_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(TrialReward)
@@ -984,6 +993,60 @@ async def _receipt_replay_outcome(
         n_cost_records=int(cost_count or 0),
         n_unreadable=n_unreadable,
     )
+
+
+async def _backfill_replayed_usage(
+    session: AsyncSession,
+    job: Job,
+    candidates: list[_TrialCandidate],
+    catalogs: ModelCatalogService | None,
+    catalog_cache: dict[str, Any] | None,
+) -> None:
+    """Backfill derived usage after receipt validation; preserve grades and costs."""
+    changed = False
+    submission = await session.get(JobSubmission, job.job_id)
+    pricing_job_id = (
+        submission.source_agent_job_id if submission else None
+    ) or job.job_id
+    for candidate in candidates:
+        retained = candidate.evidence.retained_metrics
+        if retained is None or not isinstance(candidate.result, dict):
+            continue
+        trial = await session.get(Trial, _uuid(candidate.result.get("id")))
+        if trial is None or RETAINED_METRICS_KEY in trial.harbor_payload:
+            continue
+        summary = await estimate_retained_cost(
+            session,
+            pricing_job_id,
+            trial.agent_name or "",
+            trial.model_name,
+            retained,
+            catalogs=catalogs,
+            catalog_cache=catalog_cache,
+            provider=trial.model_provider,
+        )
+        payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        if candidate.evidence.reasoning_efforts:
+            payload[RETAINED_REASONING_EFFORTS_KEY] = list(
+                candidate.evidence.reasoning_efforts
+            )
+        trial.harbor_payload = payload
+        changed = True
+    if not changed:
+        return
+    await session.flush()
+    summaries = list(
+        await session.scalars(
+            sa.select(Trial.harbor_payload[RETAINED_METRICS_KEY]).where(
+                Trial.job_id == job.job_id
+            )
+        )
+    )
+    summary = combine_trial_summaries(summaries, job.n_total_trials)
+    if job.cost_usd is not None and job.cost_usd > 0:
+        summary = with_recorded_job_cost(summary, job.cost_usd)
+    if summary is not None:
+        job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
 
 
 async def ingest_job_result(
@@ -1093,6 +1156,8 @@ async def ingest_job_result(
         candidates=trial_candidates,
         n_unreadable=n_unreadable,
         scrub=scrub,
+        model_catalogs=model_catalogs,
+        catalog_cache=catalog_cache,
     )
     if replay_outcome is not None:
         return replay_outcome

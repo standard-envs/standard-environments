@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/openrouter-reasoning"
+  at: "2026-10-13T14:01:18Z"
+  kind: reread
+  status: pass
+  method: "Read retained reasoning and inventory paragraphs against indexed ManifestPath child traversal, shared explicit-effort validation and Run projection. Baseline five assertions failed plus two direct session-glob failures; fixed 228 focused tests passed with scoped Ruff and mypy four source files. Other submission sections not reverified."

@@ -1419,13 +1419,19 @@ it does not relabel those independently known agent fields as unresolved.
 
 Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
-projection. Run tables prefer those recorded efforts over omitted launch options;
+projection. Collection and run projection validate explicit efforts against the same
+harness launch-option registry, including harness-specific choices.
+Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
 Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
 observed effort; the
 projection records available evidence without claiming every turn was readable.
-The session-file and byte budgets span all trials; exhaustion preserves each trial’s
-ATIF metrics and explicit effort.
+The session-file, byte, and 4,096-entry traversal budgets span all trials; every
+visited local or manifest session entry consumes traversal allowance, including
+nonmatching files and directories. Exhaustion preserves ATIF metrics and explicit
+effort while leaving incomplete session usage unknown. Local session reads reject
+symlinks and special files without blocking; unreadable step inventories leave
+optional metadata unknown. Oversized JSON integers are malformed session events.
 Ingest streams each trajectory and Codex session once for metrics, effort and agent
 identity; session limits also bound cost and token parsing across the job.
 `retained_agent_metadata` owns these bounded readers; `retained_job_metrics` owns
@@ -1486,6 +1492,14 @@ as measured cost or billed spend. Run, trial, private/public round and run-group
 projections carry the same usage coverage and separate estimate. Grader-only
 retries count the original agent execution once. Historical rows require retained
 artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
+Matching protected receipts can add a missing retained-usage projection during replay.
+This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
+conflicting receipts do not gain usage. Persisted trajectory metadata contains only
+supported bounded metrics and model identity. Malformed optional identity stays unknown.
+Provider registry prefixes match frozen rates for native CLI model names. Unknown
+cache usage prevents pricing when a separate cache rate could change the charge;
+a rejected token estimate preserves an available harness estimate. SQL aggregates
+validate numeric bounds before casting and retain other known metrics on overflow.
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.
@@ -1493,6 +1507,8 @@ Rendering never turns missing cost into zero. Groups without a completed Job sum
 aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
 and deduplicate source-agent receipts. Individual and summed token counts must fit
 the database's signed 64-bit range; malformed legacy counts remain partial.
+Recorded and estimated cost aggregates must remain finite; an overflowing total is
+unknown with zero coverage while valid tokens and independent receipt evidence survive.
 The test database rebuild guard excludes only autovacuum workers from its occupied
 connection count; every other backend, including an unknown type, still blocks it.
 Ordinary DROP retains PostgreSQL's own connection safety.

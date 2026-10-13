@@ -133,9 +133,27 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
                 extra.pop("cache_write_input_tokens_incomplete", None)
             else:
                 extra["cache_write_input_tokens_incomplete"] = True
-    if extra:
-        metrics["extra"] = extra
-    return metrics
+    projected: dict[str, Any] = {
+        total: value
+        for total, field in METRIC_FIELDS
+        if (value := metric_number(metrics.get(total), count=field != "cost_usd"))
+        is not None
+    }
+    estimated = metric_number(metrics.get("estimated_cost_usd"))
+    if estimated is not None:
+        projected["estimated_cost_usd"] = estimated
+    retained_extra: dict[str, Any] = {
+        key: value
+        for key in write_keys
+        if (value := metric_number(extra.get(key), count=True)) is not None
+    }
+    if extra.get("cache_write_input_tokens_incomplete") is True:
+        retained_extra["cache_write_input_tokens_incomplete"] = True
+    if cost_is_estimated({"extra": extra}):
+        retained_extra["cost_source"] = extra["cost_source"]
+    if retained_extra:
+        projected["extra"] = retained_extra
+    return projected
 
 
 def summarize_trajectories(
@@ -179,8 +197,11 @@ def summarize_trajectories(
             else metric_number(m.get("estimated_cost_usd"))
             for m in values
         ]
-        summary["estimated_cost_usd"] = sum(v for v in costs if v is not None)
-        summary["estimated_trajectories"] = sum(v is not None for v in costs)
+        known_costs = [value for value in costs if value is not None]
+        summary["estimated_cost_usd"] = metric_sum(known_costs)
+        summary["estimated_trajectories"] = (
+            len(known_costs) if summary["estimated_cost_usd"] is not None else 0
+        )
         summary["pricing_basis"] = (
             "Harness token price estimate "
             "(litellm_estimate; price observation not recorded)"
@@ -317,8 +338,12 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
             for s in summaries
         ]
         combined["estimated_trajectories"] = (
-            metric_sum([value for value in counts if value is not None], count=True)
-            or 0
+            (
+                metric_sum([value for value in counts if value is not None], count=True)
+                or 0
+            )
+            if combined["estimated_cost_usd"] is not None
+            else 0
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None
