@@ -108,6 +108,7 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
   client.setQueryData(["task", ownTask().id], { name: "page-zero" });
   client.setQueryData(["task", ownTask().id, "dev-user", "inspection"], { files: [] });
   client.setQueryData(["task", "another-task"], { name: "kept" });
+  client.setQueryData(["task-preview-workspace", ownTask().id, "dev-user"], { files: [] });
   await openDelete(user);
   await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
@@ -115,4 +116,6 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
   await vi.waitFor(() => expect(client.getQueryData(["task", ownTask().id])).toBeUndefined());
   expect(client.getQueryData(["task", ownTask().id, "dev-user", "inspection"])).toBeUndefined();
   expect(client.getQueryData(["task", "another-task"])).toEqual({ name: "kept" });
+  // Review (Codex, PR 890): the workbench loads under its own preview-workspace root.
+  expect(client.getQueryData(["task-preview-workspace", ownTask().id, "dev-user"])).toBeUndefined();
 });

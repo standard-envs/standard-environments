@@ -80,15 +80,19 @@ export type TaskDeletion = {
   readonly busy: boolean;
 };
 
+/** Query-key roots whose second part is a task id, so a deleted version's reads go. */
+const TASK_SCOPED = ["task", "task-preview-workspace"] as const;
+
 /** The preview, confirm and retry lifecycle of deleting one task version at a time;
     `onDeleted` runs the caller's cleanup once a version is gone. */
 export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> | void) {
   const [deleting, setDeleting] = useState<TaskDeletion | null>(null);
   const queryClient = useQueryClient();
 
-  /** Forgets the gone version's own reads (`['task', id, ...]`), then runs the caller's cleanup. */
+  /** Forgets the gone version's own reads, then runs the caller's cleanup. */
   function gone(taskId: string) {
-    queryClient.removeQueries({ queryKey: ["task", taskId] });
+    // Every read keyed by the version itself: its page, and the workbench's preview.
+    for (const root of TASK_SCOPED) queryClient.removeQueries({ queryKey: [root, taskId] });
     return onDeleted(taskId);
   }
 
